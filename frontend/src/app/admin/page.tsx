@@ -125,6 +125,13 @@ export default function AdminDashboardPage() {
   const [newSubName, setNewSubName] = useState('');
   const [newSubElective, setNewSubElective] = useState(false);
 
+  // Examination Room Master (Admin owns institutional rooms across the 5 roles)
+  const [newRoomNum, setNewRoomNum] = useState('');
+  const [newRoomBldg, setNewRoomBldg] = useState('Academic Block A');
+  const [newRoomFloor, setNewRoomFloor] = useState('Floor 1');
+  const [newRoomRows, setNewRoomRows] = useState(5);
+  const [newRoomCols, setNewRoomCols] = useState(6);
+
   // Faculty allocation form
   const [allocFacId, setAllocFacId] = useState('fac-2');
   const [allocSubId, setAllocSubId] = useState('sub-cloud');
@@ -1237,6 +1244,89 @@ export default function AdminDashboardPage() {
                     </tr>
                   );
                 })}
+              </tbody>
+            </TableWrap>
+          </Card>
+
+          <Card title="Institutional Examination Rooms (Used by Examination Seating)" topAccent="amber" subtitle="Admin manages room geometry (Rows x Columns), usable capacity, and maintenance availability.">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!newRoomNum.trim()) return;
+                const duplicate = state.examRooms.some((r) => r.roomNumber.toUpperCase() === newRoomNum.trim().toUpperCase());
+                if (duplicate) {
+                  setToast(`Room ${newRoomNum.trim()} already exists.`);
+                  return;
+                }
+                const cap = Math.max(1, Number(newRoomRows)) * Math.max(1, Number(newRoomCols));
+                updateState((prev) => ({
+                  ...prev,
+                  examRooms: [
+                    ...prev.examRooms,
+                    {
+                      id: uid('room'),
+                      roomNumber: newRoomNum.trim().toUpperCase(),
+                      building: newRoomBldg.trim() || 'Academic Block A',
+                      floor: newRoomFloor.trim() || 'Floor 1',
+                      rowsCount: Math.max(1, Number(newRoomRows)),
+                      columnsCount: Math.max(1, Number(newRoomCols)),
+                      capacity: cap,
+                      accessible: true,
+                      status: 'Available',
+                    },
+                  ],
+                }));
+                setNewRoomNum('');
+                setToast(`Added room ${newRoomNum.trim().toUpperCase()} (${newRoomRows}x${newRoomCols} = ${cap} seats).`);
+              }}
+              className="grid grid-cols-2 sm:grid-cols-6 gap-2 mb-4 text-xs"
+            >
+              <input value={newRoomNum} onChange={(e) => setNewRoomNum(e.target.value)} placeholder="Room No (e.g. C-301)" className="rounded-lg border border-slate-300 px-3 py-2" />
+              <input value={newRoomBldg} onChange={(e) => setNewRoomBldg(e.target.value)} placeholder="Building" className="rounded-lg border border-slate-300 px-3 py-2" />
+              <input value={newRoomFloor} onChange={(e) => setNewRoomFloor(e.target.value)} placeholder="Floor" className="rounded-lg border border-slate-300 px-3 py-2" />
+              <input type="number" min={1} max={15} value={newRoomRows} onChange={(e) => setNewRoomRows(Number(e.target.value))} placeholder="Rows" className="rounded-lg border border-slate-300 px-3 py-2" />
+              <input type="number" min={1} max={15} value={newRoomCols} onChange={(e) => setNewRoomCols(Number(e.target.value))} placeholder="Cols" className="rounded-lg border border-slate-300 px-3 py-2" />
+              <button type="submit" className="rounded-lg bg-[#0061F2] px-3 py-2 font-semibold text-white hover:bg-[#0052CC]">
+                Add Room ({newRoomRows * newRoomCols} Seats)
+              </button>
+            </form>
+            <TableWrap>
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-2">Room</th>
+                  <th className="px-4 py-2">Building & Floor</th>
+                  <th className="px-4 py-2">Grid Layout</th>
+                  <th className="px-4 py-2 text-right">Usable Capacity</th>
+                  <th className="px-4 py-2">Status</th>
+                  <th className="px-4 py-2 text-right">Toggle Availability</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {state.examRooms.map((r) => (
+                  <tr key={r.id}>
+                    <td className="px-4 py-2 font-mono font-semibold">{r.roomNumber}</td>
+                    <td className="px-4 py-2">{r.building} · {r.floor ?? 'Floor 1'}</td>
+                    <td className="px-4 py-2">{r.rowsCount ?? 5} rows × {r.columnsCount ?? 6} cols</td>
+                    <td className="px-4 py-2 text-right font-semibold">{r.capacity}</td>
+                    <td className="px-4 py-2"><Badge tone={r.status === 'Available' ? 'green' : 'red'}>{r.status}</Badge></td>
+                    <td className="px-4 py-2 text-right">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateState((prev) => ({
+                            ...prev,
+                            examRooms: prev.examRooms.map((rm) =>
+                              rm.id === r.id ? { ...rm, status: rm.status === 'Available' ? 'Maintenance' : 'Available' } : rm
+                            ),
+                          }))
+                        }
+                        className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold hover:bg-slate-50"
+                      >
+                        Set {r.status === 'Available' ? 'Maintenance' : 'Available'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </TableWrap>
           </Card>

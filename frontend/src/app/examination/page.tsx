@@ -40,6 +40,7 @@ import {
 import { createMarksEntry, useCms } from '@/context/CmsContext';
 import {
   computeGrade,
+  computeRoomGridSeat,
   downloadCsv,
   evaluateDualEligibility,
   formatCurrency,
@@ -81,6 +82,9 @@ export default function ExaminationDashboardPage() {
   const [selectedExamId, setSelectedExamId] = useState('exam-sem3');
   const [eligFilter, setEligFilter] = useState<'ALL' | 'ELIGIBLE' | 'BLOCKED'>('ALL');
   const [seatingPolicy, setSeatingPolicy] = useState<SeatingPolicy>('CONSECUTIVE');
+  const [seatingSlotScope, setSeatingSlotScope] = useState<string>('ALL');
+  const [gridViewSlotId, setGridViewSlotId] = useState<string>('');
+  const [gridViewRoomId, setGridViewRoomId] = useState<string>('');
 
   // Exam-day operations state
   const [examDaySlotId, setExamDaySlotId] = useState('');
@@ -454,15 +458,17 @@ export default function ExaminationDashboardPage() {
 
   const handleGenerateSeating = () => {
     const rooms = state.examRooms.filter((r) => r.status === 'Available');
-    if (rooms.length === 0 || examSlots.length === 0) {
+    const targetSlots = seatingSlotScope === 'ALL' ? examSlots : examSlots.filter((s) => s.id === seatingSlotScope);
+    if (rooms.length === 0 || targetSlots.length === 0) {
       setToast('Ensure timetable slots and available rooms exist first.');
       return;
     }
     const step = seatingPolicy === 'ALTERNATE' ? 2 : 1;
     const totalEffectiveSeats = rooms.reduce((sum, r) => sum + Math.floor((r.capacity + step - 1) / step), 0);
+    const nextPlanVersion = Math.max(0, ...examSeating.map((a) => a.planVersion ?? 1)) + 1;
 
     const allocations: typeof state.seatingAllocations = [];
-    for (const slot of examSlots) {
+    for (const slot of targetSlots) {
       let candidates = examRegs.filter(
         (r) =>
           r.status === 'Confirmed' &&
@@ -476,7 +482,9 @@ export default function ExaminationDashboardPage() {
         );
         return;
       }
-      if (seatingPolicy === 'INTERLEAVED') {
+      if (seatingPolicy === 'RANDOM') {
+        candidates = [...candidates].sort(() => Math.random() - 0.5);
+      } else if (seatingPolicy === 'INTERLEAVED') {
         candidates = [...candidates].sort((a, b) => a.studentId.localeCompare(b.studentId)).reverse();
       }
       let roomIdx = 0;
@@ -488,13 +496,17 @@ export default function ExaminationDashboardPage() {
         }
         const room = rooms[roomIdx];
         if (!room) return;
+        const grid = computeRoomGridSeat(seatCounter, room.columnsCount ?? 6);
         allocations.push({
           id: uid('seat'),
           examId: exam.id,
           slotId: slot.id,
           roomId: room.id,
           studentId: reg.studentId,
-          seatNumber: `${room.roomNumber}-S${String(seatCounter).padStart(2, '0')}`,
+          seatNumber: `${room.roomNumber}-${grid.seatCode}`,
+          rowLabel: grid.rowLabel,
+          colNumber: grid.colNumber,
+          planVersion: nextPlanVersion,
           policy: seatingPolicy,
           approved: false,
         });
@@ -502,11 +514,49 @@ export default function ExaminationDashboardPage() {
       });
     }
 
+    const replacedSlotIds = new Set(targetSlots.map((s) => s.id));
     updateState((prev) => ({
       ...prev,
-      seatingAllocations: [...prev.seatingAllocations.filter((s) => s.examId !== exam.id), ...allocations],
+      seatingAllocations: [
+        ...prev.seatingAllocations.filter((s) => !(s.examId === exam.id && replacedSlotIds.has(s.slotId))),
+        ...allocations,
+      ],
     }));
-    setToast(`Allocated ${allocations.length} eligible seat(s) using ${seatingPolicy} policy.`);
+    setToast(`Generated Seating Plan v${nextPlanVersion}: allocated ${allocations.length} seat(s) using ${seatingPolicy} policy.`);
+  };
+
+  const handleManualReassignSeat = (allocationId: string, nextRoomId: string) => {
+    const target = state.seatingAllocations.find((a) => a.id === allocationId);
+    const room = state.examRooms.find((r) => r.id === nextRoomId);
+    if (!target || !room || room.status !== 'Available') {
+      setToast('Selected destination room is not available.');
+      return;
+    }
+    const occupiedInRoom = state.seatingAllocations.filter(
+      (a) => a.slotId === target.slotId && a.roomId === room.id && a.id !== target.id
+    );
+    if (occupiedInRoom.length >= room.capacity) {
+      setToast(`Room ${room.roomNumber} is at full capacity (${room.capacity}).`);
+      return;
+    }
+    const usedSeats = new Set(occupiedInRoom.map((a) => a.seatNumber));
+    let seatCounter = 1;
+    let candidateSeat = `${room.roomNumber}-${computeRoomGridSeat(seatCounter, room.columnsCount ?? 6).seatCode}`;
+    let grid = computeRoomGridSeat(seatCounter, room.columnsCount ?? 6);
+    while (usedSeats.has(candidateSeat) && seatCounter <= room.capacity) {
+      seatCounter++;
+      grid = computeRoomGridSeat(seatCounter, room.columnsCount ?? 6);
+      candidateSeat = `${room.roomNumber}-${grid.seatCode}`;
+    }
+    updateState((prev) => ({
+      ...prev,
+      seatingAllocations: prev.seatingAllocations.map((a) =>
+        a.id === allocationId
+          ? { ...a, roomId: room.id, seatNumber: candidateSeat, rowLabel: grid.rowLabel, colNumber: grid.colNumber, approved: false }
+          : a
+      ),
+    }));
+    setToast(`Moved student to ${candidateSeat} (re-approval required before publishing).`);
   };
 
   const handleApproveSeating = () => {
@@ -1453,18 +1503,30 @@ export default function ExaminationDashboardPage() {
       {tab === 'seating' && (
         <div className="space-y-6">
           <SectionHeader
-            title="Room & Seating Allocation"
-            description="Allocates eligible confirmed candidates with policy control and strict room capacity validation."
+            title="Room & Seating Allocation (Rows × Columns Grid)"
+            description="Admin maintains rooms; Examination allocates eligible candidates per session or full exam batch with visual grid and manual adjustments."
             actions={
               <div className="flex flex-wrap items-center gap-2">
                 <select
+                  value={seatingSlotScope}
+                  onChange={(e) => setSeatingSlotScope(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700"
+                >
+                  <option value="ALL">Scope: All Exam Slots (Batch)</option>
+                  {examSlots.map((slot) => {
+                    const sub = state.subjects.find((s) => s.id === slot.subjectId);
+                    return <option key={slot.id} value={slot.id}>Slot: {sub?.code} ({slot.date})</option>;
+                  })}
+                </select>
+                <select
                   value={seatingPolicy}
                   onChange={(e) => setSeatingPolicy(e.target.value as SeatingPolicy)}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700"
                 >
-                  <option value="CONSECUTIVE">Policy: Consecutive Seats</option>
-                  <option value="ALTERNATE">Policy: Alternate Bench (1-Gap)</option>
-                  <option value="INTERLEAVED">Policy: Interleaved / Reverse Order</option>
+                  <option value="CONSECUTIVE">Sequential Roll Order</option>
+                  <option value="RANDOM">Random Distribution</option>
+                  <option value="ALTERNATE">Alternate Bench (1-Gap)</option>
+                  <option value="INTERLEAVED">Mixed / Interleaved Branch</option>
                 </select>
                 <button type="button" onClick={handleGenerateSeating} className="rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
                   Run Seating Engine
@@ -1477,15 +1539,66 @@ export default function ExaminationDashboardPage() {
           />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             {state.examRooms.map((r) => (
-              <Card key={r.id} title={`Room ${r.roomNumber}`} topAccent="cyan" subtitle={r.building} action={<Badge>{r.status}</Badge>}>
-                <p className="text-xs text-slate-600">Capacity: <strong>{r.capacity}</strong> · Accessible: {r.accessible ? 'Yes' : 'No'}</p>
+              <Card key={r.id} title={`Room ${r.roomNumber}`} topAccent="cyan" subtitle={`${r.building} · ${r.floor ?? 'Floor 1'}`} action={<Badge tone={r.status === 'Available' ? 'green' : 'red'}>{r.status}</Badge>}>
+                <p className="text-xs text-slate-600">Grid: <strong>{r.rowsCount ?? 5}×{r.columnsCount ?? 6}</strong> ({r.capacity} seats) · Accessible: {r.accessible ? 'Yes' : 'No'}</p>
               </Card>
             ))}
           </div>
 
+          {examSeating.length > 0 && examSlots.length > 0 && (
+            <Card title="Visual Room Seating Chart (Rows × Columns)" topAccent="blue">
+              {(() => {
+                const activeSlot = examSlots.find((s) => s.id === gridViewSlotId) ?? examSlots[0];
+                const activeRoom = state.examRooms.find((r) => r.id === gridViewRoomId) ?? state.examRooms[0];
+                if (!activeSlot || !activeRoom) return null;
+                const cols = activeRoom.columnsCount ?? 6;
+                const rows = activeRoom.rowsCount ?? 5;
+                const roomAllocs = examSeating.filter((a) => a.slotId === activeSlot.id && a.roomId === activeRoom.id);
+                const bySeat = new Map(roomAllocs.map((a) => [a.seatNumber, a]));
+                return (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap gap-2 text-xs">
+                      <select value={activeSlot.id} onChange={(e) => setGridViewSlotId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold">
+                        {examSlots.map((slot) => {
+                          const sub = state.subjects.find((s) => s.id === slot.subjectId);
+                          return <option key={slot.id} value={slot.id}>{sub?.code} — {slot.date}</option>;
+                        })}
+                      </select>
+                      <select value={activeRoom.id} onChange={(e) => setGridViewRoomId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold">
+                        {state.examRooms.map((r) => <option key={r.id} value={r.id}>{r.roomNumber} ({r.building})</option>)}
+                      </select>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <div className="grid gap-1.5 min-w-[480px]" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+                        {Array.from({ length: rows * cols }).map((_, i) => {
+                          const seatNum = i + 1;
+                          const grid = computeRoomGridSeat(seatNum, cols);
+                          const fullCode = `${activeRoom.roomNumber}-${grid.seatCode}`;
+                          const alloc = bySeat.get(fullCode);
+                          const st = alloc ? state.students.find((x) => x.id === alloc.studentId) : undefined;
+                          return (
+                            <div
+                              key={fullCode}
+                              className={`rounded border p-1.5 text-center text-[11px] ${
+                                alloc ? 'border-blue-300 bg-blue-50 text-slate-900 font-semibold' : 'border-slate-200 bg-slate-50 text-slate-400'
+                              }`}
+                            >
+                              <div className="font-mono text-[10px]">{grid.seatCode}</div>
+                              <div className="truncate">{st ? st.rollNumber : 'Empty'}</div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+            </Card>
+          )}
+
           <Card title={`Seating Allocations (${examSeating.length})`} topAccent="amber">
             {examSeating.length === 0 ? (
-              <EmptyState title="No seats allocated yet" description="Choose a Seating Policy above and click 'Run Seating Engine' to assign rooms and unique seat numbers." />
+              <EmptyState title="No seats allocated yet" description="Choose scope & allocation method above and click 'Run Seating Engine' to assign rooms and unique grid seats." />
             ) : (
               <TableWrap>
                 <thead className="bg-slate-50 text-xs uppercase text-slate-500">
@@ -1493,9 +1606,10 @@ export default function ExaminationDashboardPage() {
                     <th className="px-4 py-2.5">Student</th>
                     <th className="px-4 py-2.5">Subject</th>
                     <th className="px-4 py-2.5">Room</th>
-                    <th className="px-4 py-2.5">Seat Number</th>
-                    <th className="px-4 py-2.5">Policy</th>
+                    <th className="px-4 py-2.5">Seat Grid</th>
+                    <th className="px-4 py-2.5">Plan / Policy</th>
                     <th className="px-4 py-2.5">Status</th>
+                    <th className="px-4 py-2.5 text-right">Manual Room Reassign</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
@@ -1510,8 +1624,19 @@ export default function ExaminationDashboardPage() {
                         <td className="px-4 py-2.5">{sub?.code}</td>
                         <td className="px-4 py-2.5">{room?.roomNumber} ({room?.building})</td>
                         <td className="px-4 py-2.5 font-mono font-semibold">{a.seatNumber}</td>
-                        <td className="px-4 py-2.5 text-slate-600">{a.policy ?? 'CONSECUTIVE'}</td>
+                        <td className="px-4 py-2.5 text-slate-600">v{a.planVersion ?? 1} · {a.policy ?? 'CONSECUTIVE'}</td>
                         <td className="px-4 py-2.5"><Badge tone={a.approved ? 'green' : 'amber'}>{a.approved ? 'Approved' : 'Draft'}</Badge></td>
+                        <td className="px-4 py-2.5 text-right">
+                          <select
+                            value={a.roomId}
+                            onChange={(e) => handleManualReassignSeat(a.id, e.target.value)}
+                            className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px]"
+                          >
+                            {state.examRooms.filter((rm) => rm.status === 'Available').map((rm) => (
+                              <option key={rm.id} value={rm.id}>Move to {rm.roomNumber}</option>
+                            ))}
+                          </select>
+                        </td>
                       </tr>
                     );
                   })}

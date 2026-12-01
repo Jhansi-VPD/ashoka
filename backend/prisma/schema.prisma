@@ -778,6 +778,7 @@ model Examination {
   registrations      ExamRegistration[]
   eligibilityRecords EligibilityRecord[]
   timetableSlots     ExamTimetableSlot[]
+  seatingPlans       SeatingPlan[]
   seatingAllocations SeatingAllocation[]
   hallTickets        HallTicket[]
   marksRecords       MarksRecord[]
@@ -852,27 +853,51 @@ model ExamTimetableSlot {
 }
 
 model ExamRoom {
-  id         String  @id @default(uuid()) @db.Uuid
-  roomNumber String  @unique
-  building   String
-  capacity   Int
-  accessible Boolean @default(true)
-  status     String  @default("Available")
+  id           String  @id @default(uuid()) @db.Uuid
+  roomNumber   String  @unique
+  building     String
+  floor        String  @default("Floor 1")
+  rowsCount    Int     @default(5)
+  columnsCount Int     @default(6)
+  capacity     Int
+  accessible   Boolean @default(true)
+  status       String  @default("Available")
 
   seatingAllocations SeatingAllocation[]
   examDayAttendance  ExamCandidateAttendance[]
 }
 
+model SeatingPlan {
+  id               String      @id @default(uuid()) @db.Uuid
+  examId           String      @db.Uuid
+  slotId           String?     @db.Uuid
+  planName         String
+  allocationMethod String      @default("CONSECUTIVE")
+  version          Int         @default(1)
+  status           String      @default("GENERATED")
+  generatedBy      String
+  approvedBy       String?
+  publishedAt      DateTime?   @db.Timestamptz(6)
+  createdAt        DateTime    @default(now()) @db.Timestamptz(6)
+  exam             Examination @relation(fields: [examId], references: [id])
+
+  allocations SeatingAllocation[]
+}
+
 model SeatingAllocation {
   id         String            @id @default(uuid()) @db.Uuid
   examId     String            @db.Uuid
+  planId     String?           @db.Uuid
   slotId     String            @db.Uuid
   roomId     String            @db.Uuid
   studentId  String            @db.Uuid
   seatNumber String
+  rowLabel   String?
+  colNumber  Int?
   policy     String            @default("CONSECUTIVE")
   approved   Boolean           @default(false)
   exam       Examination       @relation(fields: [examId], references: [id])
+  plan       SeatingPlan?      @relation(fields: [planId], references: [id])
   slot       ExamTimetableSlot @relation(fields: [slotId], references: [id])
   room       ExamRoom          @relation(fields: [roomId], references: [id])
   student    Student           @relation(fields: [studentId], references: [id])

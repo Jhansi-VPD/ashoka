@@ -55,6 +55,18 @@ export function formatRollNumber(
   return `${cfg.prefix}${cfg.yearCode}-${cfg.branchCode}-${padded}${cfg.suffix ?? ''}`;
 }
 
+export function computeGridSeat(
+  seatIndexOneBased: number,
+  columnsCount = 6
+): { rowLabel: string; colNumber: number; seatCode: string } {
+  const cols = Math.max(1, columnsCount);
+  const idx = Math.max(0, seatIndexOneBased - 1);
+  const rowIdx = Math.floor(idx / cols);
+  const colNumber = (idx % cols) + 1;
+  const rowLabel = String.fromCharCode(65 + (rowIdx % 26));
+  return { rowLabel, colNumber, seatCode: `${rowLabel}${colNumber}` };
+}
+
 export function validateStudentRowInput(row: {
   name?: string;
   email?: string;

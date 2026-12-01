@@ -28,7 +28,7 @@ import {
 import { IsArray, IsBoolean, IsEnum, IsInt, IsOptional, IsString } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
-import { computeAttendancePct } from '../common/domain.util';
+import { computeAttendancePct, computeGridSeat } from '../common/domain.util';
 import { StorageService } from '../common/storage.module';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -63,12 +63,30 @@ class ExamNotifDto {
 class CreateRoomDto {
   @IsString() roomNumber!: string;
   @IsString() building!: string;
+  @IsOptional() @IsString() floor?: string;
+  @IsOptional() @IsInt() rowsCount?: number;
+  @IsOptional() @IsInt() columnsCount?: number;
   @IsInt() capacity!: number;
   @IsOptional() @IsBoolean() accessible?: boolean;
+  @IsOptional() @IsString() status?: string;
+}
+
+class UpdateRoomDto {
+  @IsOptional() @IsString() floor?: string;
+  @IsOptional() @IsInt() rowsCount?: number;
+  @IsOptional() @IsInt() columnsCount?: number;
+  @IsOptional() @IsInt() capacity?: number;
+  @IsOptional() @IsString() status?: string;
 }
 
 class GenerateSeatingDto {
-  @IsOptional() @IsString() policy?: 'CONSECUTIVE' | 'ALTERNATE' | 'INTERLEAVED';
+  @IsOptional() @IsString() slotId?: string;
+  @IsOptional() @IsString() policy?: 'CONSECUTIVE' | 'RANDOM' | 'ALTERNATE' | 'INTERLEAVED';
+}
+
+class ReassignSeatDto {
+  @IsString() roomId!: string;
+  @IsString() seatNumber!: string;
 }
 
 class RevokeTicketDto {
@@ -497,43 +515,85 @@ export class ExaminationsController {
     return this.prisma.examRoom.findMany({ orderBy: { roomNumber: 'asc' } });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  // Strictly 5 roles: Admin manages institutional examination rooms & capacities
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Post('exam-rooms')
   createRoom(@Body() dto: CreateRoomDto) {
-    return this.prisma.examRoom.create({ data: dto });
+    return this.prisma.examRoom.create({
+      data: {
+        roomNumber: dto.roomNumber.trim(),
+        building: dto.building.trim(),
+        floor: dto.floor?.trim() || 'Floor 1',
+        rowsCount: dto.rowsCount ?? 5,
+        columnsCount: dto.columnsCount ?? 6,
+        capacity: dto.capacity,
+        accessible: dto.accessible ?? true,
+        status: dto.status ?? 'Available',
+      },
+    });
+  }
+
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Patch('exam-rooms/:id')
+  updateRoom(@Param('id') id: string, @Body() dto: UpdateRoomDto) {
+    return this.prisma.examRoom.update({ where: { id }, data: dto });
   }
 
   @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Post('examinations/:id/seating/generate')
-  async generateSeating(@Param('id') examId: string, @Body() dto: GenerateSeatingDto) {
-    const slots = await this.prisma.examTimetableSlot.findMany({ where: { examId } });
+  async generateSeating(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Body() dto: GenerateSeatingDto) {
+    const slots = await this.prisma.examTimetableSlot.findMany({
+      where: { examId, ...(dto?.slotId ? { id: dto.slotId } : {}) },
+    });
     const rooms = await this.prisma.examRoom.findMany({ where: { status: 'Available' }, orderBy: { roomNumber: 'asc' } });
     const regs = await this.prisma.examRegistration.findMany({
       where: { examId, status: ExamRegistrationStatus.CONFIRMED },
       include: { student: true },
     });
-    if (!slots.length || !rooms.length) throw new BadRequestException('Timetable slots and rooms required');
+    if (!slots.length || !rooms.length) throw new BadRequestException('Timetable slots and available rooms required');
 
-    const totalCapacity = rooms.reduce((acc, r) => acc + r.capacity, 0);
     const policy = dto?.policy ?? 'CONSECUTIVE';
+    const step = policy === 'ALTERNATE' ? 2 : 1;
+    const totalCapacity = rooms.reduce((acc, r) => acc + Math.floor((r.capacity + step - 1) / step), 0);
 
     for (const slot of slots) {
       const count = regs.filter((r) => r.subjectIds.includes(slot.subjectId)).length;
       if (count > totalCapacity) {
-        throw new ConflictException(`Insufficient room capacity (${totalCapacity}) for ${count} candidate(s)`);
+        throw new ConflictException(`Insufficient room capacity (${totalCapacity}) under ${policy} for ${count} candidate(s)`);
       }
     }
 
-    await this.prisma.seatingAllocation.deleteMany({ where: { examId } });
+    const latestPlan = await this.prisma.seatingPlan.findFirst({
+      where: { examId },
+      orderBy: { version: 'desc' },
+    });
+    const plan = await this.prisma.seatingPlan.create({
+      data: {
+        examId,
+        slotId: dto?.slotId ?? null,
+        planName: dto?.slotId ? `Session Seating Plan v${(latestPlan?.version ?? 0) + 1}` : `Full Exam Seating Plan v${(latestPlan?.version ?? 0) + 1}`,
+        allocationMethod: policy,
+        version: (latestPlan?.version ?? 0) + 1,
+        status: 'GENERATED',
+        generatedBy: user.name,
+      },
+    });
+
+    await this.prisma.seatingAllocation.deleteMany({
+      where: { examId, ...(dto?.slotId ? { slotId: dto.slotId } : {}) },
+    });
+
     const allocations = [];
     for (const slot of slots) {
-      const candidates = regs
-        .filter((r) => r.subjectIds.includes(slot.subjectId))
-        .sort((a, b) =>
-          policy === 'ALTERNATE'
-            ? b.student.rollNumber.localeCompare(a.student.rollNumber)
-            : a.student.rollNumber.localeCompare(b.student.rollNumber)
-        );
+      let candidates = regs.filter((r) => r.subjectIds.includes(slot.subjectId));
+      if (policy === 'RANDOM') {
+        candidates = [...candidates].sort(() => Math.random() - 0.5);
+      } else if (policy === 'INTERLEAVED') {
+        candidates = [...candidates].sort((a, b) => a.student.branchId.localeCompare(b.student.branchId) || b.student.rollNumber.localeCompare(a.student.rollNumber));
+      } else {
+        candidates = [...candidates].sort((a, b) => a.student.rollNumber.localeCompare(b.student.rollNumber));
+      }
+
       let roomIdx = 0;
       let seatNo = 1;
       for (const reg of candidates) {
@@ -542,26 +602,52 @@ export class ExaminationsController {
           seatNo = 1;
         }
         const room = rooms[roomIdx];
+        const grid = computeGridSeat(seatNo, room.columnsCount);
         const created = await this.prisma.seatingAllocation.create({
           data: {
             examId,
+            planId: plan.id,
             slotId: slot.id,
             roomId: room.id,
             studentId: reg.studentId,
-            seatNumber: `${room.roomNumber}-S${String(seatNo).padStart(2, '0')}`,
+            seatNumber: `${room.roomNumber}-${grid.seatCode}`,
+            rowLabel: grid.rowLabel,
+            colNumber: grid.colNumber,
             policy,
           },
         });
         allocations.push(created);
-        seatNo++;
+        seatNo += step;
       }
     }
-    return allocations;
+    return { plan, allocations };
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Patch('examinations/:id/seating/allocations/:allocationId')
+  async reassignSeat(
+    @Param('id') examId: string,
+    @Param('allocationId') allocationId: string,
+    @Body() dto: ReassignSeatDto
+  ) {
+    const existing = await this.prisma.seatingAllocation.findUnique({ where: { id: allocationId } });
+    if (!existing || existing.examId !== examId) throw new NotFoundException('Seating allocation not found');
+    const room = await this.prisma.examRoom.findUnique({ where: { id: dto.roomId } });
+    if (!room || room.status !== 'Available') throw new BadRequestException('Selected room unavailable');
+    const conflict = await this.prisma.seatingAllocation.findFirst({
+      where: { slotId: existing.slotId, seatNumber: dto.seatNumber, id: { not: allocationId } },
+    });
+    if (conflict) throw new ConflictException(`Seat ${dto.seatNumber} already occupied in this session`);
+    return this.prisma.seatingAllocation.update({
+      where: { id: allocationId },
+      data: { roomId: dto.roomId, seatNumber: dto.seatNumber },
+    });
   }
 
   @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Post('examinations/:id/seating/approve')
-  async approveSeating(@Param('id') examId: string) {
+  async approveSeating(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
+    await this.prisma.seatingPlan.updateMany({ where: { examId, status: 'GENERATED' }, data: { status: 'PUBLISHED', approvedBy: user.name, publishedAt: new Date() } });
     await this.prisma.seatingAllocation.updateMany({ where: { examId }, data: { approved: true } });
     await this.prisma.examination.update({ where: { id: examId }, data: { status: ExamStatus.TIMETABLE_SEATING_APPROVED } });
     return { approved: true };

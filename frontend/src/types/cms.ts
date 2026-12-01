@@ -426,12 +426,15 @@ export interface ExamRoom {
   id: string;
   roomNumber: string;
   building: string;
+  floor?: string;
+  rowsCount?: number;
+  columnsCount?: number;
   capacity: number;
   accessible: boolean;
   status: 'Available' | 'Maintenance';
 }
 
-export type SeatingPolicy = 'CONSECUTIVE' | 'ALTERNATE' | 'INTERLEAVED';
+export type SeatingPolicy = 'CONSECUTIVE' | 'RANDOM' | 'ALTERNATE' | 'INTERLEAVED';
 
 export interface SeatingAllocation {
   id: string;
@@ -440,6 +443,9 @@ export interface SeatingAllocation {
   roomId: string;
   studentId: string;
   seatNumber: string;
+  rowLabel?: string;
+  colNumber?: number;
+  planVersion?: number;
   policy?: SeatingPolicy;
   approved: boolean;
 }

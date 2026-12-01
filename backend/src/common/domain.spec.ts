@@ -2,6 +2,7 @@ import { decryptSensitive, encryptSensitive, maskAadhaar } from './crypto.util';
 import {
   computeAttendancePct,
   computeGrade,
+  computeGridSeat,
   computeWeightedOverallAttendance,
   formatRollNumber,
   toCsv,
@@ -58,5 +59,10 @@ describe('CMS Domain & Security Utilities', () => {
     expect(validateStudentRowInput({ name: 'Aarav', email: 'a@ashoka.edu', mobile: '9876543210' }).valid).toBe(true);
     expect(validateStudentRowInput({ name: 'Aarav', email: 'bad', mobile: '9876543210' }).field).toBe('email');
     expect(validateStudentRowInput({ name: 'Aarav', email: 'a@ashoka.edu', mobile: '123' }).field).toBe('mobile');
+  });
+
+  it('computes row-column room grid seat coordinates', () => {
+    expect(computeGridSeat(1, 6)).toEqual({ rowLabel: 'A', colNumber: 1, seatCode: 'A1' });
+    expect(computeGridSeat(7, 6)).toEqual({ rowLabel: 'B', colNumber: 1, seatCode: 'B1' });
   });
 });

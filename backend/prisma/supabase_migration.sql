@@ -654,6 +654,9 @@ CREATE TABLE "ExamRoom" (
     "id" UUID NOT NULL,
     "roomNumber" TEXT NOT NULL,
     "building" TEXT NOT NULL,
+    "floor" TEXT NOT NULL DEFAULT 'Floor 1',
+    "rowsCount" INTEGER NOT NULL DEFAULT 5,
+    "columnsCount" INTEGER NOT NULL DEFAULT 6,
     "capacity" INTEGER NOT NULL,
     "accessible" BOOLEAN NOT NULL DEFAULT true,
     "status" TEXT NOT NULL DEFAULT 'Available',
@@ -662,13 +665,33 @@ CREATE TABLE "ExamRoom" (
 );
 
 -- CreateTable
+CREATE TABLE "SeatingPlan" (
+    "id" UUID NOT NULL,
+    "examId" UUID NOT NULL,
+    "slotId" UUID,
+    "planName" TEXT NOT NULL,
+    "allocationMethod" TEXT NOT NULL DEFAULT 'CONSECUTIVE',
+    "version" INTEGER NOT NULL DEFAULT 1,
+    "status" TEXT NOT NULL DEFAULT 'GENERATED',
+    "generatedBy" TEXT NOT NULL,
+    "approvedBy" TEXT,
+    "publishedAt" TIMESTAMPTZ(6),
+    "createdAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "SeatingPlan_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
 CREATE TABLE "SeatingAllocation" (
     "id" UUID NOT NULL,
     "examId" UUID NOT NULL,
+    "planId" UUID,
     "slotId" UUID NOT NULL,
     "roomId" UUID NOT NULL,
     "studentId" UUID NOT NULL,
     "seatNumber" TEXT NOT NULL,
+    "rowLabel" TEXT,
+    "colNumber" INTEGER,
     "policy" TEXT NOT NULL DEFAULT 'CONSECUTIVE',
     "approved" BOOLEAN NOT NULL DEFAULT false,
 
@@ -1181,7 +1204,13 @@ ALTER TABLE "ExamTimetableSlot" ADD CONSTRAINT "ExamTimetableSlot_examId_fkey" F
 ALTER TABLE "ExamTimetableSlot" ADD CONSTRAINT "ExamTimetableSlot_subjectId_fkey" FOREIGN KEY ("subjectId") REFERENCES "Subject"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
+ALTER TABLE "SeatingPlan" ADD CONSTRAINT "SeatingPlan_examId_fkey" FOREIGN KEY ("examId") REFERENCES "Examination"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "SeatingAllocation" ADD CONSTRAINT "SeatingAllocation_examId_fkey" FOREIGN KEY ("examId") REFERENCES "Examination"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "SeatingAllocation" ADD CONSTRAINT "SeatingAllocation_planId_fkey" FOREIGN KEY ("planId") REFERENCES "SeatingPlan"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "SeatingAllocation" ADD CONSTRAINT "SeatingAllocation_slotId_fkey" FOREIGN KEY ("slotId") REFERENCES "ExamTimetableSlot"("id") ON DELETE RESTRICT ON UPDATE CASCADE;

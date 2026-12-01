@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   computeAttendancePct,
   computeGrade,
+  computeRoomGridSeat,
   computeWeightedOverallAttendance,
   evaluateDualEligibility,
   formatRollNumberFromConfig,
@@ -70,5 +71,7 @@ assert.throws(() =>
 assert.equal(validateStudentRegistrationFields({ name: 'Aarav', email: 'a@ashoka.edu', mobile: '9876543210' }).valid, true);
 assert.equal(validateStudentRegistrationFields({ name: 'Aarav', email: 'bad', mobile: '9876543210' }).field, 'email');
 assert.equal(validateStudentRegistrationFields({ name: 'Aarav', email: 'a@ashoka.edu', mobile: '123' }).field, 'mobile');
+assert.deepEqual(computeRoomGridSeat(1, 6), { rowLabel: 'A', colNumber: 1, seatCode: 'A1' });
+assert.deepEqual(computeRoomGridSeat(7, 6), { rowLabel: 'B', colNumber: 1, seatCode: 'B1' });
 
 console.log('CMS self-check assertions passed: attendance rounding, grading, dual eligibility, roll config, student validation, and 5 roles verified.');

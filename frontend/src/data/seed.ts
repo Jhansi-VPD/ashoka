@@ -785,9 +785,9 @@ export const INITIAL_CMS_STATE: CmsState = {
     { id: 'slot-5', examId: 'exam-sem3', subjectId: 'sub-cloud', date: '2026-12-20', shift: 'Afternoon (14:00 - 17:00)', approved: false },
   ],
   examRooms: [
-    { id: 'room-101', roomNumber: 'A-101', building: 'Academic Block A', capacity: 30, accessible: true, status: 'Available' },
-    { id: 'room-102', roomNumber: 'A-102', building: 'Academic Block A', capacity: 30, accessible: false, status: 'Available' },
-    { id: 'room-201', roomNumber: 'B-201', building: 'Academic Block B', capacity: 45, accessible: true, status: 'Available' },
+    { id: 'room-101', roomNumber: 'A-101', building: 'Academic Block A', floor: 'Floor 1', rowsCount: 5, columnsCount: 6, capacity: 30, accessible: true, status: 'Available' },
+    { id: 'room-102', roomNumber: 'A-102', building: 'Academic Block A', floor: 'Floor 1', rowsCount: 5, columnsCount: 6, capacity: 30, accessible: false, status: 'Available' },
+    { id: 'room-201', roomNumber: 'B-201', building: 'Academic Block B', floor: 'Floor 2', rowsCount: 5, columnsCount: 9, capacity: 45, accessible: true, status: 'Available' },
   ],
   seatingAllocations: [],
   hallTickets: [],
