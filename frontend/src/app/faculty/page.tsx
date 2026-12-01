@@ -528,6 +528,7 @@ export default function FacultyDashboardPage() {
                 <Card
                   key={a.id}
                   title={`${sub?.code} — ${sub?.name}`}
+                  topAccent="blue"
                   subtitle={`${br?.name} · ${sem?.label} · ${bat?.name}`}
                   action={<Badge>{a.status}</Badge>}
                 >
@@ -541,7 +542,7 @@ export default function FacultyDashboardPage() {
                         handleLoadOrResetRegister(a.subjectId, a.batchId);
                         setTab('register');
                       }}
-                      className="rounded-lg bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-700"
+                      className="rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC]"
                     >
                       Go to Register
                     </button>
@@ -573,7 +574,7 @@ export default function FacultyDashboardPage() {
               </select>
             }
           />
-          <Card title="Authorized Enrolled Students">
+          <Card title="Authorized Enrolled Students" topAccent="cyan">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -619,11 +620,16 @@ export default function FacultyDashboardPage() {
       {/* ATTENDANCE REGISTER */}
       {tab === 'register' && (
         <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <StatCard tag="Scope" label="Enrolled Students" value={registerStudents.length} subtext="Matched to subject & batch" accent="blue" icon={<Users className="h-5 w-5" />} />
+            <StatCard tag="Marked" label="Present Count" value={registerStudents.filter((s) => marksMap[s.id] === 'Present').length} subtext="Live register tally" accent="green" icon={<CheckSquare className="h-5 w-5" />} />
+            <StatCard tag="Marked" label="Absent / Unmarked" value={registerStudents.filter((s) => marksMap[s.id] !== 'Present').length} subtext="All students must be marked" accent="amber" icon={<ClipboardCheck className="h-5 w-5" />} />
+          </div>
           <SectionHeader
             title="Attendance Register"
             description="Validates faculty allocation, session date/period, duplicate submission prevention, and unmarked students."
           />
-          <Card title="Session Parameters">
+          <Card title="Session Parameters" topAccent="blue">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Assigned Subject</label>
@@ -683,6 +689,7 @@ export default function FacultyDashboardPage() {
 
           <Card
             title={`Enrolled Student Register (${registerStudents.length} Students)`}
+            topAccent="amber"
             action={
               <div className="flex flex-wrap gap-2">
                 <button
@@ -706,7 +713,7 @@ export default function FacultyDashboardPage() {
                 <button
                   type="button"
                   onClick={() => handleSubmitAttendance('Submitted')}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
                 >
                   <CheckSquare className="h-3.5 w-3.5" /> Submit Attendance
                 </button>
@@ -781,7 +788,7 @@ export default function FacultyDashboardPage() {
               </select>
             }
           />
-          <Card title="Recorded Sessions">
+          <Card title="Recorded Sessions" topAccent="blue">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -815,7 +822,7 @@ export default function FacultyDashboardPage() {
                           <button
                             type="button"
                             onClick={() => setDetailSessionId(s.id)}
-                            className="text-indigo-600 font-semibold hover:underline"
+                            className="text-[#0061F2] font-semibold hover:underline"
                           >
                             View Roster
                           </button>
@@ -837,7 +844,7 @@ export default function FacultyDashboardPage() {
             description={`Policy: ${state.settings.facultyDirectCorrection ? 'Direct Correction Allowed' : 'Admin Approval Required'} (Edit window: ${state.settings.editWindowHours}h).`}
           />
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-            <Card title="Request Correction" className="lg:col-span-1">
+            <Card title="Request Correction" topAccent="coral" className="lg:col-span-1">
               <form onSubmit={handleSubmitCorrection} className="space-y-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Submitted Session</label>
@@ -889,13 +896,13 @@ export default function FacultyDashboardPage() {
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                   />
                 </div>
-                <button type="submit" className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+                <button type="submit" className="w-full rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
                   Submit Correction
                 </button>
               </form>
             </Card>
 
-            <Card title="Correction Audit Trail" className="lg:col-span-2">
+            <Card title="Correction Audit Trail" topAccent="blue" className="lg:col-span-2">
               <TableWrap>
                 <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                   <tr>
@@ -932,7 +939,7 @@ export default function FacultyDashboardPage() {
         <div className="space-y-6">
           <SectionHeader title="Academic Document Requests & Reviews" description="Request lab reports or assignments from assigned students and review uploads." />
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-            <Card title="Create Document Request" className="lg:col-span-1">
+            <Card title="Create Document Request" topAccent="blue" className="lg:col-span-1">
               <form onSubmit={handleCreateDocRequest} className="space-y-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Title</label>
@@ -961,13 +968,13 @@ export default function FacultyDashboardPage() {
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Instructions</label>
                   <textarea rows={2} value={docDesc} onChange={(e) => setDocDesc(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
                 </div>
-                <button type="submit" className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+                <button type="submit" className="w-full rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
                   Publish Document Request
                 </button>
               </form>
             </Card>
 
-            <Card title="Student Submissions Review Queue" className="lg:col-span-2">
+            <Card title="Student Submissions Review Queue" topAccent="amber" className="lg:col-span-2">
               {state.documentSubmissions.length === 0 ? (
                 <EmptyState title="No submissions yet" description="Uploaded student documents appear here for approval or rejection." />
               ) : (
@@ -1034,7 +1041,7 @@ export default function FacultyDashboardPage() {
                 </div>
                 <p className="mt-1.5 text-slate-600">{n.message}</p>
                 {unread && (
-                  <button type="button" onClick={() => markNotificationRead(n.id)} className="mt-2 font-semibold text-indigo-600 hover:underline">
+                  <button type="button" onClick={() => markNotificationRead(n.id)} className="mt-2 font-semibold text-[#0061F2] hover:underline">
                     Mark as read
                   </button>
                 )}
@@ -1049,7 +1056,7 @@ export default function FacultyDashboardPage() {
         <div className="space-y-6">
           <SectionHeader title="Faculty Profile" description="Official department and allocation records are Admin-controlled." />
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <Card title="Official Institutional Record">
+            <Card title="Official Institutional Record" topAccent="blue">
               <dl className="space-y-3 text-xs">
                 <div><dt className="text-slate-500">Faculty Code</dt><dd className="font-mono font-semibold">{faculty.facultyCode}</dd></div>
                 <div><dt className="text-slate-500">Name</dt><dd className="font-semibold">{faculty.name}</dd></div>
@@ -1058,7 +1065,7 @@ export default function FacultyDashboardPage() {
                 <div><dt className="text-slate-500">Institutional Email</dt><dd>{faculty.institutionalEmail}</dd></div>
               </dl>
             </Card>
-            <Card title="Update Permitted Contact Number">
+            <Card title="Update Permitted Contact Number" topAccent="amber">
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -1074,7 +1081,7 @@ export default function FacultyDashboardPage() {
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Mobile Number</label>
                   <input value={facMobile} onChange={(e) => setFacMobile(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                 </div>
-                <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+                <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
                   Save Mobile
                 </button>
               </form>

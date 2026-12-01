@@ -237,9 +237,9 @@ export function SectionHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-5">
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-slate-200/80 border-l-4 border-l-[#0061F2] bg-white px-5 py-4 shadow-xs">
       <div>
-        <h2 className="text-lg font-bold text-slate-900">{title}</h2>
+        <h2 className="text-base sm:text-lg font-bold text-slate-900">{title}</h2>
         {description && <p className="text-xs sm:text-sm text-slate-500 mt-0.5">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -331,8 +331,10 @@ export function ActionTile({
 
 export function TableWrap({ children }: { children: React.ReactNode }) {
   return (
-    <div className="w-full overflow-x-auto rounded-lg border border-slate-200">
-      <table className="min-w-full divide-y divide-slate-200 text-left text-sm">{children}</table>
+    <div className="w-full overflow-x-auto rounded-lg border border-slate-200 bg-white">
+      <table className="min-w-full divide-y divide-slate-200 text-left text-sm [&_tbody_tr]:hover:bg-blue-50/40 [&_tbody_tr]:transition-colors">
+        {children}
+      </table>
     </div>
   );
 }

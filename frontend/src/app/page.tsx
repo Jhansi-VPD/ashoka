@@ -99,7 +99,7 @@ export default function LoginPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="role@ashoka.edu"
-                  className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0061F2] focus:outline-none focus:ring-2 focus:ring-[#0061F2]/20"
                 />
               </div>
             </div>
@@ -117,7 +117,7 @@ export default function LoginPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter your password"
-                  className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-9 pr-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-9 pr-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0061F2] focus:outline-none focus:ring-2 focus:ring-[#0061F2]/20"
                 />
                 <button
                   type="button"
@@ -160,11 +160,11 @@ export default function LoginPage() {
                       setPassword(c.pass);
                       setError(null);
                     }}
-                    className="w-full text-left rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 hover:border-indigo-300 hover:bg-indigo-50/50 transition-colors"
+                    className="w-full text-left rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 hover:border-[#0061F2]/40 hover:bg-blue-50/50 transition-colors"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-slate-900">{c.role}</span>
-                      <span className="font-mono text-[11px] text-indigo-700">
+                      <span className="font-mono text-[11px] text-[#0052CC]">
                         {c.email} / {c.pass}
                       </span>
                     </div>

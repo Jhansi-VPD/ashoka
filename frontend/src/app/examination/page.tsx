@@ -729,7 +729,7 @@ export default function ExaminationDashboardPage() {
         <div className="space-y-6">
           <SectionHeader title="Examination Configuration" description="Configure examination types, dates, attendance thresholds, fees, and lifecycle status." />
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <Card title="Create New Examination">
+            <Card title="Create New Examination" topAccent="blue">
               <form onSubmit={handleCreateExam} className="space-y-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Examination Name</label>
@@ -765,13 +765,13 @@ export default function ExaminationDashboardPage() {
                     <input type="number" value={newExamFee} onChange={(e) => setNewExamFee(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2 py-2 text-xs" />
                   </div>
                 </div>
-                <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+                <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
                   Publish & Open Registration
                 </button>
               </form>
             </Card>
 
-            <Card title="Selected Examination Settings & Lifecycle Control">
+            <Card title="Selected Examination Settings & Lifecycle Control" topAccent="amber">
               <dl className="space-y-2.5 text-xs mb-4">
                 <div className="flex justify-between"><dt className="text-slate-500">Registration Window</dt><dd className="font-medium">{exam.regStart} → {exam.regEnd}</dd></div>
                 <div className="flex justify-between"><dt className="text-slate-500">Examination Window</dt><dd className="font-medium">{exam.examStart} → {exam.examEnd}</dd></div>
@@ -786,7 +786,7 @@ export default function ExaminationDashboardPage() {
                     type="button"
                     onClick={() => handleSetExamStatus(st)}
                     className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
-                      exam.status === st ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      exam.status === st ? 'border-[#0061F2] bg-[#0061F2] text-white' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                     }`}
                   >
                     {st}
@@ -803,16 +803,16 @@ export default function ExaminationDashboardPage() {
         <div className="space-y-6">
           <SectionHeader title="Examination Notifications" description="Publish official exam announcements to Student Dashboard without altering exam records." />
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <Card title="Publish Circular / Alert">
+            <Card title="Publish Circular / Alert" topAccent="blue">
               <form onSubmit={handlePublishExamNotification} className="space-y-3">
                 <input value={notifTitle} onChange={(e) => setNotifTitle(e.target.value)} placeholder="Notification title" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                 <textarea rows={3} value={notifMsg} onChange={(e) => setNotifMsg(e.target.value)} placeholder="Circular details, dates, rules..." className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-                <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+                <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
                   Publish to Student Dashboard
                 </button>
               </form>
             </Card>
-            <Card title="Published Exam Circulars">
+            <Card title="Published Exam Circulars" topAccent="cyan">
               <div className="space-y-3">
                 {state.notifications
                   .filter((n) => n.type === 'Exam')
@@ -833,8 +833,13 @@ export default function ExaminationDashboardPage() {
       {/* REGISTRATIONS */}
       {tab === 'registrations' && (
         <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <StatCard tag="Total" label="Applications Submitted" value={examRegs.length} accent="blue" icon={<ClipboardList className="h-5 w-5" />} />
+            <StatCard tag="Confirmed" label="Fee Verified" value={examRegs.filter((r) => r.feePaid).length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
+            <StatCard tag="Pending" label="Awaiting Fee Payment" value={examRegs.filter((r) => !r.feePaid).length} accent="amber" icon={<Users className="h-5 w-5" />} />
+          </div>
           <SectionHeader title="Examination Registrations" description="Tracks student registrations and verified fee status from Accounts." />
-          <Card title={`Applications (${examRegs.length})`}>
+          <Card title={`Applications (${examRegs.length})`} topAccent="blue">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -869,6 +874,11 @@ export default function ExaminationDashboardPage() {
       {/* ELIGIBILITY ENGINE */}
       {tab === 'eligibility' && (
         <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <StatCard tag="Evaluated" label="Total Subject Records" value={examElig.length} accent="blue" icon={<ShieldCheck className="h-5 w-5" />} />
+            <StatCard tag="Cleared" label="Eligible / Override" value={examElig.filter((e) => e.status !== 'Ineligible').length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
+            <StatCard tag="Flagged" label="Attendance Shortage" value={examElig.filter((e) => e.status === 'Ineligible').length} accent="coral" icon={<Users className="h-5 w-5" />} />
+          </div>
           <SectionHeader
             title="Eligibility Engine"
             description="Computes subject-wise eligibility from latest approved Attendance records. Supports Condonation & Override workflow."
@@ -879,13 +889,13 @@ export default function ExaminationDashboardPage() {
                   const count = runEligibilityForExam(exam.id);
                   setToast(`Eligibility Engine evaluated ${count} subject record(s) from latest attendance.`);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]"
               >
                 <RefreshCw className="h-3.5 w-3.5" /> Run Latest Eligibility Check
               </button>
             }
           />
-          <Card title={`Subject-wise Eligibility Evaluations (${examElig.length})`}>
+          <Card title={`Subject-wise Eligibility Evaluations (${examElig.length})`} topAccent="amber">
             {examElig.length === 0 ? (
               <EmptyState title="No evaluations run yet" description="Click 'Run Latest Eligibility Check' to evaluate registered students." />
             ) : (
@@ -935,6 +945,11 @@ export default function ExaminationDashboardPage() {
       {/* HALL TICKETS */}
       {tab === 'halltickets' && (
         <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <StatCard tag="Confirmed" label="Registered Candidates" value={examRegs.filter((r) => r.status === 'Confirmed').length} accent="blue" icon={<Users className="h-5 w-5" />} />
+            <StatCard tag="Generated" label="Issued Hall Tickets" value={examTickets.length} accent="amber" icon={<Ticket className="h-5 w-5" />} />
+            <StatCard tag="Published" label="Visible to Students" value={examTickets.filter((t) => t.status === 'Published').length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
+          </div>
           <SectionHeader
             title="Hall-Ticket Management"
             description="Revalidates latest attendance eligibility immediately before generation. Ineligible students are blocked."
@@ -943,7 +958,7 @@ export default function ExaminationDashboardPage() {
                 <button
                   type="button"
                   onClick={handleGenerateHallTickets}
-                  className="rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                  className="rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]"
                 >
                   Revalidate & Generate Bulk Tickets
                 </button>
@@ -957,7 +972,7 @@ export default function ExaminationDashboardPage() {
               </div>
             }
           />
-          <Card title={`Hall Tickets (${examTickets.length})`}>
+          <Card title={`Hall Tickets (${examTickets.length})`} topAccent="blue">
             {examTickets.length === 0 ? (
               <EmptyState title="No hall tickets generated yet" description="Ensure students are confirmed and eligible, then click Generate Bulk Tickets." />
             ) : (
@@ -985,7 +1000,7 @@ export default function ExaminationDashboardPage() {
                             <button
                               type="button"
                               onClick={() => setTicketPreview({ student: st, ticket: t })}
-                              className="text-indigo-600 font-semibold hover:underline"
+                              className="text-[#0061F2] font-semibold hover:underline"
                             >
                               Preview / Print
                             </button>
@@ -1023,7 +1038,7 @@ export default function ExaminationDashboardPage() {
               {clashes.join(' ')}
             </div>
           )}
-          <Card title="Examination Schedule Slots">
+          <Card title="Examination Schedule Slots" topAccent="blue">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -1091,7 +1106,7 @@ export default function ExaminationDashboardPage() {
             description="Prevents capacity overflow, duplicate student allocation, and duplicate seat numbers."
             actions={
               <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={handleGenerateSeating} className="rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+                <button type="button" onClick={handleGenerateSeating} className="rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
                   Run Seating Engine
                 </button>
                 <button type="button" onClick={handleApproveSeating} className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
@@ -1102,13 +1117,13 @@ export default function ExaminationDashboardPage() {
           />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             {state.examRooms.map((r) => (
-              <Card key={r.id} title={`Room ${r.roomNumber}`} subtitle={r.building} action={<Badge>{r.status}</Badge>}>
+              <Card key={r.id} title={`Room ${r.roomNumber}`} topAccent="cyan" subtitle={r.building} action={<Badge>{r.status}</Badge>}>
                 <p className="text-xs text-slate-600">Capacity: <strong>{r.capacity}</strong> · Accessible: {r.accessible ? 'Yes' : 'No'}</p>
               </Card>
             ))}
           </div>
 
-          <Card title={`Seating Allocations (${examSeating.length})`}>
+          <Card title={`Seating Allocations (${examSeating.length})`} topAccent="amber">
             {examSeating.length === 0 ? (
               <EmptyState title="No seats allocated yet" description="Click 'Run Seating Engine' to assign rooms and unique seat numbers." />
             ) : (
@@ -1153,7 +1168,7 @@ export default function ExaminationDashboardPage() {
             description="Enter individual marks or bulk import CSV with row-level validation preview."
           />
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <Card title="Individual Marks Entry">
+            <Card title="Individual Marks Entry" topAccent="blue">
               <form onSubmit={handleSaveIndividualMark} className="space-y-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Student</label>
@@ -1176,13 +1191,13 @@ export default function ExaminationDashboardPage() {
                     <input type="number" value={markValue} onChange={(e) => setMarkValue(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
                   </div>
                 </div>
-                <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+                <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
                   Save Draft Mark
                 </button>
               </form>
             </Card>
 
-            <Card title="Bulk CSV Import (RollNumber,SubjectCode,Marks)">
+            <Card title="Bulk CSV Import (RollNumber,SubjectCode,Marks)" topAccent="amber">
               <div className="space-y-3">
                 <textarea rows={4} value={csvInput} onChange={(e) => setCsvInput(e.target.value)} className="w-full rounded-lg border border-slate-300 p-2.5 font-mono text-xs" />
                 <div className="flex gap-2">
@@ -1211,12 +1226,13 @@ export default function ExaminationDashboardPage() {
 
           <Card
             title={`Marks Ledger (${examMarks.length})`}
+            topAccent="cyan"
             action={
               examMarks.length > 0 && (
                 <button
                   type="button"
                   onClick={() => handleMarksWorkflow('Submitted')}
-                  className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                  className="rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
                 >
                   Submit All for Result Review
                 </button>
@@ -1266,6 +1282,7 @@ export default function ExaminationDashboardPage() {
           />
           <Card
             title="Result Batch Workflow Controls"
+            topAccent="amber"
             subtitle="Draft → Submitted → Reviewed → Approved → Official Publication"
           >
             <div className="flex flex-wrap gap-2">
@@ -1284,7 +1301,7 @@ export default function ExaminationDashboardPage() {
             </div>
           </Card>
 
-          <Card title="Student Result Summary">
+          <Card title="Student Result Summary" topAccent="green">
             {examMarks.length === 0 ? (
               <EmptyState title="No marks records for this exam" description="Enter or import marks in Marks Management first." />
             ) : (
@@ -1313,7 +1330,7 @@ export default function ExaminationDashboardPage() {
                         <td className="px-4 py-2.5"><Badge>{status}</Badge></td>
                         <td className="px-4 py-2.5 text-right">
                           {status === 'Published' && st ? (
-                            <button type="button" onClick={() => setMemoPreviewStudent(st)} className="text-indigo-600 font-semibold hover:underline">
+                            <button type="button" onClick={() => setMemoPreviewStudent(st)} className="text-[#0061F2] font-semibold hover:underline">
                               View Memo
                             </button>
                           ) : (
@@ -1346,6 +1363,7 @@ export default function ExaminationDashboardPage() {
                   <Card
                     key={supp.id}
                     title={supp.name}
+                    topAccent="coral"
                     subtitle={`Window: ${supp.regStart} to ${supp.regEnd} · Fee: ${formatCurrency(supp.examFeeAmount)}`}
                     action={
                       <button
@@ -1354,7 +1372,7 @@ export default function ExaminationDashboardPage() {
                           setSelectedExamId(supp.id);
                           setTab('marks');
                         }}
-                        className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                        className="rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
                       >
                         Manage in Active View
                       </button>
@@ -1415,14 +1433,14 @@ export default function ExaminationDashboardPage() {
                 <button
                   type="button"
                   onClick={handleExportReport}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]"
                 >
                   <Download className="h-3.5 w-3.5" /> Export CSV
                 </button>
               </div>
             }
           />
-          <Card title={`Report Preview: ${reportType.toUpperCase()}`}>
+          <Card title={`Report Preview: ${reportType.toUpperCase()}`} topAccent="blue">
             <p className="text-xs text-slate-600 mb-3">
               Active exam: <strong>{exam.name}</strong> · Registrations: {examRegs.length} · Eligibility rows: {examElig.length} · Hall tickets: {examTickets.length} · Marks rows: {examMarks.length}.
             </p>

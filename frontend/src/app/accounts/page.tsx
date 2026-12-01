@@ -343,7 +343,7 @@ export default function AccountsDashboardPage() {
         <div className="space-y-6">
           <SectionHeader title="Versioned Fee Configuration" description="Create Semester, Examination, or Condonation fee structures without mutating historical snapshots." />
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-            <Card title="Create Fee Structure" className="lg:col-span-1">
+            <Card title="Create Fee Structure" topAccent="blue" className="lg:col-span-1">
               <form onSubmit={handleCreateFeeStructure} className="space-y-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Fee Name</label>
@@ -377,13 +377,13 @@ export default function AccountsDashboardPage() {
                   <input type="checkbox" checked={autoAssign} onChange={(e) => setAutoAssign(e.target.checked)} />
                   Auto-create Student Fee Records for applicable semester
                 </label>
-                <button type="submit" className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+                <button type="submit" className="w-full rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
                   Save Fee Structure
                 </button>
               </form>
             </Card>
 
-            <Card title="Active Fee Structures" className="lg:col-span-2">
+            <Card title="Active Fee Structures" topAccent="amber" className="lg:col-span-2">
               <TableWrap>
                 <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                   <tr>
@@ -414,6 +414,11 @@ export default function AccountsDashboardPage() {
       {/* STUDENT FEE RECORDS */}
       {tab === 'studentfees' && (
         <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <StatCard tag="Total" label="Assigned Fee Records" value={state.studentFeeRecords.length} accent="blue" icon={<Users className="h-5 w-5" />} />
+            <StatCard tag="Cleared" label="Paid Records" value={state.studentFeeRecords.filter((f) => f.status === 'Paid').length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
+            <StatCard tag="Pending" label="Unpaid Records" value={state.studentFeeRecords.filter((f) => f.status !== 'Paid').length} accent="amber" icon={<CreditCard className="h-5 w-5" />} />
+          </div>
           <SectionHeader
             title="Student Fee Records"
             description="Student-specific fee snapshots linked to permanent student_id."
@@ -433,7 +438,7 @@ export default function AccountsDashboardPage() {
               </div>
             }
           />
-          <Card title={`Fee Ledger (${filteredStudentFees.length})`}>
+          <Card title={`Fee Ledger (${filteredStudentFees.length})`} topAccent="blue">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -471,7 +476,7 @@ export default function AccountsDashboardPage() {
       {tab === 'collection' && (
         <div className="space-y-6">
           <SectionHeader title="Fee Collection Monitor" description="Track verified collections vs pending dues across Examination, Semester, and Condonation categories." />
-          <Card title="Cleared & Pending Collection Records">
+          <Card title="Cleared & Pending Collection Records" topAccent="cyan">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -505,7 +510,7 @@ export default function AccountsDashboardPage() {
       {tab === 'transactions' && (
         <div className="space-y-6">
           <SectionHeader title="Payment Transactions" description="Idempotent gateway event log and transaction lifecycle states." />
-          <Card title={`All Transactions (${state.transactions.length})`}>
+          <Card title={`All Transactions (${state.transactions.length})`} topAccent="blue">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -553,6 +558,7 @@ export default function AccountsDashboardPage() {
                     <Card
                       key={t.id}
                       title={`${t.gatewayTxId} — ${st?.rollNumber} (${st?.name})`}
+                      topAccent="coral"
                       subtitle={`Event: ${t.gatewayEventId ?? 'N/A'} · Amount: ${formatCurrency(t.amount)}`}
                       action={<Badge>{t.status}</Badge>}
                     >
@@ -591,7 +597,7 @@ export default function AccountsDashboardPage() {
       {tab === 'receipts' && (
         <div className="space-y-6">
           <SectionHeader title="Verified Payment Receipts" description="Generated strictly for verified successful or reconciled payments." />
-          <Card title={`Issued Receipts (${state.receipts.length})`}>
+          <Card title={`Issued Receipts (${state.receipts.length})`} topAccent="green">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -614,7 +620,7 @@ export default function AccountsDashboardPage() {
                       <td className="px-4 py-2.5 text-right font-semibold">{formatCurrency(r.amount)}</td>
                       <td className="px-4 py-2.5">{r.issuedAt}</td>
                       <td className="px-4 py-2.5 text-right">
-                        <button type="button" onClick={() => setPreviewReceipt(r)} className="text-indigo-600 font-semibold hover:underline">
+                        <button type="button" onClick={() => setPreviewReceipt(r)} className="text-[#0061F2] font-semibold hover:underline">
                           View / Print
                         </button>
                       </td>
@@ -647,16 +653,16 @@ export default function AccountsDashboardPage() {
                   );
                   setToast('Financial collection CSV downloaded.');
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]"
               >
                 <Download className="h-3.5 w-3.5" /> Export Collection CSV
               </button>
             }
           />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <StatCard label="Collection Rate" value={`${totalAssigned > 0 ? Math.round((totalCollected / totalAssigned) * 100) : 0}%`} icon={<BarChart3 className="h-5 w-5" />} accent="green" />
-            <StatCard label="Successful / Reconciled Tx" value={state.transactions.filter((t) => t.status === 'Successful' || t.status === 'Reconciled').length} icon={<CheckCircle2 className="h-5 w-5" />} accent="blue" />
-            <StatCard label="Pending / Failed Tx" value={state.transactions.filter((t) => t.status === 'Pending' || t.status === 'Failed' || t.status === 'Reconciliation Required').length} icon={<ShieldAlert className="h-5 w-5" />} accent="rose" />
+            <StatCard tag="Collection" label="Collection Rate" value={`${totalAssigned > 0 ? Math.round((totalCollected / totalAssigned) * 100) : 0}%`} progress={totalAssigned > 0 ? Math.round((totalCollected / totalAssigned) * 100) : 0} icon={<BarChart3 className="h-5 w-5" />} accent="green" />
+            <StatCard tag="Verified" label="Successful / Reconciled Tx" value={state.transactions.filter((t) => t.status === 'Successful' || t.status === 'Reconciled').length} icon={<CheckCircle2 className="h-5 w-5" />} accent="blue" />
+            <StatCard tag="Exceptions" label="Pending / Failed Tx" value={state.transactions.filter((t) => t.status === 'Pending' || t.status === 'Failed' || t.status === 'Reconciliation Required').length} icon={<ShieldAlert className="h-5 w-5" />} accent="coral" />
           </div>
         </div>
       )}
@@ -665,7 +671,7 @@ export default function AccountsDashboardPage() {
       {tab === 'audit' && (
         <div className="space-y-6">
           <SectionHeader title="Financial Audit Log" description="Immutable trace of fee structures, payment verifications, and reconciliations." />
-          <Card title="Accounts Audit Events">
+          <Card title="Accounts Audit Events" topAccent="blue">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -682,7 +688,7 @@ export default function AccountsDashboardPage() {
                     <tr key={a.id}>
                       <td className="px-4 py-2.5 font-mono text-slate-500">{a.timestamp}</td>
                       <td className="px-4 py-2.5 font-medium">{a.actor}</td>
-                      <td className="px-4 py-2.5"><Badge tone="indigo">{a.action}</Badge></td>
+                      <td className="px-4 py-2.5"><Badge tone="blue">{a.action}</Badge></td>
                       <td className="px-4 py-2.5 text-slate-600">{a.details}</td>
                     </tr>
                   ))}

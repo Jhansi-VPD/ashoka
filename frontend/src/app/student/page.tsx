@@ -520,7 +520,7 @@ export default function StudentDashboardPage() {
             description="Personal contact details can be updated immediately (audited). Institutional fields are Admin-controlled."
           />
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-            <Card title="Department-Controlled Identity (Read-Only)" className="lg:col-span-1">
+            <Card title="Department-Controlled Identity (Read-Only)" topAccent="blue" className="lg:col-span-1">
               <dl className="space-y-3 text-xs">
                 <div><dt className="text-slate-500">Full Name</dt><dd className="font-semibold text-slate-900 mt-0.5">{student.name}</dd></div>
                 <div><dt className="text-slate-500">Roll Number</dt><dd className="font-mono font-semibold text-slate-900 mt-0.5">{student.rollNumber}</dd></div>
@@ -532,14 +532,14 @@ export default function StudentDashboardPage() {
               </dl>
             </Card>
 
-            <Card title="Student-Editable Contact Details" subtitle="Updates immediately with audit trail" className="lg:col-span-2">
+            <Card title="Student-Editable Contact Details" subtitle="Updates immediately with audit trail" topAccent="amber" className="lg:col-span-2">
               <form onSubmit={handleSaveProfile} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Mobile Number</label>
                   <input
                     value={mobile}
                     onChange={(e) => setMobile(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#0061F2] focus:outline-none focus:ring-2 focus:ring-[#0061F2]/15"
                   />
                 </div>
                 <div>
@@ -548,7 +548,7 @@ export default function StudentDashboardPage() {
                     type="email"
                     value={personalEmail}
                     onChange={(e) => setPersonalEmail(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#0061F2] focus:outline-none focus:ring-2 focus:ring-[#0061F2]/15"
                   />
                 </div>
                 <div className="sm:col-span-2">
@@ -556,7 +556,7 @@ export default function StudentDashboardPage() {
                   <input
                     value={emergencyContact}
                     onChange={(e) => setEmergencyContact(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#0061F2] focus:outline-none focus:ring-2 focus:ring-[#0061F2]/15"
                   />
                 </div>
                 <div className="sm:col-span-2">
@@ -565,13 +565,13 @@ export default function StudentDashboardPage() {
                     rows={2}
                     value={address}
                     onChange={(e) => setAddress(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#0061F2] focus:outline-none focus:ring-2 focus:ring-[#0061F2]/15"
                   />
                 </div>
                 <div className="sm:col-span-2 flex justify-end">
                   <button
                     type="submit"
-                    className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                    className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]"
                   >
                     Save Contact Changes
                   </button>
@@ -580,7 +580,7 @@ export default function StudentDashboardPage() {
             </Card>
           </div>
 
-          <Card title="Profile Modification Audit History">
+          <Card title="Profile Modification Audit History" topAccent="cyan">
             {student.profileHistory.length === 0 ? (
               <EmptyState title="No modifications yet" description="Changes to your personal contact details are recorded here." />
             ) : (
@@ -619,12 +619,12 @@ export default function StudentDashboardPage() {
             description="Managed by Academic Management. Submit an elective change request if permitted."
           />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <StatCard label="Academic Year" value={academicYear?.label ?? '2026-2027'} icon={<Calendar className="h-5 w-5" />} />
-            <StatCard label="Program / Branch" value={`${course?.code} / ${branch?.code}`} subtext={batch?.name} icon={<BookOpen className="h-5 w-5" />} accent="blue" />
-            <StatCard label="Current Semester" value={semester?.label ?? 'Semester 3'} subtext={`${enrolledSubjects.length} subjects enrolled`} icon={<CheckCircle2 className="h-5 w-5" />} accent="green" />
+            <StatCard tag="Session" label="Academic Year" value={academicYear?.label ?? '2026-2027'} accent="blue" icon={<Calendar className="h-5 w-5" />} />
+            <StatCard tag="Program" label="Course & Branch" value={`${course?.code} / ${branch?.code}`} subtext={batch?.name} icon={<BookOpen className="h-5 w-5" />} accent="amber" />
+            <StatCard tag="Semester" label="Current Enrolment" value={semester?.label ?? 'Semester 3'} subtext={`${enrolledSubjects.length} subjects enrolled`} icon={<CheckCircle2 className="h-5 w-5" />} accent="cyan" />
           </div>
 
-          <Card title="Active Subject Enrolments">
+          <Card title="Active Subject Enrolments" topAccent="blue">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -654,7 +654,7 @@ export default function StudentDashboardPage() {
           </Card>
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <Card title="Request Elective Change" subtitle="Requires Admin approval; old elective attendance stays preserved">
+            <Card title="Request Elective Change" topAccent="amber" subtitle="Requires Admin approval; old elective attendance stays preserved">
               <form onSubmit={handleElectiveRequest} className="space-y-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Target Replacement Elective</label>
@@ -680,13 +680,13 @@ export default function StudentDashboardPage() {
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
-                <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+                <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
                   Submit Elective Request
                 </button>
               </form>
             </Card>
 
-            <Card title="My Submitted Academic Requests">
+            <Card title="My Submitted Academic Requests" topAccent="cyan">
               {state.studentRequests.filter((r) => r.studentId === student.id).length === 0 ? (
                 <EmptyState title="No academic requests" description="Elective change or exception requests you submit appear here." />
               ) : (
@@ -700,7 +700,7 @@ export default function StudentDashboardPage() {
                           <Badge>{r.status}</Badge>
                         </div>
                         <p className="text-slate-600">{r.reason}</p>
-                        {r.remarks && <p className="text-indigo-700">Reviewer remarks: {r.remarks}</p>}
+                        {r.remarks && <p className="text-[#0052CC]">Reviewer remarks: {r.remarks}</p>}
                         <p className="text-[11px] text-slate-400">Submitted: {r.submittedAt}</p>
                       </div>
                     ))}
@@ -715,7 +715,7 @@ export default function StudentDashboardPage() {
       {tab === 'timetable' && (
         <div className="space-y-6">
           <SectionHeader title="Class & Examination Timetable" description="Approved teaching schedule and published examination slots." />
-          <Card title="Weekly Class Schedule">
+          <Card title="Weekly Class Schedule" topAccent="blue">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -740,7 +740,7 @@ export default function StudentDashboardPage() {
             </TableWrap>
           </Card>
 
-          <Card title="Published Examination Schedule & Seating">
+          <Card title="Published Examination Schedule & Seating" topAccent="amber">
             {state.timetableSlots.filter((t) => t.approved).length === 0 ? (
               <EmptyState title="No published exam timetable yet" description="Once Examination Branch approves and publishes the timetable & seating, your slots will appear here." />
             ) : (
@@ -781,11 +781,16 @@ export default function StudentDashboardPage() {
       {/* ATTENDANCE */}
       {tab === 'attendance' && (
         <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <StatCard tag="Overall" label="Attendance Average" value={`${overallAttPct}%`} subtext={`Threshold: ${state.settings.minAttendancePct}%`} progress={overallAttPct} accent={overallAttPct >= state.settings.minAttendancePct ? 'blue' : 'coral'} icon={<ClipboardCheck className="h-5 w-5" />} />
+            <StatCard tag="Sessions" label="Classes Attended" value={`${attendanceStats.reduce((a, b) => a + b.attended, 0)} / ${attendanceStats.reduce((a, b) => a + b.conducted, 0)}`} subtext="Across enrolled subjects" accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
+            <StatCard tag="Shortages" label="Subjects Below Threshold" value={attendanceStats.filter((x) => x.pct < state.settings.minAttendancePct).length} subtext="Requires attention or condonation" accent={attendanceStats.some((x) => x.pct < state.settings.minAttendancePct) ? 'coral' : 'cyan'} icon={<Bell className="h-5 w-5" />} />
+          </div>
           <SectionHeader
             title="Subject-Wise Attendance (Read-Only)"
             description={`Minimum eligibility threshold: ${state.settings.minAttendancePct}% (${state.settings.roundingMethod}). Contact faculty for corrections.`}
           />
-          <Card title="Attendance Summary by Subject">
+          <Card title="Attendance Summary by Subject" topAccent="blue">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -815,7 +820,7 @@ export default function StudentDashboardPage() {
             </TableWrap>
           </Card>
 
-          <Card title="Recent Class Sessions">
+          <Card title="Recent Class Sessions" topAccent="cyan">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -849,6 +854,11 @@ export default function StudentDashboardPage() {
       {/* EXAMINATIONS */}
       {tab === 'exams' && (
         <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <StatCard tag="Open" label="Applicable Examinations" value={applicableExams.length} subtext="Regular & Supplementary" accent="blue" icon={<Calendar className="h-5 w-5" />} />
+            <StatCard tag="Registered" label="My Exam Applications" value={state.examRegistrations.filter((r) => r.studentId === student.id).length} subtext="Synced with Accounts fee status" accent="amber" icon={<ClipboardCheck className="h-5 w-5" />} />
+            <StatCard tag="Hall Tickets" label="Published Tickets" value={state.hallTickets.filter((t) => t.studentId === student.id && t.status === 'Published').length} subtext="Available after eligibility check" accent="green" icon={<Ticket className="h-5 w-5" />} />
+          </div>
           <SectionHeader
             title="Examinations, Eligibility & Hall Tickets"
             description="Important: Successful registration & fee payment does not automatically grant hall-ticket eligibility."
@@ -868,6 +878,7 @@ export default function StudentDashboardPage() {
                 <Card
                   key={exam.id}
                   title={exam.name}
+                  topAccent="blue"
                   subtitle={`${exam.type} Exam · Window: ${exam.regStart} to ${exam.regEnd} · Exam Dates: ${exam.examStart} to ${exam.examEnd}`}
                   action={<Badge>{exam.status}</Badge>}
                 >
@@ -883,7 +894,7 @@ export default function StudentDashboardPage() {
                               <label
                                 key={sid}
                                 className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs cursor-pointer ${
-                                  checked ? 'border-indigo-500 bg-indigo-50 text-indigo-800' : 'border-slate-200 bg-white text-slate-700'
+                                  checked ? 'border-[#0061F2] bg-blue-50 text-[#0052CC]' : 'border-slate-200 bg-white text-slate-700'
                                 }`}
                               >
                                 <input
@@ -904,7 +915,7 @@ export default function StudentDashboardPage() {
                         <button
                           type="button"
                           onClick={() => handleExamRegister(exam)}
-                          className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                          className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]"
                         >
                           Submit Exam Registration
                         </button>
@@ -1007,12 +1018,13 @@ export default function StudentDashboardPage() {
                     <Card
                       key={eid}
                       title={exam.name}
+                      topAccent="green"
                       subtitle={`Released · ${rows.length} subjects`}
                       action={
                         <button
                           type="button"
                           onClick={() => setMemoExam(exam)}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
                         >
                           <FileText className="h-3.5 w-3.5" /> View Marks Memo
                         </button>
@@ -1054,12 +1066,17 @@ export default function StudentDashboardPage() {
       {/* FEES & PAYMENTS */}
       {tab === 'fees' && (
         <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <StatCard tag="Assigned" label="Total Fees Assigned" value={formatCurrency(myFees.reduce((a, f) => a + f.assignedAmount, 0))} accent="blue" icon={<CreditCard className="h-5 w-5" />} />
+            <StatCard tag="Paid" label="Verified Payments" value={formatCurrency(myFees.reduce((a, f) => a + f.paidAmount, 0))} subtext={`${myReceipts.length} official receipts`} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
+            <StatCard tag="Due" label="Outstanding Balance" value={formatCurrency(totalDue)} subtext={totalDue > 0 ? 'Pay online below' : 'No dues pending'} accent={totalDue > 0 ? 'amber' : 'cyan'} icon={<FileText className="h-5 w-5" />} />
+          </div>
           <SectionHeader
             title="Fees & Online Payments"
             description="Accounts owns fee records and backend verification. Receipts are generated only after verified success."
           />
 
-          <Card title="My Assigned Fee Dues">
+          <Card title="My Assigned Fee Dues" topAccent="amber">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -1086,7 +1103,7 @@ export default function StudentDashboardPage() {
                         <button
                           type="button"
                           onClick={() => setPayingFeeId(f.id)}
-                          className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                          className="rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
                         >
                           Pay Now
                         </button>
@@ -1100,7 +1117,7 @@ export default function StudentDashboardPage() {
             </TableWrap>
           </Card>
 
-          <Card title="Verified Payment Receipts">
+          <Card title="Verified Payment Receipts" topAccent="green">
             {myReceipts.length === 0 ? (
               <EmptyState title="No receipts yet" description="Receipts appear once your online payment is verified by Accounts." />
             ) : (
@@ -1125,7 +1142,7 @@ export default function StudentDashboardPage() {
                         <button
                           type="button"
                           onClick={() => setReceiptModal(r)}
-                          className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-50"
+                          className="rounded-lg border border-blue-200 bg-blue-50/50 px-2.5 py-1 text-xs font-semibold text-[#0052CC] hover:bg-blue-100"
                         >
                           View Receipt
                         </button>
@@ -1150,6 +1167,7 @@ export default function StudentDashboardPage() {
                 <Card
                   key={req.id}
                   title={req.title}
+                  topAccent="coral"
                   subtitle={`${req.category} · Due: ${req.deadline} · Formats: ${req.allowedFormats} (Max ${req.maxSizeMb} MB)`}
                   action={<Badge>{sub ? sub.status : 'Pending'}</Badge>}
                 >
@@ -1170,7 +1188,7 @@ export default function StudentDashboardPage() {
                           setUploadReqId(req.id);
                           setUploadFileName('');
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
                       >
                         <Upload className="h-3.5 w-3.5" /> {sub ? 'Resubmit File' : 'Upload Document'}
                       </button>
@@ -1195,6 +1213,7 @@ export default function StudentDashboardPage() {
                 <Card
                   key={c.id}
                   title={c.title}
+                  topAccent="cyan"
                   subtitle={`Cert No: ${c.certificateNo} · Issued: ${c.issuedAt}`}
                   action={<Badge tone="green">{c.type}</Badge>}
                 >
@@ -1203,7 +1222,7 @@ export default function StudentDashboardPage() {
                     <button
                       type="button"
                       onClick={() => setCertPreview(c.id)}
-                      className="rounded-lg bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-700"
+                      className="rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC]"
                     >
                       View & Print
                     </button>
@@ -1225,12 +1244,12 @@ export default function StudentDashboardPage() {
               return (
                 <div
                   key={n.id}
-                  className={`rounded-xl border p-4 bg-white ${unread ? 'border-indigo-300 bg-indigo-50/20' : 'border-slate-200'}`}
+                  className={`rounded-xl border p-4 bg-white shadow-xs ${unread ? 'border-l-4 border-l-[#0061F2] border-blue-200 bg-blue-50/20' : 'border-slate-200'}`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-semibold text-slate-900">{n.title}</span>
-                      <Badge tone="indigo">{n.type}</Badge>
+                      <Badge tone="blue">{n.type}</Badge>
                       {unread && <Badge tone="amber">Unread</Badge>}
                     </div>
                     <span className="text-xs text-slate-400">{n.createdAt} · {n.createdBy}</span>
@@ -1240,7 +1259,7 @@ export default function StudentDashboardPage() {
                     <button
                       type="button"
                       onClick={() => markNotificationRead(n.id)}
-                      className="mt-2 text-xs font-semibold text-indigo-600 hover:underline"
+                      className="mt-2 text-xs font-semibold text-[#0061F2] hover:underline"
                     >
                       Mark as read
                     </button>
@@ -1256,7 +1275,7 @@ export default function StudentDashboardPage() {
       {tab === 'history' && (
         <div className="space-y-6">
           <SectionHeader title="Academic History" description="Preserved semester enrolments and historical examination records." />
-          <Card title="Enrolment & Examination Timeline">
+          <Card title="Enrolment & Examination Timeline" topAccent="blue">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -1299,7 +1318,7 @@ export default function StudentDashboardPage() {
                   setUploadFileSize(Math.max(1, Math.round(file.size / 1024)));
                 }
               }}
-              className="w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-indigo-700"
+              className="w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-blue-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-[#0052CC]"
             />
           </div>
           <div>
@@ -1315,7 +1334,7 @@ export default function StudentDashboardPage() {
             <button type="button" onClick={() => setUploadReqId(null)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium">
               Cancel
             </button>
-            <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+            <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
               Submit Upload
             </button>
           </div>
@@ -1329,7 +1348,7 @@ export default function StudentDashboardPage() {
             <div className="rounded-lg bg-slate-50 border border-slate-200 p-4 space-y-1">
               <p className="text-slate-500">Paying Fee Record</p>
               <p className="text-sm font-bold text-slate-900">{payingFee.feeName}</p>
-              <p className="text-lg font-bold text-indigo-700">{formatCurrency(payingFee.outstandingAmount)}</p>
+              <p className="text-lg font-bold text-[#0061F2]">{formatCurrency(payingFee.outstandingAmount)}</p>
             </div>
             <p className="text-slate-600">
               Accounts verifies the gateway webhook server-side before marking dues paid or issuing a receipt. Choose a simulated gateway outcome:
@@ -1393,13 +1412,13 @@ export default function StudentDashboardPage() {
           return (
             <div className="space-y-4">
               <div className="flex justify-end no-print">
-                <button type="button" onClick={() => window.print()} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white">
+                <button type="button" onClick={() => window.print()} className="rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white">
                   Print Certificate
                 </button>
               </div>
               <div className="rounded-xl border-2 border-slate-800 p-6 text-center space-y-3">
                 <p className="text-base font-bold uppercase">{state.settings.institutionName}</p>
-                <p className="text-sm font-semibold text-indigo-700">{cert.title}</p>
+                <p className="text-sm font-semibold text-[#0052CC]">{cert.title}</p>
                 <p className="text-xs text-slate-700 leading-relaxed">
                   This is to certify that <strong>{student.name}</strong> (Roll No: <strong className="font-mono">{student.rollNumber}</strong>,
                   Reg No: <strong className="font-mono">{student.registrationNumber}</strong>) is a bonafide student of {course?.name} ({branch?.name}), {semester?.label}.

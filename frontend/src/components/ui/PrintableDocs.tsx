@@ -28,7 +28,7 @@ export function HallTicketView({
         <button
           type="button"
           onClick={() => window.print()}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
         >
           <Printer className="h-3.5 w-3.5" /> Print Hall Ticket
         </button>
@@ -38,7 +38,7 @@ export function HallTicketView({
           <p className="text-base font-bold uppercase tracking-wide text-slate-900">
             {state.settings.institutionName}
           </p>
-          <p className="text-xs font-semibold text-indigo-700 mt-0.5">
+          <p className="text-xs font-semibold text-[#0052CC] mt-0.5">
             EXAMINATION HALL TICKET — {exam.type.toUpperCase()}
           </p>
           <p className="text-xs text-slate-600 mt-0.5">{exam.name}</p>
@@ -118,7 +118,7 @@ export function MarksMemoView({
         <button
           type="button"
           onClick={() => window.print()}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
         >
           <Printer className="h-3.5 w-3.5" /> Print Marks Memo
         </button>
@@ -128,7 +128,7 @@ export function MarksMemoView({
           <p className="text-base font-bold uppercase tracking-wide text-slate-900">
             {state.settings.institutionName}
           </p>
-          <p className="text-xs font-semibold text-indigo-700 mt-0.5">OFFICIAL STATEMENT OF MARKS</p>
+          <p className="text-xs font-semibold text-[#0052CC] mt-0.5">OFFICIAL STATEMENT OF MARKS</p>
           <p className="text-xs text-slate-600 mt-0.5">{exam.name}</p>
         </div>
 
@@ -209,7 +209,7 @@ export function ReceiptView({
         <button
           type="button"
           onClick={() => window.print()}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
         >
           <Printer className="h-3.5 w-3.5" /> Print Receipt
         </button>

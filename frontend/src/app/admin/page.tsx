@@ -441,18 +441,18 @@ export default function AdminDashboardPage() {
             }
           />
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <Card title="Register New Student (Auto Roll Number)">
+            <Card title="Register New Student (Auto Roll Number)" topAccent="blue">
               <form onSubmit={handleRegisterStudent} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <input value={newStuName} onChange={(e) => setNewStuName(e.target.value)} placeholder="Full Name" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
                 <input type="email" value={newStuEmail} onChange={(e) => setNewStuEmail(e.target.value)} placeholder="Institutional Email" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
                 <input value={newStuMobile} onChange={(e) => setNewStuMobile(e.target.value)} placeholder="Mobile Number" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
-                <button type="submit" className="sm:col-span-3 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+                <button type="submit" className="sm:col-span-3 rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
                   Register & Create Semester 3 Enrolment
                 </button>
               </form>
             </Card>
 
-            <Card title="Issue Student Certificate">
+            <Card title="Issue Student Certificate" topAccent="cyan">
               <form onSubmit={handleIssueCertificate} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <select value={certStudentId} onChange={(e) => setCertStudentId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
                   {state.students.map((s) => <option key={s.id} value={s.id}>{s.rollNumber} — {s.name}</option>)}
@@ -465,7 +465,7 @@ export default function AdminDashboardPage() {
             </Card>
           </div>
 
-          <Card title="Institutional Student Directory">
+          <Card title="Institutional Student Directory" topAccent="amber">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -509,7 +509,7 @@ export default function AdminDashboardPage() {
       {tab === 'faculty' && (
         <div className="space-y-6">
           <SectionHeader title="Faculty Management" description="Manage faculty profiles, departments, and account status." />
-          <Card title="Add Faculty Member">
+          <Card title="Add Faculty Member" topAccent="blue">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -540,11 +540,11 @@ export default function AdminDashboardPage() {
               <input value={newFacName} onChange={(e) => setNewFacName(e.target.value)} placeholder="Faculty Name" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
               <input type="email" value={newFacEmail} onChange={(e) => setNewFacEmail(e.target.value)} placeholder="Institutional Email" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
               <input value={newFacDesig} onChange={(e) => setNewFacDesig(e.target.value)} placeholder="Designation" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
-              <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700">Create Faculty</button>
+              <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">Create Faculty</button>
             </form>
           </Card>
 
-          <Card title="Faculty Directory">
+          <Card title="Faculty Directory" topAccent="cyan">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -578,7 +578,7 @@ export default function AdminDashboardPage() {
       {tab === 'departments' && (
         <div className="space-y-6">
           <SectionHeader title="Departments" description="Organizational units linking courses, branches, faculty, and subjects." />
-          <Card title="Add Department">
+          <Card title="Add Department" topAccent="blue">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -595,12 +595,12 @@ export default function AdminDashboardPage() {
             >
               <input value={newDeptCode} onChange={(e) => setNewDeptCode(e.target.value)} placeholder="Code (e.g. MECH)" className="rounded-lg border border-slate-300 px-3 py-2 text-xs w-36" />
               <input value={newDeptName} onChange={(e) => setNewDeptName(e.target.value)} placeholder="Department Name" className="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-2 text-xs" />
-              <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white">Create Department</button>
+              <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">Create Department</button>
             </form>
           </Card>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             {state.departments.map((d) => (
-              <Card key={d.id} title={d.name} subtitle={`Code: ${d.code}`} action={<Badge>{d.status}</Badge>}>
+              <Card key={d.id} title={d.name} topAccent="amber" subtitle={`Code: ${d.code}`} action={<Badge>{d.status}</Badge>}>
                 <p className="text-xs text-slate-600">
                   Faculty: <strong>{state.faculty.filter((f) => f.departmentId === d.id).length}</strong> · Branches: <strong>{state.branches.filter((b) => b.departmentId === d.id).length}</strong>
                 </p>
@@ -614,7 +614,7 @@ export default function AdminDashboardPage() {
       {tab === 'academic' && (
         <div className="space-y-6">
           <SectionHeader title="Academic Configuration" description="Single master registry of academic years, courses, branches, semesters, batches, and subjects." />
-          <Card title="Add Subject or Elective">
+          <Card title="Add Subject or Elective" topAccent="blue">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -644,11 +644,11 @@ export default function AdminDashboardPage() {
               <input value={newSubCode} onChange={(e) => setNewSubCode(e.target.value)} placeholder="Code (e.g. CS306)" className="rounded-lg border border-slate-300 px-3 py-2 text-xs w-36" />
               <input value={newSubName} onChange={(e) => setNewSubName(e.target.value)} placeholder="Subject Name" className="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-2 text-xs" />
               <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={newSubElective} onChange={(e) => setNewSubElective(e.target.checked)} /> Elective</label>
-              <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white">Add Subject</button>
+              <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">Add Subject</button>
             </form>
           </Card>
 
-          <Card title="Master Subjects Registry">
+          <Card title="Master Subjects Registry" topAccent="cyan">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -682,7 +682,7 @@ export default function AdminDashboardPage() {
       {tab === 'allocations' && (
         <div className="space-y-6">
           <SectionHeader title="Faculty Allocation" description="Assign faculty to subjects, classes, and batches with duplicate conflict checking." />
-          <Card title="Assign Faculty to Subject & Batch">
+          <Card title="Assign Faculty to Subject & Batch" topAccent="blue">
             <form onSubmit={handleAllocateFaculty} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
               <select value={allocFacId} onChange={(e) => setAllocFacId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
                 {state.faculty.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
@@ -693,11 +693,11 @@ export default function AdminDashboardPage() {
               <select value={allocBatchId} onChange={(e) => setAllocBatchId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
                 {state.batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
               </select>
-              <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700">Save Allocation</button>
+              <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">Save Allocation</button>
             </form>
           </Card>
 
-          <Card title="Active Teaching Allocations">
+          <Card title="Active Teaching Allocations" topAccent="amber">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -732,8 +732,13 @@ export default function AdminDashboardPage() {
       {/* ATTENDANCE MONITORING */}
       {tab === 'attendance' && (
         <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <StatCard tag="Threshold" label="Minimum Required" value={`${state.settings.minAttendancePct}%`} subtext={state.settings.roundingMethod} accent="blue" icon={<ClipboardCheck className="h-5 w-5" />} />
+            <StatCard tag="Shortages" label="Flagged Subjects" value={shortageList.length} accent={shortageList.length > 0 ? 'coral' : 'green'} icon={<AlertTriangle className="h-5 w-5" />} />
+            <StatCard tag="Corrections" label="Pending Faculty Requests" value={pendingCorrections.length} accent="amber" icon={<Inbox className="h-5 w-5" />} />
+          </div>
           <SectionHeader title="Attendance Monitoring & Corrections" description="Monitor shortages institution-wide and review Faculty correction requests." />
-          <Card title={`Attendance Shortage List (< ${state.settings.minAttendancePct}%)`}>
+          <Card title={`Attendance Shortage List (< ${state.settings.minAttendancePct}%)`} topAccent="coral">
             {shortageList.length === 0 ? (
               <EmptyState title="No shortages detected" description="All active students currently meet the configured attendance threshold." />
             ) : (
@@ -760,7 +765,7 @@ export default function AdminDashboardPage() {
             )}
           </Card>
 
-          <Card title="Faculty Attendance Correction Queue">
+          <Card title="Faculty Attendance Correction Queue" topAccent="amber">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -816,6 +821,7 @@ export default function AdminDashboardPage() {
                   <Card
                     key={r.id}
                     title={`${r.type} — ${st?.rollNumber} (${st?.name})`}
+                    topAccent="amber"
                     subtitle={curSub && reqSub ? `${curSub.code} → ${reqSub.code} · Submitted ${r.submittedAt}` : `Submitted ${r.submittedAt}`}
                     action={<Badge>{r.status}</Badge>}
                   >
@@ -845,11 +851,11 @@ export default function AdminDashboardPage() {
         <div className="space-y-6">
           <SectionHeader title="Fee Oversight (Read-Only)" description="Financial visibility consumed from Accounts Dashboard. Fee configuration and reconciliation remain with Accounts." />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <StatCard label="Total Assigned" value={formatCurrency(totalAssignedFees)} icon={<CreditCard className="h-5 w-5" />} />
-            <StatCard label="Verified Collection" value={formatCurrency(totalCollectedFees)} icon={<CheckCircle2 className="h-5 w-5" />} accent="green" />
-            <StatCard label="Outstanding Dues" value={formatCurrency(totalOutstandingFees)} icon={<AlertTriangle className="h-5 w-5" />} accent="amber" />
+            <StatCard tag="Assigned" label="Total Assigned" value={formatCurrency(totalAssignedFees)} accent="blue" icon={<CreditCard className="h-5 w-5" />} />
+            <StatCard tag="Collected" label="Verified Collection" value={formatCurrency(totalCollectedFees)} icon={<CheckCircle2 className="h-5 w-5" />} accent="green" />
+            <StatCard tag="Dues" label="Outstanding Dues" value={formatCurrency(totalOutstandingFees)} icon={<AlertTriangle className="h-5 w-5" />} accent="amber" />
           </div>
-          <Card title="Student Fee Summary">
+          <Card title="Student Fee Summary" topAccent="blue">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -904,13 +910,13 @@ export default function AdminDashboardPage() {
                   );
                   setToast('Institutional attendance report downloaded.');
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]"
               >
                 <Download className="h-3.5 w-3.5" /> Export Attendance CSV
               </button>
             }
           />
-          <Card title="Institutional Metrics Snapshot">
+          <Card title="Institutional Metrics Snapshot" topAccent="blue">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -947,7 +953,7 @@ export default function AdminDashboardPage() {
               <span>You are signed in as College Admin. Global user/permission editing is restricted to Super Admin (`admin@ashoka.edu`).</span>
             </div>
           )}
-          <Card title="System User Accounts & Granular Permissions">
+          <Card title="System User Accounts & Granular Permissions" topAccent="blue">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -964,7 +970,7 @@ export default function AdminDashboardPage() {
                   <tr key={u.id}>
                     <td className="px-4 py-2.5 font-medium text-slate-900">{u.name}</td>
                     <td className="px-4 py-2.5 font-mono">{u.email}</td>
-                    <td className="px-4 py-2.5 uppercase font-semibold text-indigo-700">
+                    <td className="px-4 py-2.5 uppercase font-semibold text-[#0052CC]">
                       {u.role}{u.adminLevel ? ` (${u.adminLevel})` : ''}
                     </td>
                     <td className="px-4 py-2.5 text-slate-500">{u.permissions.slice(0, 3).join(', ')}{u.permissions.length > 3 ? ` +${u.permissions.length - 3}` : ''}</td>
@@ -981,7 +987,7 @@ export default function AdminDashboardPage() {
                               }));
                               setToast(`Updated status for ${u.email}.`);
                             }}
-                            className="text-indigo-600 font-semibold hover:underline"
+                            className="text-[#0061F2] font-semibold hover:underline"
                           >
                             {u.active ? 'Deactivate' : 'Activate'}
                           </button>
@@ -1004,7 +1010,7 @@ export default function AdminDashboardPage() {
             description="Configurable institutional policies (thresholds, rounding, correction rights) and audit logs."
           />
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <Card title="Configurable Policy Rules">
+            <Card title="Configurable Policy Rules" topAccent="blue">
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -1050,14 +1056,14 @@ export default function AdminDashboardPage() {
                   Allow Faculty Direct Attendance Correction without Admin approval
                 </label>
                 {isSuperAdmin && (
-                  <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white hover:bg-indigo-700">
+                  <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
                     Save Institution Settings
                   </button>
                 )}
               </form>
             </Card>
 
-            <Card title="Recent Global Audit Log">
+            <Card title="Recent Global Audit Log" topAccent="cyan">
               <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 text-xs">
                 {state.auditLogs.slice(0, 10).map((a) => (
                   <div key={a.id} className="py-2">
