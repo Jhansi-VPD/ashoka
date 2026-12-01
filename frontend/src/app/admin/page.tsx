@@ -22,20 +22,23 @@ import {
 } from 'lucide-react';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
 import {
+  ActionTile,
   Badge,
   Card,
   EmptyState,
+  NotificationTimeline,
   SectionHeader,
   StatCard,
   TableWrap,
   Toast,
+  WelcomeBanner,
 } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import { computeAttendancePct, downloadCsv, formatCurrency, uid } from '@/lib/cmsUtils';
 import { InstitutionSettings, Student } from '@/types/cms';
 
 export default function AdminDashboardPage() {
-  const { state, currentUser, updateState, getStudentSubjectAttendance } = useCms();
+  const { state, currentUser, updateState, getStudentSubjectAttendance, markNotificationRead } = useCms();
   const [tab, setTab] = useState('overview');
   const [toast, setToast] = useState<string | null>(null);
 
@@ -317,75 +320,107 @@ export default function AdminDashboardPage() {
       {/* OVERVIEW */}
       {tab === 'overview' && (
         <div className="space-y-6">
+          {/* FIRST IMPACT: Interactive KPI Cards */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard
-              label="Total Students"
+              tag="Students"
+              label="Total Enrolled Students"
               value={state.students.length}
               subtext={`${state.students.filter((s) => s.status === 'Active').length} Active · ${state.students.filter((s) => s.status === 'Passed Out').length} Passed Out`}
+              progress={Math.round((state.students.filter((s) => s.status === 'Active').length / Math.max(1, state.students.length)) * 100)}
               icon={<GraduationCap className="h-5 w-5" />}
-            />
-            <StatCard
-              label="Faculty Members"
-              value={state.faculty.length}
-              subtext={`${state.departments.length} Departments · ${state.subjects.length} Subjects`}
-              icon={<Users className="h-5 w-5" />}
               accent="blue"
+              onClick={() => setTab('students')}
             />
             <StatCard
+              tag="Academics"
+              label="Faculty & Subjects"
+              value={state.faculty.length}
+              subtext={`${state.departments.length} Depts · ${state.subjects.length} Subjects`}
+              progress={100}
+              icon={<Users className="h-5 w-5" />}
+              accent="amber"
+              onClick={() => setTab('allocations')}
+            />
+            <StatCard
+              tag="Shortages"
               label="Attendance Shortages"
               value={shortageList.length}
               subtext={`Below ${state.settings.minAttendancePct}% threshold`}
+              progress={Math.max(0, 100 - shortageList.length * 15)}
               icon={<AlertTriangle className="h-5 w-5" />}
-              accent={shortageList.length > 0 ? 'rose' : 'green'}
+              accent={shortageList.length > 0 ? 'coral' : 'green'}
+              onClick={() => setTab('attendance')}
             />
             <StatCard
-              label="Pending Approvals"
+              tag="Approvals"
+              label="Pending Requests"
               value={pendingCorrections.length + pendingRequests.length}
-              subtext={`${pendingCorrections.length} corrections · ${pendingRequests.length} student reqs`}
+              subtext={`${pendingCorrections.length} corrections · ${pendingRequests.length} requests`}
+              progress={pendingCorrections.length + pendingRequests.length === 0 ? 100 : 45}
               icon={<Inbox className="h-5 w-5" />}
-              accent="amber"
+              accent="cyan"
+              onClick={() => setTab('requests')}
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <WelcomeBanner
+            name={currentUser?.name ?? 'Administrator'}
+            subtitle={`${isSuperAdmin ? 'Super Admin' : 'College Admin'} Control Center · ${state.settings.institutionName}`}
+            meta={`AY ${state.settings.academicYear} · Fee Collection Oversight: ${formatCurrency(totalCollectedFees)} / ${formatCurrency(totalAssignedFees)}`}
+            ctaLabel="Review Pending Requests"
+            onCtaClick={() => setTab('requests')}
+          />
+
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
             <Card
               title="Administrative Attention"
-              action={<button type="button" onClick={() => setTab('attendance')} className="text-xs font-semibold text-indigo-600 hover:underline">Review Attendance</button>}
+              topAccent="coral"
+              action={
+                <button type="button" onClick={() => setTab('attendance')} className="text-xs font-semibold text-[#0061F2] hover:underline">
+                  View All
+                </button>
+              }
             >
               <div className="space-y-3 text-xs">
-                <div className="flex items-center justify-between rounded-lg border border-rose-200 bg-rose-50 px-4 py-3">
+                <div className="flex items-center justify-between rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-3">
                   <div>
-                    <p className="font-semibold text-rose-900">Attendance Shortage Alerts</p>
-                    <p className="text-rose-700">{shortageList.length} subject-level shortage flag(s) detected</p>
+                    <p className="font-bold text-rose-900">Attendance Shortages</p>
+                    <p className="text-rose-700">{shortageList.length} subject-level flag(s)</p>
                   </div>
-                  <button type="button" onClick={() => setTab('attendance')} className="rounded-lg bg-rose-600 px-3 py-1.5 font-semibold text-white">Review</button>
+                  <button type="button" onClick={() => setTab('attendance')} className="rounded-lg bg-[#F64E60] px-3 py-1.5 font-semibold text-white">Review</button>
                 </div>
-                <div className="flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
+                <div className="flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3">
                   <div>
-                    <p className="font-semibold text-amber-900">Pending Student Requests & Corrections</p>
-                    <p className="text-amber-700">{pendingRequests.length} elective/exception request(s), {pendingCorrections.length} attendance correction(s)</p>
+                    <p className="font-bold text-amber-900">Pending Approvals</p>
+                    <p className="text-amber-700">{pendingRequests.length} student req(s) · {pendingCorrections.length} correction(s)</p>
                   </div>
-                  <button type="button" onClick={() => setTab('requests')} className="rounded-lg bg-amber-600 px-3 py-1.5 font-semibold text-white">Open Queue</button>
+                  <button type="button" onClick={() => setTab('requests')} className="rounded-lg bg-[#FFA800] px-3 py-1.5 font-semibold text-white">Queue</button>
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex items-center justify-between">
+                  <span className="font-semibold text-slate-700">Outstanding Dues (Accounts)</span>
+                  <span className="font-bold text-slate-900">{formatCurrency(totalOutstandingFees)}</span>
                 </div>
               </div>
             </Card>
 
-            <Card title="Institutional Fee Oversight (Read-Only from Accounts)">
-              <div className="grid grid-cols-3 gap-3 text-center text-xs">
-                <div className="rounded-lg bg-slate-50 p-3 border border-slate-200">
-                  <p className="text-slate-500">Assigned</p>
-                  <p className="mt-1 text-base font-bold text-slate-900">{formatCurrency(totalAssignedFees)}</p>
-                </div>
-                <div className="rounded-lg bg-emerald-50 p-3 border border-emerald-200">
-                  <p className="text-emerald-700">Collected</p>
-                  <p className="mt-1 text-base font-bold text-emerald-800">{formatCurrency(totalCollectedFees)}</p>
-                </div>
-                <div className="rounded-lg bg-amber-50 p-3 border border-amber-200">
-                  <p className="text-amber-700">Outstanding</p>
-                  <p className="mt-1 text-base font-bold text-amber-800">{formatCurrency(totalOutstandingFees)}</p>
-                </div>
+            <div className="space-y-3">
+              <div className="flex items-center justify-between px-1">
+                <h3 className="text-sm font-bold text-slate-900">Institution Shortcuts</h3>
+                <span className="text-[11px] text-slate-500">Admin workflows</span>
               </div>
-            </Card>
+              <ActionTile tone="blue" icon={<GraduationCap className="h-5 w-5" />} title="Student Directory & Certs" subtitle="Register students & issue certificates" onClick={() => setTab('students')} />
+              <ActionTile tone="amber" icon={<UserCheck className="h-5 w-5" />} title="Faculty Allocation" subtitle={`${state.facultyAllocations.length} active assignments`} onClick={() => setTab('allocations')} />
+              <ActionTile tone="coral" icon={<BookOpen className="h-5 w-5" />} title="Academic Configuration" subtitle="Courses, branches, semesters & subjects" onClick={() => setTab('academic')} />
+              <ActionTile tone="cyan" icon={<Shield className="h-5 w-5" />} title="Users, Roles & Settings" subtitle={isSuperAdmin ? 'Full Super Admin access' : 'College Admin view'} onClick={() => setTab('users')} />
+            </div>
+
+            <NotificationTimeline
+              items={state.notifications.filter((n) => n.targetRoles.includes('admin'))}
+              userId={currentUser?.id ?? ''}
+              onMarkRead={markNotificationRead}
+              onViewAll={() => setTab('settings')}
+            />
           </div>
         </div>
       )}

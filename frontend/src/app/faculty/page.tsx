@@ -15,14 +15,17 @@ import {
 } from 'lucide-react';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
 import {
+  ActionTile,
   Badge,
   Card,
   EmptyState,
   Modal,
+  NotificationTimeline,
   SectionHeader,
   StatCard,
   TableWrap,
   Toast,
+  WelcomeBanner,
 } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import { uid } from '@/lib/cmsUtils';
@@ -352,66 +355,161 @@ export default function FacultyDashboardPage() {
       {/* OVERVIEW */}
       {tab === 'overview' && (
         <div className="space-y-6">
-          <div className="rounded-xl border border-indigo-200 bg-gradient-to-r from-slate-800 to-indigo-900 p-5 text-white">
-            <p className="text-xs uppercase tracking-wide text-indigo-200">
-              {dept?.name} · {faculty.designation}
-            </p>
-            <h2 className="mt-1 text-xl font-bold">{faculty.name}</h2>
-            <p className="mt-0.5 text-xs text-slate-300 font-mono">
-              Faculty ID: {faculty.facultyCode} · Status: {faculty.status}
-            </p>
-          </div>
-
+          {/* FIRST IMPACT: Interactive KPI Cards */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard label="Assigned Subjects" value={mySubjectIds.length} subtext={`${myAllocations.length} active allocations`} icon={<BookOpen className="h-5 w-5" />} />
-            <StatCard label="Submitted Sessions" value={mySessions.filter((s) => s.status === 'Submitted').length} subtext="Synced to Student & Eligibility" icon={<ClipboardCheck className="h-5 w-5" />} accent="green" />
-            <StatCard label="Pending Corrections" value={myCorrections.filter((c) => c.status === 'Pending').length} subtext="Awaiting Admin review" icon={<FileEdit className="h-5 w-5" />} accent="amber" />
-            <StatCard label="Pending Doc Reviews" value={pendingSubs.length} subtext="Student uploads to verify" icon={<FileText className="h-5 w-5" />} accent="blue" />
+            <StatCard
+              tag="Teaching"
+              label="Assigned Subjects"
+              value={mySubjectIds.length}
+              subtext={`${myAllocations.length} active batch allocations`}
+              progress={100}
+              icon={<BookOpen className="h-5 w-5" />}
+              accent="blue"
+              onClick={() => setTab('subjects')}
+            />
+            <StatCard
+              tag="Attendance"
+              label="Submitted Sessions"
+              value={mySessions.filter((s) => s.status === 'Submitted').length}
+              subtext="Synced to Student & Eligibility"
+              progress={
+                mySessions.length > 0
+                  ? Math.round((mySessions.filter((s) => s.status === 'Submitted').length / mySessions.length) * 100)
+                  : 100
+              }
+              icon={<ClipboardCheck className="h-5 w-5" />}
+              accent="amber"
+              onClick={() => setTab('history')}
+            />
+            <StatCard
+              tag="Corrections"
+              label="Pending Correction Requests"
+              value={myCorrections.filter((c) => c.status === 'Pending').length}
+              subtext={`${myCorrections.length} total correction logs`}
+              progress={
+                myCorrections.length > 0
+                  ? Math.round((myCorrections.filter((c) => c.status !== 'Pending').length / myCorrections.length) * 100)
+                  : 100
+              }
+              icon={<FileEdit className="h-5 w-5" />}
+              accent="coral"
+              onClick={() => setTab('corrections')}
+            />
+            <StatCard
+              tag="Documents"
+              label="Pending Student Reviews"
+              value={pendingSubs.length}
+              subtext="Submissions awaiting approval"
+              progress={pendingSubs.length === 0 ? 100 : 40}
+              icon={<FileText className="h-5 w-5" />}
+              accent="cyan"
+              onClick={() => setTab('documents')}
+            />
           </div>
 
-          <Card title="My Active Teaching Allocations" action={<button type="button" onClick={() => setTab('register')} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700">Open Attendance Register</button>}>
-            <TableWrap>
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                <tr>
-                  <th className="px-4 py-2.5">Subject</th>
-                  <th className="px-4 py-2.5">Class / Batch</th>
-                  <th className="px-4 py-2.5">Semester</th>
-                  <th className="px-4 py-2.5">Submitted Sessions</th>
-                  <th className="px-4 py-2.5 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
+          <WelcomeBanner
+            name={faculty.name}
+            subtitle={`${dept?.name} · ${faculty.designation}`}
+            meta={`Faculty ID: ${faculty.facultyCode} · Status: ${faculty.status}`}
+            ctaLabel="Open Attendance Register"
+            onCtaClick={() => setTab('register')}
+          />
+
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+            <Card
+              title="Active Teaching Allocations"
+              subtitle="Click to jump to Attendance Register"
+              topAccent="amber"
+              action={
+                <button
+                  type="button"
+                  onClick={() => setTab('subjects')}
+                  className="text-xs font-semibold text-[#0061F2] hover:underline"
+                >
+                  View All
+                </button>
+              }
+            >
+              <div className="space-y-3">
                 {myAllocations.map((a) => {
                   const sub = state.subjects.find((s) => s.id === a.subjectId);
                   const bat = state.batches.find((b) => b.id === a.batchId);
-                  const sem = state.semesters.find((s) => s.id === a.semesterId);
-                  const count = mySessions.filter((s) => s.subjectId === a.subjectId && s.batchId === a.batchId && s.status === 'Submitted').length;
+                  const count = mySessions.filter(
+                    (s) => s.subjectId === a.subjectId && s.batchId === a.batchId && s.status === 'Submitted'
+                  ).length;
                   return (
-                    <tr key={a.id}>
-                      <td className="px-4 py-2.5 font-medium">{sub?.code} — {sub?.name}</td>
-                      <td className="px-4 py-2.5">{a.className} ({bat?.name})</td>
-                      <td className="px-4 py-2.5">{sem?.label}</td>
-                      <td className="px-4 py-2.5">{count}</td>
-                      <td className="px-4 py-2.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRegSubjectId(a.subjectId);
-                            setRegBatchId(a.batchId);
-                            handleLoadOrResetRegister(a.subjectId, a.batchId);
-                            setTab('register');
-                          }}
-                          className="text-indigo-600 font-semibold hover:underline"
-                        >
-                          Mark Attendance
-                        </button>
-                      </td>
-                    </tr>
+                    <div
+                      key={a.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-slate-200/80 p-3 hover:border-[#0061F2]/40 transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 truncate">
+                          {sub?.code} — {sub?.name}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {a.className} ({bat?.name}) · {count} submitted
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRegSubjectId(a.subjectId);
+                          setRegBatchId(a.batchId);
+                          handleLoadOrResetRegister(a.subjectId, a.batchId);
+                          setTab('register');
+                        }}
+                        className="shrink-0 rounded-lg bg-[#14233C] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0061F2]"
+                      >
+                        Mark +
+                      </button>
+                    </div>
                   );
                 })}
-              </tbody>
-            </TableWrap>
-          </Card>
+              </div>
+            </Card>
+
+            <div className="space-y-3">
+              <div className="flex items-center justify-between px-1">
+                <h3 className="text-sm font-bold text-slate-900">Faculty Shortcuts</h3>
+                <span className="text-[11px] text-slate-500">Workspace actions</span>
+              </div>
+              <ActionTile
+                tone="blue"
+                icon={<ClipboardCheck className="h-5 w-5" />}
+                title="Attendance Register"
+                subtitle="Mark Present / Absent for scheduled session"
+                onClick={() => setTab('register')}
+              />
+              <ActionTile
+                tone="amber"
+                icon={<History className="h-5 w-5" />}
+                title="Attendance History"
+                subtitle={`${mySessions.length} recorded sessions`}
+                onClick={() => setTab('history')}
+              />
+              <ActionTile
+                tone="coral"
+                icon={<FileEdit className="h-5 w-5" />}
+                title="Correction Requests"
+                subtitle="Request or track attendance edits"
+                onClick={() => setTab('corrections')}
+              />
+              <ActionTile
+                tone="cyan"
+                icon={<FileText className="h-5 w-5" />}
+                title="Document Requests"
+                subtitle="Create assignments & review uploads"
+                onClick={() => setTab('documents')}
+              />
+            </div>
+
+            <NotificationTimeline
+              items={myNotifs}
+              userId={currentUser?.id ?? ''}
+              onMarkRead={markNotificationRead}
+              onViewAll={() => setTab('notifications')}
+            />
+          </div>
         </div>
       )}
 

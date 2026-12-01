@@ -1,32 +1,78 @@
 'use client';
 
 import React from 'react';
-import { X } from 'lucide-react';
+import { ArrowRight, X } from 'lucide-react';
 
-export type BadgeTone = 'slate' | 'blue' | 'green' | 'amber' | 'red' | 'indigo' | 'purple';
+export type BadgeTone = 'slate' | 'blue' | 'green' | 'amber' | 'red' | 'indigo' | 'purple' | 'cyan';
 
 const TONE_MAP: Record<BadgeTone, string> = {
   slate: 'bg-slate-100 text-slate-700 border-slate-200',
-  blue: 'bg-blue-50 text-blue-700 border-blue-200',
+  blue: 'bg-blue-50 text-[#0052CC] border-blue-200',
   green: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   amber: 'bg-amber-50 text-amber-700 border-amber-200',
   red: 'bg-rose-50 text-rose-700 border-rose-200',
   indigo: 'bg-indigo-50 text-indigo-700 border-indigo-200',
   purple: 'bg-purple-50 text-purple-700 border-purple-200',
+  cyan: 'bg-cyan-50 text-cyan-700 border-cyan-200',
 };
 
 export function statusTone(status: string): BadgeTone {
   const s = status.toLowerCase();
-  if (['active', 'approved', 'paid', 'eligible', 'confirmed', 'published', 'successful', 'reconciled', 'present', 'completed', 'approved & paid', 'approved override', 'results published'].includes(s)) {
+  if (
+    [
+      'active',
+      'approved',
+      'paid',
+      'eligible',
+      'confirmed',
+      'published',
+      'successful',
+      'reconciled',
+      'present',
+      'completed',
+      'approved & paid',
+      'approved override',
+      'results published',
+      'sufficient',
+    ].includes(s)
+  ) {
     return 'green';
   }
-  if (['pending', 'draft', 'submitted', 'initiated', 'gateway processing', 'pending payment', 'requested', 'in review', 'reviewed', 'registration open', 'generated'].includes(s)) {
+  if (
+    [
+      'pending',
+      'draft',
+      'submitted',
+      'initiated',
+      'gateway processing',
+      'pending payment',
+      'requested',
+      'in review',
+      'reviewed',
+      'registration open',
+      'generated',
+      'partial',
+    ].includes(s)
+  ) {
     return 'amber';
   }
-  if (['rejected', 'failed', 'ineligible', 'unpaid', 'absent', 'revoked', 'discontinued', 'inactive', 'reconciliation required'].includes(s)) {
+  if (
+    [
+      'rejected',
+      'failed',
+      'ineligible',
+      'unpaid',
+      'absent',
+      'revoked',
+      'discontinued',
+      'inactive',
+      'reconciliation required',
+      'shortage',
+    ].includes(s)
+  ) {
     return 'red';
   }
-  if (['passed out', 'partial', 'eligibility evaluated', 'timetable & seating approved', 'registration closed'].includes(s)) {
+  if (['passed out', 'eligibility evaluated', 'timetable & seating approved', 'registration closed'].includes(s)) {
     return 'blue';
   }
   return 'slate';
@@ -35,40 +81,148 @@ export function statusTone(status: string): BadgeTone {
 export function Badge({ children, tone }: { children: React.ReactNode; tone?: BadgeTone }) {
   const resolved = tone ?? statusTone(String(children));
   return (
-    <span className={`inline-flex items-center whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium ${TONE_MAP[resolved]}`}>
+    <span
+      className={`inline-flex items-center whitespace-nowrap rounded-md border px-2.5 py-0.5 text-xs font-semibold ${TONE_MAP[resolved]}`}
+    >
       {children}
     </span>
   );
 }
 
+export type KpiColor = 'blue' | 'amber' | 'coral' | 'cyan' | 'green';
+
+const KPI_STYLE: Record<
+  KpiColor,
+  { pill: string; bar: string; iconBg: string; borderHover: string }
+> = {
+  blue: {
+    pill: 'bg-[#0061F2] text-white',
+    bar: 'bg-[#0061F2]',
+    iconBg: 'bg-blue-50 text-[#0061F2]',
+    borderHover: 'hover:border-[#0061F2]/50',
+  },
+  amber: {
+    pill: 'bg-[#FFA800] text-white',
+    bar: 'bg-[#FFA800]',
+    iconBg: 'bg-amber-50 text-[#FFA800]',
+    borderHover: 'hover:border-[#FFA800]/50',
+  },
+  coral: {
+    pill: 'bg-[#F64E60] text-white',
+    bar: 'bg-[#F64E60]',
+    iconBg: 'bg-rose-50 text-[#F64E60]',
+    borderHover: 'hover:border-[#F64E60]/50',
+  },
+  cyan: {
+    pill: 'bg-[#0BB7AF] text-white',
+    bar: 'bg-[#0BB7AF]',
+    iconBg: 'bg-cyan-50 text-[#0BB7AF]',
+    borderHover: 'hover:border-[#0BB7AF]/50',
+  },
+  green: {
+    pill: 'bg-[#1BC5BD] text-white',
+    bar: 'bg-[#1BC5BD]',
+    iconBg: 'bg-emerald-50 text-emerald-600',
+    borderHover: 'hover:border-emerald-400',
+  },
+};
+
 export function StatCard({
   label,
+  tag,
   value,
   subtext,
+  progress,
   icon,
-  accent = 'indigo',
+  accent = 'blue',
+  onClick,
 }: {
   label: string;
+  tag?: string;
   value: string | number;
   subtext?: string;
+  progress?: number;
   icon?: React.ReactNode;
-  accent?: 'indigo' | 'green' | 'amber' | 'rose' | 'blue';
+  accent?: KpiColor | 'indigo' | 'rose';
+  onClick?: () => void;
 }) {
-  const accentMap = {
-    indigo: 'bg-indigo-50 text-indigo-600',
-    green: 'bg-emerald-50 text-emerald-600',
-    amber: 'bg-amber-50 text-amber-600',
-    rose: 'bg-rose-50 text-rose-600',
-    blue: 'bg-blue-50 text-blue-600',
-  };
+  const mapped: KpiColor =
+    accent === 'indigo' ? 'blue' : accent === 'rose' ? 'coral' : accent;
+  const st = KPI_STYLE[mapped];
+  const pct = progress !== undefined ? Math.max(0, Math.min(100, progress)) : undefined;
+
+  const Wrapper = onClick ? 'button' : 'div';
+
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs flex items-start justify-between gap-3">
-      <div className="min-w-0">
-        <p className="text-xs font-medium uppercase tracking-wide text-slate-500 truncate">{label}</p>
-        <p className="mt-1.5 text-2xl font-bold tracking-tight text-slate-900">{value}</p>
-        {subtext && <p className="mt-1 text-xs text-slate-500 truncate">{subtext}</p>}
+    <Wrapper
+      type={onClick ? 'button' : undefined}
+      onClick={onClick}
+      className={`w-full text-left rounded-xl border border-slate-200/80 bg-white p-4 shadow-xs transition-all ${
+        st.borderHover
+      } ${onClick ? 'cursor-pointer hover:-translate-y-0.5 hover:shadow-md' : ''}`}
+    >
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <span className={`inline-flex items-center rounded-md px-2.5 py-1 text-[11px] font-semibold tracking-wide ${st.pill}`}>
+          {tag ?? label}
+        </span>
+        {icon && <div className={`shrink-0 rounded-lg p-2 ${st.iconBg}`}>{icon}</div>}
       </div>
-      {icon && <div className={`shrink-0 rounded-lg p-2.5 ${accentMap[accent]}`}>{icon}</div>}
+
+      <p className="text-2xl font-bold tracking-tight text-slate-900">{value}</p>
+      <p className="mt-0.5 text-xs font-medium text-slate-500 truncate">{label}</p>
+
+      {(pct !== undefined || subtext) && (
+        <div className="mt-3 pt-2.5 border-t border-slate-100 space-y-1.5">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="text-slate-500 truncate">{subtext}</span>
+            {pct !== undefined && <span className="font-bold text-slate-800 shrink-0">{pct}%</span>}
+          </div>
+          {pct !== undefined && (
+            <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+              <div className={`h-full rounded-full transition-all ${st.bar}`} style={{ width: `${pct}%` }} />
+            </div>
+          )}
+        </div>
+      )}
+    </Wrapper>
+  );
+}
+
+export function WelcomeBanner({
+  name,
+  subtitle,
+  meta,
+  ctaLabel,
+  onCtaClick,
+}: {
+  name: string;
+  subtitle: string;
+  meta?: string;
+  ctaLabel?: string;
+  onCtaClick?: () => void;
+}) {
+  return (
+    <div className="relative overflow-hidden rounded-xl bg-gradient-to-r from-[#0052CC] via-[#0B74DE] to-[#1DA1F2] px-6 py-5 text-white shadow-sm">
+      <div className="relative z-10 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="max-w-2xl">
+          <h2 className="text-xl sm:text-2xl font-bold tracking-tight">Welcome, {name}!</h2>
+          <p className="mt-1 text-xs sm:text-sm text-blue-100">{subtitle}</p>
+          {meta && <p className="mt-1.5 font-mono text-[11px] text-blue-100/90">{meta}</p>}
+        </div>
+        {ctaLabel && onCtaClick && (
+          <button
+            type="button"
+            onClick={onCtaClick}
+            className="self-start sm:self-auto inline-flex items-center gap-1.5 rounded-lg bg-white px-4 py-2 text-xs font-bold text-[#0052CC] shadow-xs hover:bg-blue-50 transition-colors shrink-0"
+          >
+            {ctaLabel} <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+      {/* Decorative soft clouds/arcs matching EduAdmin banner */}
+      <div className="pointer-events-none absolute -right-6 -bottom-10 h-36 w-36 rounded-full bg-white/15" />
+      <div className="pointer-events-none absolute right-20 -top-8 h-24 w-24 rounded-full bg-white/10" />
+      <div className="pointer-events-none absolute right-10 bottom-2 h-16 w-28 rounded-full bg-white/20 blur-xs" />
     </div>
   );
 }
@@ -85,8 +239,8 @@ export function SectionHeader({
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-5">
       <div>
-        <h2 className="text-lg font-semibold text-slate-900">{title}</h2>
-        {description && <p className="text-sm text-slate-500 mt-0.5">{description}</p>}
+        <h2 className="text-lg font-bold text-slate-900">{title}</h2>
+        {description && <p className="text-xs sm:text-sm text-slate-500 mt-0.5">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
@@ -97,21 +251,33 @@ export function Card({
   title,
   subtitle,
   action,
+  topAccent,
   children,
   className = '',
 }: {
   title?: string;
   subtitle?: string;
   action?: React.ReactNode;
+  topAccent?: 'blue' | 'amber' | 'coral' | 'cyan' | 'green';
   children: React.ReactNode;
   className?: string;
 }) {
+  const accentBorder = topAccent
+    ? {
+        blue: 'border-t-4 border-t-[#0061F2]',
+        amber: 'border-t-4 border-t-[#FFA800]',
+        coral: 'border-t-4 border-t-[#F64E60]',
+        cyan: 'border-t-4 border-t-[#0BB7AF]',
+        green: 'border-t-4 border-t-[#1BC5BD]',
+      }[topAccent]
+    : '';
+
   return (
-    <div className={`rounded-xl border border-slate-200 bg-white shadow-xs ${className}`}>
+    <div className={`rounded-xl border border-slate-200/80 bg-white shadow-xs ${accentBorder} ${className}`}>
       {(title || action) && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-3.5">
           <div>
-            {title && <h3 className="text-sm font-semibold text-slate-900">{title}</h3>}
+            {title && <h3 className="text-sm font-bold text-slate-900">{title}</h3>}
             {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
           </div>
           {action}
@@ -119,6 +285,47 @@ export function Card({
       )}
       <div className="p-5">{children}</div>
     </div>
+  );
+}
+
+export function ActionTile({
+  icon,
+  tone = 'blue',
+  title,
+  subtitle,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  tone?: KpiColor;
+  title: string;
+  subtitle: string;
+  onClick: () => void;
+}) {
+  const bg = {
+    blue: 'bg-[#0061F2] text-white',
+    amber: 'bg-[#FFA800] text-white',
+    coral: 'bg-[#F64E60] text-white',
+    cyan: 'bg-[#0BB7AF] text-white',
+    green: 'bg-[#1BC5BD] text-white',
+  }[tone];
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="w-full flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-white p-3.5 text-left shadow-xs hover:border-[#0061F2]/40 hover:shadow-sm transition-all"
+    >
+      <div className="flex items-center gap-3 min-w-0">
+        <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${bg}`}>
+          {icon}
+        </div>
+        <div className="min-w-0">
+          <p className="text-xs font-bold text-slate-900 truncate">{title}</p>
+          <p className="text-[11px] text-slate-500 truncate mt-0.5">{subtitle}</p>
+        </div>
+      </div>
+      <ArrowRight className="h-4 w-4 shrink-0 text-slate-400" />
+    </button>
   );
 }
 
@@ -157,7 +364,7 @@ export function Modal({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
       <div className={`w-full ${maxWidth} max-h-[90vh] flex flex-col rounded-xl bg-white shadow-xl border border-slate-200`}>
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5 no-print">
-          <h3 className="text-base font-semibold text-slate-900">{title}</h3>
+          <h3 className="text-base font-bold text-slate-900">{title}</h3>
           <button
             type="button"
             onClick={onClose}
@@ -176,11 +383,70 @@ export function Modal({
 export function Toast({ message, onClear }: { message: string | null; onClear: () => void }) {
   if (!message) return null;
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-lg bg-slate-900 px-4 py-3 text-sm text-white shadow-lg no-print max-w-md">
+    <div className="fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-lg bg-[#14233C] px-4 py-3 text-sm text-white shadow-lg no-print max-w-md border border-slate-700">
       <span className="flex-1">{message}</span>
-      <button type="button" onClick={onClear} className="text-slate-300 hover:text-white text-xs font-medium">
+      <button type="button" onClick={onClear} className="text-blue-300 hover:text-white text-xs font-semibold">
         Dismiss
       </button>
     </div>
+  );
+}
+
+export function NotificationTimeline({
+  items,
+  userId,
+  onMarkRead,
+  onViewAll,
+}: {
+  items: { id: string; title: string; createdBy: string; createdAt: string; readBy: string[] }[];
+  userId: string;
+  onMarkRead: (id: string) => void;
+  onViewAll?: () => void;
+}) {
+  return (
+    <Card
+      title="Recent Notifications"
+      action={
+        onViewAll && (
+          <button
+            type="button"
+            onClick={onViewAll}
+            className="text-xs font-semibold text-[#0061F2] hover:underline"
+          >
+            View All
+          </button>
+        )
+      }
+    >
+      {items.length === 0 ? (
+        <p className="text-xs text-slate-500">No recent notifications.</p>
+      ) : (
+        <div className="divide-y divide-slate-100">
+          {items.slice(0, 5).map((n) => {
+            const unread = !n.readBy.includes(userId);
+            const timePart = n.createdAt.includes(' ') ? n.createdAt.split(' ')[1] : n.createdAt;
+            return (
+              <button
+                key={n.id}
+                type="button"
+                onClick={() => onMarkRead(n.id)}
+                className={`w-full py-2.5 first:pt-0 last:pb-0 flex items-start gap-3 text-left rounded-md px-1.5 hover:bg-slate-50 transition-colors ${
+                  unread ? 'bg-blue-50/30' : ''
+                }`}
+              >
+                <span className="w-16 shrink-0 font-mono text-[11px] font-semibold text-slate-500 pt-0.5">
+                  {timePart}
+                </span>
+                <div className="min-w-0 flex-1 border-l-2 border-[#0061F2]/30 pl-3">
+                  <p className="text-xs font-semibold text-slate-900 truncate">{n.title}</p>
+                  <p className="text-[11px] text-slate-500 truncate">by {n.createdBy}</p>
+                </div>
+                {unread && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#0061F2]" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </Card>
   );
 }

@@ -21,14 +21,17 @@ import {
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
 import { HallTicketView, MarksMemoView } from '@/components/ui/PrintableDocs';
 import {
+  ActionTile,
   Badge,
   Card,
   EmptyState,
   Modal,
+  NotificationTimeline,
   SectionHeader,
   StatCard,
   TableWrap,
   Toast,
+  WelcomeBanner,
 } from '@/components/ui/SharedUI';
 import { createMarksEntry, useCms } from '@/context/CmsContext';
 import { computeGrade, downloadCsv, formatCurrency, uid } from '@/lib/cmsUtils';
@@ -45,7 +48,7 @@ const LIFECYCLE_STEPS: ExamStatus[] = [
 ];
 
 export default function ExaminationDashboardPage() {
-  const { state, currentUser, updateState, runEligibilityForExam } = useCms();
+  const { state, currentUser, updateState, runEligibilityForExam, markNotificationRead } = useCms();
   const [tab, setTab] = useState('overview');
   const [toast, setToast] = useState<string | null>(null);
   const [selectedExamId, setSelectedExamId] = useState('exam-sem3');
@@ -536,39 +539,125 @@ export default function ExaminationDashboardPage() {
     <DashboardShell role="exam" navItems={navItems} activeTab={tab} onSelectTab={setTab}>
       <Toast message={toast} onClear={() => setToast(null)} />
 
-      {/* Active Examination Selector Bar */}
-      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-xs">
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="font-semibold text-slate-600 uppercase tracking-wide">Active Examination:</span>
-          <select
-            value={selectedExamId}
-            onChange={(e) => setSelectedExamId(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm font-semibold text-slate-900"
-          >
-            {state.examinations.map((e) => (
-              <option key={e.id} value={e.id}>
-                [{e.type}] {e.name}
-              </option>
-            ))}
-          </select>
+      {/* Active Examination Selector Bar (shown on operational tabs; on overview KPIs come first) */}
+      {tab !== 'overview' && (
+        <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-semibold text-slate-600 uppercase tracking-wide">Active Examination:</span>
+            <select
+              value={selectedExamId}
+              onChange={(e) => setSelectedExamId(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm font-semibold text-slate-900"
+            >
+              {state.examinations.map((e) => (
+                <option key={e.id} value={e.id}>
+                  [{e.type}] {e.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex items-center gap-2">
+            <Badge>{exam.type}</Badge>
+            <Badge>{exam.status}</Badge>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <Badge>{exam.type}</Badge>
-          <Badge>{exam.status}</Badge>
-        </div>
-      </div>
+      )}
 
       {/* OVERVIEW */}
       {tab === 'overview' && (
         <div className="space-y-6">
+          {/* FIRST IMPACT: Interactive KPI Cards */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard label="Registrations" value={examRegs.length} subtext={`${examRegs.filter((r) => r.feePaid).length} fee verified`} icon={<Users className="h-5 w-5" />} />
-            <StatCard label="Eligible Records" value={examElig.filter((e) => e.status !== 'Ineligible').length} subtext={`${examElig.filter((e) => e.status === 'Ineligible').length} shortage flagged`} icon={<ShieldCheck className="h-5 w-5" />} accent="green" />
-            <StatCard label="Hall Tickets" value={examTickets.length} subtext={`${examTickets.filter((t) => t.status === 'Published').length} published`} icon={<Ticket className="h-5 w-5" />} accent="blue" />
-            <StatCard label="Marks Processed" value={examMarks.length} subtext={exam.status} icon={<Award className="h-5 w-5" />} accent="amber" />
+            <StatCard
+              tag="Registrations"
+              label="Total Applications"
+              value={examRegs.length}
+              subtext={`${examRegs.filter((r) => r.feePaid).length} fee verified`}
+              progress={
+                examRegs.length > 0
+                  ? Math.round((examRegs.filter((r) => r.feePaid).length / examRegs.length) * 100)
+                  : 0
+              }
+              icon={<Users className="h-5 w-5" />}
+              accent="blue"
+              onClick={() => setTab('registrations')}
+            />
+            <StatCard
+              tag="Eligibility"
+              label="Eligible Subject Records"
+              value={examElig.filter((e) => e.status !== 'Ineligible').length}
+              subtext={`${examElig.filter((e) => e.status === 'Ineligible').length} shortage flagged`}
+              progress={
+                examElig.length > 0
+                  ? Math.round((examElig.filter((e) => e.status !== 'Ineligible').length / examElig.length) * 100)
+                  : 0
+              }
+              icon={<ShieldCheck className="h-5 w-5" />}
+              accent="amber"
+              onClick={() => setTab('eligibility')}
+            />
+            <StatCard
+              tag="Hall Tickets"
+              label="Generated Tickets"
+              value={examTickets.length}
+              subtext={`${examTickets.filter((t) => t.status === 'Published').length} published`}
+              progress={
+                examRegs.length > 0 ? Math.round((examTickets.length / examRegs.length) * 100) : 0
+              }
+              icon={<Ticket className="h-5 w-5" />}
+              accent="coral"
+              onClick={() => setTab('halltickets')}
+            />
+            <StatCard
+              tag="Results"
+              label="Marks Records"
+              value={examMarks.length}
+              subtext={exam.status}
+              progress={
+                examMarks.length > 0
+                  ? Math.round((examMarks.filter((m) => m.status === 'Published').length / examMarks.length) * 100)
+                  : 0
+              }
+              icon={<Award className="h-5 w-5" />}
+              accent="cyan"
+              onClick={() => setTab('results')}
+            />
           </div>
 
-          <Card title="Examination Lifecycle Tracker" subtitle="Strict stage progression for the selected examination">
+          <WelcomeBanner
+            name={currentUser?.name ?? 'Examination Controller'}
+            subtitle={`Active Examination: ${exam.name} (${exam.type})`}
+            meta={`Status: ${exam.status} · Reg Window: ${exam.regStart} to ${exam.regEnd} · Min Attendance: ${exam.minAttendancePct}%`}
+            ctaLabel="Run Eligibility Check"
+            onCtaClick={() => {
+              const c = runEligibilityForExam(exam.id);
+              setToast(`Evaluated ${c} subject eligibility record(s) from latest attendance.`);
+              setTab('eligibility');
+            }}
+          />
+
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-slate-200/80 bg-white px-4 py-3 shadow-xs">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-bold text-slate-600 uppercase tracking-wide">Switch Active Exam:</span>
+              <select
+                value={selectedExamId}
+                onChange={(e) => setSelectedExamId(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm font-semibold text-slate-900"
+              >
+                {state.examinations.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    [{e.type}] {e.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex items-center gap-2">
+              <Badge>{exam.type}</Badge>
+              <Badge>{exam.status}</Badge>
+            </div>
+          </div>
+
+          <Card title="Examination Lifecycle Tracker" topAccent="blue" subtitle="Strict stage progression for the selected examination">
             <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
               {LIFECYCLE_STEPS.map((step, idx) => {
                 const currentIdx = LIFECYCLE_STEPS.indexOf(exam.status);
@@ -577,16 +666,61 @@ export default function ExaminationDashboardPage() {
                   <div
                     key={step}
                     className={`rounded-lg border p-2.5 text-xs ${
-                      done ? 'border-indigo-300 bg-indigo-50 text-indigo-900' : 'border-slate-200 bg-slate-50 text-slate-400'
+                      done ? 'border-[#0061F2]/40 bg-blue-50 text-[#0052CC]' : 'border-slate-200 bg-slate-50 text-slate-400'
                     }`}
                   >
-                    <p className="font-mono text-[10px] font-semibold">STEP {idx + 1}</p>
-                    <p className="mt-1 font-medium leading-snug">{step}</p>
+                    <p className="font-mono text-[10px] font-bold">STEP {idx + 1}</p>
+                    <p className="mt-1 font-semibold leading-snug">{step}</p>
                   </div>
                 );
               })}
             </div>
           </Card>
+
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+            <Card
+              title="Registrations & Eligibility Queue"
+              topAccent="coral"
+              action={
+                <button type="button" onClick={() => setTab('registrations')} className="text-xs font-semibold text-[#0061F2] hover:underline">
+                  View All
+                </button>
+              }
+            >
+              <div className="space-y-2.5 text-xs">
+                {examRegs.slice(0, 4).map((r) => {
+                  const st = state.students.find((s) => s.id === r.studentId);
+                  return (
+                    <div key={r.id} className="flex items-center justify-between rounded-lg border border-slate-200/80 px-3 py-2.5">
+                      <div>
+                        <p className="font-bold text-slate-900">{st?.rollNumber} — {st?.name}</p>
+                        <p className="text-[11px] text-slate-500">{r.applicationNo} · {r.subjectIds.length} subjects</p>
+                      </div>
+                      <Badge>{r.status}</Badge>
+                    </div>
+                  );
+                })}
+              </div>
+            </Card>
+
+            <div className="space-y-3">
+              <div className="flex items-center justify-between px-1">
+                <h3 className="text-sm font-bold text-slate-900">Operations Shortcuts</h3>
+                <span className="text-[11px] text-slate-500">Exam workflow</span>
+              </div>
+              <ActionTile tone="blue" icon={<Calendar className="h-5 w-5" />} title="Timetable & Shifts" subtitle="Schedule dates & detect student clashes" onClick={() => setTab('timetable')} />
+              <ActionTile tone="amber" icon={<Building2 className="h-5 w-5" />} title="Room & Seating Engine" subtitle={`${state.examRooms.length} rooms configured`} onClick={() => setTab('seating')} />
+              <ActionTile tone="coral" icon={<FileSpreadsheet className="h-5 w-5" />} title="Marks Entry & CSV Import" subtitle="Individual or batch marks import" onClick={() => setTab('marks')} />
+              <ActionTile tone="cyan" icon={<Award className="h-5 w-5" />} title="Result Review & Publication" subtitle="Approve batches & release memos" onClick={() => setTab('results')} />
+            </div>
+
+            <NotificationTimeline
+              items={state.notifications.filter((n) => n.targetRoles.includes('exam'))}
+              userId={currentUser?.id ?? ''}
+              onMarkRead={markNotificationRead}
+              onViewAll={() => setTab('notifications')}
+            />
+          </div>
         </div>
       )}
 

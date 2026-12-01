@@ -20,14 +20,17 @@ import {
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
 import { HallTicketView, MarksMemoView, ReceiptView } from '@/components/ui/PrintableDocs';
 import {
+  ActionTile,
   Badge,
   Card,
   EmptyState,
   Modal,
+  NotificationTimeline,
   SectionHeader,
   StatCard,
   TableWrap,
   Toast,
+  WelcomeBanner,
 } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import { formatCurrency, randomDigits, uid } from '@/lib/cmsUtils';
@@ -349,105 +352,162 @@ export default function StudentDashboardPage() {
       {/* OVERVIEW */}
       {tab === 'overview' && (
         <div className="space-y-6">
-          <div className="rounded-xl border border-indigo-200 bg-gradient-to-r from-indigo-600 to-indigo-700 p-5 text-white shadow-xs">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <p className="text-xs font-medium text-indigo-100 uppercase tracking-wide">
-                  {course?.name} · {branch?.name} · {semester?.label} ({batch?.name})
-                </p>
-                <h2 className="mt-1 text-xl font-bold">Welcome back, {student.name}</h2>
-                <p className="mt-0.5 text-xs text-indigo-100 font-mono">
-                  Roll No: {student.rollNumber} · Reg No: {student.registrationNumber} · Status: {student.status}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setTab('exams')}
-                className="self-start sm:self-auto rounded-lg bg-white/15 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/25 transition-colors"
-              >
-                Open Examinations
-              </button>
-            </div>
-          </div>
-
+          {/* FIRST IMPACT: Interactive KPI Cards */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard
+              tag="Attendance"
               label="Overall Attendance"
               value={`${overallAttPct}%`}
-              subtext={`Threshold: ${state.settings.minAttendancePct}%`}
+              subtext={`Min required: ${state.settings.minAttendancePct}%`}
+              progress={overallAttPct}
               icon={<ClipboardCheck className="h-5 w-5" />}
-              accent={overallAttPct >= state.settings.minAttendancePct ? 'green' : 'rose'}
+              accent={overallAttPct >= state.settings.minAttendancePct ? 'blue' : 'coral'}
+              onClick={() => setTab('attendance')}
             />
             <StatCard
-              label="Outstanding Fee Dues"
+              tag="Fees & Dues"
+              label="Outstanding Balance"
               value={formatCurrency(totalDue)}
-              subtext={totalDue > 0 ? 'Action required in Fees' : 'All dues cleared'}
+              subtext={totalDue > 0 ? 'Click to pay online' : 'All dues cleared'}
+              progress={
+                myFees.reduce((a, f) => a + f.assignedAmount, 0) > 0
+                  ? Math.round(
+                      (myFees.reduce((a, f) => a + f.paidAmount, 0) /
+                        myFees.reduce((a, f) => a + f.assignedAmount, 0)) *
+                        100
+                    )
+                  : 100
+              }
               icon={<CreditCard className="h-5 w-5" />}
               accent={totalDue > 0 ? 'amber' : 'green'}
+              onClick={() => setTab('fees')}
             />
             <StatCard
-              label="Pending Document Tasks"
+              tag="Documents"
+              label="Pending Submissions"
               value={pendingDocsCount}
               subtext={`${myDocRequests.length} active requests`}
+              progress={
+                myDocRequests.length > 0
+                  ? Math.round(((myDocRequests.length - pendingDocsCount) / myDocRequests.length) * 100)
+                  : 100
+              }
               icon={<Upload className="h-5 w-5" />}
-              accent="blue"
+              accent="coral"
+              onClick={() => setTab('documents')}
             />
             <StatCard
-              label="Unread Circulars"
+              tag="Circulars"
+              label="Unread Notifications"
               value={unreadNotifs}
-              subtext={`${myCerts.length} certificates available`}
+              subtext={`${myCerts.length} certificate(s) ready`}
+              progress={
+                myNotifs.length > 0
+                  ? Math.round(((myNotifs.length - unreadNotifs) / myNotifs.length) * 100)
+                  : 100
+              }
               icon={<Bell className="h-5 w-5" />}
-              accent="indigo"
+              accent="cyan"
+              onClick={() => setTab('circulars')}
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <Card title="Subject-wise Attendance Snapshot" subtitle="Read-only approved faculty records">
-              <div className="space-y-3">
+          {/* Welcome Banner */}
+          <WelcomeBanner
+            name={student.name}
+            subtitle={`${course?.name} · ${branch?.name} · ${semester?.label} (${batch?.name})`}
+            meta={`Roll No: ${student.rollNumber} · Reg No: ${student.registrationNumber} · Status: ${student.status}`}
+            ctaLabel="Examinations & Hall Tickets"
+            onCtaClick={() => setTab('exams')}
+          />
+
+          {/* 3-Column Interactive EduAdmin Bento Grid */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+            <Card
+              title="Subject-wise Attendance"
+              subtitle="Click any bar for full session log"
+              topAccent="coral"
+              action={
+                <button
+                  type="button"
+                  onClick={() => setTab('attendance')}
+                  className="text-xs font-semibold text-[#0061F2] hover:underline"
+                >
+                  View All
+                </button>
+              }
+            >
+              <div className="space-y-3.5">
                 {attendanceStats.map(({ subject, attended, conducted, pct }) => {
                   const short = pct < state.settings.minAttendancePct;
                   return (
-                    <div key={subject.id} className="space-y-1">
+                    <button
+                      key={subject.id}
+                      type="button"
+                      onClick={() => setTab('attendance')}
+                      className="w-full text-left space-y-1.5 rounded-lg p-1.5 hover:bg-slate-50 transition-colors"
+                    >
                       <div className="flex items-center justify-between text-xs">
-                        <span className="font-medium text-slate-800">
+                        <span className="font-semibold text-slate-800 truncate pr-2">
                           {subject.code} — {subject.name}
                         </span>
-                        <span className={`font-semibold ${short ? 'text-rose-600' : 'text-emerald-700'}`}>
+                        <span className={`font-bold shrink-0 ${short ? 'text-[#F64E60]' : 'text-emerald-700'}`}>
                           {pct}% ({attended}/{conducted})
                         </span>
                       </div>
                       <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
                         <div
-                          className={`h-full rounded-full ${short ? 'bg-rose-500' : 'bg-emerald-500'}`}
+                          className={`h-full rounded-full ${short ? 'bg-[#F64E60]' : 'bg-[#0061F2]'}`}
                           style={{ width: `${Math.min(100, pct)}%` }}
                         />
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
             </Card>
 
-            <Card
-              title="Recent Alerts & Circulars"
-              action={
-                <button type="button" onClick={() => setTab('circulars')} className="text-xs font-medium text-indigo-600 hover:underline">
-                  View all
-                </button>
-              }
-            >
-              <div className="divide-y divide-slate-100">
-                {myNotifs.slice(0, 4).map((n) => (
-                  <div key={n.id} className="py-2.5 first:pt-0 last:pb-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-semibold text-slate-900">{n.title}</p>
-                      <Badge tone="indigo">{n.type}</Badge>
-                    </div>
-                    <p className="mt-1 text-xs text-slate-600">{n.message}</p>
-                  </div>
-                ))}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between px-1">
+                <h3 className="text-sm font-bold text-slate-900">Quick Actions</h3>
+                <span className="text-[11px] text-slate-500">Direct portal links</span>
               </div>
-            </Card>
+              <ActionTile
+                tone="blue"
+                icon={<Ticket className="h-5 w-5" />}
+                title="Examinations & Registration"
+                subtitle={`${applicableExams.length} active exam(s) · Check eligibility`}
+                onClick={() => setTab('exams')}
+              />
+              <ActionTile
+                tone="amber"
+                icon={<CreditCard className="h-5 w-5" />}
+                title="Fees & Online Payment"
+                subtitle={totalDue > 0 ? `${formatCurrency(totalDue)} pending due` : 'View receipts & history'}
+                onClick={() => setTab('fees')}
+              />
+              <ActionTile
+                tone="coral"
+                icon={<Award className="h-5 w-5" />}
+                title="Results & Marks Memos"
+                subtitle="View released results & print memos"
+                onClick={() => setTab('results')}
+              />
+              <ActionTile
+                tone="cyan"
+                icon={<BookOpen className="h-5 w-5" />}
+                title="Academic & Electives"
+                subtitle={`${enrolledSubjects.length} enrolled subjects`}
+                onClick={() => setTab('academic')}
+              />
+            </div>
+
+            <NotificationTimeline
+              items={myNotifs}
+              userId={currentUser?.id ?? ''}
+              onMarkRead={markNotificationRead}
+              onViewAll={() => setTab('circulars')}
+            />
           </div>
         </div>
       )}

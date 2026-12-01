@@ -8,6 +8,8 @@ import {
   LogOut,
   Menu,
   RotateCcw,
+  Search,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { roleDashboardPath, useCms } from '@/context/CmsContext';
@@ -18,6 +20,7 @@ export interface NavItem {
   label: string;
   icon: React.ReactNode;
   badge?: string | number;
+  group?: string;
 }
 
 const ROLE_LABELS: Record<Role, string> = {
@@ -45,6 +48,7 @@ export function DashboardShell({
   const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [navSearch, setNavSearch] = useState('');
 
   useEffect(() => {
     if (!hydrated) return;
@@ -59,7 +63,7 @@ export function DashboardShell({
 
   if (!hydrated || !currentUser || currentUser.role !== role) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-sm text-slate-500">
+      <div className="min-h-screen flex items-center justify-center bg-[#F3F6FB] text-sm text-slate-500">
         Verifying session...
       </div>
     );
@@ -71,8 +75,11 @@ export function DashboardShell({
     return true;
   });
   const unreadCount = myNotifs.filter((n) => !n.readBy.includes(currentUser.id)).length;
-
   const activeNav = navItems.find((i) => i.id === activeTab);
+
+  const filteredNav = navSearch.trim()
+    ? navItems.filter((n) => n.label.toLowerCase().includes(navSearch.toLowerCase()))
+    : [];
 
   const handleLogout = () => {
     logout();
@@ -80,42 +87,48 @@ export function DashboardShell({
   };
 
   return (
-    <div className="min-h-screen flex bg-slate-50 text-slate-900">
+    <div className="min-h-screen flex bg-[#F3F6FB] text-slate-900">
       {/* Mobile Sidebar Backdrop */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 z-30 bg-slate-900/40 lg:hidden no-print"
+          className="fixed inset-0 z-30 bg-slate-950/50 lg:hidden no-print"
           onClick={() => setSidebarOpen(false)}
         />
       )}
 
-      {/* Sidebar */}
+      {/* Dark Navy Sidebar (EduAdmin Style) */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-64 shrink-0 flex flex-col border-r border-slate-200 bg-white transition-transform duration-200 lg:static lg:translate-x-0 no-print ${
+        className={`fixed inset-y-0 left-0 z-40 w-64 shrink-0 flex flex-col bg-[#14233C] text-slate-300 transition-transform duration-200 lg:static lg:translate-x-0 no-print ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="flex h-16 items-center justify-between border-b border-slate-200 px-4">
+        <div className="flex h-16 items-center justify-between border-b border-white/10 px-4">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#0061F2] text-white shadow-sm">
               <GraduationCap className="h-5 w-5" />
             </div>
             <div className="min-w-0">
-              <p className="text-sm font-bold text-slate-900 truncate">Ashoka CMS</p>
-              <p className="text-[11px] font-medium text-indigo-600 truncate">{ROLE_LABELS[role]}</p>
+              <p className="text-sm font-bold text-white tracking-tight truncate">Ashoka CMS</p>
+              <p className="text-[11px] font-medium text-blue-300 truncate">{ROLE_LABELS[role]}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={() => setSidebarOpen(false)}
-            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 lg:hidden"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white lg:hidden"
             aria-label="Close sidebar"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+        <div className="px-4 pt-4 pb-1">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            Dashboard & Modules
+          </p>
+        </div>
+
+        <nav className="flex-1 overflow-y-auto px-3 py-2 space-y-1">
           {navItems.map((item) => {
             const active = item.id === activeTab;
             return (
@@ -126,20 +139,24 @@ export function DashboardShell({
                   onSelectTab(item.id);
                   setSidebarOpen(false);
                 }}
-                className={`w-full flex items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                className={`w-full flex items-center justify-between gap-2.5 rounded-lg px-3 py-2.5 text-left text-xs sm:text-[13px] font-medium transition-colors ${
                   active
-                    ? 'bg-indigo-50 text-indigo-700'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    ? 'bg-[#0061F2] text-white shadow-xs'
+                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
                 }`}
               >
                 <span className="flex items-center gap-2.5 min-w-0">
-                  <span className={`shrink-0 ${active ? 'text-indigo-600' : 'text-slate-400'}`}>
+                  <span className={`shrink-0 ${active ? 'text-white' : 'text-slate-400'}`}>
                     {item.icon}
                   </span>
                   <span className="truncate">{item.label}</span>
                 </span>
                 {item.badge !== undefined && Number(item.badge) > 0 && (
-                  <span className="shrink-0 rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      active ? 'bg-white text-[#0061F2]' : 'bg-[#FFA800] text-slate-950'
+                    }`}
+                  >
                     {item.badge}
                   </span>
                 )}
@@ -148,12 +165,12 @@ export function DashboardShell({
           })}
         </nav>
 
-        <div className="border-t border-slate-200 p-3 space-y-2">
-          <div className="rounded-lg bg-slate-50 px-3 py-2">
-            <p className="text-xs font-semibold text-slate-900 truncate">{currentUser.name}</p>
-            <p className="text-[11px] text-slate-500 truncate">{currentUser.email}</p>
+        <div className="border-t border-white/10 p-3 space-y-2">
+          <div className="rounded-lg bg-white/5 px-3 py-2.5 border border-white/10">
+            <p className="text-xs font-semibold text-white truncate">{currentUser.name}</p>
+            <p className="text-[11px] text-slate-400 truncate">{currentUser.email}</p>
             {currentUser.adminLevel && (
-              <span className="mt-1 inline-block rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-indigo-700">
+              <span className="mt-1.5 inline-block rounded bg-[#0061F2]/30 border border-blue-400/30 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-blue-200">
                 {currentUser.adminLevel === 'super_admin' ? 'Super Admin' : 'College Admin'}
               </span>
             )}
@@ -161,7 +178,7 @@ export function DashboardShell({
           <button
             type="button"
             onClick={handleLogout}
-            className="w-full flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            className="w-full flex items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10 hover:text-white transition-colors"
           >
             <LogOut className="h-3.5 w-3.5" />
             Sign Out
@@ -171,7 +188,7 @@ export function DashboardShell({
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white/95 px-4 sm:px-6 backdrop-blur-xs no-print">
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-slate-200/80 bg-white px-4 sm:px-6 shadow-2xs no-print">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -181,37 +198,83 @@ export function DashboardShell({
             >
               <Menu className="h-4 w-4" />
             </button>
-            <div className="min-w-0">
-              <h1 className="text-base sm:text-lg font-semibold text-slate-900 truncate">
+            <div className="hidden sm:flex items-center gap-1.5">
+              {navItems.slice(0, 3).map((quick) => (
+                <button
+                  key={quick.id}
+                  type="button"
+                  onClick={() => onSelectTab(quick.id)}
+                  title={quick.label}
+                  className={`rounded-lg p-2 border text-xs transition-colors ${
+                    activeTab === quick.id
+                      ? 'border-[#0061F2]/30 bg-blue-50 text-[#0061F2]'
+                      : 'border-slate-200 bg-slate-50 text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  {quick.icon}
+                </button>
+              ))}
+            </div>
+            <div className="min-w-0 sm:ml-1">
+              <h1 className="text-sm sm:text-base font-bold text-slate-900 truncate">
                 {activeNav?.label ?? ROLE_LABELS[role]}
               </h1>
-              <p className="text-xs text-slate-500 hidden sm:block truncate">
+              <p className="text-[11px] text-slate-500 hidden md:block truncate">
                 {state.settings.institutionName} · AY {state.settings.academicYear}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 sm:gap-3">
+            {/* Interactive Module Search */}
+            <div className="relative hidden md:block w-56 lg:w-64">
+              <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+              <input
+                value={navSearch}
+                onChange={(e) => setNavSearch(e.target.value)}
+                placeholder="Jump to module..."
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#0061F2] focus:bg-white focus:outline-none"
+              />
+              {filteredNav.length > 0 && (
+                <div className="absolute left-0 right-0 mt-1 rounded-xl border border-slate-200 bg-white shadow-lg py-1 z-30">
+                  {filteredNav.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectTab(item.id);
+                        setNavSearch('');
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-blue-50 hover:text-[#0061F2]"
+                    >
+                      {item.icon}
+                      <span>{item.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={resetDemoData}
-              title="Reset all simulated cross-dashboard records to defaults"
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
+              title="Reset all demo records to defaults"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              Reset Data
+              Reset
             </button>
 
             <div className="relative">
               <button
                 type="button"
                 onClick={() => setNotifOpen((v) => !v)}
-                className="relative rounded-lg border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-100"
+                className="relative rounded-lg border border-slate-200 bg-slate-50 p-2 text-slate-600 hover:bg-slate-100"
                 aria-label="Notifications"
               >
                 <Bell className="h-4 w-4" />
                 {unreadCount > 0 && (
-                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#F64E60] px-1 text-[10px] font-bold text-white">
                     {unreadCount}
                   </span>
                 )}
@@ -220,8 +283,8 @@ export function DashboardShell({
               {notifOpen && (
                 <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-xl border border-slate-200 bg-white shadow-lg z-30">
                   <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5">
-                    <span className="text-xs font-semibold text-slate-900">
-                      Notifications ({unreadCount} unread)
+                    <span className="text-xs font-bold text-slate-900">
+                      Recent Notifications ({unreadCount} unread)
                     </span>
                     <button
                       type="button"
@@ -243,12 +306,12 @@ export function DashboardShell({
                             type="button"
                             onClick={() => markNotificationRead(n.id)}
                             className={`w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors ${
-                              unread ? 'bg-indigo-50/40' : ''
+                              unread ? 'bg-blue-50/40' : ''
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-xs font-semibold text-slate-900 truncate">{n.title}</span>
-                              {unread && <span className="h-2 w-2 shrink-0 rounded-full bg-indigo-600" />}
+                              {unread && <span className="h-2 w-2 shrink-0 rounded-full bg-[#0061F2]" />}
                             </div>
                             <p className="mt-1 text-xs text-slate-600 line-clamp-2">{n.message}</p>
                             <p className="mt-1 text-[10px] text-slate-400">{n.createdAt}</p>
@@ -259,6 +322,11 @@ export function DashboardShell({
                   </div>
                 </div>
               )}
+            </div>
+
+            <div className="hidden lg:flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5">
+              <Sparkles className="h-3.5 w-3.5 text-[#0061F2]" />
+              <span className="text-xs font-semibold text-slate-800">{currentUser.name}</span>
             </div>
           </div>
         </header>

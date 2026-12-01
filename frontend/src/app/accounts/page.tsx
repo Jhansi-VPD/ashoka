@@ -18,21 +18,24 @@ import {
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
 import { ReceiptView } from '@/components/ui/PrintableDocs';
 import {
+  ActionTile,
   Badge,
   Card,
   EmptyState,
   Modal,
+  NotificationTimeline,
   SectionHeader,
   StatCard,
   TableWrap,
   Toast,
+  WelcomeBanner,
 } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import { downloadCsv, formatCurrency, uid } from '@/lib/cmsUtils';
 import { FeeStructure, Receipt } from '@/types/cms';
 
 export default function AccountsDashboardPage() {
-  const { state, currentUser, updateState } = useCms();
+  const { state, currentUser, updateState, markNotificationRead } = useCms();
   const [tab, setTab] = useState('overview');
   const [toast, setToast] = useState<string | null>(null);
 
@@ -227,29 +230,86 @@ export default function AccountsDashboardPage() {
       {/* OVERVIEW */}
       {tab === 'overview' && (
         <div className="space-y-6">
+          {/* FIRST IMPACT: Interactive KPI Cards */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard label="Total Assigned" value={formatCurrency(totalAssigned)} subtext={`${state.studentFeeRecords.length} fee records`} icon={<FileCheck2 className="h-5 w-5" />} />
-            <StatCard label="Verified Collection" value={formatCurrency(totalCollected)} subtext={`${state.receipts.length} official receipts`} icon={<CheckCircle2 className="h-5 w-5" />} accent="green" />
-            <StatCard label="Outstanding Dues" value={formatCurrency(totalOutstanding)} subtext={`${state.studentFeeRecords.filter((f) => f.status !== 'Paid').length} pending accounts`} icon={<CreditCard className="h-5 w-5" />} accent="amber" />
-            <StatCard label="Recon Exceptions" value={reconRequiredCount} subtext="Pending or mismatched gateway events" icon={<GitCompare className="h-5 w-5" />} accent={reconRequiredCount > 0 ? 'rose' : 'green'} />
+            <StatCard
+              tag="Assigned Fees"
+              label="Total Assigned Dues"
+              value={formatCurrency(totalAssigned)}
+              subtext={`${state.studentFeeRecords.length} active fee records`}
+              progress={100}
+              icon={<FileCheck2 className="h-5 w-5" />}
+              accent="blue"
+              onClick={() => setTab('studentfees')}
+            />
+            <StatCard
+              tag="Verified Collection"
+              label="Total Collected"
+              value={formatCurrency(totalCollected)}
+              subtext={`${state.receipts.length} official receipts`}
+              progress={totalAssigned > 0 ? Math.round((totalCollected / totalAssigned) * 100) : 0}
+              icon={<CheckCircle2 className="h-5 w-5" />}
+              accent="green"
+              onClick={() => setTab('receipts')}
+            />
+            <StatCard
+              tag="Outstanding"
+              label="Pending Student Dues"
+              value={formatCurrency(totalOutstanding)}
+              subtext={`${state.studentFeeRecords.filter((f) => f.status !== 'Paid').length} unpaid accounts`}
+              progress={totalAssigned > 0 ? Math.round((totalOutstanding / totalAssigned) * 100) : 0}
+              icon={<CreditCard className="h-5 w-5" />}
+              accent="amber"
+              onClick={() => setTab('collection')}
+            />
+            <StatCard
+              tag="Reconciliation"
+              label="Gateway Exceptions"
+              value={reconRequiredCount}
+              subtext="Pending or mismatched events"
+              progress={
+                state.transactions.length > 0
+                  ? Math.round(((state.transactions.length - reconRequiredCount) / state.transactions.length) * 100)
+                  : 100
+              }
+              icon={<GitCompare className="h-5 w-5" />}
+              accent={reconRequiredCount > 0 ? 'coral' : 'cyan'}
+              onClick={() => setTab('reconciliation')}
+            />
           </div>
 
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <Card title="Category-wise Collection Breakdown">
-              <div className="space-y-3 text-xs">
+          <WelcomeBanner
+            name={currentUser?.name ?? 'Accounts Officer'}
+            subtitle="Accounts & Finance Control Center · Versioned Fee Structures, Gateway Verification & Receipts"
+            meta={`Verified Collection Rate: ${totalAssigned > 0 ? Math.round((totalCollected / totalAssigned) * 100) : 0}% · Transactions: ${state.transactions.length}`}
+            ctaLabel={reconRequiredCount > 0 ? 'Resolve Reconciliation Queue' : 'Configure Fee Structures'}
+            onCtaClick={() => setTab(reconRequiredCount > 0 ? 'reconciliation' : 'feeconfig')}
+          />
+
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+            <Card
+              title="Category-wise Collection"
+              topAccent="amber"
+              action={
+                <button type="button" onClick={() => setTab('reports')} className="text-xs font-semibold text-[#0061F2] hover:underline">
+                  View All
+                </button>
+              }
+            >
+              <div className="space-y-4 text-xs">
                 {(['Semester Fee', 'Examination Fee', 'Condonation Fee'] as const).map((cat) => {
                   const rows = state.studentFeeRecords.filter((f) => f.category === cat);
                   const assigned = rows.reduce((a, b) => a + b.assignedAmount, 0);
                   const paid = rows.reduce((a, b) => a + b.paidAmount, 0);
                   const pct = assigned > 0 ? Math.round((paid / assigned) * 100) : 0;
                   return (
-                    <div key={cat} className="space-y-1">
+                    <div key={cat} className="space-y-1.5">
                       <div className="flex justify-between">
-                        <span className="font-semibold text-slate-800">{cat}</span>
-                        <span className="text-slate-600">{formatCurrency(paid)} / {formatCurrency(assigned)} ({pct}%)</span>
+                        <span className="font-bold text-slate-800">{cat}</span>
+                        <span className="text-slate-600 font-semibold">{formatCurrency(paid)} / {formatCurrency(assigned)} ({pct}%)</span>
                       </div>
                       <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
-                        <div className="h-full bg-indigo-600 rounded-full" style={{ width: `${pct}%` }} />
+                        <div className="h-full bg-[#0061F2] rounded-full" style={{ width: `${pct}%` }} />
                       </div>
                     </div>
                   );
@@ -257,25 +317,23 @@ export default function AccountsDashboardPage() {
               </div>
             </Card>
 
-            <Card title="Recent Payment Transactions" action={<button type="button" onClick={() => setTab('reconciliation')} className="text-xs font-semibold text-indigo-600 hover:underline">Open Reconciliation</button>}>
-              <div className="divide-y divide-slate-100 text-xs">
-                {state.transactions.slice(0, 5).map((t) => {
-                  const st = state.students.find((s) => s.id === t.studentId);
-                  return (
-                    <div key={t.id} className="py-2.5 flex items-center justify-between gap-2">
-                      <div>
-                        <p className="font-semibold text-slate-900">{st?.rollNumber} — {st?.name}</p>
-                        <p className="font-mono text-[11px] text-slate-500">{t.gatewayTxId} · {t.initiatedAt}</p>
-                      </div>
-                      <div className="text-right">
-                        <p className="font-semibold">{formatCurrency(t.amount)}</p>
-                        <Badge>{t.status}</Badge>
-                      </div>
-                    </div>
-                  );
-                })}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between px-1">
+                <h3 className="text-sm font-bold text-slate-900">Finance Actions</h3>
+                <span className="text-[11px] text-slate-500">Quick navigation</span>
               </div>
-            </Card>
+              <ActionTile tone="blue" icon={<Settings className="h-5 w-5" />} title="Fee Configuration" subtitle={`${state.feeStructures.length} active versioned structures`} onClick={() => setTab('feeconfig')} />
+              <ActionTile tone="amber" icon={<Activity className="h-5 w-5" />} title="Payment Transactions" subtitle={`${state.transactions.length} gateway transactions`} onClick={() => setTab('transactions')} />
+              <ActionTile tone="coral" icon={<GitCompare className="h-5 w-5" />} title="Payment Reconciliation" subtitle={`${reconRequiredCount} item(s) awaiting resolution`} onClick={() => setTab('reconciliation')} />
+              <ActionTile tone="cyan" icon={<ReceiptIcon className="h-5 w-5" />} title="Official Receipts" subtitle={`${state.receipts.length} verified receipts issued`} onClick={() => setTab('receipts')} />
+            </div>
+
+            <NotificationTimeline
+              items={state.notifications.filter((n) => n.targetRoles.includes('accounts'))}
+              userId={currentUser?.id ?? ''}
+              onMarkRead={markNotificationRead}
+              onViewAll={() => setTab('audit')}
+            />
           </div>
         </div>
       )}
