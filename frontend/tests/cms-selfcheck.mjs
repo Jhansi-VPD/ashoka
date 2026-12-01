@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {
+  addIsoDays,
   computeAttendancePct,
+  computeEffectiveSeatingCapacity,
   computeGrade,
   computeRoomGridSeat,
   computeWeightedOverallAttendance,
@@ -8,10 +10,12 @@ import {
   DEFAULT_ATTENDANCE_STATUS_CONFIGS,
   DEFAULT_INITIAL_PASSWORD,
   detectClassTimetableConflicts,
+  detectExamScheduleClashes,
   evaluateDualEligibility,
   formatRollNumberFromConfig,
   getUserAvatarPath,
   normalizeAttendanceStatusLabel,
+  packExamSchedule,
   validateStudentRegistrationFields,
 } from '../src/lib/cmsUtils.ts';
 import { INITIAL_CMS_STATE } from '../src/data/seed.ts';
@@ -121,4 +125,42 @@ assert.equal(getUserAvatarPath({ name: 'Vikram Desai', gender: 'Male' }), '/avat
 assert.equal(getUserAvatarPath({ name: 'Meera Kulkarni' }), '/avatars/female.svg');
 assert.equal(DEFAULT_INITIAL_PASSWORD, 'Ashoka@123');
 
-console.log('CMS self-check assertions passed: attendance rounding, grading, dual eligibility, roll config, student validation, and 5 roles verified.');
+// Verify single-action exam schedule packing & generation-time clash detection (PRD §3.3)
+const scheduleCells = packExamSchedule(
+  ['sub-a', 'sub-b', 'sub-c', 'sub-d', 'sub-e'],
+  '2026-12-18',
+  ['Morning (09:30 - 12:30)', 'Afternoon (14:00 - 17:00)']
+);
+assert.deepEqual(scheduleCells, [
+  { subjectId: 'sub-a', date: '2026-12-18', shift: 'Morning (09:30 - 12:30)' },
+  { subjectId: 'sub-b', date: '2026-12-18', shift: 'Afternoon (14:00 - 17:00)' },
+  { subjectId: 'sub-c', date: '2026-12-19', shift: 'Morning (09:30 - 12:30)' },
+  { subjectId: 'sub-d', date: '2026-12-19', shift: 'Afternoon (14:00 - 17:00)' },
+  { subjectId: 'sub-e', date: '2026-12-20', shift: 'Morning (09:30 - 12:30)' },
+]);
+assert.equal(addIsoDays('2026-12-31', 1), '2027-01-01');
+assert.equal(
+  detectExamScheduleClashes(
+    [
+      { subjectId: 'sub-a', date: '2026-12-18', shift: 'Morning (09:30 - 12:30)' },
+      { subjectId: 'sub-b', date: '2026-12-18', shift: 'Morning (09:30 - 12:30)' },
+      { subjectId: 'sub-c', date: '2026-12-18', shift: 'Afternoon (14:00 - 17:00)' },
+    ],
+    [{ subjectIds: ['sub-a', 'sub-b'] }, { subjectIds: ['sub-b', 'sub-c'] }]
+  ).length,
+  1
+);
+assert.equal(
+  detectExamScheduleClashes(
+    [
+      { subjectId: 'sub-a', date: '2026-12-18', shift: 'Morning (09:30 - 12:30)' },
+      { subjectId: 'sub-b', date: '2026-12-18', shift: 'Morning (09:30 - 12:30)' },
+    ],
+    [{ subjectIds: ['sub-a'] }, { subjectIds: ['sub-b'] }]
+  ).length,
+  0
+);
+assert.equal(computeEffectiveSeatingCapacity([{ capacity: 30 }, { capacity: 25 }], 1), 55);
+assert.equal(computeEffectiveSeatingCapacity([{ capacity: 30 }, { capacity: 25 }], 2), 28);
+
+console.log('CMS self-check assertions passed: attendance rounding, grading, dual eligibility, roll config, student validation, schedule packing/clashes, and 5 roles verified.');

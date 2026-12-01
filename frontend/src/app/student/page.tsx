@@ -62,6 +62,9 @@ export default function StudentDashboardPage() {
   const [reqNewElective, setReqNewElective] = useState('sub-cloud');
   const [reqReason, setReqReason] = useState('');
 
+  // Condonation request reason state (per exam card)
+  const [condReasonByExam, setCondReasonByExam] = useState<Record<string, string>>({});
+
   // Exam registration subject selection state
   const [selectedExamSubjects, setSelectedExamSubjects] = useState<Record<string, string[]>>({});
 
@@ -313,6 +316,57 @@ export default function StudentDashboardPage() {
         ? `Registration ${appNo} confirmed! Note: Eligibility is evaluated separately.`
         : `Registration ${appNo} created as Pending Payment. Please pay fee in Fees & Payments.`
     );
+  };
+
+  const handleCondonationRequest = (exam: Examination) => {
+    const shortageRecords = state.eligibilityRecords.filter(
+      (e) =>
+        e.examId === exam.id &&
+        e.studentId === student.id &&
+        e.attendancePct < e.requiredPct &&
+        (e.condonationStatus === 'None' || e.condonationStatus === 'Rejected')
+    );
+    if (shortageRecords.length === 0) {
+      setToast('No attendance shortage is open for condonation in this examination.');
+      return;
+    }
+    const reason = (condReasonByExam[exam.id] ?? '').trim();
+    if (!reason) {
+      setToast('Please provide a justification for the condonation request.');
+      return;
+    }
+    const ts = new Date().toISOString().slice(0, 10);
+    updateState((prev) => ({
+      ...prev,
+      studentRequests: [
+        {
+          id: uid('sreq'),
+          studentId: student.id,
+          type: 'Condonation' as const,
+          examId: exam.id,
+          reason,
+          submittedAt: ts,
+          status: 'Pending' as const,
+        },
+        ...prev.studentRequests,
+      ],
+      notifications: [
+        {
+          id: uid('notif'),
+          title: `Condonation Request — ${exam.name}`,
+          message: `${student.rollNumber} — ${student.name} requested attendance condonation for ${shortageRecords.length} subject(s). Review in the Eligibility Engine.`,
+          type: 'Exam' as const,
+          targetRoles: ['exam' as const],
+          targetStudentId: student.id,
+          createdBy: 'Student Condonation Request',
+          createdAt: ts,
+          readBy: [],
+        },
+        ...prev.notifications,
+      ],
+    }));
+    setCondReasonByExam((p) => ({ ...p, [exam.id]: '' }));
+    setToast('Condonation request submitted; the Examination Branch will review it against your eligibility records.');
   };
 
   const handleDocumentSubmit = (e: React.FormEvent) => {
@@ -725,6 +779,11 @@ export default function StudentDashboardPage() {
                           <span className="font-semibold text-slate-900">{r.type}</span>
                           <Badge>{r.status}</Badge>
                         </div>
+                        {r.type === 'Condonation' && r.examId && (
+                          <p className="text-[11px] text-slate-500">
+                            Examination: {state.examinations.find((e) => e.id === r.examId)?.name ?? r.examId}
+                          </p>
+                        )}
                         <p className="text-slate-600">{r.reason}</p>
                         {r.remarks && <p className="text-[#0052CC]">Reviewer remarks: {r.remarks}</p>}
                         <p className="text-[11px] text-slate-400">Submitted: {r.submittedAt}</p>
@@ -1095,6 +1154,63 @@ export default function StudentDashboardPage() {
                         </TableWrap>
                       </div>
                     )}
+
+                    {exam.condonationAllowed &&
+                      (() => {
+                        const shortageRecords = eligList.filter(
+                          (e) =>
+                            e.attendancePct < e.requiredPct &&
+                            (e.condonationStatus === 'None' || e.condonationStatus === 'Rejected')
+                        );
+                        const pendingReq = state.studentRequests.find(
+                          (r) =>
+                            r.type === 'Condonation' &&
+                            r.examId === exam.id &&
+                            r.studentId === student.id &&
+                            r.status === 'Pending'
+                        );
+                        if (shortageRecords.length === 0) return null;
+                        if (pendingReq) {
+                          return (
+                            <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-900">
+                              <p className="font-semibold">Condonation request pending review (submitted {pendingReq.submittedAt})</p>
+                              <p className="mt-0.5 text-[11px] text-amber-800">
+                                The Examination Branch will approve it against your shortage record(s); once approved, Accounts
+                                will assign the Condonation Fee ({formatCurrency(exam.condonationFeeAmount)}). Your hall-ticket
+                                eligibility unlocks after the fee is verified.
+                              </p>
+                            </div>
+                          );
+                        }
+                        return (
+                          <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50/60 px-4 py-3">
+                            <p className="text-xs font-semibold text-amber-900">Attendance Condonation Request (PRD §3.1.7)</p>
+                            <p className="text-[11px] text-amber-800">
+                              Shortage subjects:{' '}
+                              <strong>
+                                {shortageRecords
+                                  .map((e) => state.subjects.find((s) => s.id === e.subjectId)?.code ?? e.subjectId)
+                                  .join(', ')}
+                              </strong>
+                              . One request covers all flagged subjects for this examination.
+                            </p>
+                            <textarea
+                              rows={2}
+                              value={condReasonByExam[exam.id] ?? ''}
+                              onChange={(ev) => setCondReasonByExam((p) => ({ ...p, [exam.id]: ev.target.value }))}
+                              placeholder="State the genuine reason for the attendance shortage (medical, duty, emergency)..."
+                              className="w-full rounded-lg border border-amber-300 px-3 py-2 text-xs bg-white"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleCondonationRequest(exam)}
+                              className="rounded-lg bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-600"
+                            >
+                              Submit Condonation Request
+                            </button>
+                          </div>
+                        );
+                      })()}
 
                     {publishedSlots.length > 0 && (
                       <div>

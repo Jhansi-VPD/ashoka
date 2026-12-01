@@ -596,6 +596,8 @@ CREATE TABLE "StudentRequest" (
     "type" "StudentRequestType" NOT NULL,
     "currentSubjectId" UUID,
     "requestedSubjectId" UUID,
+    "examId" UUID,
+    "subjectId" UUID,
     "reason" TEXT NOT NULL,
     "submittedAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "status" "ApprovalStatus" NOT NULL DEFAULT 'PENDING',
@@ -1510,3 +1512,7 @@ ALTER TABLE "ClassTimetableEntry" ADD CONSTRAINT "ClassTimetableEntry_roomId_fke
 -- AddForeignKey
 ALTER TABLE "TimetableChangeRequest" ADD CONSTRAINT "TimetableChangeRequest_entryId_fkey" FOREIGN KEY ("entryId") REFERENCES "ClassTimetableEntry"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
+
+-- PRD §3.1.7: condonation requests reference the exam (and optional subject) under review
+ALTER TABLE "StudentRequest" ADD COLUMN IF NOT EXISTS "examId" UUID;
+ALTER TABLE "StudentRequest" ADD COLUMN IF NOT EXISTS "subjectId" UUID;

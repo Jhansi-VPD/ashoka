@@ -39,13 +39,16 @@ import {
 } from '@/components/ui/SharedUI';
 import { createMarksEntry, useCms } from '@/context/CmsContext';
 import {
+  computeEffectiveSeatingCapacity,
   computeGrade,
   computeRoomGridSeat,
+  detectExamScheduleClashes,
   downloadCsv,
   evaluateDualEligibility,
   formatCurrency,
   getStudentOutstandingFee,
   isEligibilityPassingStatus,
+  packExamSchedule,
   uid,
 } from '@/lib/cmsUtils';
 import {
@@ -127,6 +130,9 @@ export default function ExaminationDashboardPage() {
   const [memoPreviewStudent, setMemoPreviewStudent] = useState<Student | null>(null);
   const [revokeModal, setRevokeModal] = useState<{ ticket: HallTicket; reason: string } | null>(null);
   const [correctionModal, setCorrectionModal] = useState<{ mark: MarksRecord; newMarks: string; reason: string } | null>(null);
+
+  // Single-action draft schedule capacity report (PRD §3.3)
+  const [draftShortfalls, setDraftShortfalls] = useState<Record<string, Array<{ subjectId: string; shortfall: number }>>>({});
 
   const exam = state.examinations.find((e) => e.id === selectedExamId) ?? state.examinations[0];
   const examRegs = state.examRegistrations.filter((r) => r.examId === exam?.id);
@@ -281,6 +287,128 @@ export default function ExaminationDashboardPage() {
     );
   };
 
+  const handleReviewCondonationRequest = (reqId: string, decision: 'Approved' | 'Rejected') => {
+    const req = state.studentRequests.find((r) => r.id === reqId);
+    if (!req || !req.examId) {
+      setToast('Request has no examination context.');
+      return;
+    }
+    const ts = new Date().toISOString().slice(0, 10);
+    updateState((prev) => {
+      const existingCondFee = prev.studentFeeRecords.find(
+        (f) => f.studentId === req.studentId && f.category === 'Condonation Fee'
+      );
+      const alreadyPaid = existingCondFee?.status === 'Paid';
+      const needFee = decision === 'Approved' && !existingCondFee && exam.condonationFeeAmount > 0;
+      const nextFeeRecords = needFee
+        ? [
+            ...prev.studentFeeRecords,
+            {
+              id: uid('sfr'),
+              studentId: req.studentId,
+              feeStructureId: 'fs-cond3',
+              feeName: `Attendance Condonation Fee — ${exam.name}`,
+              category: 'Condonation Fee' as const,
+              academicYearId: exam.academicYearId,
+              semesterId: exam.semesterId,
+              assignedAmount: exam.condonationFeeAmount,
+              paidAmount: 0,
+              outstandingAmount: exam.condonationFeeAmount,
+              dueDate: exam.examStart,
+              status: 'Unpaid' as const,
+              createdAt: ts,
+            },
+          ]
+        : prev.studentFeeRecords;
+      const outstandingAfter = getStudentOutstandingFee(nextFeeRecords, req.studentId);
+      const paid = alreadyPaid || exam.condonationFeeAmount === 0;
+
+      let updatedCount = 0;
+      const nextEligibility = prev.eligibilityRecords.map((e) => {
+        if (e.examId !== req.examId || e.studentId !== req.studentId) return e;
+        if (!(e.attendancePct < e.requiredPct)) return e;
+        if (e.condonationStatus === 'Approved & Paid') return e;
+        updatedCount++;
+        if (decision === 'Approved') {
+          return {
+            ...e,
+            status: paid && outstandingAfter <= 0 ? ('Approved Override' as const) : ('Review Required' as const),
+            condonationStatus: paid ? ('Approved & Paid' as const) : ('Requested' as const),
+            feeCleared: outstandingAfter <= 0,
+            outstandingFeeAmount: outstandingAfter,
+            reasonCode: paid ? 'CONDONATION_PAID_AND_APPROVED' : 'AWAITING_CONDONATION_FEE',
+            approvedBy: currentUser?.name,
+          };
+        }
+        return {
+          ...e,
+          condonationStatus: 'Rejected' as const,
+          status: outstandingAfter <= 0 ? ('Attendance Shortage' as const) : ('Attendance & Fee Block' as const),
+          reasonCode: 'CONDONATION_REJECTED_BY_EXAM_CELL',
+          approvedBy: currentUser?.name,
+        };
+      });
+
+      return {
+        ...prev,
+        studentFeeRecords: nextFeeRecords,
+        eligibilityRecords: nextEligibility,
+        studentRequests: prev.studentRequests.map((r) =>
+          r.id === reqId
+            ? {
+                ...r,
+                status: decision,
+                reviewedBy: currentUser?.name,
+                reviewedAt: ts,
+                remarks:
+                  decision === 'Approved'
+                    ? `Condonation approved for ${updatedCount} subject record(s); ${
+                        paid ? 'override granted.' : 'condonation fee assigned in Accounts.'
+                      }`
+                    : req.remarks ?? 'Condonation request rejected.',
+              }
+            : r
+        ),
+        notifications: [
+          {
+            id: uid('notif'),
+            title: `Condonation ${decision} — ${exam.name}`,
+            message:
+              decision === 'Approved'
+                ? paid
+                  ? 'Your condonation override is active; hall-ticket eligibility is unlocked for the covered subject(s).'
+                  : 'Your condonation was approved. Pay the Condonation Fee in Fees & Payments to unlock eligibility.'
+                : 'Your condonation request was rejected by the Examination Branch.',
+            type: 'Exam' as const,
+            targetRoles: ['student' as const],
+            targetStudentId: req.studentId,
+            createdBy: currentUser?.name ?? 'Examination Branch',
+            createdAt: ts,
+            readBy: [],
+          },
+          ...prev.notifications,
+        ],
+        auditLogs: [
+          {
+            id: uid('aud'),
+            actor: currentUser?.name ?? 'Exam Admin',
+            role: currentUser?.role ?? 'exam',
+            action: decision === 'Approved' ? 'APPROVE_CONDONATION_REQUEST' : 'REJECT_CONDONATION_REQUEST',
+            module: 'Examinations',
+            details: `Student condonation request ${decision.toLowerCase()} for ${req.studentId} (${exam.name}); ${updatedCount} eligibility record(s) updated`,
+            timestamp: ts,
+          },
+          ...prev.auditLogs,
+        ],
+      };
+    });
+    setToast(
+      decision === 'Approved'
+        ? 'Condonation request approved; eligibility records updated and fee assignment synced.'
+        : 'Condonation request rejected; shortage records reverted.'
+    );
+  };
+
   const handleGenerateHallTickets = () => {
     // Stage 3 critical revalidation: re-evaluate BOTH subject attendance & Accounts fee clearance live
     runEligibilityForExam(exam.id);
@@ -422,25 +550,112 @@ export default function ExaminationDashboardPage() {
     return clashes;
   };
 
-  const handleGenerateDraftTimetable = () => {
-    const baseDate = new Date(exam.examStart);
-    const created = exam.subjectIds.map((sid, idx) => {
-      const d = new Date(baseDate);
-      d.setDate(d.getDate() + idx * 2);
-      return {
-        id: uid('slot'),
-        examId: exam.id,
-        subjectId: sid,
-        date: d.toISOString().slice(0, 10),
-        shift: (idx % 2 === 0 ? 'Morning (09:30 - 12:30)' : 'Afternoon (14:00 - 17:00)') as 'Morning (09:30 - 12:30)' | 'Afternoon (14:00 - 17:00)',
-        approved: false,
-      };
-    });
+  const handleGenerateDraftSchedule = () => {
+    // PRD §3.3: one action packs subjects into day/shift cells, detects candidate clashes
+    // during generation, and seats confirmed candidates for capacity-feasible slots.
+    const confirmedRegs = examRegs.filter((r) => r.status === 'Confirmed');
+    const rooms = state.examRooms.filter((r) => r.status === 'Available');
+    if (exam.subjectIds.length === 0) {
+      setToast('No subjects attached to this examination.');
+      return;
+    }
+
+    const cells = packExamSchedule(exam.subjectIds, exam.examStart, exam.shifts);
+    const clashes = detectExamScheduleClashes(cells, confirmedRegs);
+    if (clashes.length > 0) {
+      setToast(`Draft blocked by clash: ${clashes[0].description}`);
+      return;
+    }
+
+    const policy = seatingPolicy;
+    const step = policy === 'ALTERNATE' ? 2 : 1;
+    const capacity = computeEffectiveSeatingCapacity(rooms, step);
+    const shortfalls = cells
+      .map((cell) => {
+        const candidates = confirmedRegs.filter((r) => r.subjectIds.includes(cell.subjectId)).length;
+        return { subjectId: cell.subjectId, shortfall: Math.max(0, candidates - capacity) };
+      })
+      .filter((x) => x.shortfall > 0);
+    const seatableSubjectIds = new Set(
+      cells.filter((c) => !shortfalls.some((f) => f.subjectId === c.subjectId)).map((c) => c.subjectId)
+    );
+
+    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const nextPlanVersion = Math.max(0, ...examSeating.map((a) => a.planVersion ?? 1)) + 1;
+
+    const slots = cells.map((c) => ({
+      id: uid('slot'),
+      examId: exam.id,
+      subjectId: c.subjectId,
+      date: c.date,
+      shift: c.shift as 'Morning (09:30 - 12:30)' | 'Afternoon (14:00 - 17:00)',
+      approved: false,
+    }));
+
+    const allocations: typeof state.seatingAllocations = [];
+    for (const slot of slots.filter((s) => seatableSubjectIds.has(s.subjectId))) {
+      let candidates = confirmedRegs.filter((r) => r.subjectIds.includes(slot.subjectId));
+      if (policy === 'RANDOM') {
+        candidates = [...candidates].sort(() => Math.random() - 0.5);
+      } else if (policy === 'INTERLEAVED') {
+        candidates = [...candidates].sort((a, b) => b.studentId.localeCompare(a.studentId));
+      } else {
+        candidates = [...candidates].sort((a, b) => a.studentId.localeCompare(b.studentId));
+      }
+      let roomIdx = 0;
+      let seatCounter = 1;
+      for (const reg of candidates) {
+        while (roomIdx < rooms.length && seatCounter > rooms[roomIdx].capacity) {
+          roomIdx++;
+          seatCounter = 1;
+        }
+        const room = rooms[roomIdx];
+        if (!room) break;
+        const grid = computeRoomGridSeat(seatCounter, room.columnsCount ?? 6);
+        allocations.push({
+          id: uid('seat'),
+          examId: exam.id,
+          slotId: slot.id,
+          roomId: room.id,
+          studentId: reg.studentId,
+          seatNumber: `${room.roomNumber}-${grid.seatCode}`,
+          rowLabel: grid.rowLabel,
+          colNumber: grid.colNumber,
+          planVersion: nextPlanVersion,
+          policy,
+          approved: false,
+        });
+        seatCounter += step;
+      }
+    }
+
     updateState((prev) => ({
       ...prev,
-      timetableSlots: [...prev.timetableSlots.filter((t) => t.examId !== exam.id), ...created],
+      timetableSlots: [...prev.timetableSlots.filter((t) => t.examId !== exam.id), ...slots],
+      seatingAllocations: [
+        ...prev.seatingAllocations.filter((s) => s.examId !== exam.id),
+        ...allocations,
+      ],
+      auditLogs: [
+        {
+          id: uid('aud'),
+          actor: currentUser?.name ?? 'Exam Admin',
+          role: currentUser?.role ?? 'exam',
+          action: 'GENERATE_DRAFT_SCHEDULE',
+          module: 'Examinations',
+          details: `Single-action draft for ${exam.name}: ${slots.length} slot(s), plan v${nextPlanVersion} with ${allocations.length} seat(s), ${shortfalls.length} capacity shortfall(s)`,
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
     }));
-    setToast(`Generated ${created.length} draft timetable slots with clash separation.`);
+
+    setDraftShortfalls((p) => ({ ...p, [exam.id]: shortfalls }));
+    setToast(
+      shortfalls.length
+        ? `Draft schedule generated: ${slots.length} slot(s), plan v${nextPlanVersion} with ${allocations.length} seat(s). ${shortfalls.length} subject(s) exceed room capacity (${capacity} effective seats) and remain unseated — add rooms or change the seating policy before approval.`
+        : `Draft schedule generated in one action: ${slots.length} slot(s), ${policy.toLowerCase()} seating plan v${nextPlanVersion} with ${allocations.length} seat(s).`
+    );
   };
 
   const handleApproveTimetable = () => {
@@ -453,6 +668,7 @@ export default function ExaminationDashboardPage() {
       ...prev,
       timetableSlots: prev.timetableSlots.map((t) => (t.examId === exam.id ? { ...t, approved: true } : t)),
     }));
+    setDraftShortfalls((p) => ({ ...p, [exam.id]: [] }));
     setToast('Timetable approved and published to Student Dashboard.');
   };
 
@@ -1251,6 +1467,57 @@ export default function ExaminationDashboardPage() {
             }
           />
           <Card title={`Subject-wise & Fee Eligibility Evaluations (${examElig.length})`} topAccent="amber">
+            {(() => {
+              const condRequests = state.studentRequests.filter(
+                (r) => r.type === 'Condonation' && r.examId === exam.id && r.status === 'Pending'
+              );
+              if (condRequests.length === 0) return null;
+              return (
+                <div className="mb-4 space-y-3 rounded-xl border border-amber-200 bg-amber-50/60 p-4">
+                  <p className="text-xs font-semibold text-amber-900">
+                    Student Condonation Requests ({condRequests.length}) — PRD §3.1.7 queue
+                  </p>
+                  {condRequests.map((r) => {
+                    const st = state.students.find((s) => s.id === r.studentId);
+                    const shortageSubjects = examElig.filter(
+                      (e) =>
+                        e.studentId === r.studentId &&
+                        e.attendancePct < e.requiredPct &&
+                        e.condonationStatus !== 'Approved & Paid'
+                    );
+                    return (
+                      <div key={r.id} className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-amber-200 bg-white p-3 text-xs">
+                        <div className="space-y-1">
+                          <p className="font-semibold text-slate-900">{st?.rollNumber} — {st?.name}</p>
+                          <p className="text-slate-600">
+                            Flagged subjects:{' '}
+                            {shortageSubjects.map((e) => state.subjects.find((s) => s.id === e.subjectId)?.code ?? e.subjectId).join(', ') || 'None open'}
+                          </p>
+                          <p className="text-slate-500">Reason: {r.reason}</p>
+                          <p className="text-[11px] text-slate-400">Submitted: {r.submittedAt}</p>
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleReviewCondonationRequest(r.id, 'Approved')}
+                            className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleReviewCondonationRequest(r.id, 'Rejected')}
+                            className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
             {examElig.length === 0 ? (
               <EmptyState title="No evaluations run yet" description="Click 'Run Latest Eligibility Check' to evaluate attendance and fee clearance." />
             ) : (
@@ -1422,11 +1689,11 @@ export default function ExaminationDashboardPage() {
         <div className="space-y-6">
           <SectionHeader
             title="Timetable & Shift Management"
-            description="Draft schedule, detect student subject clashes, then approve and publish."
+            description="One action drafts the schedule: subjects packed into day/shift cells, candidate clashes detected during generation, and seating allocated — then approve & publish."
             actions={
               <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={handleGenerateDraftTimetable} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                  Generate Draft Schedule
+                <button type="button" onClick={handleGenerateDraftSchedule} className="rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
+                  Generate Draft Schedule (Timetable + Shifts + Seating)
                 </button>
                 <button type="button" onClick={handleApproveTimetable} className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
                   Approve & Publish Timetable
@@ -1437,6 +1704,17 @@ export default function ExaminationDashboardPage() {
           {clashes.length > 0 && (
             <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
               {clashes.join(' ')}
+            </div>
+          )}
+          {(draftShortfalls[exam.id] ?? []).length > 0 && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+              <p className="font-semibold">Capacity shortfall(s) — these slots were generated without seating:</p>
+              <p>
+                {(draftShortfalls[exam.id] ?? [])
+                  .map((f) => `${state.subjects.find((s) => s.id === f.subjectId)?.code ?? f.subjectId} (+${f.shortfall} over capacity)`)
+                  .join(' · ')}
+                . Add examination rooms or switch the seating policy in Room & Seating, then regenerate the draft.
+              </p>
             </div>
           )}
           <Card title="Examination Schedule Slots" topAccent="blue">

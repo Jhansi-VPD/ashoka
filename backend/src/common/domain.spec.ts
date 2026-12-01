@@ -1,14 +1,18 @@
 import { decryptSensitive, encryptSensitive, maskAadhaar } from './crypto.util';
 import {
+  addIsoDays,
   computeAttendancePct,
+  computeEffectiveSeatingCapacity,
   computeGrade,
   computeGridSeat,
   computeWeightedOverallAttendance,
   computeWeightedSessionTotals,
   DEFAULT_ATTENDANCE_WEIGHTS,
   detectClassTimetableConflicts,
+  detectExamScheduleClashes,
   formatRollNumber,
   normalizeAttendanceStatusCode,
+  packExamSchedule,
   toCsv,
   validateStudentRowInput,
 } from './domain.util';
@@ -97,5 +101,41 @@ describe('CMS Domain & Security Utilities', () => {
     });
     expect(normalizeAttendanceStatusCode('od')).toBe('ON_DUTY');
     expect(normalizeAttendanceStatusCode('ml')).toBe('MEDICAL_LEAVE');
+  });
+
+  it('packs exam subjects into day/shift schedule cells in one pass (PRD §3.3)', () => {
+    const cells = packExamSchedule(
+      ['sub-a', 'sub-b', 'sub-c', 'sub-d', 'sub-e'],
+      '2026-12-18',
+      ['Morning (09:30 - 12:30)', 'Afternoon (14:00 - 17:00)']
+    );
+    expect(cells).toEqual([
+      { subjectId: 'sub-a', date: '2026-12-18', shift: 'Morning (09:30 - 12:30)' },
+      { subjectId: 'sub-b', date: '2026-12-18', shift: 'Afternoon (14:00 - 17:00)' },
+      { subjectId: 'sub-c', date: '2026-12-19', shift: 'Morning (09:30 - 12:30)' },
+      { subjectId: 'sub-d', date: '2026-12-19', shift: 'Afternoon (14:00 - 17:00)' },
+      { subjectId: 'sub-e', date: '2026-12-20', shift: 'Morning (09:30 - 12:30)' },
+    ]);
+    expect(addIsoDays('2026-12-31', 1)).toBe('2027-01-01');
+    expect(packExamSchedule(['sub-a'], '2026-12-18', []).every((c) => c.shift === 'Morning (09:30 - 12:30)')).toBe(true);
+  });
+
+  it('flags generation-time schedule clashes only for shared registered candidates', () => {
+    const cells = [
+      { subjectId: 'sub-a', date: '2026-12-18', shift: 'Morning (09:30 - 12:30)' },
+      { subjectId: 'sub-b', date: '2026-12-18', shift: 'Morning (09:30 - 12:30)' },
+      { subjectId: 'sub-c', date: '2026-12-18', shift: 'Afternoon (14:00 - 17:00)' },
+    ];
+    const regs = [{ subjectIds: ['sub-a', 'sub-b'] }, { subjectIds: ['sub-b', 'sub-c'] }];
+    const clashes = detectExamScheduleClashes(cells, regs);
+    expect(clashes).toHaveLength(1);
+    expect(clashes[0]).toMatchObject({ subjectIdA: 'sub-a', subjectIdB: 'sub-b', sharedRegistrants: 1 });
+    expect(detectExamScheduleClashes(cells, [{ subjectIds: ['sub-a'] }, { subjectIds: ['sub-c'] }])).toHaveLength(0);
+  });
+
+  it('computes effective seating capacity with alternation step', () => {
+    const rooms = [{ capacity: 30 }, { capacity: 25 }];
+    expect(computeEffectiveSeatingCapacity(rooms, 1)).toBe(55);
+    expect(computeEffectiveSeatingCapacity(rooms, 2)).toBe(28);
   });
 });

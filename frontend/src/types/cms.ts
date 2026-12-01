@@ -298,6 +298,8 @@ export interface StudentRequest {
   type: 'Elective Change' | 'Condonation' | 'Other';
   currentSubjectId?: string;
   requestedSubjectId?: string;
+  examId?: string;
+  subjectId?: string;
   reason: string;
   submittedAt: string;
   status: 'Pending' | 'Approved' | 'Rejected';

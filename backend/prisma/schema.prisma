@@ -782,6 +782,8 @@ model StudentRequest {
   type               StudentRequestType
   currentSubjectId   String?            @db.Uuid
   requestedSubjectId String?            @db.Uuid
+  examId             String?            @db.Uuid
+  subjectId          String?            @db.Uuid
   reason             String
   submittedAt        DateTime           @default(now()) @db.Timestamptz(6)
   status             ApprovalStatus     @default(PENDING)

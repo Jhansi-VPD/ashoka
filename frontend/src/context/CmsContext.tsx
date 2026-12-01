@@ -329,8 +329,10 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       );
       const att = getStudentSubjectAttendance(studentId, subjectId);
       const reqPct = exam.type === 'Supplementary' ? 0 : exam.minAttendancePct;
+      const canSitThisExam =
+        student.status === 'Active' || (exam.type === 'Supplementary' && student.status === 'Passed Out');
       const isEnrolled =
-        student.status === 'Active' &&
+        canSitThisExam &&
         (exam.type === 'Supplementary' || student.enrolledSubjectIds.includes(subjectId));
       const res = evaluateDualEligibility({
         attendancePct: att.pct,
@@ -353,7 +355,10 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     const allSubjectsPass =
       subjectChecks.length > 0 &&
       subjectChecks.every((c) => c.status === 'Eligible' || c.status === 'Approved Override');
-    const overallEligible = allSubjectsPass && feeCleared && student.status === 'Active';
+    const overallEligible =
+      allSubjectsPass &&
+      feeCleared &&
+      (student.status === 'Active' || (exam.type === 'Supplementary' && student.status === 'Passed Out'));
 
     const hasAttendanceShortage = subjectChecks.some(
       (c) => c.reasonCode === 'ATTENDANCE_SHORTAGE' || c.reasonCode === 'ATTENDANCE_AND_FEE_BLOCK'
@@ -661,9 +666,11 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         const attended = sessions.filter((s) => s.records[studentId] === 'Present').length;
         const pct = computeAttendancePct(attended, conducted, state.settings.roundingMethod);
         const reqPct = exam.type === 'Supplementary' ? 0 : exam.minAttendancePct;
-        const isEnrolled =
+        const canSitThisExam =
           Boolean(student) &&
-          student!.status === 'Active' &&
+          (student!.status === 'Active' || (exam.type === 'Supplementary' && student!.status === 'Passed Out'));
+        const isEnrolled =
+          canSitThisExam &&
           (exam.type === 'Supplementary' || student!.enrolledSubjectIds.includes(subId));
         const res = evaluateDualEligibility({
           attendancePct: pct,

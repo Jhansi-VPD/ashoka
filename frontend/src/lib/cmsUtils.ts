@@ -175,6 +175,72 @@ export function computeRoomGridSeat(
   return { rowLabel, colNumber, seatCode: `${rowLabel}${colNumber}` };
 }
 
+export function addIsoDays(isoDate: string, days: number): string {
+  const d = new Date(`${isoDate}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+export interface ExamScheduleCell {
+  subjectId: string;
+  date: string;
+  shift: string;
+}
+
+export function packExamSchedule(
+  subjectIds: string[],
+  examStartDate: string,
+  shifts: string[]
+): ExamScheduleCell[] {
+  const dayShifts = shifts.length > 0 ? shifts : ['Morning (09:30 - 12:30)'];
+  return subjectIds.map((subjectId, i) => ({
+    subjectId,
+    date: addIsoDays(examStartDate, Math.floor(i / dayShifts.length)),
+    shift: dayShifts[i % dayShifts.length],
+  }));
+}
+
+export interface ExamScheduleClash {
+  date: string;
+  shift: string;
+  subjectIdA: string;
+  subjectIdB: string;
+  sharedRegistrants: number;
+  description: string;
+}
+
+export function detectExamScheduleClashes(
+  cells: Array<{ subjectId: string; date: string; shift: string }>,
+  registrations: Array<{ subjectIds: string[] }>
+): ExamScheduleClash[] {
+  const clashes: ExamScheduleClash[] = [];
+  for (let i = 0; i < cells.length; i++) {
+    for (let j = i + 1; j < cells.length; j++) {
+      const a = cells[i];
+      const b = cells[j];
+      if (a.date !== b.date || a.shift !== b.shift) continue;
+      const shared = registrations.filter(
+        (r) => r.subjectIds.includes(a.subjectId) && r.subjectIds.includes(b.subjectId)
+      ).length;
+      if (shared > 0) {
+        clashes.push({
+          date: a.date,
+          shift: a.shift,
+          subjectIdA: a.subjectId,
+          subjectIdB: b.subjectId,
+          sharedRegistrants: shared,
+          description: `${shared} registered candidate(s) sit both subjects on ${a.date} (${a.shift})`,
+        });
+      }
+    }
+  }
+  return clashes;
+}
+
+export function computeEffectiveSeatingCapacity(rooms: Array<{ capacity: number }>, step = 1): number {
+  return rooms.reduce((acc, r) => acc + Math.floor((r.capacity + step - 1) / step), 0);
+}
+
 export interface ClassTimetableConflict {
   type: 'FACULTY_CLASH' | 'ROOM_CLASH' | 'BATCH_CLASH' | 'NON_CONSECUTIVE_LAB';
   entryAId: string;

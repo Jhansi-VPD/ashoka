@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   ConflictException,
   Controller,
@@ -11,11 +12,19 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { ApprovalStatus, DocumentSubmissionStatus, StudentRequestType, UserRole } from '@prisma/client';
+import {
+  ApprovalStatus,
+  CondonationStatus,
+  DocumentSubmissionStatus,
+  EligibilityStatus,
+  StudentRequestType,
+  UserRole,
+} from '@prisma/client';
 import { IsBoolean, IsEnum, IsInt, IsOptional, IsString } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
 import { StorageService } from '../common/storage.module';
+import { CondonationService, ExaminationsModule } from '../examinations/examinations.module';
 import { PrismaService } from '../prisma/prisma.service';
 
 class ElectiveChangeDto {
@@ -26,6 +35,8 @@ class ElectiveChangeDto {
 
 class CondonationRequestDto {
   @IsString() reason!: string;
+  @IsOptional() @IsString() examId?: string;
+  @IsOptional() @IsString() subjectId?: string;
 }
 
 class ReviewDecisionDto {
@@ -68,8 +79,24 @@ export class RequestsController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
-    private readonly storage: StorageService
+    private readonly storage: StorageService,
+    private readonly condonation: CondonationService
   ) {}
+
+  /** Single open-shortage exam for the student; ambiguous (0 or 2+) returns null. */
+  private async inferShortageExamId(studentId: string, subjectId?: string): Promise<string | null> {
+    const shortages = await this.prisma.eligibilityRecord.findMany({
+      where: {
+        studentId,
+        ...(subjectId ? { subjectId } : {}),
+        condonationStatus: { in: [CondonationStatus.NONE, CondonationStatus.REJECTED] },
+        status: { in: [EligibilityStatus.ATTENDANCE_SHORTAGE, EligibilityStatus.ATTENDANCE_AND_FEE_BLOCK] },
+      },
+      select: { examId: true },
+    });
+    const distinct = [...new Set(shortages.map((s) => s.examId))];
+    return distinct.length === 1 ? distinct[0] : null;
+  }
 
   @Roles(UserRole.STUDENT)
   @Post('requests/elective-change')
@@ -88,15 +115,57 @@ export class RequestsController {
 
   @Roles(UserRole.STUDENT)
   @Post('requests/condonation')
-  createCondonation(@CurrentUser() user: AuthUser, @Body() dto: CondonationRequestDto) {
+  async createCondonation(@CurrentUser() user: AuthUser, @Body() dto: CondonationRequestDto) {
     if (!user.studentId) throw new NotFoundException('Student profile not linked');
-    return this.prisma.studentRequest.create({
+
+    let examId = dto.examId?.trim() || null;
+    if (examId) {
+      const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
+      if (!exam) throw new NotFoundException('Examination not found');
+      if (!exam.condonationAllowed) {
+        throw new BadRequestException('Condonation is not allowed for this examination');
+      }
+    } else {
+      examId = await this.inferShortageExamId(user.studentId, dto.subjectId);
+      if (!examId) {
+        throw new BadRequestException(
+          'Could not identify a unique examination with an open attendance shortage; select the examination explicitly'
+        );
+      }
+    }
+
+    const openShortages = await this.prisma.eligibilityRecord.count({
+      where: {
+        examId,
+        studentId: user.studentId,
+        ...(dto.subjectId ? { subjectId: dto.subjectId } : {}),
+        condonationStatus: { in: [CondonationStatus.NONE, CondonationStatus.REJECTED] },
+        status: { in: [EligibilityStatus.ATTENDANCE_SHORTAGE, EligibilityStatus.ATTENDANCE_AND_FEE_BLOCK] },
+      },
+    });
+    if (openShortages === 0) {
+      throw new BadRequestException('No attendance-shortage record is open for condonation in this examination');
+    }
+
+    const request = await this.prisma.studentRequest.create({
       data: {
         studentId: user.studentId,
         type: StudentRequestType.CONDONATION,
+        examId,
+        subjectId: dto.subjectId,
         reason: dto.reason,
       },
     });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'CREATE_CONDONATION_REQUEST',
+      module: 'Requests',
+      entityId: request.id,
+      details: `Condonation requested for exam ${examId}${dto.subjectId ? ` subject ${dto.subjectId}` : ' (all shortage subjects)'}`,
+    });
+    return request;
   }
 
   @Roles(UserRole.STUDENT)
@@ -125,6 +194,39 @@ export class RequestsController {
     const req = await this.prisma.studentRequest.findUnique({ where: { id } });
     if (!req) throw new NotFoundException('Request not found');
     if (req.status !== ApprovalStatus.PENDING) throw new ConflictException('Request already processed');
+
+    // PRD §3.1.7: approving a condonation request drives the shared eligibility engine update
+    if (req.type === StudentRequestType.CONDONATION) {
+      const examId = req.examId ?? (await this.inferShortageExamId(req.studentId, req.subjectId ?? undefined));
+      if (!examId) {
+        throw new BadRequestException('Cannot apply condonation: no examination context on this request');
+      }
+      const updatedEligibility = await this.condonation.approveForStudent(
+        { examId, studentId: req.studentId, subjectId: req.subjectId },
+        user.name
+      );
+      const updated = await this.prisma.studentRequest.update({
+        where: { id },
+        data: {
+          status: ApprovalStatus.APPROVED,
+          reviewedBy: user.name,
+          reviewedAt: new Date(),
+          remarks:
+            dto.remarks ||
+            `Condonation approved for ${updatedEligibility.length} subject record(s); condonation fee assignment synced in Accounts.`,
+        },
+      });
+      await this.audit.log({
+        actorId: user.id,
+        actorName: user.name,
+        role: user.role,
+        action: 'APPROVE_STUDENT_REQUEST',
+        module: 'Requests',
+        entityId: id,
+        details: `CONDONATION approved for student ${req.studentId} (exam ${examId})`,
+      });
+      return updated;
+    }
 
     const updated = await this.prisma.$transaction(async (tx) => {
       if (req.type === StudentRequestType.ELECTIVE_CHANGE && req.currentSubjectId && req.requestedSubjectId) {
@@ -177,6 +279,18 @@ export class RequestsController {
     const req = await this.prisma.studentRequest.findUnique({ where: { id } });
     if (!req) throw new NotFoundException('Request not found');
     if (req.status !== ApprovalStatus.PENDING) throw new ConflictException('Request already processed');
+
+    if (req.type === StudentRequestType.CONDONATION) {
+      const examId = req.examId ?? (await this.inferShortageExamId(req.studentId, req.subjectId ?? undefined));
+      if (examId) {
+        // no-throw when there is nothing left to reject (e.g. already approved & paid)
+        await this.condonation.rejectForStudent(
+          { examId, studentId: req.studentId, subjectId: req.subjectId },
+          user.name
+        );
+      }
+    }
+
     const updated = await this.prisma.studentRequest.update({
       where: { id },
       data: { status: ApprovalStatus.REJECTED, reviewedBy: user.name, reviewedAt: new Date(), remarks: dto.remarks || 'Rejected' },
@@ -316,5 +430,5 @@ export class RequestsController {
   }
 }
 
-@Module({ controllers: [RequestsController] })
+@Module({ imports: [ExaminationsModule], controllers: [RequestsController] })
 export class RequestsModule {}
