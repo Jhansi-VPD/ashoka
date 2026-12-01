@@ -83,7 +83,7 @@ export default function AdminDashboardPage() {
   const [newStuGuardianMobile, setNewStuGuardianMobile] = useState('');
   const [newStuPrevQual, setNewStuPrevQual] = useState('Class XII (CBSE)');
   const [newStuBranchId, setNewStuBranchId] = useState('br-cse');
-  const [newStuSemId] = useState('sem-1');
+  const [newStuEntryType, setNewStuEntryType] = useState<'REGULAR' | 'LATERAL'>('REGULAR');
 
   // Bulk CSV registration state
   const [stuCsvText, setStuCsvText] = useState(
@@ -223,8 +223,9 @@ export default function AdminDashboardPage() {
     const branch = state.branches.find((b) => b.id === newStuBranchId) ?? state.branches[0];
     const course = state.courses.find((c) => c.id === branch?.courseId) ?? state.courses[0];
     const ay = state.academicYears.find((a) => a.isCurrent) ?? state.academicYears[0];
-    const joiningSem = state.semesters.find((s) => s.id === newStuSemId || s.number === 1) ?? state.semesters[0];
-    const semId = joiningSem?.id ?? 'sem-1';
+    const targetSemNum = newStuEntryType === 'LATERAL' ? 3 : 1;
+    const joiningSem = state.semesters.find((s) => s.number === targetSemNum) ?? state.semesters[0];
+    const semId = joiningSem?.id ?? (newStuEntryType === 'LATERAL' ? 'sem-3' : 'sem-1');
     const batch =
       state.batches.find((bt) => bt.branchId === branch?.id && bt.semesterId === semId) ?? state.batches[0];
 
@@ -241,6 +242,7 @@ export default function AdminDashboardPage() {
         dateOfBirth: newStuDob,
         gender: newStuGender,
         admissionNumber: newStuAdmissionNo || undefined,
+        admissionCategory: newStuEntryType === 'LATERAL' ? 'Lateral Entry' : 'Regular',
         guardianName: newStuGuardian || undefined,
         guardianMobile: newStuGuardianMobile || undefined,
         previousQualification: newStuPrevQual || undefined,
@@ -987,15 +989,15 @@ export default function AdminDashboardPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Joining Semester (College Entry)</label>
-                  <input
-                    readOnly
-                    value={
-                      (state.semesters.find((s) => s.id === newStuSemId || s.number === 1)?.label ?? 'Semester 1') +
-                      ' (Initial Entry — editable later by Admin)'
-                    }
-                    className="w-full rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 text-slate-600 cursor-not-allowed"
-                  />
+                  <label className="block font-semibold text-slate-600 mb-1">Admission Type / Joining Semester</label>
+                  <select
+                    value={newStuEntryType}
+                    onChange={(e) => setNewStuEntryType(e.target.value as 'REGULAR' | 'LATERAL')}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                  >
+                    <option value="REGULAR">Semester 1 — Regular Entry</option>
+                    <option value="LATERAL">Semester 3 — B.Tech Lateral Entry</option>
+                  </select>
                 </div>
                 <div className="flex items-end">
                   <button type="submit" className="w-full rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
