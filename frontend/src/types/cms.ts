@@ -75,26 +75,89 @@ export interface ProfileHistoryItem {
   modifiedAt: string;
 }
 
+export type StudentLifecycleStatus = 'Active' | 'Passed Out' | 'Discontinued' | 'Transferred' | 'Suspended';
+
+export interface StudentStatusHistoryItem {
+  id: string;
+  previousStatus: StudentLifecycleStatus;
+  newStatus: StudentLifecycleStatus;
+  effectiveDate: string;
+  reason: string;
+  changedBy: string;
+  changedAt: string;
+}
+
+export interface RollNumberConfig {
+  id: string;
+  academicYearId: string;
+  courseId: string;
+  branchId: string;
+  prefix: string;
+  yearCode: string;
+  branchCode: string;
+  sequenceLength: number;
+  nextSequence: number;
+  suffix?: string;
+  active: boolean;
+}
+
+export interface StudentImportErrorItem {
+  rowNumber: number;
+  field: string;
+  message: string;
+  name?: string;
+  email?: string;
+}
+
+export interface StudentImportBatch {
+  id: string;
+  fileName: string;
+  uploadedBy: string;
+  uploadedAt: string;
+  totalRows: number;
+  validCount: number;
+  importedCount: number;
+  failedCount: number;
+  status: 'Validated' | 'Confirmed';
+  errors: StudentImportErrorItem[];
+}
+
 export interface Student {
   id: string;
   rollNumber: string;
   registrationNumber: string;
+  admissionNumber?: string;
+  admissionDate?: string;
+  admissionCategory?: string;
   name: string;
+  dateOfBirth?: string;
+  gender?: string;
+  nationality?: string;
   institutionalEmail: string;
   personalEmail: string;
   mobile: string;
   emergencyContact: string;
   address: string;
+  guardianName?: string;
+  guardianRelation?: string;
+  guardianMobile?: string;
+  guardianEmail?: string;
+  previousQualification?: string;
+  previousInstitution?: string;
+  passingYear?: string;
   departmentId: string;
   courseId: string;
   branchId: string;
   batchId: string;
   academicYearId: string;
   semesterId: string;
-  status: 'Active' | 'Passed Out' | 'Discontinued';
+  status: StudentLifecycleStatus;
+  statusReason?: string;
+  statusEffectiveDate?: string;
   aadhaarMasked: string;
   enrolledSubjectIds: string[];
   profileHistory: ProfileHistoryItem[];
+  statusHistory?: StudentStatusHistoryItem[];
 }
 
 export interface Faculty {
@@ -174,6 +237,8 @@ export interface StudentDocumentSubmission {
   status: 'Submitted' | 'Approved' | 'Rejected';
   remarks?: string;
   allowResubmit: boolean;
+  version?: number;
+  history?: { version: number; fileName: string; status: string; remarks?: string; submittedAt: string }[];
 }
 
 export interface Certificate {
@@ -455,6 +520,8 @@ export interface CmsState {
   batches: Batch[];
   subjects: Subject[];
   students: Student[];
+  rollNumberConfigs: RollNumberConfig[];
+  studentImportBatches: StudentImportBatch[];
   faculty: Faculty[];
   facultyAllocations: FacultyAllocation[];
   attendanceSessions: AttendanceSession[];

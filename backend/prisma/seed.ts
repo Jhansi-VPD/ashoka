@@ -193,7 +193,7 @@ async function main() {
   });
 
   const aaravEnrol = await prisma.academicEnrolment.upsert({
-    where: { studentId_academicYearId_semesterId: { studentId: aarav.id, academicYearId: ay26.id, semesterId: sem3.id } },
+    where: { studentId_academicYearId: { studentId: aarav.id, academicYearId: ay26.id } },
     update: {},
     create: {
       studentId: aarav.id,
@@ -202,6 +202,21 @@ async function main() {
       branchId: branchCse.id,
       batchId: batchA.id,
       semesterId: sem3.id,
+    },
+  });
+
+  await prisma.rollNumberConfig.upsert({
+    where: { academicYearId_courseId_branchId: { academicYearId: ay26.id, courseId: courseBtech.id, branchId: branchCse.id } },
+    update: {},
+    create: {
+      academicYearId: ay26.id,
+      courseId: courseBtech.id,
+      branchId: branchCse.id,
+      prefix: 'ASH',
+      yearCode: '26',
+      branchCode: 'CSE',
+      sequenceLength: 3,
+      nextSequence: 10,
     },
   });
 

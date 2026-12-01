@@ -112,3 +112,32 @@ export function uid(prefix: string): string {
 export function randomDigits(min: number, max: number): number {
   return Math.floor(min + Math.random() * (max - min));
 }
+
+export function formatRollNumberFromConfig(
+  cfg: { prefix: string; yearCode: string; branchCode: string; sequenceLength: number; suffix?: string },
+  sequence: number
+): string {
+  const maxSeq = Math.pow(10, Math.max(1, cfg.sequenceLength)) - 1;
+  if (sequence > maxSeq) {
+    throw new Error(`Roll number sequence exhausted (max ${maxSeq})`);
+  }
+  const padded = String(sequence).padStart(Math.max(1, cfg.sequenceLength), '0');
+  return `${cfg.prefix}${cfg.yearCode}-${cfg.branchCode}-${padded}${cfg.suffix ?? ''}`;
+}
+
+export function validateStudentRegistrationFields(input: {
+  name: string;
+  email: string;
+  mobile: string;
+}): { valid: boolean; field?: string; message?: string } {
+  if (!input.name.trim()) return { valid: false, field: 'name', message: 'Full name is required' };
+  const cleanEmail = input.email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return { valid: false, field: 'email', message: 'Valid institutional email is required' };
+  }
+  const digits = input.mobile.replace(/\D/g, '');
+  if (digits.length < 10 || digits.length > 15) {
+    return { valid: false, field: 'mobile', message: 'Mobile number must be 10-15 digits' };
+  }
+  return { valid: true };
+}

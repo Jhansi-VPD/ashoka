@@ -321,24 +321,43 @@ export default function StudentDashboardPage() {
       return;
     }
     const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-    updateState((prev) => ({
-      ...prev,
-      documentSubmissions: [
-        {
-          id: uid('dsub'),
-          requestId: uploadReqId,
-          studentId: student.id,
-          fileName: uploadFileName.trim(),
-          fileSizeKb: uploadFileSize,
-          submittedAt: ts,
-          status: 'Submitted',
-          allowResubmit: true,
-        },
-        ...prev.documentSubmissions.filter(
-          (s) => !(s.requestId === uploadReqId && s.studentId === student.id)
-        ),
-      ],
-    }));
+    updateState((prev) => {
+      const existing = prev.documentSubmissions.find(
+        (s) => s.requestId === uploadReqId && s.studentId === student.id
+      );
+      const nextHistory = existing
+        ? [
+            ...(existing.history ?? []),
+            {
+              version: existing.version ?? 1,
+              fileName: existing.fileName,
+              status: existing.status,
+              remarks: existing.remarks,
+              submittedAt: existing.submittedAt,
+            },
+          ]
+        : [];
+      return {
+        ...prev,
+        documentSubmissions: [
+          {
+            id: existing?.id ?? uid('dsub'),
+            requestId: uploadReqId,
+            studentId: student.id,
+            fileName: uploadFileName.trim(),
+            fileSizeKb: uploadFileSize,
+            submittedAt: ts,
+            status: 'Submitted',
+            allowResubmit: true,
+            version: (existing?.version ?? 0) + 1,
+            history: nextHistory,
+          },
+          ...prev.documentSubmissions.filter(
+            (s) => !(s.requestId === uploadReqId && s.studentId === student.id)
+          ),
+        ],
+      };
+    });
     setUploadReqId(null);
     setUploadFileName('');
     setToast('Document uploaded securely to Private Storage and sent for review.');

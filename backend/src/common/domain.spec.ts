@@ -1,5 +1,11 @@
 import { decryptSensitive, encryptSensitive, maskAadhaar } from './crypto.util';
-import { computeAttendancePct, computeGrade, toCsv } from './domain.util';
+import {
+  computeAttendancePct,
+  computeGrade,
+  formatRollNumber,
+  toCsv,
+  validateStudentRowInput,
+} from './domain.util';
 
 describe('CMS Domain & Security Utilities', () => {
   it('computes attendance percentages with configurable rounding', () => {
@@ -26,5 +32,20 @@ describe('CMS Domain & Security Utilities', () => {
   it('exports properly escaped CSV strings', () => {
     const csv = toCsv(['Roll', 'Name'], [['24CSE001', 'Sharma, Aarav']]);
     expect(csv).toBe('Roll,Name\n24CSE001,"Sharma, Aarav"');
+  });
+
+  it('formats roll numbers and guards sequence exhaustion', () => {
+    expect(
+      formatRollNumber({ prefix: 'CS', yearCode: '26', branchCode: 'CSE', sequenceLength: 3 }, 1)
+    ).toBe('CS26-CSE-001');
+    expect(() =>
+      formatRollNumber({ prefix: 'CS', yearCode: '26', branchCode: 'CSE', sequenceLength: 2 }, 100)
+    ).toThrow(/exhausted/i);
+  });
+
+  it('validates student registration fields', () => {
+    expect(validateStudentRowInput({ name: 'Aarav', email: 'a@ashoka.edu', mobile: '9876543210' }).valid).toBe(true);
+    expect(validateStudentRowInput({ name: 'Aarav', email: 'bad', mobile: '9876543210' }).field).toBe('email');
+    expect(validateStudentRowInput({ name: 'Aarav', email: 'a@ashoka.edu', mobile: '123' }).field).toBe('mobile');
   });
 });

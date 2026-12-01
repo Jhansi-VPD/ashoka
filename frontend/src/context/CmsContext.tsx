@@ -6,8 +6,10 @@ import {
   computeAttendancePct,
   computeGrade,
   evaluateDualEligibility,
+  formatRollNumberFromConfig,
   getStudentOutstandingFee,
   uid,
+  validateStudentRegistrationFields,
 } from '@/lib/cmsUtils';
 import {
   AttendanceSession,
@@ -16,6 +18,9 @@ import {
   ExamStatus,
   MarksRecord,
   Role,
+  Student,
+  StudentImportBatch,
+  StudentImportErrorItem,
   UserAccount,
 } from '@/types/cms';
 
@@ -56,6 +61,31 @@ interface CmsContextValue {
   processPayment: (feeRecordId: string, outcome: 'Successful' | 'Pending' | 'Failed') => string;
   reconcileTransaction: (txId: string, note?: string) => string;
   runEligibilityForExam: (examId: string) => number;
+  registerStudentsBatch: (
+    rows: Array<{
+      name: string;
+      institutionalEmail: string;
+      mobile: string;
+      dateOfBirth?: string;
+      gender?: string;
+      guardianName?: string;
+      guardianMobile?: string;
+      admissionNumber?: string;
+      admissionDate?: string;
+      admissionCategory?: string;
+      previousQualification?: string;
+      nationality?: string;
+      address?: string;
+      departmentId: string;
+      courseId: string;
+      branchId: string;
+      batchId: string;
+      academicYearId: string;
+      semesterId: string;
+      subjectIds?: string[];
+    }>,
+    bulkMeta?: { fileName: string; totalRows: number; preErrors?: StudentImportErrorItem[] }
+  ) => { ok: boolean; created: Student[]; errors: StudentImportErrorItem[]; batch?: StudentImportBatch; message: string };
 }
 
 const CmsContext = createContext<CmsContextValue | null>(null);
@@ -74,6 +104,8 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
           setState({
             ...INITIAL_CMS_STATE,
             ...parsed,
+            rollNumberConfigs: parsed.rollNumberConfigs ?? INITIAL_CMS_STATE.rollNumberConfigs,
+            studentImportBatches: parsed.studentImportBatches ?? INITIAL_CMS_STATE.studentImportBatches,
             examDayAttendance: parsed.examDayAttendance ?? INITIAL_CMS_STATE.examDayAttendance,
             settings: { ...INITIAL_CMS_STATE.settings, ...(parsed.settings ?? {}) },
           });
@@ -614,6 +646,194 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     return evaluated.length;
   };
 
+  const registerStudentsBatch: CmsContextValue['registerStudentsBatch'] = (rows, bulkMeta) => {
+    const ts = nowStr();
+    const created: Student[] = [];
+    const errors: StudentImportErrorItem[] = [...(bulkMeta?.preErrors ?? [])];
+
+    updateState((prev) => {
+      const nextConfigs = prev.rollNumberConfigs.map((c) => ({ ...c }));
+      const existingEmails = new Set(prev.students.map((s) => s.institutionalEmail.toLowerCase()));
+      const existingRolls = new Set(prev.students.map((s) => s.rollNumber));
+      const existingAdmNos = new Set(
+        prev.students.map((s) => s.admissionNumber).filter((x): x is string => Boolean(x))
+      );
+      const nextStudents = [...prev.students];
+      const nextUsers = [...prev.users];
+
+      rows.forEach((row, idx) => {
+        const check = validateStudentRegistrationFields({
+          name: row.name,
+          email: row.institutionalEmail,
+          mobile: row.mobile,
+        });
+        if (!check.valid) {
+          errors.push({ rowNumber: idx + 1, field: check.field!, message: check.message!, name: row.name, email: row.institutionalEmail });
+          return;
+        }
+        const email = row.institutionalEmail.trim().toLowerCase();
+        if (existingEmails.has(email)) {
+          errors.push({ rowNumber: idx + 1, field: 'email', message: `Duplicate email: ${email}`, name: row.name, email });
+          return;
+        }
+        if (row.admissionNumber && existingAdmNos.has(row.admissionNumber.trim())) {
+          errors.push({ rowNumber: idx + 1, field: 'admissionNumber', message: `Duplicate admission no: ${row.admissionNumber}`, name: row.name, email });
+          return;
+        }
+        const ay = prev.academicYears.find((x) => x.id === row.academicYearId);
+        const crs = prev.courses.find((x) => x.id === row.courseId);
+        const br = prev.branches.find((x) => x.id === row.branchId);
+        const sem = prev.semesters.find((x) => x.id === row.semesterId);
+        const bat = prev.batches.find((x) => x.id === row.batchId);
+        if (!ay || !crs || !br || !sem || !bat) {
+          errors.push({ rowNumber: idx + 1, field: 'academic', message: 'Invalid academic structure mapping', name: row.name, email });
+          return;
+        }
+
+        const cfg = nextConfigs.find(
+          (c) => c.active && c.academicYearId === row.academicYearId && c.courseId === row.courseId && c.branchId === row.branchId
+        );
+        let roll = '';
+        if (cfg) {
+          try {
+            roll = formatRollNumberFromConfig(cfg, cfg.nextSequence);
+            cfg.nextSequence += 1;
+          } catch (err) {
+            errors.push({ rowNumber: idx + 1, field: 'rollNumber', message: err instanceof Error ? err.message : 'Roll sequence limit', name: row.name, email });
+            return;
+          }
+        } else {
+          roll = `ASH26-${br.code}-${String(nextStudents.length + 1).padStart(3, '0')}`;
+        }
+        if (existingRolls.has(roll)) {
+          errors.push({ rowNumber: idx + 1, field: 'rollNumber', message: `Roll number conflict: ${roll}`, name: row.name, email });
+          return;
+        }
+
+        const coreSubIds = prev.subjects
+          .filter((s) => s.branchId === row.branchId && s.semesterId === row.semesterId && !s.isElective)
+          .map((s) => s.id);
+        const stuId = uid('stu');
+        const newStu: Student = {
+          id: stuId,
+          rollNumber: roll,
+          registrationNumber: `REG2026${String(1000 + nextStudents.length + 1)}`,
+          admissionNumber: row.admissionNumber?.trim() || undefined,
+          admissionDate: row.admissionDate || ts.slice(0, 10),
+          admissionCategory: row.admissionCategory || 'Merit',
+          name: row.name.trim(),
+          dateOfBirth: row.dateOfBirth,
+          gender: row.gender,
+          nationality: row.nationality || 'Indian',
+          institutionalEmail: email,
+          personalEmail: email,
+          mobile: row.mobile.trim(),
+          emergencyContact: row.guardianMobile?.trim() || 'Pending Update',
+          address: row.address?.trim() || 'Campus Hostel',
+          guardianName: row.guardianName?.trim(),
+          guardianMobile: row.guardianMobile?.trim(),
+          previousQualification: row.previousQualification?.trim(),
+          departmentId: row.departmentId || crs.departmentId,
+          courseId: row.courseId,
+          branchId: row.branchId,
+          batchId: row.batchId,
+          academicYearId: row.academicYearId,
+          semesterId: row.semesterId,
+          status: 'Active',
+          aadhaarMasked: 'XXXX-XXXX-0000',
+          enrolledSubjectIds: row.subjectIds && row.subjectIds.length > 0 ? row.subjectIds : coreSubIds,
+          profileHistory: [
+            {
+              id: uid('ph'),
+              field: 'Registration',
+              previousValue: 'None',
+              newValue: `${roll} (${ay.label} · ${br.code})`,
+              modifiedBy: currentUser?.name ?? 'Admin',
+              modifiedAt: ts,
+            },
+          ],
+          statusHistory: [],
+        };
+
+        existingEmails.add(email);
+        existingRolls.add(roll);
+        if (newStu.admissionNumber) existingAdmNos.add(newStu.admissionNumber);
+        nextStudents.unshift(newStu);
+        created.push(newStu);
+
+        if (!nextUsers.some((u) => u.email.toLowerCase() === email)) {
+          nextUsers.push({
+            id: uid('usr'),
+            email,
+            password: 'Student@123',
+            name: newStu.name,
+            role: 'student',
+            refId: stuId,
+            active: true,
+            permissions: ['student.self.view', 'student.self.edit_contact', 'exam.register', 'fee.pay'],
+          });
+        }
+      });
+
+      const batchRecord: StudentImportBatch | undefined = bulkMeta
+        ? {
+            id: uid('imp'),
+            fileName: bulkMeta.fileName,
+            uploadedBy: currentUser?.name ?? 'Admin',
+            uploadedAt: ts,
+            totalRows: bulkMeta.totalRows,
+            validCount: rows.length,
+            importedCount: created.length,
+            failedCount: errors.length,
+            status: 'Confirmed',
+            errors,
+          }
+        : undefined;
+
+      return {
+        ...prev,
+        students: nextStudents,
+        users: nextUsers,
+        rollNumberConfigs: nextConfigs,
+        studentImportBatches: batchRecord ? [batchRecord, ...prev.studentImportBatches] : prev.studentImportBatches,
+        auditLogs:
+          created.length > 0
+            ? [
+                {
+                  id: uid('aud'),
+                  actor: currentUser?.name ?? 'Admin',
+                  role: currentUser?.role ?? 'admin',
+                  action: bulkMeta ? 'BULK_IMPORT_STUDENTS' : 'REGISTER_STUDENT',
+                  module: 'Student Management',
+                  details: bulkMeta
+                    ? `Imported ${created.length}/${bulkMeta.totalRows} student(s) from ${bulkMeta.fileName}`
+                    : `Registered ${created[0].name} (${created[0].rollNumber}) with Student login account`,
+                  timestamp: ts,
+                },
+                ...prev.auditLogs,
+              ]
+            : prev.auditLogs,
+      };
+    });
+
+    if (created.length === 0) {
+      return {
+        ok: false,
+        created,
+        errors,
+        message: errors[0]?.message ?? 'No valid student records could be created.',
+      };
+    }
+    return {
+      ok: true,
+      created,
+      errors,
+      message: bulkMeta
+        ? `Imported ${created.length} student(s); ${errors.length} failed row(s). Login password: Student@123`
+        : `Registered ${created[0].name} (${created[0].rollNumber}) and provisioned login account (Student@123).`,
+    };
+  };
+
   return (
     <CmsContext.Provider
       value={{
@@ -632,6 +852,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         processPayment,
         reconcileTransaction,
         runEligibilityForExam,
+        registerStudentsBatch,
       }}
     >
       {children}

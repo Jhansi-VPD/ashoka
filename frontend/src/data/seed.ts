@@ -225,6 +225,21 @@ export const INITIAL_CMS_STATE: CmsState = {
       profileHistory: [],
     },
   ],
+  rollNumberConfigs: [
+    {
+      id: 'rnc-btech-cse-26',
+      academicYearId: 'ay-26',
+      courseId: 'crs-btech',
+      branchId: 'br-cse',
+      prefix: 'ASH',
+      yearCode: '26',
+      branchCode: 'CSE',
+      sequenceLength: 3,
+      nextSequence: 5,
+      active: true,
+    },
+  ],
+  studentImportBatches: [],
   faculty: [
     {
       id: 'fac-1',

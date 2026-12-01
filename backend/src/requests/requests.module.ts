@@ -209,10 +209,33 @@ export class RequestsController {
   @Post('document-requests/:id/submit')
   async submitDoc(@CurrentUser() user: AuthUser, @Param('id') requestId: string, @Body() dto: SubmitDocDto) {
     if (!user.studentId) throw new NotFoundException('Student profile not linked');
+    const existing = await this.prisma.studentDocumentSubmission.findUnique({
+      where: { requestId_studentId: { requestId, studentId: user.studentId } },
+    });
     const storageUri = this.storage.buildPrivateUri('student-documents', user.studentId, dto.fileName);
+    const nextHistory = existing
+      ? [
+          ...(Array.isArray(existing.reviewHistory) ? (existing.reviewHistory as object[]) : []),
+          {
+            version: existing.version,
+            fileName: existing.fileName,
+            status: existing.status,
+            remarks: existing.remarks ?? null,
+            submittedAt: existing.submittedAt,
+          },
+        ]
+      : [];
     return this.prisma.studentDocumentSubmission.upsert({
       where: { requestId_studentId: { requestId, studentId: user.studentId } },
-      update: { fileName: dto.fileName, fileSizeKb: dto.fileSizeKb, storageUri, status: DocumentSubmissionStatus.SUBMITTED, submittedAt: new Date() },
+      update: {
+        fileName: dto.fileName,
+        fileSizeKb: dto.fileSizeKb,
+        storageUri,
+        version: (existing?.version ?? 1) + 1,
+        reviewHistory: nextHistory,
+        status: DocumentSubmissionStatus.SUBMITTED,
+        submittedAt: new Date(),
+      },
       create: { requestId, studentId: user.studentId, fileName: dto.fileName, fileSizeKb: dto.fileSizeKb, storageUri },
     });
   }

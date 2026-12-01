@@ -21,6 +21,8 @@ enum StudentStatus {
   ACTIVE
   PASSED_OUT
   DISCONTINUED
+  TRANSFERRED
+  SUSPENDED
 }
 
 enum AttendanceStatus {
@@ -176,6 +178,7 @@ model AcademicYear {
   batches            Batch[]
   students           Student[]
   enrolments         AcademicEnrolment[]
+  rollNumberConfigs  RollNumberConfig[]
   facultyAllocations FacultyAllocation[]
   feeStructures      FeeStructure[]
   studentFeeRecords  StudentFeeRecord[]
@@ -192,6 +195,7 @@ model Course {
   branches           Branch[]
   students           Student[]
   enrolments         AcademicEnrolment[]
+  rollNumberConfigs  RollNumberConfig[]
   facultyAllocations FacultyAllocation[]
   feeStructures      FeeStructure[]
   examinations       Examination[]
@@ -210,6 +214,7 @@ model Branch {
   subjects           Subject[]
   students           Student[]
   enrolments         AcademicEnrolment[]
+  rollNumberConfigs  RollNumberConfig[]
   facultyAllocations FacultyAllocation[]
   feeStructures      FeeStructure[]
   examinations       Examination[]
@@ -224,6 +229,7 @@ model Semester {
   subjects           Subject[]
   students           Student[]
   enrolments         AcademicEnrolment[]
+  semesterEnrolments StudentSemesterEnrolment[]
   facultyAllocations FacultyAllocation[]
   feeStructures      FeeStructure[]
   studentFeeRecords  StudentFeeRecord[]
@@ -242,6 +248,7 @@ model Batch {
 
   students           Student[]
   enrolments         AcademicEnrolment[]
+  semesterEnrolments StudentSemesterEnrolment[]
   facultyAllocations FacultyAllocation[]
   attendanceSessions AttendanceSession[]
   documentRequests   DocumentRequest[]
@@ -273,27 +280,42 @@ model Subject {
 }
 
 model Student {
-  id                 String        @id @default(uuid()) @db.Uuid
-  userId             String?       @unique @db.Uuid
-  rollNumber         String        @unique
-  registrationNumber String        @unique
-  name               String
-  institutionalEmail String        @unique
-  personalEmail      String?
-  mobile             String
-  emergencyContact   String
-  address            String
-  aadhaarEncrypted   String?
-  aadhaarMasked      String
-  departmentId       String        @db.Uuid
-  courseId           String        @db.Uuid
-  branchId           String        @db.Uuid
-  batchId            String        @db.Uuid
-  academicYearId     String        @db.Uuid
-  semesterId         String        @db.Uuid
-  status             StudentStatus @default(ACTIVE)
-  createdAt          DateTime      @default(now()) @db.Timestamptz(6)
-  updatedAt          DateTime      @updatedAt @db.Timestamptz(6)
+  id                    String        @id @default(uuid()) @db.Uuid
+  userId                String?       @unique @db.Uuid
+  rollNumber            String        @unique
+  registrationNumber    String        @unique
+  admissionNumber       String?       @unique
+  admissionDate         String?
+  admissionCategory     String?
+  name                  String
+  dateOfBirth           String?
+  gender                String?
+  nationality           String?       @default("Indian")
+  institutionalEmail    String        @unique
+  personalEmail         String?
+  mobile                String
+  emergencyContact      String
+  address               String
+  guardianName          String?
+  guardianRelation      String?
+  guardianMobile        String?
+  guardianEmail         String?
+  previousQualification String?
+  previousInstitution   String?
+  passingYear           String?
+  aadhaarEncrypted      String?
+  aadhaarMasked         String
+  departmentId          String        @db.Uuid
+  courseId              String        @db.Uuid
+  branchId              String        @db.Uuid
+  batchId               String        @db.Uuid
+  academicYearId        String        @db.Uuid
+  semesterId            String        @db.Uuid
+  status                StudentStatus @default(ACTIVE)
+  statusReason          String?
+  statusEffectiveDate   String?
+  createdAt             DateTime      @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime      @updatedAt @db.Timestamptz(6)
 
   user               User?                       @relation(fields: [userId], references: [id])
   department         Department                  @relation(fields: [departmentId], references: [id])
@@ -303,8 +325,10 @@ model Student {
   academicYear       AcademicYear                @relation(fields: [academicYearId], references: [id])
   semester           Semester                    @relation(fields: [semesterId], references: [id])
   enrolments         AcademicEnrolment[]
+  semesterEnrolments StudentSemesterEnrolment[]
   subjectEnrolments  StudentSubjectEnrolment[]
   profileHistory     StudentProfileHistory[]
+  statusHistory      StudentStatusHistory[]
   attendanceRecords  AttendanceRecord[]
   corrections        AttendanceCorrection[]
   documentSubmissions StudentDocumentSubmission[]
@@ -333,6 +357,62 @@ model StudentProfileHistory {
   student       Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
 }
 
+model StudentStatusHistory {
+  id             String        @id @default(uuid()) @db.Uuid
+  studentId      String        @db.Uuid
+  previousStatus StudentStatus
+  newStatus      StudentStatus
+  effectiveDate  String
+  reason         String
+  changedBy      String
+  changedAt      DateTime      @default(now()) @db.Timestamptz(6)
+  student        Student       @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+model RollNumberConfig {
+  id             String       @id @default(uuid()) @db.Uuid
+  academicYearId String       @db.Uuid
+  courseId       String       @db.Uuid
+  branchId       String       @db.Uuid
+  prefix         String       @default("ASH")
+  yearCode       String       @default("26")
+  branchCode     String       @default("CSE")
+  sequenceLength Int          @default(3)
+  nextSequence   Int          @default(1)
+  suffix         String?
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(6)
+  academicYear   AcademicYear @relation(fields: [academicYearId], references: [id])
+  course         Course       @relation(fields: [courseId], references: [id])
+  branch         Branch       @relation(fields: [branchId], references: [id])
+
+  @@unique([academicYearId, courseId, branchId])
+}
+
+model StudentImportBatch {
+  id            String               @id @default(uuid()) @db.Uuid
+  fileName      String
+  uploadedBy    String
+  uploadedAt    DateTime             @default(now()) @db.Timestamptz(6)
+  totalRows     Int
+  validCount    Int                  @default(0)
+  importedCount Int                  @default(0)
+  failedCount   Int                  @default(0)
+  status        String               @default("VALIDATED")
+  errors        StudentImportError[]
+}
+
+model StudentImportError {
+  id        String             @id @default(uuid()) @db.Uuid
+  batchId   String             @db.Uuid
+  rowNumber Int
+  field     String
+  message   String
+  rawRow    Json?
+  batch     StudentImportBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+}
+
 model AcademicEnrolment {
   id             String       @id @default(uuid()) @db.Uuid
   studentId      String       @db.Uuid
@@ -349,9 +429,26 @@ model AcademicEnrolment {
   batch          Batch        @relation(fields: [batchId], references: [id])
   semester       Semester     @relation(fields: [semesterId], references: [id])
 
-  subjectEnrolments StudentSubjectEnrolment[]
+  semesterEnrolments StudentSemesterEnrolment[]
+  subjectEnrolments  StudentSubjectEnrolment[]
 
-  @@unique([studentId, academicYearId, semesterId])
+  @@unique([studentId, academicYearId])
+}
+
+model StudentSemesterEnrolment {
+  id                  String            @id @default(uuid()) @db.Uuid
+  academicEnrolmentId String            @db.Uuid
+  studentId           String            @db.Uuid
+  semesterId          String            @db.Uuid
+  batchId             String            @db.Uuid
+  status              String            @default("Active")
+  effectiveFrom       DateTime          @default(now()) @db.Date
+  academicEnrolment   AcademicEnrolment @relation(fields: [academicEnrolmentId], references: [id], onDelete: Cascade)
+  student             Student           @relation(fields: [studentId], references: [id])
+  semester            Semester          @relation(fields: [semesterId], references: [id])
+  batch               Batch             @relation(fields: [batchId], references: [id])
+
+  @@unique([academicEnrolmentId, semesterId])
 }
 
 model StudentSubjectEnrolment {
@@ -483,6 +580,8 @@ model StudentDocumentSubmission {
   fileName      String
   storageUri    String
   fileSizeKb    Int
+  version       Int                      @default(1)
+  reviewHistory Json                     @default("[]")
   submittedAt   DateTime                 @default(now()) @db.Timestamptz(6)
   status        DocumentSubmissionStatus @default(SUBMITTED)
   remarks       String?

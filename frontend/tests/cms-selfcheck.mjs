@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
-import { computeAttendancePct, computeGrade, evaluateDualEligibility } from '../src/lib/cmsUtils.ts';
+import {
+  computeAttendancePct,
+  computeGrade,
+  evaluateDualEligibility,
+  formatRollNumberFromConfig,
+  validateStudentRegistrationFields,
+} from '../src/lib/cmsUtils.ts';
 import { INITIAL_CMS_STATE } from '../src/data/seed.ts';
 
 // Verify attendance percentage & rounding rules
@@ -41,4 +47,16 @@ assert.equal(
   'FEE_DUE'
 );
 
-console.log('CMS self-check assertions passed: attendance rounding, grading, dual-condition eligibility, and all 5 role credentials verified.');
+// Verify Student Management roll number format & validation rules
+assert.equal(
+  formatRollNumberFromConfig({ prefix: 'CS', yearCode: '26', branchCode: 'CSE', sequenceLength: 3 }, 1),
+  'CS26-CSE-001'
+);
+assert.throws(() =>
+  formatRollNumberFromConfig({ prefix: 'CS', yearCode: '26', branchCode: 'CSE', sequenceLength: 2 }, 100)
+);
+assert.equal(validateStudentRegistrationFields({ name: 'Aarav', email: 'a@ashoka.edu', mobile: '9876543210' }).valid, true);
+assert.equal(validateStudentRegistrationFields({ name: 'Aarav', email: 'bad', mobile: '9876543210' }).field, 'email');
+assert.equal(validateStudentRegistrationFields({ name: 'Aarav', email: 'a@ashoka.edu', mobile: '123' }).field, 'mobile');
+
+console.log('CMS self-check assertions passed: attendance rounding, grading, dual eligibility, roll config, student validation, and 5 roles verified.');

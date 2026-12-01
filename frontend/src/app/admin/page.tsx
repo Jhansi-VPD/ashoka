@@ -26,6 +26,7 @@ import {
   Badge,
   Card,
   EmptyState,
+  Modal,
   NotificationTimeline,
   SectionHeader,
   StatCard,
@@ -34,23 +35,81 @@ import {
   WelcomeBanner,
 } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
-import { computeAttendancePct, downloadCsv, formatCurrency, uid } from '@/lib/cmsUtils';
-import { InstitutionSettings, Student } from '@/types/cms';
+import {
+  computeAttendancePct,
+  downloadCsv,
+  formatCurrency,
+  formatRollNumberFromConfig,
+  uid,
+  validateStudentRegistrationFields,
+} from '@/lib/cmsUtils';
+import { InstitutionSettings, Student, StudentLifecycleStatus } from '@/types/cms';
 
 export default function AdminDashboardPage() {
-  const { state, currentUser, updateState, getStudentSubjectAttendance, markNotificationRead } = useCms();
+  const {
+    state,
+    currentUser,
+    updateState,
+    getStudentSubjectAttendance,
+    markNotificationRead,
+    registerStudentsBatch,
+  } = useCms();
   const [tab, setTab] = useState('overview');
   const [toast, setToast] = useState<string | null>(null);
 
   const isSuperAdmin = currentUser?.adminLevel === 'super_admin';
 
-  // Student search & registration
+  // Student management sub-navigation & forms
+  const [stuView, setStuView] = useState<'directory' | 'register' | 'bulk' | 'rollconfig' | 'enrolments' | 'certificates'>('directory');
   const [stuQuery, setStuQuery] = useState('');
+  const [stuStatusFilter, setStuStatusFilter] = useState<string>('all');
   const [newStuName, setNewStuName] = useState('');
   const [newStuEmail, setNewStuEmail] = useState('');
   const [newStuMobile, setNewStuMobile] = useState('');
+  const [newStuDob, setNewStuDob] = useState('2006-05-14');
+  const [newStuGender, setNewStuGender] = useState('Male');
+  const [newStuAdmissionNo, setNewStuAdmissionNo] = useState('');
+  const [newStuGuardian, setNewStuGuardian] = useState('');
+  const [newStuGuardianMobile, setNewStuGuardianMobile] = useState('');
+  const [newStuPrevQual, setNewStuPrevQual] = useState('Class XII (CBSE)');
+  const [newStuBranchId, setNewStuBranchId] = useState('br-cse');
+  const [newStuSemId, setNewStuSemId] = useState('sem-3');
+
+  // Bulk CSV registration state
+  const [stuCsvText, setStuCsvText] = useState(
+    'Full Name,Email,Mobile,Admission No,Branch Code,Semester\nIshaan Kapur,ishaan.k@ashoka.edu,9876501122,ADM2026-101,CSE,3\nNeha Joshi,neha.j@ashoka.edu,bad-mobile,ADM2026-102,CSE,3\nRiya Sharma,aarav.sharma@ashoka.edu,9876501133,ADM2026-103,CSE,3'
+  );
+  const [stuBulkPreview, setStuBulkPreview] = useState<{
+    fileName: string;
+    totalRows: number;
+    validRows: Parameters<typeof registerStudentsBatch>[0];
+    errors: { rowNumber: number; field: string; message: string; name?: string; email?: string }[];
+  } | null>(null);
+
+  // Roll Number configuration state
+  const defaultRollCfg = state.rollNumberConfigs?.[0];
+  const [cfgPrefix, setCfgPrefix] = useState(defaultRollCfg?.prefix ?? 'ASH');
+  const [cfgYear, setCfgYear] = useState(defaultRollCfg?.yearCode ?? '26');
+  const [cfgBranch, setCfgBranch] = useState(defaultRollCfg?.branchCode ?? 'CSE');
+  const [cfgSeqLen, setCfgSeqLen] = useState(defaultRollCfg?.sequenceLength ?? 3);
+  const [cfgNextSeq, setCfgNextSeq] = useState(defaultRollCfg?.nextSequence ?? 5);
+  const [cfgSuffix, setCfgSuffix] = useState(defaultRollCfg?.suffix ?? '');
+
+  // Academic Enrolment & Progression form
+  const [enrolStuId, setEnrolStuId] = useState('stu-1');
+  const [enrolSemId, setEnrolSemId] = useState('sem-3');
+  const [enrolBatchId, setEnrolBatchId] = useState('bat-cse-a');
+
+  // Certificates form (System-Generated OR Uploaded)
   const [certStudentId, setCertStudentId] = useState('stu-1');
   const [certTitle, setCertTitle] = useState('Course Completion / Bonafide Certificate');
+  const [certMethod, setCertMethod] = useState<'Template' | 'Uploaded'>('Template');
+  const [certFileName, setCertFileName] = useState('');
+
+  // Profile & Lifecycle modal
+  const [inspectStudentId, setInspectStudentId] = useState<string | null>(null);
+  const [lifecycleNextStatus, setLifecycleNextStatus] = useState<StudentLifecycleStatus>('Passed Out');
+  const [lifecycleReason, setLifecycleReason] = useState('');
 
   // Faculty creation
   const [newFacName, setNewFacName] = useState('');
@@ -112,60 +171,262 @@ export default function AdminDashboardPage() {
 
   const handleRegisterStudent = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newStuName.trim() || !newStuEmail.trim()) {
-      setToast('Student name and email are required.');
+    const branch = state.branches.find((b) => b.id === newStuBranchId) ?? state.branches[0];
+    const course = state.courses.find((c) => c.id === branch?.courseId) ?? state.courses[0];
+    const ay = state.academicYears.find((a) => a.isCurrent) ?? state.academicYears[0];
+    const batch =
+      state.batches.find((bt) => bt.branchId === branch?.id && bt.semesterId === newStuSemId) ?? state.batches[0];
+
+    if (!branch || !course || !ay || !batch) {
+      setToast('Configure Academic Year, Course, Branch, and Batch before registering students.');
       return;
     }
-    const nextNum = state.students.length + 1;
-    const roll = `26CSE${String(nextNum).padStart(3, '0')}`;
-    const reg = `REG2026${String(1000 + nextNum)}`;
-    const newStu: Student = {
-      id: uid('stu'),
-      rollNumber: roll,
-      registrationNumber: reg,
-      name: newStuName.trim(),
-      institutionalEmail: newStuEmail.trim(),
-      personalEmail: newStuEmail.trim(),
-      mobile: newStuMobile.trim() || '+91 98000 00000',
-      emergencyContact: 'Pending Update',
-      address: 'Campus Hostel / Gurugram',
-      departmentId: 'dept-cse',
-      courseId: 'crs-btech',
-      branchId: 'br-cse',
-      batchId: 'bat-cse-a',
-      academicYearId: 'ay-26',
-      semesterId: 'sem-3',
-      status: 'Active',
-      aadhaarMasked: 'XXXX-XXXX-0000',
-      enrolledSubjectIds: ['sub-dbms', 'sub-os', 'sub-cn', 'sub-ai'],
-      profileHistory: [],
-    };
+
+    const res = registerStudentsBatch([
+      {
+        name: newStuName,
+        institutionalEmail: newStuEmail,
+        mobile: newStuMobile,
+        dateOfBirth: newStuDob,
+        gender: newStuGender,
+        admissionNumber: newStuAdmissionNo || undefined,
+        guardianName: newStuGuardian || undefined,
+        guardianMobile: newStuGuardianMobile || undefined,
+        previousQualification: newStuPrevQual || undefined,
+        departmentId: branch.departmentId,
+        courseId: course.id,
+        branchId: branch.id,
+        batchId: batch.id,
+        academicYearId: ay.id,
+        semesterId: newStuSemId,
+      },
+    ]);
+    if (!res.ok) {
+      setToast(res.message);
+      return;
+    }
+    setNewStuName('');
+    setNewStuEmail('');
+    setNewStuMobile('');
+    setNewStuAdmissionNo('');
+    setToast(res.message);
+    setStuView('directory');
+  };
+
+  const handlePreviewBulkStudentCsv = () => {
+    const lines = stuCsvText.split('\n').map((l) => l.trim()).filter(Boolean);
+    const dataLines = lines[0]?.toLowerCase().includes('email') ? lines.slice(1) : lines;
+    const validRows: Parameters<typeof registerStudentsBatch>[0] = [];
+    const errors: { rowNumber: number; field: string; message: string; name?: string; email?: string }[] = [];
+    const existingEmails = new Set(state.students.map((s) => s.institutionalEmail.toLowerCase()));
+    const seenEmails = new Set<string>();
+    const ay = state.academicYears.find((a) => a.isCurrent) ?? state.academicYears[0];
+
+    dataLines.forEach((line, idx) => {
+      const [name = '', email = '', mobile = '', admNo = '', brCode = 'CSE', semNum = '3'] = line
+        .split(',')
+        .map((c) => c.trim());
+      const check = validateStudentRegistrationFields({ name, email, mobile });
+      if (!check.valid) {
+        errors.push({ rowNumber: idx + 1, field: check.field!, message: check.message!, name, email });
+        return;
+      }
+      const cleanEmail = email.toLowerCase();
+      if (seenEmails.has(cleanEmail) || existingEmails.has(cleanEmail)) {
+        errors.push({ rowNumber: idx + 1, field: 'email', message: `Duplicate email: ${cleanEmail}`, name, email });
+        return;
+      }
+      const br = state.branches.find((b) => b.code.toUpperCase() === brCode.toUpperCase());
+      const sem = state.semesters.find((s) => String(s.number) === semNum);
+      const crs = br ? state.courses.find((c) => c.id === br.courseId) : undefined;
+      const bat = state.batches.find((bt) => bt.branchId === br?.id && bt.semesterId === sem?.id) ?? state.batches[0];
+      if (!br || !sem || !crs || !ay || !bat) {
+        errors.push({ rowNumber: idx + 1, field: 'academic', message: `Unknown Branch (${brCode}) or Semester (${semNum})`, name, email });
+        return;
+      }
+      seenEmails.add(cleanEmail);
+      validRows.push({
+        name,
+        institutionalEmail: cleanEmail,
+        mobile,
+        admissionNumber: admNo || undefined,
+        departmentId: br.departmentId,
+        courseId: crs.id,
+        branchId: br.id,
+        batchId: bat.id,
+        academicYearId: ay.id,
+        semesterId: sem.id,
+      });
+    });
+
+    setStuBulkPreview({
+      fileName: `bulk_students_${new Date().toISOString().slice(0, 10)}.csv`,
+      totalRows: dataLines.length,
+      validRows,
+      errors,
+    });
+  };
+
+  const handleConfirmBulkStudentImport = () => {
+    if (!stuBulkPreview) return;
+    const res = registerStudentsBatch(stuBulkPreview.validRows, {
+      fileName: stuBulkPreview.fileName,
+      totalRows: stuBulkPreview.totalRows,
+      preErrors: stuBulkPreview.errors,
+    });
+    setStuBulkPreview(null);
+    setToast(res.message);
+  };
+
+  const handleSaveRollNumberConfig = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cfgPrefix.trim() || !cfgBranch.trim() || cfgSeqLen < 1 || cfgNextSeq < 1) {
+      setToast('Provide valid roll number prefix, branch code, and positive sequence numbers.');
+      return;
+    }
+    const br = state.branches.find((b) => b.code.toUpperCase() === cfgBranch.toUpperCase()) ?? state.branches[0];
+    const ay = state.academicYears.find((a) => a.isCurrent) ?? state.academicYears[0];
+    const crs = state.courses.find((c) => c.id === br?.courseId) ?? state.courses[0];
+    if (!br || !ay || !crs) return;
+
     updateState((prev) => ({
       ...prev,
-      students: [newStu, ...prev.students],
+      rollNumberConfigs: [
+        {
+          id: defaultRollCfg?.id ?? uid('rnc'),
+          academicYearId: ay.id,
+          courseId: crs.id,
+          branchId: br.id,
+          prefix: cfgPrefix.trim().toUpperCase(),
+          yearCode: cfgYear.trim(),
+          branchCode: cfgBranch.trim().toUpperCase(),
+          sequenceLength: Number(cfgSeqLen),
+          nextSequence: Number(cfgNextSeq),
+          suffix: cfgSuffix.trim() || undefined,
+          active: true,
+        },
+        ...(prev.rollNumberConfigs ?? []).filter((c) => c.id !== defaultRollCfg?.id),
+      ],
+    }));
+    setToast(
+      `Roll number rule saved. Next generated ID: ${formatRollNumberFromConfig(
+        { prefix: cfgPrefix.trim().toUpperCase(), yearCode: cfgYear.trim(), branchCode: cfgBranch.trim().toUpperCase(), sequenceLength: Number(cfgSeqLen), suffix: cfgSuffix.trim() || undefined },
+        Number(cfgNextSeq)
+      )}`
+    );
+  };
+
+  const handleEnrolOrProgressStudent = (e: React.FormEvent) => {
+    e.preventDefault();
+    const stu = state.students.find((s) => s.id === enrolStuId);
+    if (!stu) return;
+    if (stu.status === 'Discontinued') {
+      setToast(`Blocked: ${stu.name} is Discontinued and must be formally reactivated before enrolment.`);
+      return;
+    }
+    const coreSubs = state.subjects
+      .filter((s) => s.branchId === stu.branchId && s.semesterId === enrolSemId && !s.isElective)
+      .map((s) => s.id);
+    const semLabel = state.semesters.find((x) => x.id === enrolSemId)?.label ?? enrolSemId;
+    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+
+    updateState((prev) => ({
+      ...prev,
+      students: prev.students.map((s) =>
+        s.id === stu.id
+          ? {
+              ...s,
+              semesterId: enrolSemId,
+              batchId: enrolBatchId,
+              enrolledSubjectIds: Array.from(new Set([...s.enrolledSubjectIds, ...coreSubs])),
+              profileHistory: [
+                {
+                  id: uid('ph'),
+                  field: 'Semester Enrolment',
+                  previousValue: prev.semesters.find((x) => x.id === s.semesterId)?.label ?? s.semesterId,
+                  newValue: semLabel,
+                  modifiedBy: currentUser?.name ?? 'Admin',
+                  modifiedAt: ts,
+                },
+                ...s.profileHistory,
+              ],
+            }
+          : s
+      ),
       auditLogs: [
         {
           id: uid('aud'),
           actor: currentUser?.name ?? 'Admin',
           role: 'admin',
-          action: 'REGISTER_STUDENT',
+          action: 'ACADEMIC_ENROLMENT_UPDATE',
           module: 'Student Management',
-          details: `Registered ${newStu.name} (${roll})`,
-          timestamp: new Date().toISOString().slice(0, 16).replace('T', ' '),
+          details: `Progressed/enrolled ${stu.rollNumber} to ${semLabel}`,
+          timestamp: ts,
         },
         ...prev.auditLogs,
       ],
     }));
-    setNewStuName('');
-    setNewStuEmail('');
-    setNewStuMobile('');
-    setToast(`Registered student ${newStu.name} with auto-generated Roll No ${roll}.`);
+    setToast(`Updated academic enrolment for ${stu.name} (${semLabel}). Previous academic history preserved.`);
+  };
+
+  const handleTransitionStudentLifecycle = (e: React.FormEvent) => {
+    e.preventDefault();
+    const stu = state.students.find((s) => s.id === inspectStudentId);
+    if (!stu || !lifecycleReason.trim()) {
+      setToast('Mandatory audit reason is required for status transitions.');
+      return;
+    }
+    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const effDate = ts.slice(0, 10);
+    updateState((prev) => ({
+      ...prev,
+      students: prev.students.map((s) =>
+        s.id === stu.id
+          ? {
+              ...s,
+              status: lifecycleNextStatus,
+              statusReason: lifecycleReason.trim(),
+              statusEffectiveDate: effDate,
+              statusHistory: [
+                {
+                  id: uid('sh'),
+                  previousStatus: s.status,
+                  newStatus: lifecycleNextStatus,
+                  effectiveDate: effDate,
+                  reason: lifecycleReason.trim(),
+                  changedBy: currentUser?.name ?? 'Admin',
+                  changedAt: ts,
+                },
+                ...(s.statusHistory ?? []),
+              ],
+            }
+          : s
+      ),
+      auditLogs: [
+        {
+          id: uid('aud'),
+          actor: currentUser?.name ?? 'Admin',
+          role: 'admin',
+          action: 'STUDENT_LIFECYCLE_CHANGE',
+          module: 'Student Management',
+          details: `${stu.rollNumber}: ${stu.status} -> ${lifecycleNextStatus} (${lifecycleReason.trim()})`,
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    setLifecycleReason('');
+    setToast(`Updated ${stu.name} lifecycle status to ${lifecycleNextStatus}. Historical records preserved.`);
   };
 
   const handleIssueCertificate = (e: React.FormEvent) => {
     e.preventDefault();
     const st = state.students.find((s) => s.id === certStudentId);
     if (!st || !certTitle.trim()) return;
+    if (certMethod === 'Uploaded' && !certFileName.trim()) {
+      setToast('Provide the certificate PDF/image filename when uploading an existing certificate.');
+      return;
+    }
     const certNo = `ASH-CERT-2026-${Math.floor(1000 + Math.random() * 8999)}`;
     const ts = new Date().toISOString().slice(0, 10);
     updateState((prev) => ({
@@ -178,8 +439,8 @@ export default function AdminDashboardPage() {
           type: 'Official',
           certificateNo: certNo,
           issuedAt: ts,
-          source: 'Template',
-          fileName: `${certNo.toLowerCase()}.pdf`,
+          source: certMethod,
+          fileName: certMethod === 'Uploaded' ? certFileName.trim() : `${certNo.toLowerCase()}.pdf`,
         },
         ...prev.certificates,
       ],
@@ -187,7 +448,7 @@ export default function AdminDashboardPage() {
         {
           id: uid('notif'),
           title: `Certificate Issued: ${certTitle.trim()}`,
-          message: `Certificate ${certNo} is now available in your Certificates section.`,
+          message: `Certificate ${certNo} (${certMethod}) is now available in your Certificates section.`,
           type: 'Certificate',
           targetRoles: ['student'],
           targetStudentId: st.id,
@@ -198,7 +459,8 @@ export default function AdminDashboardPage() {
         ...prev.notifications,
       ],
     }));
-    setToast(`Issued certificate ${certNo} to ${st.name}.`);
+    setCertFileName('');
+    setToast(`${certMethod === 'Uploaded' ? 'Uploaded' : 'Generated'} certificate ${certNo} for ${st.name}.`);
   };
 
   const handleAllocateFaculty = (e: React.FormEvent) => {
@@ -428,80 +690,383 @@ export default function AdminDashboardPage() {
       {/* STUDENT MANAGEMENT */}
       {tab === 'students' && (
         <div className="space-y-6">
-          <SectionHeader
-            title="Student Management & Certificates"
-            description="Register students with auto roll numbers, manage lifecycle status, and issue official certificates."
-            actions={
-              <input
-                value={stuQuery}
-                onChange={(e) => setStuQuery(e.target.value)}
-                placeholder="Search name or roll no..."
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
-              />
-            }
-          />
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <Card title="Register New Student (Auto Roll Number)" topAccent="blue">
-              <form onSubmit={handleRegisterStudent} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <input value={newStuName} onChange={(e) => setNewStuName(e.target.value)} placeholder="Full Name" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
-                <input type="email" value={newStuEmail} onChange={(e) => setNewStuEmail(e.target.value)} placeholder="Institutional Email" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
-                <input value={newStuMobile} onChange={(e) => setNewStuMobile(e.target.value)} placeholder="Mobile Number" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
-                <button type="submit" className="sm:col-span-3 rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
-                  Register & Create Semester 3 Enrolment
-                </button>
-              </form>
-            </Card>
-
-            <Card title="Issue Student Certificate" topAccent="cyan">
-              <form onSubmit={handleIssueCertificate} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <select value={certStudentId} onChange={(e) => setCertStudentId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
-                  {state.students.map((s) => <option key={s.id} value={s.id}>{s.rollNumber} — {s.name}</option>)}
-                </select>
-                <input value={certTitle} onChange={(e) => setCertTitle(e.target.value)} placeholder="Certificate Title" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
-                <button type="submit" className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
-                  <FileCheck2 className="h-3.5 w-3.5" /> Generate & Publish Certificate
-                </button>
-              </form>
-            </Card>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard tag="Total" label="Student Records" value={state.students.length} accent="blue" icon={<GraduationCap className="h-5 w-5" />} onClick={() => { setStuView('directory'); setStuStatusFilter('all'); }} />
+            <StatCard tag="Active" label="Currently Enrolled" value={state.students.filter((s) => s.status === 'Active').length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} onClick={() => { setStuView('directory'); setStuStatusFilter('Active'); }} />
+            <StatCard tag="Alumni" label="Passed Out Students" value={state.students.filter((s) => s.status === 'Passed Out').length} accent="cyan" icon={<Users className="h-5 w-5" />} onClick={() => { setStuView('directory'); setStuStatusFilter('Passed Out'); }} />
+            <StatCard tag="Imports" label="Bulk Import Batches" value={(state.studentImportBatches ?? []).length} accent="amber" icon={<Download className="h-5 w-5" />} onClick={() => setStuView('bulk')} />
           </div>
 
-          <Card title="Institutional Student Directory" topAccent="amber">
-            <TableWrap>
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                <tr>
-                  <th className="px-4 py-2.5">Roll No</th>
-                  <th className="px-4 py-2.5">Reg No</th>
-                  <th className="px-4 py-2.5">Name</th>
-                  <th className="px-4 py-2.5">Branch / Sem</th>
-                  <th className="px-4 py-2.5">Aadhaar (Masked)</th>
-                  <th className="px-4 py-2.5">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {state.students
-                  .filter(
-                    (s) =>
-                      !stuQuery.trim() ||
-                      s.name.toLowerCase().includes(stuQuery.toLowerCase()) ||
-                      s.rollNumber.toLowerCase().includes(stuQuery.toLowerCase())
-                  )
-                  .map((s) => {
-                    const br = state.branches.find((b) => b.id === s.branchId);
-                    const sem = state.semesters.find((x) => x.id === s.semesterId);
-                    return (
-                      <tr key={s.id}>
-                        <td className="px-4 py-2.5 font-mono font-semibold">{s.rollNumber}</td>
-                        <td className="px-4 py-2.5 font-mono text-slate-500">{s.registrationNumber}</td>
-                        <td className="px-4 py-2.5 font-medium text-slate-900">{s.name}</td>
-                        <td className="px-4 py-2.5">{br?.code} · {sem?.label}</td>
-                        <td className="px-4 py-2.5 font-mono text-slate-500">{s.aadhaarMasked}</td>
-                        <td className="px-4 py-2.5"><Badge>{s.status}</Badge></td>
+          <SectionHeader
+            title="Student Management Module"
+            description="Single source of student identity, atomic roll numbers, bulk import, academic enrolments, lifecycle transitions, and certificates."
+            actions={
+              <div className="flex flex-wrap gap-1.5">
+                {([
+                  ['directory', 'All Students'],
+                  ['register', 'Add Student'],
+                  ['bulk', 'Bulk Import & History'],
+                  ['rollconfig', 'Roll Number Settings'],
+                  ['enrolments', 'Academic Enrolments'],
+                  ['certificates', 'Certificates'],
+                ] as const).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setStuView(key)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold border ${
+                      stuView === key
+                        ? 'bg-[#14233C] text-white border-[#14233C]'
+                        : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            }
+          />
+
+          {stuView === 'directory' && (
+            <Card
+              title="Institutional Student Directory"
+              topAccent="blue"
+              action={
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={stuStatusFilter}
+                    onChange={(e) => setStuStatusFilter(e.target.value)}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="Active">Active</option>
+                    <option value="Passed Out">Passed Out</option>
+                    <option value="Discontinued">Discontinued</option>
+                    <option value="Transferred">Transferred</option>
+                    <option value="Suspended">Suspended</option>
+                  </select>
+                  <input
+                    value={stuQuery}
+                    onChange={(e) => setStuQuery(e.target.value)}
+                    placeholder="Search roll no, reg no, name, email..."
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                  />
+                </div>
+              }
+            >
+              <TableWrap>
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2.5">Roll No</th>
+                    <th className="px-4 py-2.5">Reg No</th>
+                    <th className="px-4 py-2.5">Name & Email</th>
+                    <th className="px-4 py-2.5">Branch / Sem</th>
+                    <th className="px-4 py-2.5">Status</th>
+                    <th className="px-4 py-2.5 text-right">Profile & Lifecycle</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {state.students
+                    .filter((s) => {
+                      const q = stuQuery.trim().toLowerCase();
+                      const matchQ =
+                        !q ||
+                        s.name.toLowerCase().includes(q) ||
+                        s.rollNumber.toLowerCase().includes(q) ||
+                        s.registrationNumber.toLowerCase().includes(q) ||
+                        s.institutionalEmail.toLowerCase().includes(q);
+                      const matchS = stuStatusFilter === 'all' || s.status === stuStatusFilter;
+                      return matchQ && matchS;
+                    })
+                    .map((s) => {
+                      const br = state.branches.find((b) => b.id === s.branchId);
+                      const sem = state.semesters.find((x) => x.id === s.semesterId);
+                      return (
+                        <tr key={s.id}>
+                          <td className="px-4 py-2.5 font-mono font-semibold">{s.rollNumber}</td>
+                          <td className="px-4 py-2.5 font-mono text-slate-500">{s.registrationNumber}</td>
+                          <td className="px-4 py-2.5">
+                            <p className="font-medium text-slate-900">{s.name}</p>
+                            <p className="text-[11px] text-slate-500">{s.institutionalEmail}</p>
+                          </td>
+                          <td className="px-4 py-2.5">{br?.code} · {sem?.label}</td>
+                          <td className="px-4 py-2.5"><Badge tone={s.status === 'Active' ? 'green' : s.status === 'Passed Out' ? 'blue' : 'red'}>{s.status}</Badge></td>
+                          <td className="px-4 py-2.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setInspectStudentId(s.id);
+                                setLifecycleNextStatus(s.status === 'Active' ? 'Passed Out' : 'Active');
+                              }}
+                              className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-[#0052CC] hover:bg-blue-50"
+                            >
+                              Inspect / Lifecycle
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </TableWrap>
+            </Card>
+          )}
+
+          {stuView === 'register' && (
+            <Card title="Single Student Registration & Account Provisioning" topAccent="blue" subtitle="Validates fields + academic structure, generates atomic roll number, creates enrolment, and provisions Student login.">
+              <form onSubmit={handleRegisterStudent} className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Full Name *</label>
+                  <input required value={newStuName} onChange={(e) => setNewStuName(e.target.value)} placeholder="e.g. Kavya Nair" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Institutional Email *</label>
+                  <input required type="email" value={newStuEmail} onChange={(e) => setNewStuEmail(e.target.value)} placeholder="kavya.n@ashoka.edu" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Mobile Number *</label>
+                  <input required value={newStuMobile} onChange={(e) => setNewStuMobile(e.target.value)} placeholder="9876543219" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Date of Birth</label>
+                  <input type="date" value={newStuDob} onChange={(e) => setNewStuDob(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Gender</label>
+                  <select value={newStuGender} onChange={(e) => setNewStuGender(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+                    <option>Male</option>
+                    <option>Female</option>
+                    <option>Other</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Admission No</label>
+                  <input value={newStuAdmissionNo} onChange={(e) => setNewStuAdmissionNo(e.target.value)} placeholder="ADM2026-099" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Guardian Name</label>
+                  <input value={newStuGuardian} onChange={(e) => setNewStuGuardian(e.target.value)} placeholder="Parent / Guardian" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Guardian Mobile</label>
+                  <input value={newStuGuardianMobile} onChange={(e) => setNewStuGuardianMobile(e.target.value)} placeholder="+91 98000 11223" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Previous Qualification</label>
+                  <input value={newStuPrevQual} onChange={(e) => setNewStuPrevQual(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Branch</label>
+                  <select value={newStuBranchId} onChange={(e) => setNewStuBranchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+                    {state.branches.map((b) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Semester</label>
+                  <select value={newStuSemId} onChange={(e) => setNewStuSemId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+                    {state.semesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                  </select>
+                </div>
+                <div className="flex items-end">
+                  <button type="submit" className="w-full rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
+                    Register, Enrol & Provision Login
+                  </button>
+                </div>
+              </form>
+            </Card>
+          )}
+
+          {stuView === 'bulk' && (
+            <div className="space-y-6">
+              <Card
+                title="Bulk Student Registration (CSV Import)"
+                topAccent="amber"
+                subtitle="Validates row-by-row before creating students. Supports partial success without overwriting existing profiles."
+                action={
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadCsv(
+                        'student_import_template.csv',
+                        ['Full Name', 'Email', 'Mobile', 'Admission No', 'Branch Code', 'Semester'],
+                        [['Student A', 'student.a@ashoka.edu', '9876543210', 'ADM2026-201', 'CSE', '3']]
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
+                  >
+                    <Download className="h-3.5 w-3.5" /> Download CSV Template
+                  </button>
+                }
+              >
+                <div className="space-y-3 text-xs">
+                  <textarea rows={5} value={stuCsvText} onChange={(e) => setStuCsvText(e.target.value)} className="w-full rounded-lg border border-slate-300 p-2.5 font-mono text-xs" />
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={handlePreviewBulkStudentCsv} className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-semibold hover:bg-slate-50">
+                      Validate & Preview Rows
+                    </button>
+                    {stuBulkPreview && stuBulkPreview.validRows.length > 0 && (
+                      <button type="button" onClick={handleConfirmBulkStudentImport} className="rounded-lg bg-emerald-600 px-3.5 py-2 font-semibold text-white hover:bg-emerald-700">
+                        Confirm Import ({stuBulkPreview.validRows.length} Valid / {stuBulkPreview.errors.length} Failed)
+                      </button>
+                    )}
+                    {stuBulkPreview && stuBulkPreview.errors.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadCsv(
+                            'failed_rows_report.csv',
+                            ['Row', 'Field', 'Error', 'Name', 'Email'],
+                            stuBulkPreview.errors.map((err) => [err.rowNumber, err.field, err.message, err.name ?? '', err.email ?? ''])
+                          )
+                        }
+                        className="rounded-lg bg-rose-50 px-3 py-2 font-semibold text-rose-700 hover:bg-rose-100"
+                      >
+                        Download Failed-Row Report
+                      </button>
+                    )}
+                  </div>
+                  {stuBulkPreview && (
+                    <div className="rounded-lg border border-slate-200 divide-y divide-slate-100">
+                      {stuBulkPreview.validRows.map((r, i) => (
+                        <div key={`v-${i}`} className="flex items-center justify-between px-3 py-1.5">
+                          <span className="font-mono">{r.name} · {r.institutionalEmail} · {r.mobile}</span>
+                          <Badge tone="green">Valid</Badge>
+                        </div>
+                      ))}
+                      {stuBulkPreview.errors.map((err, i) => (
+                        <div key={`e-${i}`} className="flex items-center justify-between px-3 py-1.5 bg-rose-50/40">
+                          <span className="font-mono">Row {err.rowNumber}: {err.name || err.email || '-'}</span>
+                          <Badge tone="red">{err.field}: {err.message}</Badge>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </Card>
+
+              <Card title="Bulk Import History" topAccent="cyan">
+                {(state.studentImportBatches ?? []).length === 0 ? (
+                  <EmptyState title="No bulk imports yet" description="Validated and confirmed import batches are logged here." />
+                ) : (
+                  <TableWrap>
+                    <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                      <tr>
+                        <th className="px-4 py-2.5">Batch File</th>
+                        <th className="px-4 py-2.5">Uploaded By</th>
+                        <th className="px-4 py-2.5 text-right">Total</th>
+                        <th className="px-4 py-2.5 text-right">Imported</th>
+                        <th className="px-4 py-2.5 text-right">Failed</th>
                       </tr>
-                    );
-                  })}
-              </tbody>
-            </TableWrap>
-          </Card>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs">
+                      {(state.studentImportBatches ?? []).map((b) => (
+                        <tr key={b.id}>
+                          <td className="px-4 py-2.5 font-mono">{b.fileName}</td>
+                          <td className="px-4 py-2.5">{b.uploadedBy} ({b.uploadedAt})</td>
+                          <td className="px-4 py-2.5 text-right">{b.totalRows}</td>
+                          <td className="px-4 py-2.5 text-right font-semibold text-emerald-700">{b.importedCount}</td>
+                          <td className="px-4 py-2.5 text-right font-semibold text-rose-700">{b.failedCount}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </TableWrap>
+                )}
+              </Card>
+            </div>
+          )}
+
+          {stuView === 'rollconfig' && (
+            <Card title="Roll Number Pattern Configuration" topAccent="blue" subtitle="Single & Bulk registrations atomically reserve sequences from this rule.">
+              <form onSubmit={handleSaveRollNumberConfig} className="space-y-4 text-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Prefix</label>
+                    <input value={cfgPrefix} onChange={(e) => setCfgPrefix(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Year Code</label>
+                    <input value={cfgYear} onChange={(e) => setCfgYear(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Branch Code</label>
+                    <input value={cfgBranch} onChange={(e) => setCfgBranch(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Seq Length</label>
+                    <input type="number" min={1} max={6} value={cfgSeqLen} onChange={(e) => setCfgSeqLen(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Next Sequence</label>
+                    <input type="number" min={1} value={cfgNextSeq} onChange={(e) => setCfgNextSeq(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Optional Suffix</label>
+                    <input value={cfgSuffix} onChange={(e) => setCfgSuffix(e.target.value)} placeholder="Optional" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50/70 px-4 py-3">
+                  <span>
+                    Live Roll Number Preview:{' '}
+                    <strong className="font-mono text-[#0052CC]">
+                      {(() => {
+                        try {
+                          return formatRollNumberFromConfig({ prefix: cfgPrefix, yearCode: cfgYear, branchCode: cfgBranch, sequenceLength: cfgSeqLen, suffix: cfgSuffix }, cfgNextSeq);
+                        } catch (err) {
+                          return err instanceof Error ? err.message : 'Invalid format';
+                        }
+                      })()}
+                    </strong>
+                  </span>
+                  <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
+                    Save Roll Number Rule
+                  </button>
+                </div>
+              </form>
+            </Card>
+          )}
+
+          {stuView === 'enrolments' && (
+            <Card title="Academic Enrolment & Semester Progression" topAccent="green" subtitle="Maintains one academic-year enrolment per student while recording semester transitions and subject mappings.">
+              <form onSubmit={handleEnrolOrProgressStudent} className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+                <select value={enrolStuId} onChange={(e) => setEnrolStuId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+                  {state.students.map((s) => (
+                    <option key={s.id} value={s.id}>{s.rollNumber} — {s.name} ({s.status})</option>
+                  ))}
+                </select>
+                <select value={enrolSemId} onChange={(e) => setEnrolSemId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+                  {state.semesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                </select>
+                <select value={enrolBatchId} onChange={(e) => setEnrolBatchId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+                  {state.batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </select>
+                <button type="submit" className="rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-700">
+                  Enrol / Progress Semester
+                </button>
+              </form>
+            </Card>
+          )}
+
+          {stuView === 'certificates' && (
+            <Card title="Issue Official Certificate (Template Generation or Upload)" topAccent="cyan">
+              <form onSubmit={handleIssueCertificate} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <select value={certStudentId} onChange={(e) => setCertStudentId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+                  {state.students.map((s) => <option key={s.id} value={s.id}>{s.rollNumber} — {s.name} ({s.status})</option>)}
+                </select>
+                <select value={certMethod} onChange={(e) => setCertMethod(e.target.value as 'Template' | 'Uploaded')} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+                  <option value="Template">Method B: Generate from Template</option>
+                  <option value="Uploaded">Method A: Upload Existing Certificate</option>
+                </select>
+                <input value={certTitle} onChange={(e) => setCertTitle(e.target.value)} placeholder="Certificate Title" className="rounded-lg border border-slate-300 px-3 py-2" />
+                {certMethod === 'Uploaded' ? (
+                  <input value={certFileName} onChange={(e) => setCertFileName(e.target.value)} placeholder="Uploaded File Name (e.g. bonafide_signed.pdf)" className="rounded-lg border border-slate-300 px-3 py-2" />
+                ) : (
+                  <div className="flex items-center px-3 text-slate-500">Auto-assigns unique certificate number</div>
+                )}
+                <button type="submit" className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-700">
+                  <FileCheck2 className="h-3.5 w-3.5" /> {certMethod === 'Uploaded' ? 'Upload & Link Certificate' : 'Generate & Publish Certificate'}
+                </button>
+              </form>
+            </Card>
+          )}
         </div>
       )}
 
@@ -1119,6 +1684,66 @@ export default function AdminDashboardPage() {
           </div>
         </div>
       )}
+
+      <Modal open={!!inspectStudentId} onClose={() => setInspectStudentId(null)} title="Student Permanent Profile & Lifecycle" maxWidth="max-w-2xl">
+        {(() => {
+          const stu: Student | undefined = state.students.find((s) => s.id === inspectStudentId);
+          if (!stu) return null;
+          const certs = state.certificates.filter((c) => c.studentId === stu.id);
+          const docs = state.documentSubmissions.filter((d) => d.studentId === stu.id);
+          return (
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-3 border border-slate-200">
+                <div><span className="text-slate-500">Name:</span> <strong>{stu.name}</strong></div>
+                <div><span className="text-slate-500">Roll No:</span> <strong className="font-mono">{stu.rollNumber}</strong></div>
+                <div><span className="text-slate-500">Email:</span> <strong>{stu.institutionalEmail}</strong></div>
+                <div><span className="text-slate-500">Current Status:</span> <Badge>{stu.status}</Badge></div>
+                <div><span className="text-slate-500">Guardian:</span> <strong>{stu.guardianName ?? stu.emergencyContact}</strong></div>
+                <div><span className="text-slate-500">Certificates / Docs:</span> <strong>{certs.length} certs · {docs.length} docs</strong></div>
+              </div>
+
+              <form onSubmit={handleTransitionStudentLifecycle} className="space-y-2 rounded-lg border border-amber-200 bg-amber-50/50 p-3">
+                <p className="font-semibold text-slate-800">Lifecycle Status Transition (Preserves Academic History)</p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <select value={lifecycleNextStatus} onChange={(e) => setLifecycleNextStatus(e.target.value as StudentLifecycleStatus)} className="rounded border border-slate-300 bg-white px-2.5 py-1.5">
+                    <option value="Active">Active (Reactivate)</option>
+                    <option value="Passed Out">Passed Out (Graduated)</option>
+                    <option value="Discontinued">Discontinued</option>
+                    <option value="Transferred">Transferred</option>
+                    <option value="Suspended">Suspended</option>
+                  </select>
+                  <input
+                    required
+                    value={lifecycleReason}
+                    onChange={(e) => setLifecycleReason(e.target.value)}
+                    placeholder="Mandatory transition reason..."
+                    className="sm:col-span-2 rounded border border-slate-300 px-2.5 py-1.5"
+                  />
+                </div>
+                <button type="submit" className="rounded-lg bg-[#0061F2] px-3.5 py-1.5 font-semibold text-white hover:bg-[#0052CC]">
+                  Apply Lifecycle Transition
+                </button>
+              </form>
+
+              <div>
+                <p className="font-semibold text-slate-700 mb-1">Profile & Status History ({stu.profileHistory.length + (stu.statusHistory?.length ?? 0)})</p>
+                <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 rounded border border-slate-200 px-3">
+                  {(stu.statusHistory ?? []).map((sh) => (
+                    <div key={sh.id} className="py-1.5">
+                      <span className="font-semibold">{sh.previousStatus} → {sh.newStatus}</span> · {sh.reason} ({sh.changedBy}, {sh.changedAt})
+                    </div>
+                  ))}
+                  {stu.profileHistory.map((ph) => (
+                    <div key={ph.id} className="py-1.5">
+                      <span className="font-semibold">{ph.field}:</span> {ph.previousValue} → {ph.newValue} ({ph.modifiedBy})
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
     </DashboardShell>
   );
 }
