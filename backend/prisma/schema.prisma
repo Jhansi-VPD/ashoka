@@ -186,6 +186,7 @@ model AcademicYear {
   feeStructures      FeeStructure[]
   studentFeeRecords  StudentFeeRecord[]
   examinations       Examination[]
+  classTimetables    ClassTimetableVersion[]
 }
 
 model Course {
@@ -202,6 +203,7 @@ model Course {
   facultyAllocations FacultyAllocation[]
   feeStructures      FeeStructure[]
   examinations       Examination[]
+  classTimetables    ClassTimetableVersion[]
 }
 
 model Branch {
@@ -221,6 +223,7 @@ model Branch {
   facultyAllocations FacultyAllocation[]
   feeStructures      FeeStructure[]
   examinations       Examination[]
+  classTimetables    ClassTimetableVersion[]
 }
 
 model Semester {
@@ -237,6 +240,7 @@ model Semester {
   feeStructures      FeeStructure[]
   studentFeeRecords  StudentFeeRecord[]
   examinations       Examination[]
+  classTimetables    ClassTimetableVersion[]
 }
 
 model Batch {
@@ -255,6 +259,8 @@ model Batch {
   facultyAllocations FacultyAllocation[]
   attendanceSessions AttendanceSession[]
   documentRequests   DocumentRequest[]
+  classTimetables    ClassTimetableVersion[]
+  timetableEntries   ClassTimetableEntry[]
 
   @@unique([name, branchId, semesterId, academicYearId])
 }
@@ -280,6 +286,7 @@ model Subject {
   eligibilityRecords  EligibilityRecord[]
   timetableSlots      ExamTimetableSlot[]
   marksRecords        MarksRecord[]
+  classTimetableEntries ClassTimetableEntry[]
 }
 
 model Student {
@@ -484,6 +491,7 @@ model Faculty {
 
   allocations        FacultyAllocation[]
   attendanceSessions AttendanceSession[]
+  timetableEntries   ClassTimetableEntry[]
 }
 
 model FacultyAllocation {
@@ -510,20 +518,22 @@ model FacultyAllocation {
 }
 
 model AttendanceSession {
-  id          String        @id @default(uuid()) @db.Uuid
-  facultyId   String        @db.Uuid
-  subjectId   String        @db.Uuid
-  batchId     String        @db.Uuid
-  date        String
-  period      String
-  status      SessionStatus @default(DRAFT)
-  submittedAt DateTime?     @db.Timestamptz(6)
-  lockedAt    DateTime?     @db.Timestamptz(6)
-  lockedBy    String?
-  lockReason  String?
-  faculty     Faculty       @relation(fields: [facultyId], references: [id])
-  subject     Subject       @relation(fields: [subjectId], references: [id])
-  batch       Batch         @relation(fields: [batchId], references: [id])
+  id               String               @id @default(uuid()) @db.Uuid
+  facultyId        String               @db.Uuid
+  subjectId        String               @db.Uuid
+  batchId          String               @db.Uuid
+  timetableEntryId String?              @db.Uuid
+  date             String
+  period           String
+  status           SessionStatus        @default(DRAFT)
+  submittedAt      DateTime?            @db.Timestamptz(6)
+  lockedAt         DateTime?            @db.Timestamptz(6)
+  lockedBy         String?
+  lockReason       String?
+  faculty          Faculty              @relation(fields: [facultyId], references: [id])
+  subject          Subject              @relation(fields: [subjectId], references: [id])
+  batch            Batch                @relation(fields: [batchId], references: [id])
+  timetableEntry   ClassTimetableEntry? @relation(fields: [timetableEntryId], references: [id])
 
   records       AttendanceRecord[]
   corrections   AttendanceCorrection[]
@@ -865,6 +875,7 @@ model ExamRoom {
 
   seatingAllocations SeatingAllocation[]
   examDayAttendance  ExamCandidateAttendance[]
+  classTimetableEntries ClassTimetableEntry[]
 }
 
 model SeatingPlan {
@@ -1021,4 +1032,79 @@ model InstitutionSetting {
   value     Json
   updatedBy String?
   updatedAt DateTime @updatedAt @db.Timestamptz(6)
+}
+
+model TimetablePeriod {
+  id           String  @id @default(uuid()) @db.Uuid
+  periodNumber Int     @unique
+  name         String
+  startTime    String
+  endTime      String
+  periodType   String  @default("CLASS")
+  active       Boolean @default(true)
+}
+
+model ClassTimetableVersion {
+  id             String       @id @default(uuid()) @db.Uuid
+  academicYearId String       @db.Uuid
+  courseId       String       @db.Uuid
+  branchId       String       @db.Uuid
+  semesterId     String       @db.Uuid
+  batchId        String       @db.Uuid
+  versionNumber  Int          @default(1)
+  creationMethod String       @default("MANUAL")
+  status         String       @default("DRAFT")
+  effectiveFrom  String
+  effectiveTo    String
+  createdBy      String
+  approvedBy     String?
+  publishedAt    DateTime?    @db.Timestamptz(6)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(6)
+  academicYear   AcademicYear @relation(fields: [academicYearId], references: [id])
+  course         Course       @relation(fields: [courseId], references: [id])
+  branch         Branch       @relation(fields: [branchId], references: [id])
+  semester       Semester     @relation(fields: [semesterId], references: [id])
+  batch          Batch        @relation(fields: [batchId], references: [id])
+
+  entries ClassTimetableEntry[]
+
+  @@unique([batchId, versionNumber])
+}
+
+model ClassTimetableEntry {
+  id            String                @id @default(uuid()) @db.Uuid
+  versionId     String                @db.Uuid
+  subjectId     String                @db.Uuid
+  facultyId     String                @db.Uuid
+  batchId       String                @db.Uuid
+  roomId        String?               @db.Uuid
+  roomLabel     String
+  dayOfWeek     String
+  classType     String                @default("THEORY")
+  periodNumbers Int[]
+  startTime     String
+  endTime       String
+  version       ClassTimetableVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  subject       Subject               @relation(fields: [subjectId], references: [id])
+  faculty       Faculty               @relation(fields: [facultyId], references: [id])
+  batch         Batch                 @relation(fields: [batchId], references: [id])
+  room          ExamRoom?             @relation(fields: [roomId], references: [id])
+
+  changeRequests     TimetableChangeRequest[]
+  attendanceSessions AttendanceSession[]
+}
+
+model TimetableChangeRequest {
+  id              String              @id @default(uuid()) @db.Uuid
+  entryId         String              @db.Uuid
+  requestedBy     String
+  proposedDay     String
+  proposedPeriods Int[]
+  proposedRoom    String
+  reason          String
+  status          ApprovalStatus      @default(PENDING)
+  reviewedBy      String?
+  reviewedAt      DateTime?           @db.Timestamptz(6)
+  remarks         String?
+  entry           ClassTimetableEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
 }

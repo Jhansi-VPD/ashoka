@@ -20,6 +20,7 @@ import { ReportsModule } from './reports/reports.module';
 import { RequestsModule } from './requests/requests.module';
 import { ResultsModule } from './results/results.module';
 import { StudentsModule } from './students/students.module';
+import { TimetablesModule } from './timetables/timetables.module';
 
 @Module({
   imports: [
@@ -39,6 +40,7 @@ import { StudentsModule } from './students/students.module';
     NotificationsModule,
     ReportsModule,
     AdminModule,
+    TimetablesModule,
   ],
   controllers: [HealthController],
   providers: [

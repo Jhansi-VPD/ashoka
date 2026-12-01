@@ -106,6 +106,10 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
             ...parsed,
             rollNumberConfigs: parsed.rollNumberConfigs ?? INITIAL_CMS_STATE.rollNumberConfigs,
             studentImportBatches: parsed.studentImportBatches ?? INITIAL_CMS_STATE.studentImportBatches,
+            timetablePeriods: parsed.timetablePeriods ?? INITIAL_CMS_STATE.timetablePeriods,
+            classTimetableVersions: parsed.classTimetableVersions ?? INITIAL_CMS_STATE.classTimetableVersions,
+            classTimetableEntries: parsed.classTimetableEntries ?? INITIAL_CMS_STATE.classTimetableEntries,
+            timetableChangeRequests: parsed.timetableChangeRequests ?? INITIAL_CMS_STATE.timetableChangeRequests,
             examDayAttendance: parsed.examDayAttendance ?? INITIAL_CMS_STATE.examDayAttendance,
             settings: { ...INITIAL_CMS_STATE.settings, ...(parsed.settings ?? {}) },
           });

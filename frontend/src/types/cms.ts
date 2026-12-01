@@ -528,6 +528,59 @@ export interface InstitutionSettings {
   resultApprovalRequired: boolean;
 }
 
+export interface TimetablePeriod {
+  id: string;
+  periodNumber: number;
+  name: string;
+  startTime: string;
+  endTime: string;
+  periodType: 'CLASS' | 'BREAK';
+}
+
+export interface ClassTimetableVersion {
+  id: string;
+  academicYearId: string;
+  courseId: string;
+  branchId: string;
+  semesterId: string;
+  batchId: string;
+  versionNumber: number;
+  creationMethod: 'MANUAL' | 'AUTO_GENERATED';
+  status: 'Draft' | 'Under Review' | 'Approved' | 'Published';
+  effectiveFrom: string;
+  effectiveTo: string;
+  createdBy: string;
+  approvedBy?: string;
+  publishedAt?: string;
+}
+
+export interface ClassTimetableEntry {
+  id: string;
+  versionId: string;
+  subjectId: string;
+  facultyId: string;
+  batchId: string;
+  roomLabel: string;
+  dayOfWeek: 'Monday' | 'Tuesday' | 'Wednesday' | 'Thursday' | 'Friday' | 'Saturday';
+  classType: 'THEORY' | 'LAB' | 'PRACTICAL' | 'TUTORIAL';
+  periodNumbers: number[];
+  startTime: string;
+  endTime: string;
+}
+
+export interface TimetableChangeRequest {
+  id: string;
+  entryId: string;
+  requestedBy: string;
+  proposedDay: ClassTimetableEntry['dayOfWeek'];
+  proposedPeriods: number[];
+  proposedRoom: string;
+  reason: string;
+  status: 'Pending' | 'Approved' | 'Rejected';
+  reviewedBy?: string;
+  remarks?: string;
+}
+
 export interface CmsState {
   users: UserAccount[];
   departments: Department[];
@@ -542,6 +595,10 @@ export interface CmsState {
   studentImportBatches: StudentImportBatch[];
   faculty: Faculty[];
   facultyAllocations: FacultyAllocation[];
+  timetablePeriods: TimetablePeriod[];
+  classTimetableVersions: ClassTimetableVersion[];
+  classTimetableEntries: ClassTimetableEntry[];
+  timetableChangeRequests: TimetableChangeRequest[];
   attendanceSessions: AttendanceSession[];
   attendanceCorrections: AttendanceCorrectionRequest[];
   documentRequests: DocumentRequest[];

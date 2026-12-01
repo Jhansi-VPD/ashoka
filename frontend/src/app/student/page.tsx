@@ -732,31 +732,62 @@ export default function StudentDashboardPage() {
       {/* TIMETABLE */}
       {tab === 'timetable' && (
         <div className="space-y-6">
-          <SectionHeader title="Class & Examination Timetable" description="Approved teaching schedule and published examination slots." />
-          <Card title="Weekly Class Schedule" topAccent="blue">
-            <TableWrap>
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                <tr>
-                  <th className="px-4 py-2.5">Day</th>
-                  <th className="px-4 py-2.5">09:00 - 10:00</th>
-                  <th className="px-4 py-2.5">10:00 - 11:00</th>
-                  <th className="px-4 py-2.5">11:15 - 12:15</th>
-                  <th className="px-4 py-2.5">14:15 - 15:15</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'].map((day, idx) => (
-                  <tr key={day}>
-                    <td className="px-4 py-2.5 font-semibold text-slate-900">{day}</td>
-                    <td className="px-4 py-2.5">{idx % 2 === 0 ? 'CS301 DBMS' : 'CS303 CN'}</td>
-                    <td className="px-4 py-2.5">{idx % 2 === 0 ? 'CS302 OS' : 'CS301 DBMS'}</td>
-                    <td className="px-4 py-2.5">CS303 CN</td>
-                    <td className="px-4 py-2.5">{enrolledSubjects.find((s) => s.isElective)?.code ?? 'Elective'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </TableWrap>
-          </Card>
+          <SectionHeader title="Class & Examination Timetable" description="Live read-only view of your published batch class schedule and approved examination slots." />
+          {(() => {
+            const publishedVersion = [...(state.classTimetableVersions ?? [])]
+              .filter((v) => v.batchId === student.batchId && v.status === 'Published')
+              .sort((a, b) => b.versionNumber - a.versionNumber)[0];
+            const classEntries = publishedVersion
+              ? (state.classTimetableEntries ?? []).filter(
+                  (e) => e.versionId === publishedVersion.id && student.enrolledSubjectIds.includes(e.subjectId)
+                )
+              : [];
+            return (
+              <Card
+                title={`Weekly Class Timetable${publishedVersion ? ` (v${publishedVersion.versionNumber} · Published)` : ''}`}
+                topAccent="blue"
+                subtitle={publishedVersion ? `Effective ${publishedVersion.effectiveFrom} to ${publishedVersion.effectiveTo} · Read-only` : undefined}
+              >
+                {classEntries.length === 0 ? (
+                  <EmptyState title="No published class timetable yet" description="Draft schedules remain hidden until Admin validates conflicts and publishes." />
+                ) : (
+                  <TableWrap>
+                    <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                      <tr>
+                        <th className="px-4 py-2.5">Day</th>
+                        <th className="px-4 py-2.5">Time & Periods</th>
+                        <th className="px-4 py-2.5">Subject</th>
+                        <th className="px-4 py-2.5">Type</th>
+                        <th className="px-4 py-2.5">Faculty</th>
+                        <th className="px-4 py-2.5">Room / Lab</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs">
+                      {(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const).flatMap((day) =>
+                        classEntries
+                          .filter((e) => e.dayOfWeek === day)
+                          .sort((a, b) => (a.periodNumbers[0] ?? 0) - (b.periodNumbers[0] ?? 0))
+                          .map((e) => {
+                            const sub = state.subjects.find((s) => s.id === e.subjectId);
+                            const fac = state.faculty.find((f) => f.id === e.facultyId);
+                            return (
+                              <tr key={e.id}>
+                                <td className="px-4 py-2.5 font-semibold text-slate-900">{e.dayOfWeek}</td>
+                                <td className="px-4 py-2.5 font-mono">{e.startTime} - {e.endTime} (P{e.periodNumbers.join('+')})</td>
+                                <td className="px-4 py-2.5 font-medium">{sub?.code} — {sub?.name}</td>
+                                <td className="px-4 py-2.5"><Badge tone={e.classType === 'LAB' || e.classType === 'PRACTICAL' ? 'purple' : 'blue'}>{e.classType}</Badge></td>
+                                <td className="px-4 py-2.5">{fac?.name}</td>
+                                <td className="px-4 py-2.5 font-mono">{e.roomLabel}</td>
+                              </tr>
+                            );
+                          })
+                      )}
+                    </tbody>
+                  </TableWrap>
+                )}
+              </Card>
+            );
+          })()}
 
           <Card title="Published Examination Schedule & Seating" topAccent="amber">
             {state.timetableSlots.filter((t) => t.approved).length === 0 ? (

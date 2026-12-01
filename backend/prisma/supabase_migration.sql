@@ -341,6 +341,7 @@ CREATE TABLE "AttendanceSession" (
     "facultyId" UUID NOT NULL,
     "subjectId" UUID NOT NULL,
     "batchId" UUID NOT NULL,
+    "timetableEntryId" UUID,
     "date" TEXT NOT NULL,
     "period" TEXT NOT NULL,
     "status" "SessionStatus" NOT NULL DEFAULT 'DRAFT',
@@ -813,6 +814,75 @@ CREATE TABLE "InstitutionSetting" (
     CONSTRAINT "InstitutionSetting_pkey" PRIMARY KEY ("key")
 );
 
+-- CreateTable
+CREATE TABLE "TimetablePeriod" (
+    "id" UUID NOT NULL,
+    "periodNumber" INTEGER NOT NULL,
+    "name" TEXT NOT NULL,
+    "startTime" TEXT NOT NULL,
+    "endTime" TEXT NOT NULL,
+    "periodType" TEXT NOT NULL DEFAULT 'CLASS',
+    "active" BOOLEAN NOT NULL DEFAULT true,
+
+    CONSTRAINT "TimetablePeriod_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "ClassTimetableVersion" (
+    "id" UUID NOT NULL,
+    "academicYearId" UUID NOT NULL,
+    "courseId" UUID NOT NULL,
+    "branchId" UUID NOT NULL,
+    "semesterId" UUID NOT NULL,
+    "batchId" UUID NOT NULL,
+    "versionNumber" INTEGER NOT NULL DEFAULT 1,
+    "creationMethod" TEXT NOT NULL DEFAULT 'MANUAL',
+    "status" TEXT NOT NULL DEFAULT 'DRAFT',
+    "effectiveFrom" TEXT NOT NULL,
+    "effectiveTo" TEXT NOT NULL,
+    "createdBy" TEXT NOT NULL,
+    "approvedBy" TEXT,
+    "publishedAt" TIMESTAMPTZ(6),
+    "createdAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "ClassTimetableVersion_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "ClassTimetableEntry" (
+    "id" UUID NOT NULL,
+    "versionId" UUID NOT NULL,
+    "subjectId" UUID NOT NULL,
+    "facultyId" UUID NOT NULL,
+    "batchId" UUID NOT NULL,
+    "roomId" UUID,
+    "roomLabel" TEXT NOT NULL,
+    "dayOfWeek" TEXT NOT NULL,
+    "classType" TEXT NOT NULL DEFAULT 'THEORY',
+    "periodNumbers" INTEGER[],
+    "startTime" TEXT NOT NULL,
+    "endTime" TEXT NOT NULL,
+
+    CONSTRAINT "ClassTimetableEntry_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "TimetableChangeRequest" (
+    "id" UUID NOT NULL,
+    "entryId" UUID NOT NULL,
+    "requestedBy" TEXT NOT NULL,
+    "proposedDay" TEXT NOT NULL,
+    "proposedPeriods" INTEGER[],
+    "proposedRoom" TEXT NOT NULL,
+    "reason" TEXT NOT NULL,
+    "status" "ApprovalStatus" NOT NULL DEFAULT 'PENDING',
+    "reviewedBy" TEXT,
+    "reviewedAt" TIMESTAMPTZ(6),
+    "remarks" TEXT,
+
+    CONSTRAINT "TimetableChangeRequest_pkey" PRIMARY KEY ("id")
+);
+
 -- CreateIndex
 CREATE UNIQUE INDEX "User_email_key" ON "User"("email");
 
@@ -944,6 +1014,12 @@ CREATE UNIQUE INDEX "MarksMemo_examId_studentId_key" ON "MarksMemo"("examId", "s
 
 -- CreateIndex
 CREATE UNIQUE INDEX "NotificationReadState_notificationId_userId_key" ON "NotificationReadState"("notificationId", "userId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "TimetablePeriod_periodNumber_key" ON "TimetablePeriod"("periodNumber");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "ClassTimetableVersion_batchId_versionNumber_key" ON "ClassTimetableVersion"("batchId", "versionNumber");
 
 -- AddForeignKey
 ALTER TABLE "Course" ADD CONSTRAINT "Course_departmentId_fkey" FOREIGN KEY ("departmentId") REFERENCES "Department"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
@@ -1082,6 +1158,9 @@ ALTER TABLE "AttendanceSession" ADD CONSTRAINT "AttendanceSession_subjectId_fkey
 
 -- AddForeignKey
 ALTER TABLE "AttendanceSession" ADD CONSTRAINT "AttendanceSession_batchId_fkey" FOREIGN KEY ("batchId") REFERENCES "Batch"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AttendanceSession" ADD CONSTRAINT "AttendanceSession_timetableEntryId_fkey" FOREIGN KEY ("timetableEntryId") REFERENCES "ClassTimetableEntry"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "AttendanceRecord" ADD CONSTRAINT "AttendanceRecord_sessionId_fkey" FOREIGN KEY ("sessionId") REFERENCES "AttendanceSession"("id") ON DELETE CASCADE ON UPDATE CASCADE;
@@ -1262,4 +1341,37 @@ ALTER TABLE "NotificationReadState" ADD CONSTRAINT "NotificationReadState_userId
 
 -- AddForeignKey
 ALTER TABLE "AuditLog" ADD CONSTRAINT "AuditLog_actorId_fkey" FOREIGN KEY ("actorId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ClassTimetableVersion" ADD CONSTRAINT "ClassTimetableVersion_academicYearId_fkey" FOREIGN KEY ("academicYearId") REFERENCES "AcademicYear"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ClassTimetableVersion" ADD CONSTRAINT "ClassTimetableVersion_courseId_fkey" FOREIGN KEY ("courseId") REFERENCES "Course"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ClassTimetableVersion" ADD CONSTRAINT "ClassTimetableVersion_branchId_fkey" FOREIGN KEY ("branchId") REFERENCES "Branch"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ClassTimetableVersion" ADD CONSTRAINT "ClassTimetableVersion_semesterId_fkey" FOREIGN KEY ("semesterId") REFERENCES "Semester"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ClassTimetableVersion" ADD CONSTRAINT "ClassTimetableVersion_batchId_fkey" FOREIGN KEY ("batchId") REFERENCES "Batch"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ClassTimetableEntry" ADD CONSTRAINT "ClassTimetableEntry_versionId_fkey" FOREIGN KEY ("versionId") REFERENCES "ClassTimetableVersion"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ClassTimetableEntry" ADD CONSTRAINT "ClassTimetableEntry_subjectId_fkey" FOREIGN KEY ("subjectId") REFERENCES "Subject"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ClassTimetableEntry" ADD CONSTRAINT "ClassTimetableEntry_facultyId_fkey" FOREIGN KEY ("facultyId") REFERENCES "Faculty"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ClassTimetableEntry" ADD CONSTRAINT "ClassTimetableEntry_batchId_fkey" FOREIGN KEY ("batchId") REFERENCES "Batch"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ClassTimetableEntry" ADD CONSTRAINT "ClassTimetableEntry_roomId_fkey" FOREIGN KEY ("roomId") REFERENCES "ExamRoom"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "TimetableChangeRequest" ADD CONSTRAINT "TimetableChangeRequest_entryId_fkey" FOREIGN KEY ("entryId") REFERENCES "ClassTimetableEntry"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 

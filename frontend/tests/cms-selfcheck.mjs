@@ -4,6 +4,7 @@ import {
   computeGrade,
   computeRoomGridSeat,
   computeWeightedOverallAttendance,
+  detectClassTimetableConflicts,
   evaluateDualEligibility,
   formatRollNumberFromConfig,
   validateStudentRegistrationFields,
@@ -73,5 +74,15 @@ assert.equal(validateStudentRegistrationFields({ name: 'Aarav', email: 'bad', mo
 assert.equal(validateStudentRegistrationFields({ name: 'Aarav', email: 'a@ashoka.edu', mobile: '123' }).field, 'mobile');
 assert.deepEqual(computeRoomGridSeat(1, 6), { rowLabel: 'A', colNumber: 1, seatCode: 'A1' });
 assert.deepEqual(computeRoomGridSeat(7, 6), { rowLabel: 'B', colNumber: 1, seatCode: 'B1' });
+
+const ttConflicts = detectClassTimetableConflicts([
+  { id: '1', dayOfWeek: 'Monday', periodNumbers: [1, 2], facultyId: 'fac-1', batchId: 'bat-1', roomLabel: 'Room 101', classType: 'LAB' },
+  { id: '2', dayOfWeek: 'Monday', periodNumbers: [2], facultyId: 'fac-1', batchId: 'bat-2', roomLabel: 'Room 101', classType: 'THEORY' },
+  { id: '3', dayOfWeek: 'Tuesday', periodNumbers: [1, 3], facultyId: 'fac-2', batchId: 'bat-1', roomLabel: 'Lab 1', classType: 'LAB' },
+]);
+assert.deepEqual(
+  ttConflicts.map((c) => c.type),
+  ['FACULTY_CLASH', 'ROOM_CLASH', 'NON_CONSECUTIVE_LAB']
+);
 
 console.log('CMS self-check assertions passed: attendance rounding, grading, dual eligibility, roll config, student validation, and 5 roles verified.');

@@ -6,6 +6,7 @@ import {
   BarChart3,
   BookOpen,
   Building,
+  Calendar,
   CheckCircle2,
   ClipboardCheck,
   CreditCard,
@@ -37,13 +38,14 @@ import {
 import { useCms } from '@/context/CmsContext';
 import {
   computeAttendancePct,
+  detectClassTimetableConflicts,
   downloadCsv,
   formatCurrency,
   formatRollNumberFromConfig,
   uid,
   validateStudentRegistrationFields,
 } from '@/lib/cmsUtils';
-import { InstitutionSettings, Student, StudentLifecycleStatus } from '@/types/cms';
+import { ClassTimetableEntry, InstitutionSettings, Student, StudentLifecycleStatus } from '@/types/cms';
 
 export default function AdminDashboardPage() {
   const {
@@ -140,6 +142,16 @@ export default function AdminDashboardPage() {
   // Request review remarks
   const [reqRemarks, setReqRemarks] = useState<Record<string, string>>({});
 
+  // Class Timetable Studio state
+  const [ttVersionId, setTtVersionId] = useState<string>(state.classTimetableVersions?.[0]?.id ?? '');
+  const [ttBatchId, setTtBatchId] = useState<string>(state.batches[0]?.id ?? 'bat-cse-a');
+  const [ttDay, setTtDay] = useState<ClassTimetableEntry['dayOfWeek']>('Monday');
+  const [ttSubId, setTtSubId] = useState<string>(state.subjects[0]?.id ?? 'sub-dbms');
+  const [ttFacId, setTtFacId] = useState<string>(state.faculty[0]?.id ?? 'fac-1');
+  const [ttRoom, setTtRoom] = useState<string>('A-204');
+  const [ttClassType, setTtClassType] = useState<ClassTimetableEntry['classType']>('THEORY');
+  const [ttPeriods, setTtPeriods] = useState<number[]>([1]);
+
   // Settings form
   const [minAtt, setMinAtt] = useState(state.settings.minAttendancePct);
   const [condPct, setCondPct] = useState(state.settings.condonationThresholdPct);
@@ -160,6 +172,7 @@ export default function AdminDashboardPage() {
 
   const pendingCorrections = state.attendanceCorrections.filter((c) => c.status === 'Pending');
   const pendingRequests = state.studentRequests.filter((r) => r.status === 'Pending');
+  const pendingTtRequests = (state.timetableChangeRequests ?? []).filter((r) => r.status === 'Pending');
 
   const navItems: NavItem[] = [
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
@@ -167,6 +180,7 @@ export default function AdminDashboardPage() {
     { id: 'faculty', label: 'Faculty Management', icon: <Users className="h-4 w-4" /> },
     { id: 'departments', label: 'Departments', icon: <Building className="h-4 w-4" /> },
     { id: 'academic', label: 'Academic Configuration', icon: <BookOpen className="h-4 w-4" /> },
+    { id: 'timetables', label: 'Class Timetables', icon: <Calendar className="h-4 w-4" />, badge: pendingTtRequests.length },
     { id: 'allocations', label: 'Faculty Allocation', icon: <UserCheck className="h-4 w-4" /> },
     { id: 'attendance', label: 'Attendance Monitoring', icon: <ClipboardCheck className="h-4 w-4" />, badge: pendingCorrections.length },
     { id: 'requests', label: 'Student Requests', icon: <Inbox className="h-4 w-4" />, badge: pendingRequests.length },
@@ -1332,6 +1346,521 @@ export default function AdminDashboardPage() {
           </Card>
         </div>
       )}
+
+      {/* CLASS TIMETABLES */}
+      {tab === 'timetables' && (() => {
+        const versions = state.classTimetableVersions ?? [];
+        const allEntries = state.classTimetableEntries ?? [];
+        const periods = state.timetablePeriods ?? [];
+        const classPeriods = periods.filter((p) => p.periodType === 'CLASS');
+        const activeVer = versions.find((v) => v.id === ttVersionId) ?? versions[0];
+        const verEntries = activeVer ? allEntries.filter((e) => e.versionId === activeVer.id) : [];
+        const otherPublishedIds = new Set(versions.filter((v) => v.id !== activeVer?.id && v.status === 'Published').map((v) => v.id));
+        const otherPublishedEntries = allEntries.filter((e) => otherPublishedIds.has(e.versionId));
+        const verEntryIdSet = new Set(verEntries.map((e) => e.id));
+        const activeConflicts = detectClassTimetableConflicts([...verEntries, ...otherPublishedEntries]).filter(
+          (c) => verEntryIdSet.has(c.entryAId) || (c.entryBId ? verEntryIdSet.has(c.entryBId) : false)
+        );
+        const days: ClassTimetableEntry['dayOfWeek'][] = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+        const handleCreateVersion = (method: 'MANUAL' | 'AUTO_GENERATED') => {
+          const batch = state.batches.find((b) => b.id === ttBatchId) ?? state.batches[0];
+          const branch = state.branches.find((b) => b.id === batch?.branchId) ?? state.branches[0];
+          const ay = state.academicYears.find((a) => a.isCurrent) ?? state.academicYears[0];
+          if (!batch || !branch || !ay) {
+            setToast('Configure Academic Year, Branch, and Batch first.');
+            return;
+          }
+          const nextNum =
+            versions.filter((v) => v.batchId === batch.id).reduce((max, v) => Math.max(max, v.versionNumber), 0) + 1;
+          const newVerId = uid('ctv');
+          const generatedEntries: ClassTimetableEntry[] = [];
+
+          if (method === 'AUTO_GENERATED') {
+            const allocs = state.facultyAllocations.filter((a) => a.batchId === batch.id && a.status === 'Active');
+            const publishedOtherBatchIds = new Set(versions.filter((v) => v.status === 'Published' && v.batchId !== batch.id).map((v) => v.id));
+            const pool = allEntries.filter((e) => publishedOtherBatchIds.has(e.versionId));
+            const roomChoices = ['A-204', 'A-205', ...state.examRooms.filter((r) => r.status === 'Available').map((r) => r.roomNumber)];
+            let slotIdx = 0;
+
+            allocs.forEach((alloc) => {
+              const sub = state.subjects.find((s) => s.id === alloc.subjectId);
+              const isLab = sub?.name.toLowerCase().includes('lab') || sub?.code.toLowerCase().includes('l');
+              let placed = false;
+              for (let attempt = 0; attempt < days.length * classPeriods.length && !placed; attempt++) {
+                const day = days[(slotIdx + attempt) % days.length];
+                const pStartIdx = Math.floor((slotIdx + attempt) / days.length) % classPeriods.length;
+                const pStart = classPeriods[pStartIdx];
+                if (!pStart) continue;
+                const candidatePeriods = isLab
+                  ? classPeriods[pStartIdx + 1]?.periodNumber === pStart.periodNumber + 1
+                    ? [pStart.periodNumber, classPeriods[pStartIdx + 1].periodNumber]
+                    : []
+                  : [pStart.periodNumber];
+                if (candidatePeriods.length === 0) continue;
+                const firstP = periods.find((p) => p.periodNumber === candidatePeriods[0]);
+                const lastP = periods.find((p) => p.periodNumber === candidatePeriods[candidatePeriods.length - 1]);
+                const room = isLab ? 'CSE-Lab-1' : roomChoices[attempt % roomChoices.length] ?? 'A-204';
+                const candidate: ClassTimetableEntry = {
+                  id: uid('cte'),
+                  versionId: newVerId,
+                  subjectId: alloc.subjectId,
+                  facultyId: alloc.facultyId,
+                  batchId: batch.id,
+                  roomLabel: room,
+                  dayOfWeek: day,
+                  classType: isLab ? 'LAB' : 'THEORY',
+                  periodNumbers: candidatePeriods,
+                  startTime: firstP?.startTime ?? '09:00',
+                  endTime: lastP?.endTime ?? '10:00',
+                };
+                if (detectClassTimetableConflicts([...pool, ...generatedEntries, candidate]).length === 0) {
+                  generatedEntries.push(candidate);
+                  slotIdx++;
+                  placed = true;
+                }
+              }
+            });
+          }
+
+          updateState((prev) => ({
+            ...prev,
+            classTimetableVersions: [
+              {
+                id: newVerId,
+                academicYearId: ay.id,
+                courseId: branch.courseId,
+                branchId: branch.id,
+                semesterId: batch.semesterId,
+                batchId: batch.id,
+                versionNumber: nextNum,
+                creationMethod: method,
+                status: 'Draft',
+                effectiveFrom: '2026-07-01',
+                effectiveTo: '2026-12-20',
+                createdBy: currentUser?.name ?? 'Admin',
+              },
+              ...(prev.classTimetableVersions ?? []),
+            ],
+            classTimetableEntries: [...(prev.classTimetableEntries ?? []), ...generatedEntries],
+            auditLogs: [
+              {
+                id: uid('aud'),
+                actor: currentUser?.name ?? 'Admin',
+                role: 'Admin',
+                action: method === 'AUTO_GENERATED' ? 'AUTO_GENERATE_TIMETABLE_DRAFT' : 'CREATE_TIMETABLE_DRAFT',
+                module: 'Timetables',
+                details: `Created ${method} v${nextNum} draft for ${batch.name} with ${generatedEntries.length} slots`,
+                timestamp: new Date().toISOString().slice(0, 16).replace('T', ' '),
+              },
+              ...prev.auditLogs,
+            ],
+          }));
+          setTtVersionId(newVerId);
+          setToast(
+            method === 'AUTO_GENERATED'
+              ? `Auto-generated Draft v${nextNum} (${generatedEntries.length} conflict-free classes). Review before publishing.`
+              : `Created Manual Draft v${nextNum} for ${batch.name}.`
+          );
+        };
+
+        const handleVersionTransition = (nextStatus: 'Under Review' | 'Approved' | 'Published') => {
+          if (!activeVer) return;
+          if (nextStatus === 'Published' && activeConflicts.length > 0) {
+            setToast(`Cannot publish: ${activeConflicts.length} timetable conflict(s) must be resolved first.`);
+            return;
+          }
+          const batchName = state.batches.find((b) => b.id === activeVer.batchId)?.name ?? activeVer.batchId;
+          updateState((prev) => ({
+            ...prev,
+            classTimetableVersions: (prev.classTimetableVersions ?? []).map((v) =>
+              v.id === activeVer.id
+                ? {
+                    ...v,
+                    status: nextStatus,
+                    approvedBy: nextStatus === 'Approved' || nextStatus === 'Published' ? currentUser?.name ?? 'Admin' : v.approvedBy,
+                    publishedAt: nextStatus === 'Published' ? new Date().toISOString() : v.publishedAt,
+                  }
+                : nextStatus === 'Published' && v.batchId === activeVer.batchId && v.status === 'Published'
+                  ? { ...v, status: 'Approved' }
+                  : v
+            ),
+            notifications:
+              nextStatus === 'Published'
+                ? [
+                    {
+                      id: uid('not'),
+                      title: `Class Timetable Published — ${batchName}`,
+                      message: `Version v${activeVer.versionNumber} for ${batchName} is now live on Student and Faculty dashboards.`,
+                      type: 'General',
+                      targetRoles: ['student', 'faculty'],
+                      createdBy: currentUser?.name ?? 'Admin',
+                      createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+                      readBy: [],
+                    },
+                    ...prev.notifications,
+                  ]
+                : prev.notifications,
+            auditLogs: [
+              {
+                id: uid('aud'),
+                actor: currentUser?.name ?? 'Admin',
+                role: 'Admin',
+                action: `TIMETABLE_${nextStatus.toUpperCase().replace(/\s+/g, '_')}`,
+                module: 'Timetables',
+                details: `${batchName} v${activeVer.versionNumber} -> ${nextStatus}`,
+                timestamp: new Date().toISOString().slice(0, 16).replace('T', ' '),
+              },
+              ...prev.auditLogs,
+            ],
+          }));
+          setToast(`Timetable v${activeVer.versionNumber} marked as ${nextStatus}.`);
+        };
+
+        const handleAddManualSlot = (e: React.FormEvent) => {
+          e.preventDefault();
+          if (!activeVer) return;
+          if (activeVer.status === 'Published') {
+            setToast('Published timetables are locked. Create a new Draft version to make structural edits.');
+            return;
+          }
+          const sortedPeriods = [...ttPeriods].sort((a, b) => a - b);
+          if (sortedPeriods.length === 0) {
+            setToast('Select at least one class period.');
+            return;
+          }
+          const firstP = periods.find((p) => p.periodNumber === sortedPeriods[0]);
+          const lastP = periods.find((p) => p.periodNumber === sortedPeriods[sortedPeriods.length - 1]);
+          const candidate: ClassTimetableEntry = {
+            id: uid('cte'),
+            versionId: activeVer.id,
+            subjectId: ttSubId,
+            facultyId: ttFacId,
+            batchId: activeVer.batchId,
+            roomLabel: ttRoom.trim() || 'A-204',
+            dayOfWeek: ttDay,
+            classType: ttClassType,
+            periodNumbers: sortedPeriods,
+            startTime: firstP?.startTime ?? '09:00',
+            endTime: lastP?.endTime ?? '10:00',
+          };
+          const conflicts = detectClassTimetableConflicts([...verEntries, ...otherPublishedEntries, candidate]);
+          if (conflicts.length > 0) {
+            setToast(conflicts[0].description);
+            return;
+          }
+          updateState((prev) => ({
+            ...prev,
+            classTimetableEntries: [...(prev.classTimetableEntries ?? []), candidate],
+          }));
+          setToast(`Added ${ttClassType} class on ${ttDay} (P${sortedPeriods.join(', P')}).`);
+        };
+
+        const handleReviewChangeRequest = (reqId: string, decision: 'Approved' | 'Rejected') => {
+          const req = (state.timetableChangeRequests ?? []).find((r) => r.id === reqId);
+          if (!req) return;
+          const entry = allEntries.find((e) => e.id === req.entryId);
+          if (decision === 'Approved' && entry) {
+            const firstP = periods.find((p) => p.periodNumber === req.proposedPeriods[0]);
+            const lastP = periods.find((p) => p.periodNumber === req.proposedPeriods[req.proposedPeriods.length - 1]);
+            const updatedEntry: ClassTimetableEntry = {
+              ...entry,
+              dayOfWeek: req.proposedDay,
+              periodNumbers: req.proposedPeriods,
+              roomLabel: req.proposedRoom,
+              startTime: firstP?.startTime ?? entry.startTime,
+              endTime: lastP?.endTime ?? entry.endTime,
+            };
+            const otherEntries = allEntries.filter((e) => e.id !== entry.id);
+            const conflicts = detectClassTimetableConflicts([...otherEntries, updatedEntry]);
+            if (conflicts.length > 0) {
+              setToast(`Cannot approve request: ${conflicts[0].description}`);
+              return;
+            }
+            updateState((prev) => ({
+              ...prev,
+              classTimetableEntries: (prev.classTimetableEntries ?? []).map((e) => (e.id === entry.id ? updatedEntry : e)),
+              timetableChangeRequests: (prev.timetableChangeRequests ?? []).map((r) =>
+                r.id === reqId ? { ...r, status: 'Approved', reviewedBy: currentUser?.name ?? 'Admin' } : r
+              ),
+              notifications: [
+                {
+                  id: uid('not'),
+                  title: 'Timetable Slot Updated',
+                  message: `Class moved to ${req.proposedDay} P${req.proposedPeriods.join(',')} (${req.proposedRoom}) after Admin approval.`,
+                  type: 'General',
+                  targetRoles: ['student', 'faculty'],
+                  createdBy: currentUser?.name ?? 'Admin',
+                  createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+                  readBy: [],
+                },
+                ...prev.notifications,
+              ],
+            }));
+            setToast('Change request approved and timetable updated.');
+            return;
+          }
+          updateState((prev) => ({
+            ...prev,
+            timetableChangeRequests: (prev.timetableChangeRequests ?? []).map((r) =>
+              r.id === reqId ? { ...r, status: 'Rejected', reviewedBy: currentUser?.name ?? 'Admin' } : r
+            ),
+          }));
+          setToast('Timetable change request rejected.');
+        };
+
+        return (
+          <div className="space-y-6">
+            <Card className="p-5">
+              <SectionHeader
+                title="Class Timetable Creation & Approval Studio"
+                description="Create manual weekly grids or auto-generated drafts, verify zero clashes, and publish to Faculty & Student dashboards."
+              />
+              <div className="mt-4 flex flex-wrap items-end justify-between gap-4 border-b border-slate-100 pb-4">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold uppercase text-slate-500 mb-1">Active Version</label>
+                    <select
+                      value={activeVer?.id ?? ''}
+                      onChange={(e) => setTtVersionId(e.target.value)}
+                      className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium"
+                    >
+                      {versions.map((v) => {
+                        const bName = state.batches.find((b) => b.id === v.batchId)?.name ?? v.batchId;
+                        return (
+                          <option key={v.id} value={v.id}>
+                            {bName} — v{v.versionNumber} ({v.creationMethod}) [{v.status}]
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                  {activeVer && (
+                    <div className="flex items-center gap-2 pt-4">
+                      <Badge tone={activeVer.status === 'Published' ? 'green' : activeVer.status === 'Approved' ? 'blue' : activeVer.status === 'Under Review' ? 'amber' : 'slate'}>
+                        {activeVer.status}
+                      </Badge>
+                      {activeVer.status === 'Draft' && (
+                        <button type="button" onClick={() => handleVersionTransition('Under Review')} className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700">
+                          Submit for Review
+                        </button>
+                      )}
+                      {activeVer.status === 'Under Review' && (
+                        <button type="button" onClick={() => handleVersionTransition('Approved')} className="rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]">
+                          Approve Schedule
+                        </button>
+                      )}
+                      {(activeVer.status === 'Approved' || activeVer.status === 'Draft') && (
+                        <button type="button" onClick={() => handleVersionTransition('Published')} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700">
+                          Publish Timetable
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <select value={ttBatchId} onChange={(e) => setTtBatchId(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs">
+                    {state.batches.map((b) => (
+                      <option key={b.id} value={b.id}>{b.name}</option>
+                    ))}
+                  </select>
+                  <button type="button" onClick={() => handleCreateVersion('MANUAL')} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                    + Manual Draft
+                  </button>
+                  <button type="button" onClick={() => handleCreateVersion('AUTO_GENERATED')} className="rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]">
+                    Auto-Generate Draft
+                  </button>
+                </div>
+              </div>
+
+              <div className={`mt-4 rounded-xl border p-3 text-xs ${activeConflicts.length > 0 ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
+                {activeConflicts.length === 0 ? (
+                  <p className="flex items-center gap-2 font-semibold">
+                    <CheckCircle2 className="h-4 w-4" /> Zero faculty, room, batch, or consecutive-lab conflicts in this timetable version.
+                  </p>
+                ) : (
+                  <div className="space-y-1">
+                    <p className="flex items-center gap-2 font-semibold"><AlertTriangle className="h-4 w-4" /> {activeConflicts.length} Hard Conflict(s) Detected:</p>
+                    {activeConflicts.map((c, i) => (
+                      <p key={i}>• [{c.type}] {c.description}</p>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {activeVer && (
+                <form onSubmit={handleAddManualSlot} className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-6 text-xs">
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Day</label>
+                    <select value={ttDay} onChange={(e) => setTtDay(e.target.value as ClassTimetableEntry['dayOfWeek'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                      {days.map((d) => <option key={d} value={d}>{d}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Subject</label>
+                    <select value={ttSubId} onChange={(e) => setTtSubId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                      {state.subjects.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Faculty</label>
+                    <select value={ttFacId} onChange={(e) => setTtFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                      {state.faculty.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Room / Lab</label>
+                    <input value={ttRoom} onChange={(e) => setTtRoom(e.target.value)} placeholder="A-204 / CSE-Lab-1" className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2" />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Class Type</label>
+                    <select value={ttClassType} onChange={(e) => setTtClassType(e.target.value as ClassTimetableEntry['classType'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                      <option value="THEORY">Theory</option>
+                      <option value="LAB">Lab (Consecutive)</option>
+                      <option value="PRACTICAL">Practical (Consecutive)</option>
+                      <option value="TUTORIAL">Tutorial</option>
+                    </select>
+                  </div>
+                  <div className="flex flex-col justify-end">
+                    <button type="submit" disabled={activeVer.status === 'Published'} className="w-full rounded-lg bg-[#0061F2] px-3 py-2 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
+                      + Add Slot
+                    </button>
+                  </div>
+                  <div className="sm:col-span-6 flex flex-wrap items-center gap-2 pt-1">
+                    <span className="font-semibold text-slate-600">Select Period(s):</span>
+                    {classPeriods.map((p) => {
+                      const active = ttPeriods.includes(p.periodNumber);
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() =>
+                            setTtPeriods((prev) =>
+                              prev.includes(p.periodNumber) ? prev.filter((x) => x !== p.periodNumber) : [...prev, p.periodNumber]
+                            )
+                          }
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                            active ? 'border-[#0061F2] bg-[#0061F2] text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          {p.name} ({p.startTime}–{p.endTime})
+                        </button>
+                      );
+                    })}
+                  </div>
+                </form>
+              )}
+
+              <div className="mt-5">
+                <TableWrap>
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5">Day</th>
+                      <th className="px-4 py-2.5">Periods & Time</th>
+                      <th className="px-4 py-2.5">Subject</th>
+                      <th className="px-4 py-2.5">Faculty</th>
+                      <th className="px-4 py-2.5">Room / Lab</th>
+                      <th className="px-4 py-2.5">Type</th>
+                      <th className="px-4 py-2.5 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {verEntries.length === 0 ? (
+                      <tr><td colSpan={7} className="px-4 py-6 text-center text-slate-500">No timetable slots configured for this version yet.</td></tr>
+                    ) : (
+                      days.flatMap((day) =>
+                        verEntries
+                          .filter((e) => e.dayOfWeek === day)
+                          .sort((a, b) => (a.periodNumbers[0] ?? 0) - (b.periodNumbers[0] ?? 0))
+                          .map((entry) => {
+                            const sub = state.subjects.find((s) => s.id === entry.subjectId);
+                            const fac = state.faculty.find((f) => f.id === entry.facultyId);
+                            return (
+                              <tr key={entry.id}>
+                                <td className="px-4 py-2.5 font-semibold text-slate-800">{entry.dayOfWeek}</td>
+                                <td className="px-4 py-2.5 font-mono">P{entry.periodNumbers.join('+P')} · {entry.startTime}–{entry.endTime}</td>
+                                <td className="px-4 py-2.5 font-medium">{sub?.code} — {sub?.name}</td>
+                                <td className="px-4 py-2.5">{fac?.name}</td>
+                                <td className="px-4 py-2.5 font-mono">{entry.roomLabel}</td>
+                                <td className="px-4 py-2.5"><Badge tone={entry.classType === 'LAB' || entry.classType === 'PRACTICAL' ? 'amber' : 'blue'}>{entry.classType}</Badge></td>
+                                <td className="px-4 py-2.5 text-right">
+                                  {activeVer?.status !== 'Published' ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateState((prev) => ({
+                                          ...prev,
+                                          classTimetableEntries: (prev.classTimetableEntries ?? []).filter((x) => x.id !== entry.id),
+                                        }))
+                                      }
+                                      className="rounded border border-rose-200 px-2 py-0.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                                    >
+                                      Remove
+                                    </button>
+                                  ) : (
+                                    <span className="text-[11px] text-slate-400">Locked</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })
+                      )
+                    )}
+                  </tbody>
+                </TableWrap>
+              </div>
+            </Card>
+
+            <Card className="p-5">
+              <SectionHeader
+                title="Faculty Timetable Change Requests"
+                description="Faculty may propose slot or room swaps; only Admin approval updates the live published timetable."
+              />
+              {(state.timetableChangeRequests ?? []).length === 0 ? (
+                <div className="mt-4">
+                  <EmptyState title="No timetable change requests" description="Requests submitted by faculty from their Teaching Schedule will appear here for Admin review." />
+                </div>
+              ) : (
+                <div className="mt-4">
+                  <TableWrap>
+                    <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                      <tr>
+                        <th className="px-4 py-2">Faculty</th>
+                        <th className="px-4 py-2">Proposed Slot & Room</th>
+                        <th className="px-4 py-2">Reason</th>
+                        <th className="px-4 py-2">Status</th>
+                        <th className="px-4 py-2 text-right">Decision</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs">
+                      {(state.timetableChangeRequests ?? []).map((r) => {
+                        const fac = state.faculty.find((f) => f.id === r.requestedBy);
+                        return (
+                          <tr key={r.id}>
+                            <td className="px-4 py-2 font-medium">{fac?.name ?? r.requestedBy}</td>
+                            <td className="px-4 py-2 font-mono">{r.proposedDay} · P{r.proposedPeriods.join(',')} · {r.proposedRoom}</td>
+                            <td className="px-4 py-2 text-slate-600">{r.reason}</td>
+                            <td className="px-4 py-2"><Badge tone={r.status === 'Approved' ? 'green' : r.status === 'Rejected' ? 'red' : 'amber'}>{r.status}</Badge></td>
+                            <td className="px-4 py-2 text-right space-x-2">
+                              {r.status === 'Pending' && (
+                                <>
+                                  <button type="button" onClick={() => handleReviewChangeRequest(r.id, 'Approved')} className="rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700">Approve</button>
+                                  <button type="button" onClick={() => handleReviewChangeRequest(r.id, 'Rejected')} className="rounded border border-rose-300 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50">Reject</button>
+                                </>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </TableWrap>
+                </div>
+              )}
+            </Card>
+          </div>
+        );
+      })()}
 
       {/* FACULTY ALLOCATION */}
       {tab === 'allocations' && (

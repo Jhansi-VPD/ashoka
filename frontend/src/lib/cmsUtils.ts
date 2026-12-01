@@ -166,3 +166,81 @@ export function computeRoomGridSeat(
   const rowLabel = String.fromCharCode(65 + (rowIdx % 26));
   return { rowLabel, colNumber, seatCode: `${rowLabel}${colNumber}` };
 }
+
+export interface ClassTimetableConflict {
+  type: 'FACULTY_CLASH' | 'ROOM_CLASH' | 'BATCH_CLASH' | 'NON_CONSECUTIVE_LAB';
+  entryAId: string;
+  entryBId?: string;
+  dayOfWeek: string;
+  overlapPeriods: number[];
+  description: string;
+}
+
+export function detectClassTimetableConflicts(
+  entries: Array<{
+    id: string;
+    dayOfWeek: string;
+    periodNumbers: number[];
+    facultyId: string;
+    batchId: string;
+    roomLabel: string;
+    classType?: string;
+  }>
+): ClassTimetableConflict[] {
+  const conflicts: ClassTimetableConflict[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const a = entries[i];
+    const sorted = [...a.periodNumbers].sort((x, y) => x - y);
+    if (sorted.length > 1) {
+      for (let k = 1; k < sorted.length; k++) {
+        if (sorted[k] !== sorted[k - 1] + 1) {
+          conflicts.push({
+            type: 'NON_CONSECUTIVE_LAB',
+            entryAId: a.id,
+            dayOfWeek: a.dayOfWeek,
+            overlapPeriods: sorted,
+            description: `Multi-period ${a.classType ?? 'LAB'} on ${a.dayOfWeek} must use consecutive periods`,
+          });
+          break;
+        }
+      }
+    }
+    for (let j = i + 1; j < entries.length; j++) {
+      const b = entries[j];
+      if (a.dayOfWeek !== b.dayOfWeek) continue;
+      const overlap = a.periodNumbers.filter((p) => b.periodNumbers.includes(p));
+      if (overlap.length === 0) continue;
+      if (a.facultyId === b.facultyId) {
+        conflicts.push({
+          type: 'FACULTY_CLASH',
+          entryAId: a.id,
+          entryBId: b.id,
+          dayOfWeek: a.dayOfWeek,
+          overlapPeriods: overlap,
+          description: `Faculty clash on ${a.dayOfWeek} Period ${overlap.join(', ')}`,
+        });
+      }
+      if (a.roomLabel.trim().toLowerCase() === b.roomLabel.trim().toLowerCase()) {
+        conflicts.push({
+          type: 'ROOM_CLASH',
+          entryAId: a.id,
+          entryBId: b.id,
+          dayOfWeek: a.dayOfWeek,
+          overlapPeriods: overlap,
+          description: `Room ${a.roomLabel} double-booked on ${a.dayOfWeek} Period ${overlap.join(', ')}`,
+        });
+      }
+      if (a.batchId === b.batchId) {
+        conflicts.push({
+          type: 'BATCH_CLASH',
+          entryAId: a.id,
+          entryBId: b.id,
+          dayOfWeek: a.dayOfWeek,
+          overlapPeriods: overlap,
+          description: `Batch clash on ${a.dayOfWeek} Period ${overlap.join(', ')}`,
+        });
+      }
+    }
+  }
+  return conflicts;
+}

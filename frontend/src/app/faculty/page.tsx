@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Bell,
   BookOpen,
+  Calendar,
   CheckSquare,
   ClipboardCheck,
   Download,
@@ -87,6 +88,13 @@ export default function FacultyDashboardPage() {
     Array<{ row: number; roll: string; status?: 'Present' | 'Absent'; studentId?: string; valid: boolean; reason: string }> | null
   >(null);
 
+  // Schedule change request state
+  const [ttReqEntryId, setTtReqEntryId] = useState('');
+  const [ttReqDay, setTtReqDay] = useState<'Monday' | 'Tuesday' | 'Wednesday' | 'Thursday' | 'Friday' | 'Saturday'>('Friday');
+  const [ttReqPeriod, setTtReqPeriod] = useState(2);
+  const [ttReqRoom, setTtReqRoom] = useState('Room A-102');
+  const [ttReqReason, setTtReqReason] = useState('');
+
   // Classes filter
   const [classSubFilter, setClassSubFilter] = useState('all');
 
@@ -116,6 +124,7 @@ export default function FacultyDashboardPage() {
 
   const navItems: NavItem[] = [
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
+    { id: 'schedule', label: 'My Teaching Schedule', icon: <Calendar className="h-4 w-4" /> },
     { id: 'subjects', label: 'My Subjects', icon: <BookOpen className="h-4 w-4" /> },
     { id: 'classes', label: 'My Classes & Batches', icon: <Users className="h-4 w-4" /> },
     { id: 'register', label: 'Attendance Register', icon: <ClipboardCheck className="h-4 w-4" /> },
@@ -632,6 +641,162 @@ export default function FacultyDashboardPage() {
               onViewAll={() => setTab('notifications')}
             />
           </div>
+        </div>
+      )}
+
+      {/* MY TEACHING SCHEDULE (Published Source of Truth + Attendance Linkage + Change Requests) */}
+      {tab === 'schedule' && (
+        <div className="space-y-6">
+          <SectionHeader
+            title="My Published Teaching Timetable"
+            description="Reads from Admin-published schedules. Launch Attendance directly from any scheduled class or request an approved schedule change."
+          />
+          {(() => {
+            const publishedVerIds = new Set(
+              (state.classTimetableVersions ?? []).filter((v) => v.status === 'Published').map((v) => v.id)
+            );
+            const myEntries = (state.classTimetableEntries ?? []).filter(
+              (e) => e.facultyId === faculty.id && publishedVerIds.has(e.versionId)
+            );
+            const myChangeReqs = (state.timetableChangeRequests ?? []).filter((r) =>
+              myEntries.some((e) => e.id === r.entryId)
+            );
+            return (
+              <>
+                <Card title={`Weekly Schedule (${myEntries.length} Published Classes)`} topAccent="blue">
+                  {myEntries.length === 0 ? (
+                    <EmptyState title="No published teaching entries" description="Once Admin publishes your batch timetable, scheduled classes appear here." />
+                  ) : (
+                    <TableWrap>
+                      <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                        <tr>
+                          <th className="px-4 py-2.5">Day</th>
+                          <th className="px-4 py-2.5">Time & Periods</th>
+                          <th className="px-4 py-2.5">Subject</th>
+                          <th className="px-4 py-2.5">Batch</th>
+                          <th className="px-4 py-2.5">Room / Type</th>
+                          <th className="px-4 py-2.5 text-right">Attendance Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-xs">
+                        {myEntries.map((entry) => {
+                          const sub = state.subjects.find((s) => s.id === entry.subjectId);
+                          const bat = state.batches.find((b) => b.id === entry.batchId);
+                          return (
+                            <tr key={entry.id}>
+                              <td className="px-4 py-2.5 font-semibold">{entry.dayOfWeek}</td>
+                              <td className="px-4 py-2.5 font-mono">{entry.startTime}-{entry.endTime} (P{entry.periodNumbers.join('+')})</td>
+                              <td className="px-4 py-2.5 font-medium">{sub?.code} — {sub?.name}</td>
+                              <td className="px-4 py-2.5">{bat?.name}</td>
+                              <td className="px-4 py-2.5">{entry.roomLabel} · <Badge>{entry.classType}</Badge></td>
+                              <td className="px-4 py-2.5 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setRegSubjectId(entry.subjectId);
+                                    setRegBatchId(entry.batchId);
+                                    handleLoadOrResetRegister(entry.subjectId, entry.batchId);
+                                    setTab('register');
+                                  }}
+                                  className="rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
+                                >
+                                  Mark Attendance
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </TableWrap>
+                  )}
+                </Card>
+
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                  <Card title="Request Timetable Change (Requires Admin Approval)" topAccent="amber">
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const targetEntryId = ttReqEntryId || myEntries[0]?.id;
+                        if (!targetEntryId || !ttReqReason.trim()) {
+                          setToast('Select a class and provide a reason.');
+                          return;
+                        }
+                        const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+                        updateState((prev) => ({
+                          ...prev,
+                          timetableChangeRequests: [
+                            {
+                              id: uid('ttcr'),
+                              entryId: targetEntryId,
+                              requestedBy: faculty.name,
+                              proposedDay: ttReqDay,
+                              proposedPeriods: [Number(ttReqPeriod)],
+                              proposedRoom: ttReqRoom.trim() || 'Room A-101',
+                              reason: ttReqReason.trim(),
+                              status: 'Pending',
+                            },
+                            ...(prev.timetableChangeRequests ?? []),
+                          ],
+                          notifications: [
+                            {
+                              id: uid('notif'),
+                              title: 'Timetable Change Request Submitted',
+                              message: `${faculty.name} requested moving class to ${ttReqDay} Period ${ttReqPeriod} (${ttReqRoom}).`,
+                              type: 'General',
+                              targetRoles: ['admin'],
+                              createdBy: faculty.name,
+                              createdAt: ts,
+                              readBy: [],
+                            },
+                            ...prev.notifications,
+                          ],
+                        }));
+                        setTtReqReason('');
+                        setToast('Timetable change request sent to Admin for review & conflict validation.');
+                      }}
+                      className="space-y-3 text-xs"
+                    >
+                      <select value={ttReqEntryId || myEntries[0]?.id || ''} onChange={(e) => setTtReqEntryId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+                        {myEntries.map((e) => {
+                          const sub = state.subjects.find((s) => s.id === e.subjectId);
+                          return <option key={e.id} value={e.id}>{e.dayOfWeek} P{e.periodNumbers.join('+')} — {sub?.code}</option>;
+                        })}
+                      </select>
+                      <div className="grid grid-cols-3 gap-2">
+                        <select value={ttReqDay} onChange={(e) => setTtReqDay(e.target.value as typeof ttReqDay)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                          {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((d) => <option key={d}>{d}</option>)}
+                        </select>
+                        <input type="number" min={1} max={6} value={ttReqPeriod} onChange={(e) => setTtReqPeriod(Number(e.target.value))} placeholder="Period" className="rounded-lg border border-slate-300 px-2.5 py-2" />
+                        <input value={ttReqRoom} onChange={(e) => setTtReqRoom(e.target.value)} placeholder="Proposed Room" className="rounded-lg border border-slate-300 px-2.5 py-2" />
+                      </div>
+                      <input value={ttReqReason} onChange={(e) => setTtReqReason(e.target.value)} placeholder="Reason for schedule change..." className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                      <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
+                        Submit Change Request
+                      </button>
+                    </form>
+                  </Card>
+
+                  <Card title="My Timetable Change Requests" topAccent="cyan">
+                    {myChangeReqs.length === 0 ? (
+                      <EmptyState title="No schedule change requests" description="Requests submitted to Admin appear here." />
+                    ) : (
+                      <div className="divide-y divide-slate-100 text-xs">
+                        {myChangeReqs.map((r) => (
+                          <div key={r.id} className="py-2 flex items-center justify-between gap-2">
+                            <div>
+                              <p className="font-semibold">{r.proposedDay} P{r.proposedPeriods.join('+')} · {r.proposedRoom}</p>
+                              <p className="text-slate-500">{r.reason}</p>
+                            </div>
+                            <Badge tone={r.status === 'Approved' ? 'green' : r.status === 'Rejected' ? 'red' : 'amber'}>{r.status}</Badge>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </Card>
+                </div>
+              </>
+            );
+          })()}
         </div>
       )}
 

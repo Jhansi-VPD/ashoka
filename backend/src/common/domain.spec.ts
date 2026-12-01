@@ -4,6 +4,7 @@ import {
   computeGrade,
   computeGridSeat,
   computeWeightedOverallAttendance,
+  detectClassTimetableConflicts,
   formatRollNumber,
   toCsv,
   validateStudentRowInput,
@@ -64,5 +65,14 @@ describe('CMS Domain & Security Utilities', () => {
   it('computes row-column room grid seat coordinates', () => {
     expect(computeGridSeat(1, 6)).toEqual({ rowLabel: 'A', colNumber: 1, seatCode: 'A1' });
     expect(computeGridSeat(7, 6)).toEqual({ rowLabel: 'B', colNumber: 1, seatCode: 'B1' });
+  });
+
+  it('detects faculty, room, batch, and non-consecutive multi-period timetable clashes', () => {
+    const conflicts = detectClassTimetableConflicts([
+      { id: '1', dayOfWeek: 'Monday', periodNumbers: [1, 2], facultyId: 'f1', batchId: 'b1', roomLabel: 'Room 101', classType: 'LAB' },
+      { id: '2', dayOfWeek: 'Monday', periodNumbers: [2], facultyId: 'f1', batchId: 'b2', roomLabel: 'Room 101', classType: 'THEORY' },
+      { id: '3', dayOfWeek: 'Tuesday', periodNumbers: [1, 3], facultyId: 'f2', batchId: 'b1', roomLabel: 'Lab 1', classType: 'LAB' },
+    ]);
+    expect(conflicts.map((c) => c.type)).toEqual(['FACULTY_CLASH', 'ROOM_CLASH', 'NON_CONSECUTIVE_LAB']);
   });
 });
