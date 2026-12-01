@@ -1,0 +1,270 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import {
+  Bell,
+  GraduationCap,
+  LogOut,
+  Menu,
+  RotateCcw,
+  X,
+} from 'lucide-react';
+import { roleDashboardPath, useCms } from '@/context/CmsContext';
+import { Role } from '@/types/cms';
+
+export interface NavItem {
+  id: string;
+  label: string;
+  icon: React.ReactNode;
+  badge?: string | number;
+}
+
+const ROLE_LABELS: Record<Role, string> = {
+  student: 'Student Portal',
+  faculty: 'Faculty Workspace',
+  exam: 'Examination & Results',
+  accounts: 'Accounts & Finance',
+  admin: 'Admin Control Center',
+};
+
+export function DashboardShell({
+  role,
+  navItems,
+  activeTab,
+  onSelectTab,
+  children,
+}: {
+  role: Role;
+  navItems: NavItem[];
+  activeTab: string;
+  onSelectTab: (id: string) => void;
+  children: React.ReactNode;
+}) {
+  const { state, currentUser, hydrated, logout, resetDemoData, markNotificationRead } = useCms();
+  const router = useRouter();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    if (!currentUser) {
+      router.replace('/');
+      return;
+    }
+    if (currentUser.role !== role) {
+      router.replace(roleDashboardPath(currentUser.role));
+    }
+  }, [hydrated, currentUser, role, router]);
+
+  if (!hydrated || !currentUser || currentUser.role !== role) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-sm text-slate-500">
+        Verifying session...
+      </div>
+    );
+  }
+
+  const myNotifs = state.notifications.filter((n) => {
+    if (!n.targetRoles.includes(role)) return false;
+    if (role === 'student' && n.targetStudentId && n.targetStudentId !== currentUser.refId) return false;
+    return true;
+  });
+  const unreadCount = myNotifs.filter((n) => !n.readBy.includes(currentUser.id)).length;
+
+  const activeNav = navItems.find((i) => i.id === activeTab);
+
+  const handleLogout = () => {
+    logout();
+    router.push('/');
+  };
+
+  return (
+    <div className="min-h-screen flex bg-slate-50 text-slate-900">
+      {/* Mobile Sidebar Backdrop */}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-slate-900/40 lg:hidden no-print"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
+      {/* Sidebar */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-40 w-64 shrink-0 flex flex-col border-r border-slate-200 bg-white transition-transform duration-200 lg:static lg:translate-x-0 no-print ${
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="flex h-16 items-center justify-between border-b border-slate-200 px-4">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white">
+              <GraduationCap className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-slate-900 truncate">Ashoka CMS</p>
+              <p className="text-[11px] font-medium text-indigo-600 truncate">{ROLE_LABELS[role]}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 lg:hidden"
+            aria-label="Close sidebar"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+          {navItems.map((item) => {
+            const active = item.id === activeTab;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  onSelectTab(item.id);
+                  setSidebarOpen(false);
+                }}
+                className={`w-full flex items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                  active
+                    ? 'bg-indigo-50 text-indigo-700'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <span className={`shrink-0 ${active ? 'text-indigo-600' : 'text-slate-400'}`}>
+                    {item.icon}
+                  </span>
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.badge !== undefined && Number(item.badge) > 0 && (
+                  <span className="shrink-0 rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="border-t border-slate-200 p-3 space-y-2">
+          <div className="rounded-lg bg-slate-50 px-3 py-2">
+            <p className="text-xs font-semibold text-slate-900 truncate">{currentUser.name}</p>
+            <p className="text-[11px] text-slate-500 truncate">{currentUser.email}</p>
+            {currentUser.adminLevel && (
+              <span className="mt-1 inline-block rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-indigo-700">
+                {currentUser.adminLevel === 'super_admin' ? 'Super Admin' : 'College Admin'}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Sign Out
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white/95 px-4 sm:px-6 backdrop-blur-xs no-print">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
+              aria-label="Open menu"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg font-semibold text-slate-900 truncate">
+                {activeNav?.label ?? ROLE_LABELS[role]}
+              </h1>
+              <p className="text-xs text-slate-500 hidden sm:block truncate">
+                {state.settings.institutionName} · AY {state.settings.academicYear}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={resetDemoData}
+              title="Reset all simulated cross-dashboard records to defaults"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reset Data
+            </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setNotifOpen((v) => !v)}
+                className="relative rounded-lg border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-100"
+                aria-label="Notifications"
+              >
+                <Bell className="h-4 w-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-xl border border-slate-200 bg-white shadow-lg z-30">
+                  <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5">
+                    <span className="text-xs font-semibold text-slate-900">
+                      Notifications ({unreadCount} unread)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setNotifOpen(false)}
+                      className="text-xs text-slate-400 hover:text-slate-700"
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                    {myNotifs.length === 0 ? (
+                      <p className="p-4 text-xs text-slate-500 text-center">No notifications yet.</p>
+                    ) : (
+                      myNotifs.slice(0, 8).map((n) => {
+                        const unread = !n.readBy.includes(currentUser.id);
+                        return (
+                          <button
+                            key={n.id}
+                            type="button"
+                            onClick={() => markNotificationRead(n.id)}
+                            className={`w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors ${
+                              unread ? 'bg-indigo-50/40' : ''
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-slate-900 truncate">{n.title}</span>
+                              {unread && <span className="h-2 w-2 shrink-0 rounded-full bg-indigo-600" />}
+                            </div>
+                            <p className="mt-1 text-xs text-slate-600 line-clamp-2">{n.message}</p>
+                            <p className="mt-1 text-[10px] text-slate-400">{n.createdAt}</p>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">{children}</main>
+      </div>
+    </div>
+  );
+}

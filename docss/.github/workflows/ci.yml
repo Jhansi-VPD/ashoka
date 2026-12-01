@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-test:
+    # Skips until the application package lands (first feature slice); keeps the
+    # documentation-phase scaffold green.
+    if: ${{ hashFiles('package.json') != '' }}
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: cms_user
+          POSTGRES_PASSWORD: cms_test_password
+          POSTGRES_DB: college_management_system
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cms_user"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://cms_user:cms_test_password@localhost:5432/college_management_system
+      SESSION_SECRET: ci_placeholder_session_secret_change_me_0000000000000000
+      FIELD_ENCRYPTION_KEY: ci_placeholder_field_encryption_key_0000000000000000
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Apply migrations
+        run: npx prisma migrate deploy
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck --if-present
+
+      - name: Unit & integration tests
+        run: npm test
+
+      - name: Build
+        run: npm run build

@@ -1,0 +1,35 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: cms-db
+    environment:
+      POSTGRES_USER: cms_user
+      POSTGRES_PASSWORD: cms_dev_password
+      POSTGRES_DB: college_management_system
+    ports:
+      - "5432:5432"
+    volumes:
+      - cms-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cms_user -d college_management_system"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile
+    container_name: cms-app
+    env_file:
+      - ../.env
+    environment:
+      DATABASE_URL: postgresql://cms_user:cms_dev_password@db:5432/college_management_system
+    ports:
+      - "3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  cms-db-data:

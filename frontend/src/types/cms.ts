@@ -1,0 +1,443 @@
+export type Role = 'student' | 'faculty' | 'exam' | 'accounts' | 'admin';
+export type AdminLevel = 'super_admin' | 'college_admin';
+
+export interface UserAccount {
+  id: string;
+  email: string;
+  password: string;
+  name: string;
+  role: Role;
+  adminLevel?: AdminLevel;
+  refId: string;
+  active: boolean;
+  permissions: string[];
+}
+
+export interface Department {
+  id: string;
+  code: string;
+  name: string;
+  status: 'Active' | 'Inactive';
+}
+
+export interface AcademicYear {
+  id: string;
+  label: string;
+  isCurrent: boolean;
+}
+
+export interface Course {
+  id: string;
+  code: string;
+  name: string;
+  departmentId: string;
+}
+
+export interface Branch {
+  id: string;
+  code: string;
+  name: string;
+  courseId: string;
+  departmentId: string;
+}
+
+export interface Semester {
+  id: string;
+  number: number;
+  label: string;
+}
+
+export interface Batch {
+  id: string;
+  name: string;
+  branchId: string;
+  semesterId: string;
+  academicYearId: string;
+}
+
+export interface Subject {
+  id: string;
+  code: string;
+  name: string;
+  credits: number;
+  branchId: string;
+  semesterId: string;
+  isElective: boolean;
+  maxMarks: number;
+}
+
+export interface ProfileHistoryItem {
+  id: string;
+  field: string;
+  previousValue: string;
+  newValue: string;
+  modifiedBy: string;
+  modifiedAt: string;
+}
+
+export interface Student {
+  id: string;
+  rollNumber: string;
+  registrationNumber: string;
+  name: string;
+  institutionalEmail: string;
+  personalEmail: string;
+  mobile: string;
+  emergencyContact: string;
+  address: string;
+  departmentId: string;
+  courseId: string;
+  branchId: string;
+  batchId: string;
+  academicYearId: string;
+  semesterId: string;
+  status: 'Active' | 'Passed Out' | 'Discontinued';
+  aadhaarMasked: string;
+  enrolledSubjectIds: string[];
+  profileHistory: ProfileHistoryItem[];
+}
+
+export interface Faculty {
+  id: string;
+  facultyCode: string;
+  name: string;
+  institutionalEmail: string;
+  mobile: string;
+  departmentId: string;
+  designation: string;
+  status: 'Active' | 'Inactive';
+}
+
+export interface FacultyAllocation {
+  id: string;
+  facultyId: string;
+  subjectId: string;
+  courseId: string;
+  branchId: string;
+  academicYearId: string;
+  semesterId: string;
+  batchId: string;
+  className: string;
+  status: 'Active' | 'Inactive';
+  effectiveFrom: string;
+}
+
+export interface AttendanceSession {
+  id: string;
+  facultyId: string;
+  subjectId: string;
+  batchId: string;
+  date: string;
+  period: string;
+  status: 'Draft' | 'Submitted';
+  submittedAt?: string;
+  records: Record<string, 'Present' | 'Absent' | 'Unmarked'>;
+}
+
+export interface AttendanceCorrectionRequest {
+  id: string;
+  sessionId: string;
+  studentId: string;
+  subjectId: string;
+  originalStatus: 'Present' | 'Absent';
+  correctedStatus: 'Present' | 'Absent';
+  reason: string;
+  requestedBy: string;
+  requestedAt: string;
+  status: 'Pending' | 'Approved' | 'Rejected';
+  reviewedBy?: string;
+  reviewedAt?: string;
+  remarks?: string;
+}
+
+export interface DocumentRequest {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  subjectId?: string;
+  targetBatchId?: string;
+  deadline: string;
+  allowedFormats: string;
+  maxSizeMb: number;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface StudentDocumentSubmission {
+  id: string;
+  requestId: string;
+  studentId: string;
+  fileName: string;
+  fileSizeKb: number;
+  submittedAt: string;
+  status: 'Submitted' | 'Approved' | 'Rejected';
+  remarks?: string;
+  allowResubmit: boolean;
+}
+
+export interface Certificate {
+  id: string;
+  studentId: string;
+  title: string;
+  type: string;
+  certificateNo: string;
+  issuedAt: string;
+  source: 'Template' | 'Uploaded';
+  fileName: string;
+}
+
+export interface StudentRequest {
+  id: string;
+  studentId: string;
+  type: 'Elective Change' | 'Condonation' | 'Other';
+  currentSubjectId?: string;
+  requestedSubjectId?: string;
+  reason: string;
+  submittedAt: string;
+  status: 'Pending' | 'Approved' | 'Rejected';
+  reviewedBy?: string;
+  reviewedAt?: string;
+  remarks?: string;
+}
+
+export interface FeeStructure {
+  id: string;
+  name: string;
+  category: 'Semester Fee' | 'Examination Fee' | 'Condonation Fee';
+  academicYearId: string;
+  courseId: string;
+  branchId: string;
+  semesterId: string;
+  amount: number;
+  dueDate: string;
+  description: string;
+  version: string;
+  status: 'Active' | 'Inactive';
+}
+
+export interface StudentFeeRecord {
+  id: string;
+  studentId: string;
+  feeStructureId: string;
+  feeName: string;
+  category: 'Semester Fee' | 'Examination Fee' | 'Condonation Fee';
+  academicYearId: string;
+  semesterId: string;
+  assignedAmount: number;
+  paidAmount: number;
+  outstandingAmount: number;
+  dueDate: string;
+  status: 'Unpaid' | 'Partial' | 'Paid';
+  createdAt: string;
+}
+
+export type TransactionStatus =
+  | 'Initiated'
+  | 'Gateway Processing'
+  | 'Successful'
+  | 'Pending'
+  | 'Failed'
+  | 'Reconciliation Required'
+  | 'Reconciled';
+
+export interface PaymentTransaction {
+  id: string;
+  studentFeeRecordId: string;
+  studentId: string;
+  gatewayTxId: string;
+  amount: number;
+  status: TransactionStatus;
+  initiatedAt: string;
+  completedAt?: string;
+  gatewayEventId?: string;
+  reconciliationNote?: string;
+  receiptNumber?: string;
+}
+
+export interface Receipt {
+  id: string;
+  receiptNumber: string;
+  transactionId: string;
+  studentId: string;
+  feeName: string;
+  category: string;
+  amount: number;
+  issuedAt: string;
+}
+
+export type ExamStatus =
+  | 'Draft'
+  | 'Registration Open'
+  | 'Registration Closed'
+  | 'Eligibility Evaluated'
+  | 'Timetable & Seating Approved'
+  | 'Completed'
+  | 'Results Published';
+
+export interface Examination {
+  id: string;
+  name: string;
+  type: 'Regular' | 'Supplementary' | 'Internal';
+  academicYearId: string;
+  semesterId: string;
+  courseId: string;
+  branchId: string;
+  subjectIds: string[];
+  regStart: string;
+  regEnd: string;
+  examStart: string;
+  examEnd: string;
+  shifts: string[];
+  minAttendancePct: number;
+  condonationAllowed: boolean;
+  condonationFeeAmount: number;
+  examFeeAmount: number;
+  status: ExamStatus;
+}
+
+export interface ExamRegistration {
+  id: string;
+  examId: string;
+  studentId: string;
+  applicationNo: string;
+  subjectIds: string[];
+  feePaid: boolean;
+  transactionId?: string;
+  registeredAt: string;
+  status: 'Pending Payment' | 'Confirmed';
+}
+
+export interface EligibilityRecord {
+  id: string;
+  examId: string;
+  studentId: string;
+  subjectId: string;
+  attendedClasses: number;
+  conductedClasses: number;
+  attendancePct: number;
+  requiredPct: number;
+  status: 'Eligible' | 'Ineligible' | 'Approved Override';
+  reasonCode: string;
+  condonationStatus: 'None' | 'Requested' | 'Approved & Paid' | 'Rejected';
+  evaluatedAt: string;
+  approvedBy?: string;
+}
+
+export interface ExamTimetableSlot {
+  id: string;
+  examId: string;
+  subjectId: string;
+  date: string;
+  shift: 'Morning (09:30 - 12:30)' | 'Afternoon (14:00 - 17:00)';
+  approved: boolean;
+}
+
+export interface ExamRoom {
+  id: string;
+  roomNumber: string;
+  building: string;
+  capacity: number;
+  accessible: boolean;
+  status: 'Available' | 'Maintenance';
+}
+
+export interface SeatingAllocation {
+  id: string;
+  examId: string;
+  slotId: string;
+  roomId: string;
+  studentId: string;
+  seatNumber: string;
+  approved: boolean;
+}
+
+export interface HallTicket {
+  id: string;
+  examId: string;
+  studentId: string;
+  ticketNumber: string;
+  generatedAt: string;
+  status: 'Generated' | 'Published' | 'Revoked';
+}
+
+export interface MarksRecord {
+  id: string;
+  examId: string;
+  studentId: string;
+  subjectId: string;
+  maxMarks: number;
+  marksObtained: number;
+  grade: string;
+  status: 'Draft' | 'Submitted' | 'Reviewed' | 'Approved' | 'Published';
+  importBatchId?: string;
+  remarks?: string;
+}
+
+export interface NotificationItem {
+  id: string;
+  title: string;
+  message: string;
+  type: 'Exam' | 'Fee' | 'Attendance' | 'Document' | 'Certificate' | 'General';
+  targetRoles: Role[];
+  targetStudentId?: string;
+  createdBy: string;
+  createdAt: string;
+  readBy: string[];
+}
+
+export interface AuditLog {
+  id: string;
+  actor: string;
+  role: string;
+  action: string;
+  module: string;
+  details: string;
+  timestamp: string;
+}
+
+export interface InstitutionSettings {
+  institutionName: string;
+  academicYear: string;
+  minAttendancePct: number;
+  condonationThresholdPct: number;
+  roundingMethod: 'Round Nearest' | 'Floor' | 'Ceil';
+  facultyDirectCorrection: boolean;
+  editWindowHours: number;
+  resultApprovalRequired: boolean;
+}
+
+export interface CmsState {
+  users: UserAccount[];
+  departments: Department[];
+  academicYears: AcademicYear[];
+  courses: Course[];
+  branches: Branch[];
+  semesters: Semester[];
+  batches: Batch[];
+  subjects: Subject[];
+  students: Student[];
+  faculty: Faculty[];
+  facultyAllocations: FacultyAllocation[];
+  attendanceSessions: AttendanceSession[];
+  attendanceCorrections: AttendanceCorrectionRequest[];
+  documentRequests: DocumentRequest[];
+  documentSubmissions: StudentDocumentSubmission[];
+  certificates: Certificate[];
+  studentRequests: StudentRequest[];
+  feeStructures: FeeStructure[];
+  studentFeeRecords: StudentFeeRecord[];
+  transactions: PaymentTransaction[];
+  receipts: Receipt[];
+  examinations: Examination[];
+  examRegistrations: ExamRegistration[];
+  eligibilityRecords: EligibilityRecord[];
+  timetableSlots: ExamTimetableSlot[];
+  examRooms: ExamRoom[];
+  seatingAllocations: SeatingAllocation[];
+  hallTickets: HallTicket[];
+  marksRecords: MarksRecord[];
+  notifications: NotificationItem[];
+  auditLogs: AuditLog[];
+  settings: InstitutionSettings;
+}

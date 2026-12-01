@@ -1,0 +1,645 @@
+'use client';
+
+import React, { useState } from 'react';
+import {
+  Activity,
+  BarChart3,
+  CheckCircle2,
+  CreditCard,
+  Download,
+  FileCheck2,
+  GitCompare,
+  LayoutDashboard,
+  Receipt as ReceiptIcon,
+  Settings,
+  ShieldAlert,
+  Users,
+} from 'lucide-react';
+import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
+import { ReceiptView } from '@/components/ui/PrintableDocs';
+import {
+  Badge,
+  Card,
+  EmptyState,
+  Modal,
+  SectionHeader,
+  StatCard,
+  TableWrap,
+  Toast,
+} from '@/components/ui/SharedUI';
+import { useCms } from '@/context/CmsContext';
+import { downloadCsv, formatCurrency, uid } from '@/lib/cmsUtils';
+import { FeeStructure, Receipt } from '@/types/cms';
+
+export default function AccountsDashboardPage() {
+  const { state, currentUser, updateState } = useCms();
+  const [tab, setTab] = useState('overview');
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Fee configuration form
+  const [feeName, setFeeName] = useState('');
+  const [feeCategory, setFeeCategory] = useState<FeeStructure['category']>('Semester Fee');
+  const [feeAmount, setFeeAmount] = useState('5000');
+  const [feeDueDate, setFeeDueDate] = useState('2026-12-15');
+  const [feeSemester, setFeeSemester] = useState('sem-3');
+  const [autoAssign, setAutoAssign] = useState(true);
+
+  // Student fees search/filter
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+
+  // Reconciliation resolution note
+  const [reconNotes, setReconNotes] = useState<Record<string, string>>({});
+
+  // Receipt preview modal
+  const [previewReceipt, setPreviewReceipt] = useState<Receipt | null>(null);
+
+  const totalAssigned = state.studentFeeRecords.reduce((a, f) => a + f.assignedAmount, 0);
+  const totalCollected = state.studentFeeRecords.reduce((a, f) => a + f.paidAmount, 0);
+  const totalOutstanding = state.studentFeeRecords.reduce((a, f) => a + f.outstandingAmount, 0);
+  const reconRequiredCount = state.transactions.filter(
+    (t) => t.status === 'Reconciliation Required' || t.status === 'Pending'
+  ).length;
+
+  const navItems: NavItem[] = [
+    { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
+    { id: 'feeconfig', label: 'Fee Configuration', icon: <Settings className="h-4 w-4" /> },
+    { id: 'studentfees', label: 'Student Fee Records', icon: <Users className="h-4 w-4" /> },
+    { id: 'collection', label: 'Fee Collection', icon: <CreditCard className="h-4 w-4" /> },
+    { id: 'transactions', label: 'Transactions', icon: <Activity className="h-4 w-4" /> },
+    { id: 'reconciliation', label: 'Reconciliation', icon: <GitCompare className="h-4 w-4" />, badge: reconRequiredCount },
+    { id: 'receipts', label: 'Receipts', icon: <ReceiptIcon className="h-4 w-4" /> },
+    { id: 'reports', label: 'Financial Reports', icon: <BarChart3 className="h-4 w-4" /> },
+    { id: 'audit', label: 'Financial Audit', icon: <ShieldAlert className="h-4 w-4" /> },
+  ];
+
+  const handleCreateFeeStructure = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = Number(feeAmount);
+    if (!feeName.trim() || Number.isNaN(amt) || amt <= 0) {
+      setToast('Provide a valid fee name and positive amount.');
+      return;
+    }
+    const ts = new Date().toISOString().slice(0, 10);
+    const fsId = uid('fs');
+    const newFs: FeeStructure = {
+      id: fsId,
+      name: feeName.trim(),
+      category: feeCategory,
+      academicYearId: 'ay-26',
+      courseId: 'crs-btech',
+      branchId: 'br-cse',
+      semesterId: feeSemester,
+      amount: amt,
+      dueDate: feeDueDate,
+      description: `${feeCategory} configured via Accounts Dashboard`,
+      version: `v${state.feeStructures.length + 1}.0`,
+      status: 'Active',
+    };
+
+    const applicableStudents = autoAssign
+      ? state.students.filter((s) => s.status === 'Active' && s.semesterId === feeSemester)
+      : [];
+
+    updateState((prev) => ({
+      ...prev,
+      feeStructures: [newFs, ...prev.feeStructures],
+      studentFeeRecords: [
+        ...applicableStudents.map((st) => ({
+          id: uid('sfr'),
+          studentId: st.id,
+          feeStructureId: fsId,
+          feeName: newFs.name,
+          category: newFs.category,
+          academicYearId: newFs.academicYearId,
+          semesterId: newFs.semesterId,
+          assignedAmount: amt,
+          paidAmount: 0,
+          outstandingAmount: amt,
+          dueDate: feeDueDate,
+          status: 'Unpaid' as const,
+          createdAt: ts,
+        })),
+        ...prev.studentFeeRecords,
+      ],
+      auditLogs: [
+        {
+          id: uid('aud'),
+          actor: currentUser?.name ?? 'Accounts Admin',
+          role: 'accounts',
+          action: 'CREATE_FEE_STRUCTURE',
+          module: 'Accounts',
+          details: `Created ${newFs.name} (${formatCurrency(amt)}) and assigned to ${applicableStudents.length} student(s).`,
+          timestamp: `${ts} 12:00`,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    setFeeName('');
+    setToast(`Created versioned fee structure and assigned to ${applicableStudents.length} student(s).`);
+  };
+
+  const handleReconcile = (txId: string, action: 'Reconcile Success' | 'Mark Failed') => {
+    const tx = state.transactions.find((t) => t.id === txId);
+    if (!tx) return;
+    const fee = state.studentFeeRecords.find((f) => f.id === tx.studentFeeRecordId);
+    const note = reconNotes[txId]?.trim() || `Verified against gateway settlement (${tx.gatewayTxId})`;
+    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const receiptNo =
+      action === 'Reconcile Success' && !tx.receiptNumber
+        ? `RCP-2026-${String(state.receipts.length + 1).padStart(4, '0')}`
+        : tx.receiptNumber;
+
+    updateState((prev) => ({
+      ...prev,
+      transactions: prev.transactions.map((t) =>
+        t.id === tx.id
+          ? {
+              ...t,
+              status: action === 'Reconcile Success' ? 'Reconciled' : 'Failed',
+              completedAt: ts,
+              reconciliationNote: note,
+              receiptNumber: receiptNo,
+            }
+          : t
+      ),
+      studentFeeRecords:
+        action === 'Reconcile Success' && fee
+          ? prev.studentFeeRecords.map((f) =>
+              f.id === fee.id
+                ? { ...f, paidAmount: f.assignedAmount, outstandingAmount: 0, status: 'Paid' as const }
+                : f
+            )
+          : prev.studentFeeRecords,
+      receipts:
+        action === 'Reconcile Success' && fee && receiptNo && !prev.receipts.some((r) => r.transactionId === tx.id)
+          ? [
+              {
+                id: uid('rcp'),
+                receiptNumber: receiptNo,
+                transactionId: tx.id,
+                studentId: tx.studentId,
+                feeName: fee.feeName,
+                category: fee.category,
+                amount: tx.amount,
+                issuedAt: ts.slice(0, 10),
+              },
+              ...prev.receipts,
+            ]
+          : prev.receipts,
+      auditLogs: [
+        {
+          id: uid('aud'),
+          actor: currentUser?.name ?? 'Accounts Staff',
+          role: 'accounts',
+          action: action === 'Reconcile Success' ? 'RECONCILE_PAYMENT' : 'RECONCILE_MARK_FAILED',
+          module: 'Accounts',
+          details: `${tx.gatewayTxId} (${formatCurrency(tx.amount)}): ${note}`,
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    setToast(
+      action === 'Reconcile Success'
+        ? `Transaction ${tx.gatewayTxId} reconciled, fee cleared, and receipt ${receiptNo} issued.`
+        : `Transaction ${tx.gatewayTxId} marked Failed with audit trail.`
+    );
+  };
+
+  const filteredStudentFees = state.studentFeeRecords.filter((f) => {
+    const st = state.students.find((s) => s.id === f.studentId);
+    const matchQ =
+      !searchQuery.trim() ||
+      st?.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      st?.rollNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      f.feeName.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchStatus = statusFilter === 'all' || f.status === statusFilter;
+    return matchQ && matchStatus;
+  });
+
+  return (
+    <DashboardShell role="accounts" navItems={navItems} activeTab={tab} onSelectTab={setTab}>
+      <Toast message={toast} onClear={() => setToast(null)} />
+
+      {/* OVERVIEW */}
+      {tab === 'overview' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard label="Total Assigned" value={formatCurrency(totalAssigned)} subtext={`${state.studentFeeRecords.length} fee records`} icon={<FileCheck2 className="h-5 w-5" />} />
+            <StatCard label="Verified Collection" value={formatCurrency(totalCollected)} subtext={`${state.receipts.length} official receipts`} icon={<CheckCircle2 className="h-5 w-5" />} accent="green" />
+            <StatCard label="Outstanding Dues" value={formatCurrency(totalOutstanding)} subtext={`${state.studentFeeRecords.filter((f) => f.status !== 'Paid').length} pending accounts`} icon={<CreditCard className="h-5 w-5" />} accent="amber" />
+            <StatCard label="Recon Exceptions" value={reconRequiredCount} subtext="Pending or mismatched gateway events" icon={<GitCompare className="h-5 w-5" />} accent={reconRequiredCount > 0 ? 'rose' : 'green'} />
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <Card title="Category-wise Collection Breakdown">
+              <div className="space-y-3 text-xs">
+                {(['Semester Fee', 'Examination Fee', 'Condonation Fee'] as const).map((cat) => {
+                  const rows = state.studentFeeRecords.filter((f) => f.category === cat);
+                  const assigned = rows.reduce((a, b) => a + b.assignedAmount, 0);
+                  const paid = rows.reduce((a, b) => a + b.paidAmount, 0);
+                  const pct = assigned > 0 ? Math.round((paid / assigned) * 100) : 0;
+                  return (
+                    <div key={cat} className="space-y-1">
+                      <div className="flex justify-between">
+                        <span className="font-semibold text-slate-800">{cat}</span>
+                        <span className="text-slate-600">{formatCurrency(paid)} / {formatCurrency(assigned)} ({pct}%)</span>
+                      </div>
+                      <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                        <div className="h-full bg-indigo-600 rounded-full" style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </Card>
+
+            <Card title="Recent Payment Transactions" action={<button type="button" onClick={() => setTab('reconciliation')} className="text-xs font-semibold text-indigo-600 hover:underline">Open Reconciliation</button>}>
+              <div className="divide-y divide-slate-100 text-xs">
+                {state.transactions.slice(0, 5).map((t) => {
+                  const st = state.students.find((s) => s.id === t.studentId);
+                  return (
+                    <div key={t.id} className="py-2.5 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-semibold text-slate-900">{st?.rollNumber} — {st?.name}</p>
+                        <p className="font-mono text-[11px] text-slate-500">{t.gatewayTxId} · {t.initiatedAt}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-semibold">{formatCurrency(t.amount)}</p>
+                        <Badge>{t.status}</Badge>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </Card>
+          </div>
+        </div>
+      )}
+
+      {/* FEE CONFIGURATION */}
+      {tab === 'feeconfig' && (
+        <div className="space-y-6">
+          <SectionHeader title="Versioned Fee Configuration" description="Create Semester, Examination, or Condonation fee structures without mutating historical snapshots." />
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+            <Card title="Create Fee Structure" className="lg:col-span-1">
+              <form onSubmit={handleCreateFeeStructure} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Fee Name</label>
+                  <input value={feeName} onChange={(e) => setFeeName(e.target.value)} placeholder="e.g. Lab Caution Deposit" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Category</label>
+                  <select value={feeCategory} onChange={(e) => setFeeCategory(e.target.value as FeeStructure['category'])} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+                    <option value="Semester Fee">Semester Fee</option>
+                    <option value="Examination Fee">Examination Fee</option>
+                    <option value="Condonation Fee">Condonation Fee</option>
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Amount (₹)</label>
+                    <input type="number" value={feeAmount} onChange={(e) => setFeeAmount(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Semester</label>
+                    <select value={feeSemester} onChange={(e) => setFeeSemester(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs">
+                      {state.semesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Due Date</label>
+                  <input type="date" value={feeDueDate} onChange={(e) => setFeeDueDate(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                </div>
+                <label className="flex items-center gap-2 text-xs text-slate-700">
+                  <input type="checkbox" checked={autoAssign} onChange={(e) => setAutoAssign(e.target.checked)} />
+                  Auto-create Student Fee Records for applicable semester
+                </label>
+                <button type="submit" className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+                  Save Fee Structure
+                </button>
+              </form>
+            </Card>
+
+            <Card title="Active Fee Structures" className="lg:col-span-2">
+              <TableWrap>
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2.5">Fee Structure</th>
+                    <th className="px-4 py-2.5">Category</th>
+                    <th className="px-4 py-2.5 text-right">Amount</th>
+                    <th className="px-4 py-2.5">Due Date</th>
+                    <th className="px-4 py-2.5">Version</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {state.feeStructures.map((fs) => (
+                    <tr key={fs.id}>
+                      <td className="px-4 py-2.5 font-medium text-slate-900">{fs.name}</td>
+                      <td className="px-4 py-2.5">{fs.category}</td>
+                      <td className="px-4 py-2.5 text-right font-semibold">{formatCurrency(fs.amount)}</td>
+                      <td className="px-4 py-2.5">{fs.dueDate}</td>
+                      <td className="px-4 py-2.5"><Badge tone="blue">{fs.version}</Badge></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </TableWrap>
+            </Card>
+          </div>
+        </div>
+      )}
+
+      {/* STUDENT FEE RECORDS */}
+      {tab === 'studentfees' && (
+        <div className="space-y-6">
+          <SectionHeader
+            title="Student Fee Records"
+            description="Student-specific fee snapshots linked to permanent student_id."
+            actions={
+              <div className="flex flex-wrap gap-2">
+                <input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search roll no, name, fee..."
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                />
+                <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs">
+                  <option value="all">All Statuses</option>
+                  <option value="Paid">Paid</option>
+                  <option value="Unpaid">Unpaid</option>
+                </select>
+              </div>
+            }
+          />
+          <Card title={`Fee Ledger (${filteredStudentFees.length})`}>
+            <TableWrap>
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Student</th>
+                  <th className="px-4 py-2.5">Fee Name</th>
+                  <th className="px-4 py-2.5">Category</th>
+                  <th className="px-4 py-2.5 text-right">Assigned</th>
+                  <th className="px-4 py-2.5 text-right">Paid</th>
+                  <th className="px-4 py-2.5 text-right">Outstanding</th>
+                  <th className="px-4 py-2.5">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {filteredStudentFees.map((f) => {
+                  const st = state.students.find((s) => s.id === f.studentId);
+                  return (
+                    <tr key={f.id}>
+                      <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
+                      <td className="px-4 py-2.5">{f.feeName}</td>
+                      <td className="px-4 py-2.5">{f.category}</td>
+                      <td className="px-4 py-2.5 text-right">{formatCurrency(f.assignedAmount)}</td>
+                      <td className="px-4 py-2.5 text-right text-emerald-700 font-semibold">{formatCurrency(f.paidAmount)}</td>
+                      <td className="px-4 py-2.5 text-right text-rose-700 font-semibold">{formatCurrency(f.outstandingAmount)}</td>
+                      <td className="px-4 py-2.5"><Badge>{f.status}</Badge></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </TableWrap>
+          </Card>
+        </div>
+      )}
+
+      {/* FEE COLLECTION */}
+      {tab === 'collection' && (
+        <div className="space-y-6">
+          <SectionHeader title="Fee Collection Monitor" description="Track verified collections vs pending dues across Examination, Semester, and Condonation categories." />
+          <Card title="Cleared & Pending Collection Records">
+            <TableWrap>
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Student</th>
+                  <th className="px-4 py-2.5">Category</th>
+                  <th className="px-4 py-2.5 text-right">Amount</th>
+                  <th className="px-4 py-2.5">Due Date</th>
+                  <th className="px-4 py-2.5">Collection Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {state.studentFeeRecords.map((f) => {
+                  const st = state.students.find((s) => s.id === f.studentId);
+                  return (
+                    <tr key={f.id}>
+                      <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
+                      <td className="px-4 py-2.5">{f.category}</td>
+                      <td className="px-4 py-2.5 text-right font-semibold">{formatCurrency(f.assignedAmount)}</td>
+                      <td className="px-4 py-2.5">{f.dueDate}</td>
+                      <td className="px-4 py-2.5"><Badge>{f.status}</Badge></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </TableWrap>
+          </Card>
+        </div>
+      )}
+
+      {/* TRANSACTIONS */}
+      {tab === 'transactions' && (
+        <div className="space-y-6">
+          <SectionHeader title="Payment Transactions" description="Idempotent gateway event log and transaction lifecycle states." />
+          <Card title={`All Transactions (${state.transactions.length})`}>
+            <TableWrap>
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Gateway Tx ID</th>
+                  <th className="px-4 py-2.5">Student</th>
+                  <th className="px-4 py-2.5 text-right">Amount</th>
+                  <th className="px-4 py-2.5">Initiated</th>
+                  <th className="px-4 py-2.5">Status</th>
+                  <th className="px-4 py-2.5">Receipt</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {state.transactions.map((t) => {
+                  const st = state.students.find((s) => s.id === t.studentId);
+                  return (
+                    <tr key={t.id}>
+                      <td className="px-4 py-2.5 font-mono font-semibold">{t.gatewayTxId}</td>
+                      <td className="px-4 py-2.5">{st?.rollNumber} — {st?.name}</td>
+                      <td className="px-4 py-2.5 text-right font-semibold">{formatCurrency(t.amount)}</td>
+                      <td className="px-4 py-2.5">{t.initiatedAt}</td>
+                      <td className="px-4 py-2.5"><Badge>{t.status}</Badge></td>
+                      <td className="px-4 py-2.5 font-mono">{t.receiptNumber ?? '—'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </TableWrap>
+          </Card>
+        </div>
+      )}
+
+      {/* RECONCILIATION */}
+      {tab === 'reconciliation' && (
+        <div className="space-y-6">
+          <SectionHeader title="Payment Reconciliation" description="Resolve gateway settlements vs pending internal transactions with mandatory audit reason." />
+          {state.transactions.filter((t) => t.status === 'Reconciliation Required' || t.status === 'Pending').length === 0 ? (
+            <EmptyState title="All transactions reconciled" description="No pending or mismatched gateway records require investigation." />
+          ) : (
+            <div className="space-y-4">
+              {state.transactions
+                .filter((t) => t.status === 'Reconciliation Required' || t.status === 'Pending')
+                .map((t) => {
+                  const st = state.students.find((s) => s.id === t.studentId);
+                  return (
+                    <Card
+                      key={t.id}
+                      title={`${t.gatewayTxId} — ${st?.rollNumber} (${st?.name})`}
+                      subtitle={`Event: ${t.gatewayEventId ?? 'N/A'} · Amount: ${formatCurrency(t.amount)}`}
+                      action={<Badge>{t.status}</Badge>}
+                    >
+                      <p className="text-xs text-slate-600 mb-3">{t.reconciliationNote}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          value={reconNotes[t.id] ?? ''}
+                          onChange={(e) => setReconNotes((p) => ({ ...p, [t.id]: e.target.value }))}
+                          placeholder="Enter reconciliation audit reason..."
+                          className="flex-1 min-w-[220px] rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleReconcile(t.id, 'Reconcile Success')}
+                          className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                        >
+                          Verify & Reconcile Paid
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleReconcile(t.id, 'Mark Failed')}
+                          className="rounded-lg bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-700"
+                        >
+                          Mark Failed
+                        </button>
+                      </div>
+                    </Card>
+                  );
+                })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* RECEIPTS */}
+      {tab === 'receipts' && (
+        <div className="space-y-6">
+          <SectionHeader title="Verified Payment Receipts" description="Generated strictly for verified successful or reconciled payments." />
+          <Card title={`Issued Receipts (${state.receipts.length})`}>
+            <TableWrap>
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Receipt No</th>
+                  <th className="px-4 py-2.5">Student</th>
+                  <th className="px-4 py-2.5">Fee Description</th>
+                  <th className="px-4 py-2.5 text-right">Amount</th>
+                  <th className="px-4 py-2.5">Issued</th>
+                  <th className="px-4 py-2.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {state.receipts.map((r) => {
+                  const st = state.students.find((s) => s.id === r.studentId);
+                  return (
+                    <tr key={r.id}>
+                      <td className="px-4 py-2.5 font-mono font-semibold">{r.receiptNumber}</td>
+                      <td className="px-4 py-2.5">{st?.rollNumber} — {st?.name}</td>
+                      <td className="px-4 py-2.5">{r.feeName}</td>
+                      <td className="px-4 py-2.5 text-right font-semibold">{formatCurrency(r.amount)}</td>
+                      <td className="px-4 py-2.5">{r.issuedAt}</td>
+                      <td className="px-4 py-2.5 text-right">
+                        <button type="button" onClick={() => setPreviewReceipt(r)} className="text-indigo-600 font-semibold hover:underline">
+                          View / Print
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </TableWrap>
+          </Card>
+        </div>
+      )}
+
+      {/* FINANCIAL REPORTS */}
+      {tab === 'reports' && (
+        <div className="space-y-6">
+          <SectionHeader
+            title="Financial Reports"
+            description="Collection, outstanding dues, and transaction status reports."
+            actions={
+              <button
+                type="button"
+                onClick={() => {
+                  downloadCsv(
+                    'accounts_collection_report.csv',
+                    ['Roll No', 'Student', 'Fee Name', 'Category', 'Assigned', 'Paid', 'Outstanding', 'Status'],
+                    state.studentFeeRecords.map((f) => {
+                      const st = state.students.find((s) => s.id === f.studentId);
+                      return [st?.rollNumber ?? '', st?.name ?? '', f.feeName, f.category, f.assignedAmount, f.paidAmount, f.outstandingAmount, f.status];
+                    })
+                  );
+                  setToast('Financial collection CSV downloaded.');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+              >
+                <Download className="h-3.5 w-3.5" /> Export Collection CSV
+              </button>
+            }
+          />
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <StatCard label="Collection Rate" value={`${totalAssigned > 0 ? Math.round((totalCollected / totalAssigned) * 100) : 0}%`} icon={<BarChart3 className="h-5 w-5" />} accent="green" />
+            <StatCard label="Successful / Reconciled Tx" value={state.transactions.filter((t) => t.status === 'Successful' || t.status === 'Reconciled').length} icon={<CheckCircle2 className="h-5 w-5" />} accent="blue" />
+            <StatCard label="Pending / Failed Tx" value={state.transactions.filter((t) => t.status === 'Pending' || t.status === 'Failed' || t.status === 'Reconciliation Required').length} icon={<ShieldAlert className="h-5 w-5" />} accent="rose" />
+          </div>
+        </div>
+      )}
+
+      {/* FINANCIAL AUDIT */}
+      {tab === 'audit' && (
+        <div className="space-y-6">
+          <SectionHeader title="Financial Audit Log" description="Immutable trace of fee structures, payment verifications, and reconciliations." />
+          <Card title="Accounts Audit Events">
+            <TableWrap>
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Timestamp</th>
+                  <th className="px-4 py-2.5">Actor</th>
+                  <th className="px-4 py-2.5">Action</th>
+                  <th className="px-4 py-2.5">Details</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {state.auditLogs
+                  .filter((a) => a.module === 'Accounts')
+                  .map((a) => (
+                    <tr key={a.id}>
+                      <td className="px-4 py-2.5 font-mono text-slate-500">{a.timestamp}</td>
+                      <td className="px-4 py-2.5 font-medium">{a.actor}</td>
+                      <td className="px-4 py-2.5"><Badge tone="indigo">{a.action}</Badge></td>
+                      <td className="px-4 py-2.5 text-slate-600">{a.details}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </TableWrap>
+          </Card>
+        </div>
+      )}
+
+      <Modal open={!!previewReceipt} onClose={() => setPreviewReceipt(null)} title="Payment Receipt" maxWidth="max-w-xl">
+        {previewReceipt && (() => {
+          const st = state.students.find((s) => s.id === previewReceipt.studentId);
+          return st ? <ReceiptView state={state} student={st} receipt={previewReceipt} /> : null;
+        })()}
+      </Modal>
+    </DashboardShell>
+  );
+}

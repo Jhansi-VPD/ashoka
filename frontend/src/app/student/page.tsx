@@ -1,0 +1,1358 @@
+'use client';
+
+import React, { useState } from 'react';
+import {
+  Award,
+  Bell,
+  BookOpen,
+  Calendar,
+  CheckCircle2,
+  ClipboardCheck,
+  CreditCard,
+  FileCheck2,
+  FileText,
+  History,
+  LayoutDashboard,
+  Ticket,
+  Upload,
+  User,
+} from 'lucide-react';
+import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
+import { HallTicketView, MarksMemoView, ReceiptView } from '@/components/ui/PrintableDocs';
+import {
+  Badge,
+  Card,
+  EmptyState,
+  Modal,
+  SectionHeader,
+  StatCard,
+  TableWrap,
+  Toast,
+} from '@/components/ui/SharedUI';
+import { useCms } from '@/context/CmsContext';
+import { formatCurrency, randomDigits, uid } from '@/lib/cmsUtils';
+import { Examination, HallTicket, Receipt } from '@/types/cms';
+
+export default function StudentDashboardPage() {
+  const {
+    state,
+    currentUser,
+    updateState,
+    markNotificationRead,
+    getStudentSubjectAttendance,
+    processPayment,
+  } = useCms();
+
+  const [tab, setTab] = useState('overview');
+  const [toast, setToast] = useState<string | null>(null);
+
+  const student = state.students.find((s) => s.id === currentUser?.refId) ?? state.students[0];
+
+  // Profile editing state
+  const [mobile, setMobile] = useState(student?.mobile ?? '');
+  const [personalEmail, setPersonalEmail] = useState(student?.personalEmail ?? '');
+  const [emergencyContact, setEmergencyContact] = useState(student?.emergencyContact ?? '');
+  const [address, setAddress] = useState(student?.address ?? '');
+
+  // Elective change request state
+  const [reqNewElective, setReqNewElective] = useState('sub-cloud');
+  const [reqReason, setReqReason] = useState('');
+
+  // Exam registration subject selection state
+  const [selectedExamSubjects, setSelectedExamSubjects] = useState<Record<string, string[]>>({});
+
+  // Document upload modal state
+  const [uploadReqId, setUploadReqId] = useState<string | null>(null);
+  const [uploadFileName, setUploadFileName] = useState('');
+  const [uploadFileSize, setUploadFileSize] = useState(420);
+
+  // Payment gateway modal state
+  const [payingFeeId, setPayingFeeId] = useState<string | null>(null);
+
+  // Printable preview modals
+  const [ticketModal, setTicketModal] = useState<{ exam: Examination; ticket: HallTicket } | null>(null);
+  const [memoExam, setMemoExam] = useState<Examination | null>(null);
+  const [receiptModal, setReceiptModal] = useState<Receipt | null>(null);
+  const [certPreview, setCertPreview] = useState<string | null>(null);
+
+  if (!student) return null;
+
+  const course = state.courses.find((c) => c.id === student.courseId);
+  const branch = state.branches.find((b) => b.id === student.branchId);
+  const batch = state.batches.find((b) => b.id === student.batchId);
+  const semester = state.semesters.find((s) => s.id === student.semesterId);
+  const academicYear = state.academicYears.find((y) => y.id === student.academicYearId);
+
+  const enrolledSubjects = state.subjects.filter((s) => student.enrolledSubjectIds.includes(s.id));
+  const attendanceStats = enrolledSubjects.map((sub) => ({
+    subject: sub,
+    ...getStudentSubjectAttendance(student.id, sub.id),
+  }));
+  const overallAttPct =
+    attendanceStats.length > 0
+      ? Math.round(attendanceStats.reduce((a, b) => a + b.pct, 0) / attendanceStats.length)
+      : 100;
+
+  const myFees = state.studentFeeRecords.filter((f) => f.studentId === student.id);
+  const totalDue = myFees.reduce((a, f) => a + f.outstandingAmount, 0);
+  const myReceipts = state.receipts.filter((r) => r.studentId === student.id);
+
+  const applicableExams = state.examinations.filter(
+    (e) =>
+      e.status !== 'Draft' &&
+      (e.branchId === student.branchId || e.type === 'Supplementary')
+  );
+
+  const myDocRequests = state.documentRequests.filter(
+    (r) => !r.targetBatchId || r.targetBatchId === student.batchId
+  );
+  const pendingDocsCount = myDocRequests.filter((r) => {
+    const sub = state.documentSubmissions.find((s) => s.requestId === r.id && s.studentId === student.id);
+    return !sub || sub.status === 'Rejected';
+  }).length;
+
+  const myCerts = state.certificates.filter((c) => c.studentId === student.id);
+  const myNotifs = state.notifications.filter(
+    (n) => n.targetRoles.includes('student') && (!n.targetStudentId || n.targetStudentId === student.id)
+  );
+  const unreadNotifs = myNotifs.filter((n) => !n.readBy.includes(currentUser?.id ?? '')).length;
+
+  const navItems: NavItem[] = [
+    { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
+    { id: 'profile', label: 'My Profile', icon: <User className="h-4 w-4" /> },
+    { id: 'academic', label: 'Academic Details', icon: <BookOpen className="h-4 w-4" /> },
+    { id: 'timetable', label: 'Timetable', icon: <Calendar className="h-4 w-4" /> },
+    { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" /> },
+    { id: 'exams', label: 'Examinations', icon: <Ticket className="h-4 w-4" /> },
+    { id: 'results', label: 'Results & Marks Memos', icon: <Award className="h-4 w-4" /> },
+    { id: 'fees', label: 'Fees & Payments', icon: <CreditCard className="h-4 w-4" />, badge: totalDue > 0 ? 1 : 0 },
+    { id: 'documents', label: 'Document Submissions', icon: <Upload className="h-4 w-4" />, badge: pendingDocsCount },
+    { id: 'certificates', label: 'Certificates', icon: <FileCheck2 className="h-4 w-4" /> },
+    { id: 'circulars', label: 'Circulars & Alerts', icon: <Bell className="h-4 w-4" />, badge: unreadNotifs },
+    { id: 'history', label: 'Academic History', icon: <History className="h-4 w-4" /> },
+  ];
+
+  const handleSaveProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const changes: { field: string; prev: string; next: string }[] = [];
+    if (mobile !== student.mobile) changes.push({ field: 'mobile', prev: student.mobile, next: mobile });
+    if (personalEmail !== student.personalEmail) changes.push({ field: 'personalEmail', prev: student.personalEmail, next: personalEmail });
+    if (emergencyContact !== student.emergencyContact) changes.push({ field: 'emergencyContact', prev: student.emergencyContact, next: emergencyContact });
+    if (address !== student.address) changes.push({ field: 'address', prev: student.address, next: address });
+
+    if (changes.length === 0) {
+      setToast('No profile changes detected.');
+      return;
+    }
+
+    updateState((prev) => ({
+      ...prev,
+      students: prev.students.map((s) =>
+        s.id === student.id
+          ? {
+              ...s,
+              mobile,
+              personalEmail,
+              emergencyContact,
+              address,
+              profileHistory: [
+                ...changes.map((c) => ({
+                  id: uid('ph'),
+                  field: c.field,
+                  previousValue: c.prev,
+                  newValue: c.next,
+                  modifiedBy: student.name,
+                  modifiedAt: ts,
+                })),
+                ...s.profileHistory,
+              ],
+            }
+          : s
+      ),
+      auditLogs: [
+        {
+          id: uid('aud'),
+          actor: student.name,
+          role: 'student',
+          action: 'UPDATE_SELF_PROFILE',
+          module: 'Student Management',
+          details: `Updated ${changes.map((c) => c.field).join(', ')}`,
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    setToast('Profile updated immediately and logged to profile history.');
+  };
+
+  const handleElectiveRequest = (e: React.FormEvent) => {
+    e.preventDefault();
+    const currentElective = enrolledSubjects.find((s) => s.isElective);
+    if (!currentElective) {
+      setToast('No active elective found to replace.');
+      return;
+    }
+    if (!reqReason.trim()) {
+      setToast('Please provide a reason for elective change.');
+      return;
+    }
+    const ts = new Date().toISOString().slice(0, 10);
+    updateState((prev) => ({
+      ...prev,
+      studentRequests: [
+        {
+          id: uid('sreq'),
+          studentId: student.id,
+          type: 'Elective Change',
+          currentSubjectId: currentElective.id,
+          requestedSubjectId: reqNewElective,
+          reason: reqReason.trim(),
+          submittedAt: ts,
+          status: 'Pending',
+        },
+        ...prev.studentRequests,
+      ],
+    }));
+    setReqReason('');
+    setToast('Elective change request submitted for Admin review.');
+  };
+
+  const handleExamRegister = (exam: Examination) => {
+    const existing = state.examRegistrations.find((r) => r.examId === exam.id && r.studentId === student.id);
+    if (existing) {
+      setToast('You have already submitted a registration for this examination.');
+      return;
+    }
+    const defaultSubs =
+      exam.type === 'Regular'
+        ? enrolledSubjects.map((s) => s.id)
+        : exam.subjectIds;
+    const chosen = selectedExamSubjects[exam.id] ?? defaultSubs;
+    if (chosen.length === 0) {
+      setToast('Select at least one enrolled subject to register.');
+      return;
+    }
+
+    // Check if Exam fee is already paid in Accounts
+    const examFee = state.studentFeeRecords.find(
+      (f) => f.studentId === student.id && f.category === 'Examination Fee'
+    );
+    const feePaid = examFee ? examFee.status === 'Paid' : exam.examFeeAmount === 0;
+    const ts = new Date().toISOString().slice(0, 10);
+    const appNo = `APP-2026-${randomDigits(3100, 9900)}`;
+
+    updateState((prev) => {
+      const needFeeCreation = !examFee && exam.examFeeAmount > 0;
+      const newFee = needFeeCreation
+        ? [
+            {
+              id: uid('sfr'),
+              studentId: student.id,
+              feeStructureId: 'fs-exam3',
+              feeName: `${exam.name} Fee`,
+              category: 'Examination Fee' as const,
+              academicYearId: exam.academicYearId,
+              semesterId: exam.semesterId,
+              assignedAmount: exam.examFeeAmount,
+              paidAmount: 0,
+              outstandingAmount: exam.examFeeAmount,
+              dueDate: exam.regEnd,
+              status: 'Unpaid' as const,
+              createdAt: ts,
+            },
+          ]
+        : [];
+      return {
+        ...prev,
+        studentFeeRecords: [...prev.studentFeeRecords, ...newFee],
+        examRegistrations: [
+          {
+            id: uid('ereg'),
+            examId: exam.id,
+            studentId: student.id,
+            applicationNo: appNo,
+            subjectIds: chosen,
+            feePaid,
+            registeredAt: ts,
+            status: feePaid ? 'Confirmed' : 'Pending Payment',
+          },
+          ...prev.examRegistrations,
+        ],
+        notifications: [
+          {
+            id: uid('notif'),
+            title: `Exam Registration ${feePaid ? 'Confirmed' : 'Pending Payment'}`,
+            message: `Application ${appNo} submitted for ${exam.name}. ${
+              feePaid ? 'Fee verified.' : 'Complete Examination Fee payment in Fees & Payments.'
+            }`,
+            type: 'Exam',
+            targetRoles: ['student', 'exam'],
+            targetStudentId: student.id,
+            createdBy: 'Examination Service',
+            createdAt: ts,
+            readBy: [],
+          },
+          ...prev.notifications,
+        ],
+      };
+    });
+
+    setToast(
+      feePaid
+        ? `Registration ${appNo} confirmed! Note: Eligibility is evaluated separately.`
+        : `Registration ${appNo} created as Pending Payment. Please pay fee in Fees & Payments.`
+    );
+  };
+
+  const handleDocumentSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!uploadReqId || !uploadFileName.trim()) {
+      setToast('Please choose a document file to upload.');
+      return;
+    }
+    const req = state.documentRequests.find((r) => r.id === uploadReqId);
+    if (req && uploadFileSize > req.maxSizeMb * 1024) {
+      setToast(`File exceeds maximum allowed size (${req.maxSizeMb} MB).`);
+      return;
+    }
+    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    updateState((prev) => ({
+      ...prev,
+      documentSubmissions: [
+        {
+          id: uid('dsub'),
+          requestId: uploadReqId,
+          studentId: student.id,
+          fileName: uploadFileName.trim(),
+          fileSizeKb: uploadFileSize,
+          submittedAt: ts,
+          status: 'Submitted',
+          allowResubmit: true,
+        },
+        ...prev.documentSubmissions.filter(
+          (s) => !(s.requestId === uploadReqId && s.studentId === student.id)
+        ),
+      ],
+    }));
+    setUploadReqId(null);
+    setUploadFileName('');
+    setToast('Document uploaded securely to Private Storage and sent for review.');
+  };
+
+  const payingFee = state.studentFeeRecords.find((f) => f.id === payingFeeId);
+
+  return (
+    <DashboardShell role="student" navItems={navItems} activeTab={tab} onSelectTab={setTab}>
+      <Toast message={toast} onClear={() => setToast(null)} />
+
+      {/* OVERVIEW */}
+      {tab === 'overview' && (
+        <div className="space-y-6">
+          <div className="rounded-xl border border-indigo-200 bg-gradient-to-r from-indigo-600 to-indigo-700 p-5 text-white shadow-xs">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="text-xs font-medium text-indigo-100 uppercase tracking-wide">
+                  {course?.name} · {branch?.name} · {semester?.label} ({batch?.name})
+                </p>
+                <h2 className="mt-1 text-xl font-bold">Welcome back, {student.name}</h2>
+                <p className="mt-0.5 text-xs text-indigo-100 font-mono">
+                  Roll No: {student.rollNumber} · Reg No: {student.registrationNumber} · Status: {student.status}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTab('exams')}
+                className="self-start sm:self-auto rounded-lg bg-white/15 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/25 transition-colors"
+              >
+                Open Examinations
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard
+              label="Overall Attendance"
+              value={`${overallAttPct}%`}
+              subtext={`Threshold: ${state.settings.minAttendancePct}%`}
+              icon={<ClipboardCheck className="h-5 w-5" />}
+              accent={overallAttPct >= state.settings.minAttendancePct ? 'green' : 'rose'}
+            />
+            <StatCard
+              label="Outstanding Fee Dues"
+              value={formatCurrency(totalDue)}
+              subtext={totalDue > 0 ? 'Action required in Fees' : 'All dues cleared'}
+              icon={<CreditCard className="h-5 w-5" />}
+              accent={totalDue > 0 ? 'amber' : 'green'}
+            />
+            <StatCard
+              label="Pending Document Tasks"
+              value={pendingDocsCount}
+              subtext={`${myDocRequests.length} active requests`}
+              icon={<Upload className="h-5 w-5" />}
+              accent="blue"
+            />
+            <StatCard
+              label="Unread Circulars"
+              value={unreadNotifs}
+              subtext={`${myCerts.length} certificates available`}
+              icon={<Bell className="h-5 w-5" />}
+              accent="indigo"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <Card title="Subject-wise Attendance Snapshot" subtitle="Read-only approved faculty records">
+              <div className="space-y-3">
+                {attendanceStats.map(({ subject, attended, conducted, pct }) => {
+                  const short = pct < state.settings.minAttendancePct;
+                  return (
+                    <div key={subject.id} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-slate-800">
+                          {subject.code} — {subject.name}
+                        </span>
+                        <span className={`font-semibold ${short ? 'text-rose-600' : 'text-emerald-700'}`}>
+                          {pct}% ({attended}/{conducted})
+                        </span>
+                      </div>
+                      <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${short ? 'bg-rose-500' : 'bg-emerald-500'}`}
+                          style={{ width: `${Math.min(100, pct)}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </Card>
+
+            <Card
+              title="Recent Alerts & Circulars"
+              action={
+                <button type="button" onClick={() => setTab('circulars')} className="text-xs font-medium text-indigo-600 hover:underline">
+                  View all
+                </button>
+              }
+            >
+              <div className="divide-y divide-slate-100">
+                {myNotifs.slice(0, 4).map((n) => (
+                  <div key={n.id} className="py-2.5 first:pt-0 last:pb-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-slate-900">{n.title}</p>
+                      <Badge tone="indigo">{n.type}</Badge>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-600">{n.message}</p>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          </div>
+        </div>
+      )}
+
+      {/* MY PROFILE */}
+      {tab === 'profile' && (
+        <div className="space-y-6">
+          <SectionHeader
+            title="My Profile"
+            description="Personal contact details can be updated immediately (audited). Institutional fields are Admin-controlled."
+          />
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+            <Card title="Department-Controlled Identity (Read-Only)" className="lg:col-span-1">
+              <dl className="space-y-3 text-xs">
+                <div><dt className="text-slate-500">Full Name</dt><dd className="font-semibold text-slate-900 mt-0.5">{student.name}</dd></div>
+                <div><dt className="text-slate-500">Roll Number</dt><dd className="font-mono font-semibold text-slate-900 mt-0.5">{student.rollNumber}</dd></div>
+                <div><dt className="text-slate-500">Registration Number</dt><dd className="font-mono font-semibold text-slate-900 mt-0.5">{student.registrationNumber}</dd></div>
+                <div><dt className="text-slate-500">Institutional Email</dt><dd className="font-medium text-slate-900 mt-0.5">{student.institutionalEmail}</dd></div>
+                <div><dt className="text-slate-500">Course & Branch</dt><dd className="font-medium text-slate-900 mt-0.5">{course?.name} — {branch?.name}</dd></div>
+                <div><dt className="text-slate-500">Aadhaar (Masked)</dt><dd className="font-mono text-slate-700 mt-0.5">{student.aadhaarMasked}</dd></div>
+                <div><dt className="text-slate-500">Lifecycle Status</dt><dd className="mt-1"><Badge>{student.status}</Badge></dd></div>
+              </dl>
+            </Card>
+
+            <Card title="Student-Editable Contact Details" subtitle="Updates immediately with audit trail" className="lg:col-span-2">
+              <form onSubmit={handleSaveProfile} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Mobile Number</label>
+                  <input
+                    value={mobile}
+                    onChange={(e) => setMobile(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Personal Email</label>
+                  <input
+                    type="email"
+                    value={personalEmail}
+                    onChange={(e) => setPersonalEmail(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Emergency Contact</label>
+                  <input
+                    value={emergencyContact}
+                    onChange={(e) => setEmergencyContact(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Residential Address</label>
+                  <textarea
+                    rows={2}
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+                <div className="sm:col-span-2 flex justify-end">
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                  >
+                    Save Contact Changes
+                  </button>
+                </div>
+              </form>
+            </Card>
+          </div>
+
+          <Card title="Profile Modification Audit History">
+            {student.profileHistory.length === 0 ? (
+              <EmptyState title="No modifications yet" description="Changes to your personal contact details are recorded here." />
+            ) : (
+              <TableWrap>
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2.5">Field</th>
+                    <th className="px-4 py-2.5">Previous Value</th>
+                    <th className="px-4 py-2.5">New Value</th>
+                    <th className="px-4 py-2.5">Modified By</th>
+                    <th className="px-4 py-2.5">Timestamp</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {student.profileHistory.map((h) => (
+                    <tr key={h.id}>
+                      <td className="px-4 py-2.5 font-medium">{h.field}</td>
+                      <td className="px-4 py-2.5 text-slate-500">{h.previousValue}</td>
+                      <td className="px-4 py-2.5 text-slate-900 font-medium">{h.newValue}</td>
+                      <td className="px-4 py-2.5">{h.modifiedBy}</td>
+                      <td className="px-4 py-2.5 text-slate-500">{h.modifiedAt}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </TableWrap>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* ACADEMIC DETAILS */}
+      {tab === 'academic' && (
+        <div className="space-y-6">
+          <SectionHeader
+            title="Academic Details & Enrolment"
+            description="Managed by Academic Management. Submit an elective change request if permitted."
+          />
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <StatCard label="Academic Year" value={academicYear?.label ?? '2026-2027'} icon={<Calendar className="h-5 w-5" />} />
+            <StatCard label="Program / Branch" value={`${course?.code} / ${branch?.code}`} subtext={batch?.name} icon={<BookOpen className="h-5 w-5" />} accent="blue" />
+            <StatCard label="Current Semester" value={semester?.label ?? 'Semester 3'} subtext={`${enrolledSubjects.length} subjects enrolled`} icon={<CheckCircle2 className="h-5 w-5" />} accent="green" />
+          </div>
+
+          <Card title="Active Subject Enrolments">
+            <TableWrap>
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Code</th>
+                  <th className="px-4 py-2.5">Subject Name</th>
+                  <th className="px-4 py-2.5">Type</th>
+                  <th className="px-4 py-2.5">Credits</th>
+                  <th className="px-4 py-2.5">Assigned Faculty</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {enrolledSubjects.map((sub) => {
+                  const alloc = state.facultyAllocations.find((a) => a.subjectId === sub.id && a.batchId === student.batchId);
+                  const fac = alloc ? state.faculty.find((f) => f.id === alloc.facultyId) : undefined;
+                  return (
+                    <tr key={sub.id}>
+                      <td className="px-4 py-2.5 font-mono font-semibold">{sub.code}</td>
+                      <td className="px-4 py-2.5 font-medium text-slate-900">{sub.name}</td>
+                      <td className="px-4 py-2.5"><Badge tone={sub.isElective ? 'purple' : 'slate'}>{sub.isElective ? 'Elective' : 'Core'}</Badge></td>
+                      <td className="px-4 py-2.5">{sub.credits}</td>
+                      <td className="px-4 py-2.5 text-slate-600">{fac?.name ?? 'TBA'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </TableWrap>
+          </Card>
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <Card title="Request Elective Change" subtitle="Requires Admin approval; old elective attendance stays preserved">
+              <form onSubmit={handleElectiveRequest} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Target Replacement Elective</label>
+                  <select
+                    value={reqNewElective}
+                    onChange={(e) => setReqNewElective(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                  >
+                    {state.subjects
+                      .filter((s) => s.isElective && !student.enrolledSubjectIds.includes(s.id))
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>{s.code} — {s.name}</option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Reason for Request</label>
+                  <textarea
+                    rows={2}
+                    value={reqReason}
+                    onChange={(e) => setReqReason(e.target.value)}
+                    placeholder="Explain academic rationale..."
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+                  Submit Elective Request
+                </button>
+              </form>
+            </Card>
+
+            <Card title="My Submitted Academic Requests">
+              {state.studentRequests.filter((r) => r.studentId === student.id).length === 0 ? (
+                <EmptyState title="No academic requests" description="Elective change or exception requests you submit appear here." />
+              ) : (
+                <div className="space-y-3">
+                  {state.studentRequests
+                    .filter((r) => r.studentId === student.id)
+                    .map((r) => (
+                      <div key={r.id} className="rounded-lg border border-slate-200 p-3 text-xs space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-slate-900">{r.type}</span>
+                          <Badge>{r.status}</Badge>
+                        </div>
+                        <p className="text-slate-600">{r.reason}</p>
+                        {r.remarks && <p className="text-indigo-700">Reviewer remarks: {r.remarks}</p>}
+                        <p className="text-[11px] text-slate-400">Submitted: {r.submittedAt}</p>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </Card>
+          </div>
+        </div>
+      )}
+
+      {/* TIMETABLE */}
+      {tab === 'timetable' && (
+        <div className="space-y-6">
+          <SectionHeader title="Class & Examination Timetable" description="Approved teaching schedule and published examination slots." />
+          <Card title="Weekly Class Schedule">
+            <TableWrap>
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Day</th>
+                  <th className="px-4 py-2.5">09:00 - 10:00</th>
+                  <th className="px-4 py-2.5">10:00 - 11:00</th>
+                  <th className="px-4 py-2.5">11:15 - 12:15</th>
+                  <th className="px-4 py-2.5">14:15 - 15:15</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'].map((day, idx) => (
+                  <tr key={day}>
+                    <td className="px-4 py-2.5 font-semibold text-slate-900">{day}</td>
+                    <td className="px-4 py-2.5">{idx % 2 === 0 ? 'CS301 DBMS' : 'CS303 CN'}</td>
+                    <td className="px-4 py-2.5">{idx % 2 === 0 ? 'CS302 OS' : 'CS301 DBMS'}</td>
+                    <td className="px-4 py-2.5">CS303 CN</td>
+                    <td className="px-4 py-2.5">{enrolledSubjects.find((s) => s.isElective)?.code ?? 'Elective'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </TableWrap>
+          </Card>
+
+          <Card title="Published Examination Schedule & Seating">
+            {state.timetableSlots.filter((t) => t.approved).length === 0 ? (
+              <EmptyState title="No published exam timetable yet" description="Once Examination Branch approves and publishes the timetable & seating, your slots will appear here." />
+            ) : (
+              <TableWrap>
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2.5">Subject</th>
+                    <th className="px-4 py-2.5">Date</th>
+                    <th className="px-4 py-2.5">Shift</th>
+                    <th className="px-4 py-2.5">Room & Seat</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {state.timetableSlots
+                    .filter((t) => t.approved && student.enrolledSubjectIds.includes(t.subjectId))
+                    .map((slot) => {
+                      const sub = state.subjects.find((s) => s.id === slot.subjectId);
+                      const seat = state.seatingAllocations.find(
+                        (a) => a.slotId === slot.id && a.studentId === student.id && a.approved
+                      );
+                      const room = seat ? state.examRooms.find((r) => r.id === seat.roomId) : undefined;
+                      return (
+                        <tr key={slot.id}>
+                          <td className="px-4 py-2.5 font-medium">{sub?.code} — {sub?.name}</td>
+                          <td className="px-4 py-2.5">{slot.date}</td>
+                          <td className="px-4 py-2.5">{slot.shift}</td>
+                          <td className="px-4 py-2.5 font-mono">{room && seat ? `${room.roomNumber} (Seat ${seat.seatNumber})` : 'Pending'}</td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </TableWrap>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* ATTENDANCE */}
+      {tab === 'attendance' && (
+        <div className="space-y-6">
+          <SectionHeader
+            title="Subject-Wise Attendance (Read-Only)"
+            description={`Minimum eligibility threshold: ${state.settings.minAttendancePct}% (${state.settings.roundingMethod}). Contact faculty for corrections.`}
+          />
+          <Card title="Attendance Summary by Subject">
+            <TableWrap>
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Subject</th>
+                  <th className="px-4 py-2.5 text-right">Conducted</th>
+                  <th className="px-4 py-2.5 text-right">Attended</th>
+                  <th className="px-4 py-2.5 text-right">Absent</th>
+                  <th className="px-4 py-2.5 text-right">Percentage</th>
+                  <th className="px-4 py-2.5">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {attendanceStats.map(({ subject, attended, conducted, pct }) => {
+                  const ok = pct >= state.settings.minAttendancePct;
+                  return (
+                    <tr key={subject.id}>
+                      <td className="px-4 py-2.5 font-medium">{subject.code} — {subject.name}</td>
+                      <td className="px-4 py-2.5 text-right">{conducted}</td>
+                      <td className="px-4 py-2.5 text-right">{attended}</td>
+                      <td className="px-4 py-2.5 text-right">{conducted - attended}</td>
+                      <td className="px-4 py-2.5 text-right font-semibold">{pct}%</td>
+                      <td className="px-4 py-2.5"><Badge tone={ok ? 'green' : 'red'}>{ok ? 'Sufficient' : 'Shortage'}</Badge></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </TableWrap>
+          </Card>
+
+          <Card title="Recent Class Sessions">
+            <TableWrap>
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Date</th>
+                  <th className="px-4 py-2.5">Period</th>
+                  <th className="px-4 py-2.5">Subject</th>
+                  <th className="px-4 py-2.5">Marked Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {state.attendanceSessions
+                  .filter((s) => s.status === 'Submitted' && s.records[student.id])
+                  .map((s) => {
+                    const sub = state.subjects.find((sb) => sb.id === s.subjectId);
+                    const st = s.records[student.id];
+                    return (
+                      <tr key={s.id}>
+                        <td className="px-4 py-2.5">{s.date}</td>
+                        <td className="px-4 py-2.5 text-slate-600">{s.period}</td>
+                        <td className="px-4 py-2.5 font-medium">{sub?.code} — {sub?.name}</td>
+                        <td className="px-4 py-2.5"><Badge>{st}</Badge></td>
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            </TableWrap>
+          </Card>
+        </div>
+      )}
+
+      {/* EXAMINATIONS */}
+      {tab === 'exams' && (
+        <div className="space-y-6">
+          <SectionHeader
+            title="Examinations, Eligibility & Hall Tickets"
+            description="Important: Successful registration & fee payment does not automatically grant hall-ticket eligibility."
+          />
+
+          <div className="space-y-4">
+            {applicableExams.map((exam) => {
+              const reg = state.examRegistrations.find((r) => r.examId === exam.id && r.studentId === student.id);
+              const eligList = state.eligibilityRecords.filter((e) => e.examId === exam.id && e.studentId === student.id);
+              const ticket = state.hallTickets.find(
+                (t) => t.examId === exam.id && t.studentId === student.id && t.status === 'Published'
+              );
+              const defaultSubs = exam.type === 'Regular' ? enrolledSubjects.map((s) => s.id) : exam.subjectIds;
+              const currentSelection = selectedExamSubjects[exam.id] ?? defaultSubs;
+
+              return (
+                <Card
+                  key={exam.id}
+                  title={exam.name}
+                  subtitle={`${exam.type} Exam · Window: ${exam.regStart} to ${exam.regEnd} · Exam Dates: ${exam.examStart} to ${exam.examEnd}`}
+                  action={<Badge>{exam.status}</Badge>}
+                >
+                  <div className="space-y-4">
+                    {!reg && exam.status === 'Registration Open' && (
+                      <div className="space-y-3 rounded-lg bg-slate-50 p-4 border border-slate-200">
+                        <p className="text-xs font-semibold text-slate-800">Select Enrolled Subjects for Registration (Exam Fee: {formatCurrency(exam.examFeeAmount)})</p>
+                        <div className="flex flex-wrap gap-2">
+                          {defaultSubs.map((sid) => {
+                            const sub = state.subjects.find((s) => s.id === sid);
+                            const checked = currentSelection.includes(sid);
+                            return (
+                              <label
+                                key={sid}
+                                className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs cursor-pointer ${
+                                  checked ? 'border-indigo-500 bg-indigo-50 text-indigo-800' : 'border-slate-200 bg-white text-slate-700'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => {
+                                    const next = checked
+                                      ? currentSelection.filter((x) => x !== sid)
+                                      : [...currentSelection, sid];
+                                    setSelectedExamSubjects((p) => ({ ...p, [exam.id]: next }));
+                                  }}
+                                />
+                                {sub?.code} — {sub?.name}
+                              </label>
+                            );
+                          })}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleExamRegister(exam)}
+                          className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                        >
+                          Submit Exam Registration
+                        </button>
+                      </div>
+                    )}
+
+                    {reg && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
+                        <div className="space-y-0.5">
+                          <p className="font-semibold text-slate-900">
+                            Application: <span className="font-mono">{reg.applicationNo}</span>
+                          </p>
+                          <p className="text-slate-600">
+                            Subjects: {reg.subjectIds.length} · Fee Status: {reg.feePaid ? 'Verified Paid' : 'Payment Required (visit Fees & Payments)'}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Badge>{reg.status}</Badge>
+                          {ticket && (
+                            <button
+                              type="button"
+                              onClick={() => setTicketModal({ exam, ticket })}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                            >
+                              <Ticket className="h-3.5 w-3.5" /> View Hall Ticket
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {eligList.length > 0 && (
+                      <div>
+                        <p className="text-xs font-semibold text-slate-700 mb-2">Latest Eligibility Evaluation</p>
+                        <TableWrap>
+                          <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                            <tr>
+                              <th className="px-3 py-2">Subject</th>
+                              <th className="px-3 py-2 text-right">Attendance</th>
+                              <th className="px-3 py-2">Eligibility</th>
+                              <th className="px-3 py-2">Reason / Condonation</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 text-xs">
+                            {eligList.map((el) => {
+                              const sub = state.subjects.find((s) => s.id === el.subjectId);
+                              return (
+                                <tr key={el.id}>
+                                  <td className="px-3 py-2 font-medium">{sub?.code} — {sub?.name}</td>
+                                  <td className="px-3 py-2 text-right">{el.attendancePct}% (Req: {el.requiredPct}%)</td>
+                                  <td className="px-3 py-2"><Badge>{el.status}</Badge></td>
+                                  <td className="px-3 py-2 text-slate-600">{el.reasonCode} · {el.condonationStatus}</td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </TableWrap>
+                      </div>
+                    )}
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* RESULTS & MARKS MEMOS */}
+      {tab === 'results' && (
+        <div className="space-y-6">
+          <SectionHeader
+            title="Results & Marks Memos"
+            description="Only officially published results for your permanent student ID are visible."
+          />
+          {(() => {
+            const publishedExamIds = Array.from(
+              new Set(
+                state.marksRecords
+                  .filter((m) => m.studentId === student.id && m.status === 'Published')
+                  .map((m) => m.examId)
+              )
+            );
+            if (publishedExamIds.length === 0) {
+              return (
+                <EmptyState
+                  title="No officially released results yet"
+                  description="Draft, submitted, and unapproved marks remain hidden until Examination Branch publishes official results."
+                />
+              );
+            }
+            return (
+              <div className="space-y-4">
+                {publishedExamIds.map((eid) => {
+                  const exam = state.examinations.find((e) => e.id === eid);
+                  if (!exam) return null;
+                  const rows = state.marksRecords.filter(
+                    (m) => m.examId === eid && m.studentId === student.id && m.status === 'Published'
+                  );
+                  return (
+                    <Card
+                      key={eid}
+                      title={exam.name}
+                      subtitle={`Released · ${rows.length} subjects`}
+                      action={
+                        <button
+                          type="button"
+                          onClick={() => setMemoExam(exam)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                        >
+                          <FileText className="h-3.5 w-3.5" /> View Marks Memo
+                        </button>
+                      }
+                    >
+                      <TableWrap>
+                        <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                          <tr>
+                            <th className="px-4 py-2">Subject</th>
+                            <th className="px-4 py-2 text-right">Marks</th>
+                            <th className="px-4 py-2 text-center">Grade</th>
+                            <th className="px-4 py-2 text-center">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-xs">
+                          {rows.map((m) => {
+                            const sub = state.subjects.find((s) => s.id === m.subjectId);
+                            const pass = m.grade !== 'F';
+                            return (
+                              <tr key={m.id}>
+                                <td className="px-4 py-2 font-medium">{sub?.code} — {sub?.name}</td>
+                                <td className="px-4 py-2 text-right">{m.marksObtained} / {m.maxMarks}</td>
+                                <td className="px-4 py-2 text-center font-semibold">{m.grade}</td>
+                                <td className="px-4 py-2 text-center"><Badge tone={pass ? 'green' : 'red'}>{pass ? 'Pass' : 'Fail'}</Badge></td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </TableWrap>
+                    </Card>
+                  );
+                })}
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* FEES & PAYMENTS */}
+      {tab === 'fees' && (
+        <div className="space-y-6">
+          <SectionHeader
+            title="Fees & Online Payments"
+            description="Accounts owns fee records and backend verification. Receipts are generated only after verified success."
+          />
+
+          <Card title="My Assigned Fee Dues">
+            <TableWrap>
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Fee Name</th>
+                  <th className="px-4 py-2.5">Category</th>
+                  <th className="px-4 py-2.5 text-right">Assigned</th>
+                  <th className="px-4 py-2.5 text-right">Outstanding</th>
+                  <th className="px-4 py-2.5">Due Date</th>
+                  <th className="px-4 py-2.5">Status</th>
+                  <th className="px-4 py-2.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {myFees.map((f) => (
+                  <tr key={f.id}>
+                    <td className="px-4 py-2.5 font-medium text-slate-900">{f.feeName}</td>
+                    <td className="px-4 py-2.5">{f.category}</td>
+                    <td className="px-4 py-2.5 text-right">{formatCurrency(f.assignedAmount)}</td>
+                    <td className="px-4 py-2.5 text-right font-semibold">{formatCurrency(f.outstandingAmount)}</td>
+                    <td className="px-4 py-2.5">{f.dueDate}</td>
+                    <td className="px-4 py-2.5"><Badge>{f.status}</Badge></td>
+                    <td className="px-4 py-2.5 text-right">
+                      {f.outstandingAmount > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => setPayingFeeId(f.id)}
+                          className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                        >
+                          Pay Now
+                        </button>
+                      ) : (
+                        <span className="text-emerald-700 font-medium">Cleared</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </TableWrap>
+          </Card>
+
+          <Card title="Verified Payment Receipts">
+            {myReceipts.length === 0 ? (
+              <EmptyState title="No receipts yet" description="Receipts appear once your online payment is verified by Accounts." />
+            ) : (
+              <TableWrap>
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2.5">Receipt No</th>
+                    <th className="px-4 py-2.5">Fee Description</th>
+                    <th className="px-4 py-2.5 text-right">Amount</th>
+                    <th className="px-4 py-2.5">Issued Date</th>
+                    <th className="px-4 py-2.5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {myReceipts.map((r) => (
+                    <tr key={r.id}>
+                      <td className="px-4 py-2.5 font-mono font-semibold">{r.receiptNumber}</td>
+                      <td className="px-4 py-2.5">{r.feeName}</td>
+                      <td className="px-4 py-2.5 text-right font-semibold">{formatCurrency(r.amount)}</td>
+                      <td className="px-4 py-2.5">{r.issuedAt}</td>
+                      <td className="px-4 py-2.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => setReceiptModal(r)}
+                          className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-50"
+                        >
+                          View Receipt
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </TableWrap>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* DOCUMENT SUBMISSIONS */}
+      {tab === 'documents' && (
+        <div className="space-y-6">
+          <SectionHeader title="Document Submissions" description="Upload academic or departmental documents requested by Faculty or Admin." />
+          <div className="space-y-4">
+            {myDocRequests.map((req) => {
+              const sub = state.documentSubmissions.find((s) => s.requestId === req.id && s.studentId === student.id);
+              return (
+                <Card
+                  key={req.id}
+                  title={req.title}
+                  subtitle={`${req.category} · Due: ${req.deadline} · Formats: ${req.allowedFormats} (Max ${req.maxSizeMb} MB)`}
+                  action={<Badge>{sub ? sub.status : 'Pending'}</Badge>}
+                >
+                  <p className="text-xs text-slate-600 mb-3">{req.description}</p>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    {sub ? (
+                      <div className="text-xs text-slate-600">
+                        Uploaded: <strong className="font-mono">{sub.fileName}</strong> ({sub.submittedAt})
+                        {sub.remarks && <p className="text-rose-600 mt-0.5">Remarks: {sub.remarks}</p>}
+                      </div>
+                    ) : (
+                      <span className="text-xs text-slate-500">No file submitted yet.</span>
+                    )}
+                    {(!sub || (sub.status === 'Rejected' && sub.allowResubmit)) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUploadReqId(req.id);
+                          setUploadFileName('');
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                      >
+                        <Upload className="h-3.5 w-3.5" /> {sub ? 'Resubmit File' : 'Upload Document'}
+                      </button>
+                    )}
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* CERTIFICATES */}
+      {tab === 'certificates' && (
+        <div className="space-y-6">
+          <SectionHeader title="Institutional Certificates" description="Published certificates linked to your permanent Student ID." />
+          {myCerts.length === 0 ? (
+            <EmptyState title="No certificates issued yet" description="Certificates issued or uploaded by Admin appear here for download." />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {myCerts.map((c) => (
+                <Card
+                  key={c.id}
+                  title={c.title}
+                  subtitle={`Cert No: ${c.certificateNo} · Issued: ${c.issuedAt}`}
+                  action={<Badge tone="green">{c.type}</Badge>}
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-mono text-slate-500">{c.fileName}</span>
+                    <button
+                      type="button"
+                      onClick={() => setCertPreview(c.id)}
+                      className="rounded-lg bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-700"
+                    >
+                      View & Print
+                    </button>
+                  </div>
+                </Card>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* CIRCULARS & NOTIFICATIONS */}
+      {tab === 'circulars' && (
+        <div className="space-y-6">
+          <SectionHeader title="Circulars & Notifications" description="Official examination, fee, attendance, and academic alerts." />
+          <div className="space-y-3">
+            {myNotifs.map((n) => {
+              const unread = !n.readBy.includes(currentUser?.id ?? '');
+              return (
+                <div
+                  key={n.id}
+                  className={`rounded-xl border p-4 bg-white ${unread ? 'border-indigo-300 bg-indigo-50/20' : 'border-slate-200'}`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold text-slate-900">{n.title}</span>
+                      <Badge tone="indigo">{n.type}</Badge>
+                      {unread && <Badge tone="amber">Unread</Badge>}
+                    </div>
+                    <span className="text-xs text-slate-400">{n.createdAt} · {n.createdBy}</span>
+                  </div>
+                  <p className="mt-2 text-xs text-slate-600">{n.message}</p>
+                  {unread && (
+                    <button
+                      type="button"
+                      onClick={() => markNotificationRead(n.id)}
+                      className="mt-2 text-xs font-semibold text-indigo-600 hover:underline"
+                    >
+                      Mark as read
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* ACADEMIC HISTORY */}
+      {tab === 'history' && (
+        <div className="space-y-6">
+          <SectionHeader title="Academic History" description="Preserved semester enrolments and historical examination records." />
+          <Card title="Enrolment & Examination Timeline">
+            <TableWrap>
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Academic Year</th>
+                  <th className="px-4 py-2.5">Semester</th>
+                  <th className="px-4 py-2.5">Program / Branch</th>
+                  <th className="px-4 py-2.5">Enrolment Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                <tr>
+                  <td className="px-4 py-2.5">2025-2026</td>
+                  <td className="px-4 py-2.5">Semester 2</td>
+                  <td className="px-4 py-2.5">{course?.name} — {branch?.name}</td>
+                  <td className="px-4 py-2.5"><Badge tone="green">Completed</Badge></td>
+                </tr>
+                <tr>
+                  <td className="px-4 py-2.5">2026-2027</td>
+                  <td className="px-4 py-2.5">Semester 3</td>
+                  <td className="px-4 py-2.5">{course?.name} — {branch?.name}</td>
+                  <td className="px-4 py-2.5"><Badge tone="blue">In Progress</Badge></td>
+                </tr>
+              </tbody>
+            </TableWrap>
+          </Card>
+        </div>
+      )}
+
+      {/* DOCUMENT UPLOAD MODAL */}
+      <Modal open={!!uploadReqId} onClose={() => setUploadReqId(null)} title="Upload Student Document">
+        <form onSubmit={handleDocumentSubmit} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Choose File</label>
+            <input
+              type="file"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) {
+                  setUploadFileName(file.name);
+                  setUploadFileSize(Math.max(1, Math.round(file.size / 1024)));
+                }
+              }}
+              className="w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-indigo-700"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Or Enter File Name (Demo)</label>
+            <input
+              value={uploadFileName}
+              onChange={(e) => setUploadFileName(e.target.value)}
+              placeholder="e.g. aarav_dbms_report.pdf"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setUploadReqId(null)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium">
+              Cancel
+            </button>
+            <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+              Submit Upload
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* PAYMENT GATEWAY SIMULATION MODAL */}
+      <Modal open={!!payingFee} onClose={() => setPayingFeeId(null)} title="External Payment Gateway">
+        {payingFee && (
+          <div className="space-y-4 text-xs">
+            <div className="rounded-lg bg-slate-50 border border-slate-200 p-4 space-y-1">
+              <p className="text-slate-500">Paying Fee Record</p>
+              <p className="text-sm font-bold text-slate-900">{payingFee.feeName}</p>
+              <p className="text-lg font-bold text-indigo-700">{formatCurrency(payingFee.outstandingAmount)}</p>
+            </div>
+            <p className="text-slate-600">
+              Accounts verifies the gateway webhook server-side before marking dues paid or issuing a receipt. Choose a simulated gateway outcome:
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const msg = processPayment(payingFee.id, 'Successful');
+                  setPayingFeeId(null);
+                  setToast(msg);
+                }}
+                className="rounded-lg bg-emerald-600 px-3 py-2.5 font-semibold text-white hover:bg-emerald-700"
+              >
+                Verify Successful
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const msg = processPayment(payingFee.id, 'Pending');
+                  setPayingFeeId(null);
+                  setToast(msg);
+                }}
+                className="rounded-lg bg-amber-500 px-3 py-2.5 font-semibold text-white hover:bg-amber-600"
+              >
+                Simulate Pending
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const msg = processPayment(payingFee.id, 'Failed');
+                  setPayingFeeId(null);
+                  setToast(msg);
+                }}
+                className="rounded-lg bg-rose-600 px-3 py-2.5 font-semibold text-white hover:bg-rose-700"
+              >
+                Simulate Failure
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* PRINTABLE PREVIEWS */}
+      <Modal open={!!ticketModal} onClose={() => setTicketModal(null)} title="Examination Hall Ticket" maxWidth="max-w-2xl">
+        {ticketModal && <HallTicketView state={state} student={student} exam={ticketModal.exam} ticket={ticketModal.ticket} />}
+      </Modal>
+
+      <Modal open={!!memoExam} onClose={() => setMemoExam(null)} title="Official Marks Memo" maxWidth="max-w-2xl">
+        {memoExam && <MarksMemoView state={state} student={student} exam={memoExam} />}
+      </Modal>
+
+      <Modal open={!!receiptModal} onClose={() => setReceiptModal(null)} title="Official Fee Receipt" maxWidth="max-w-xl">
+        {receiptModal && <ReceiptView state={state} student={student} receipt={receiptModal} />}
+      </Modal>
+
+      <Modal open={!!certPreview} onClose={() => setCertPreview(null)} title="Institutional Certificate" maxWidth="max-w-xl">
+        {(() => {
+          const cert = myCerts.find((c) => c.id === certPreview);
+          if (!cert) return null;
+          return (
+            <div className="space-y-4">
+              <div className="flex justify-end no-print">
+                <button type="button" onClick={() => window.print()} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white">
+                  Print Certificate
+                </button>
+              </div>
+              <div className="rounded-xl border-2 border-slate-800 p-6 text-center space-y-3">
+                <p className="text-base font-bold uppercase">{state.settings.institutionName}</p>
+                <p className="text-sm font-semibold text-indigo-700">{cert.title}</p>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  This is to certify that <strong>{student.name}</strong> (Roll No: <strong className="font-mono">{student.rollNumber}</strong>,
+                  Reg No: <strong className="font-mono">{student.registrationNumber}</strong>) is a bonafide student of {course?.name} ({branch?.name}), {semester?.label}.
+                </p>
+                <div className="flex justify-between pt-4 text-[11px] text-slate-500 border-t border-slate-200">
+                  <span>Cert No: {cert.certificateNo}</span>
+                  <span>Issued: {cert.issuedAt}</span>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
+    </DashboardShell>
+  );
+}
