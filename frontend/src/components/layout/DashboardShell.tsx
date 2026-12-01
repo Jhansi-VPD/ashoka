@@ -7,7 +7,6 @@ import {
   GraduationCap,
   LogOut,
   Menu,
-  RotateCcw,
   Search,
   Sparkles,
   X,
@@ -44,7 +43,7 @@ export function DashboardShell({
   onSelectTab: (id: string) => void;
   children: React.ReactNode;
 }) {
-  const { state, currentUser, hydrated, logout, resetDemoData, markNotificationRead } = useCms();
+  const { state, currentUser, hydrated, logout, markNotificationRead } = useCms();
   const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -254,16 +253,6 @@ export function DashboardShell({
                 </div>
               )}
             </div>
-
-            <button
-              type="button"
-              onClick={resetDemoData}
-              title="Reset all demo records to defaults"
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Reset
-            </button>
 
             <div className="relative">
               <button
