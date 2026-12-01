@@ -145,6 +145,110 @@ export function detectClassTimetableConflicts(
   return conflicts;
 }
 
+export const DEFAULT_ATTENDANCE_WEIGHTS: Record<string, number> = {
+  PRESENT: 1.0,
+  LATE: 1.0,
+  ON_DUTY: 1.0,
+  MEDICAL_LEAVE: 0.0,
+  ABSENT: 0.0,
+  UNMARKED: 0.0,
+  Present: 1.0,
+  Late: 1.0,
+  'On Duty': 1.0,
+  'Medical Leave': 0.0,
+  Absent: 0.0,
+  Unmarked: 0.0,
+};
+
+export function computeWeightedSessionTotals(
+  items: Array<{ status: string; periodCount?: number }>,
+  weights: Record<string, number> = DEFAULT_ATTENDANCE_WEIGHTS,
+  practicalCountingMode: 'PERIOD_WISE' | 'SESSION_WISE' = 'PERIOD_WISE',
+  roundingMethod = 'Round Nearest'
+): { attended: number; conducted: number; percentage: number } {
+  let attended = 0;
+  let conducted = 0;
+  for (const item of items) {
+    if (item.status === 'UNMARKED' || item.status === 'Unmarked') continue;
+    const weight = weights[item.status] ?? 0;
+    const unit = practicalCountingMode === 'PERIOD_WISE' ? Math.max(1, item.periodCount ?? 1) : 1;
+    conducted += unit;
+    attended += unit * weight;
+  }
+  return {
+    attended: Math.round(attended * 100) / 100,
+    conducted,
+    percentage: computeAttendancePct(attended, conducted, roundingMethod),
+  };
+}
+
+export function normalizeAttendanceStatusCode(raw?: string): 'PRESENT' | 'ABSENT' | 'LATE' | 'ON_DUTY' | 'MEDICAL_LEAVE' | null {
+  const s = (raw ?? '').trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (s === 'PRESENT' || s === 'P') return 'PRESENT';
+  if (s === 'ABSENT' || s === 'A') return 'ABSENT';
+  if (s === 'LATE' || s === 'L') return 'LATE';
+  if (s === 'ON_DUTY' || s === 'OD') return 'ON_DUTY';
+  if (s === 'MEDICAL_LEAVE' || s === 'MEDICAL' || s === 'ML') return 'MEDICAL_LEAVE';
+  return null;
+}
+
+export function extractXlsxSheetRows(buffer: Buffer): string[][] {
+  // Pure Node ZIP local-file scanner for lightweight .xlsx ingestion without adding dependencies
+  // shortcut: reads Stored (0) and Deflate (8) ZIP entries; ignores zip64 archives >4GB
+  const zlib = require('zlib') as typeof import('zlib');
+  const files = new Map<string, string>();
+  let offset = 0;
+  while (offset + 30 <= buffer.length) {
+    if (buffer.readUInt32LE(offset) !== 0x04034b50) break;
+    const compression = buffer.readUInt16LE(offset + 8);
+    const compSize = buffer.readUInt32LE(offset + 18);
+    const nameLen = buffer.readUInt16LE(offset + 26);
+    const extraLen = buffer.readUInt16LE(offset + 28);
+    const name = buffer.subarray(offset + 30, offset + 30 + nameLen).toString('utf8');
+    const dataStart = offset + 30 + nameLen + extraLen;
+    const dataEnd = dataStart + compSize;
+    if (dataEnd > buffer.length) break;
+    const raw = buffer.subarray(dataStart, dataEnd);
+    try {
+      const content = compression === 8 ? zlib.inflateRawSync(raw) : compression === 0 ? raw : null;
+      if (content && (name === 'xl/sharedStrings.xml' || name === 'xl/worksheets/sheet1.xml')) {
+        files.set(name, content.toString('utf8'));
+      }
+    } catch {
+      // Ignore unrelated compressed entries
+    }
+    offset = dataEnd;
+  }
+  const sharedStringsXml = files.get('xl/sharedStrings.xml') ?? '';
+  const shared: string[] = [];
+  sharedStringsXml.replace(/<si>([\s\S]*?)<\/si>/g, (_match: string, inner: string) => {
+    const text = Array.from(inner.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g) as Iterable<RegExpMatchArray>)
+      .map((m) => m[1])
+      .join('');
+    shared.push(text.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'));
+    return '';
+  });
+  const sheetXml = files.get('xl/worksheets/sheet1.xml') ?? '';
+  const rows: string[][] = [];
+  sheetXml.replace(/<row[^>]*>([\s\S]*?)<\/row>/g, (_match: string, rowInner: string) => {
+    const cells: string[] = [];
+    rowInner.replace(/<c\b([^>]*)>([\s\S]*?)<\/c>/g, (_cellMatch: string, attrs: string, cellInner: string) => {
+      const typeMatch = attrs.match(/t="([^"]+)"/);
+      const vMatch = cellInner.match(/<v>([\s\S]*?)<\/v>/);
+      const tInline = cellInner.match(/<is>[\s\S]*?<t[^>]*>([\s\S]*?)<\/t>[\s\S]*?<\/is>/);
+      let val = vMatch ? vMatch[1] : tInline ? tInline[1] : '';
+      if (typeMatch?.[1] === 's' && vMatch) {
+        val = shared[Number(vMatch[1])] ?? '';
+      }
+      cells.push(val.trim());
+      return '';
+    });
+    if (cells.some((c) => c.length > 0)) rows.push(cells);
+    return '';
+  });
+  return rows;
+}
+
 export function validateStudentRowInput(row: {
   name?: string;
   email?: string;

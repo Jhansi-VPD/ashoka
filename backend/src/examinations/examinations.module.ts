@@ -28,7 +28,7 @@ import {
 import { IsArray, IsBoolean, IsEnum, IsInt, IsOptional, IsString } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
-import { computeAttendancePct, computeGridSeat } from '../common/domain.util';
+import { computeGridSeat, computeWeightedSessionTotals, DEFAULT_ATTENDANCE_WEIGHTS } from '../common/domain.util';
 import { StorageService } from '../common/storage.module';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -277,7 +277,14 @@ export class ExaminationsController {
     const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
     if (!exam) throw new NotFoundException('Examination not found');
     const roundingSetting = await this.prisma.institutionSetting.findUnique({ where: { key: 'roundingMethod' } });
-    const roundingMethod = String(roundingSetting?.value ?? 'Round Nearest');
+    const rule = await this.prisma.attendanceRule.findFirst({ where: { isActive: true } });
+    const statusTypes = await this.prisma.attendanceStatusType.findMany({ where: { isActive: true } });
+    const weights: Record<string, number> = { ...DEFAULT_ATTENDANCE_WEIGHTS };
+    statusTypes.forEach((st) => {
+      weights[st.code] = st.countsAsAttended ? st.weight : 0;
+    });
+    const roundingMethod = rule?.roundingMethod ?? String(roundingSetting?.value ?? 'Round Nearest');
+    const practicalMode = rule?.practicalCountingMode === 'SESSION_WISE' ? 'SESSION_WISE' : 'PERIOD_WISE';
 
     const regs = await this.prisma.examRegistration.findMany({
       where: { examId, status: { not: ExamRegistrationStatus.WITHDRAWN } },
@@ -296,10 +303,16 @@ export class ExaminationsController {
 
       for (const subjectId of reg.subjectIds) {
         const subRecs = allRecords.filter((r) => r.studentId === reg.studentId && r.session.subjectId === subjectId);
-        const conducted = subRecs.length;
-        const attended = subRecs.filter((r) => r.status === AttendanceStatus.PRESENT).length;
-        const pct = computeAttendancePct(attended, conducted, roundingMethod);
-        const reqPct = exam.type === ExamType.SUPPLEMENTARY ? 0 : exam.minAttendancePct;
+        const totals = computeWeightedSessionTotals(
+          subRecs.map((r) => ({ status: r.status, periodCount: r.session.periodCount })),
+          weights,
+          practicalMode,
+          roundingMethod
+        );
+        const conducted = totals.conducted;
+        const attended = Math.round(totals.attended);
+        const pct = totals.percentage;
+        const reqPct = exam.type === ExamType.SUPPLEMENTARY ? 0 : (rule?.minimumAttendancePercentage ?? exam.minAttendancePct);
 
         const prev = await this.prisma.eligibilityRecord.findUnique({
           where: { examId_studentId_subjectId: { examId, studentId: reg.studentId, subjectId } },

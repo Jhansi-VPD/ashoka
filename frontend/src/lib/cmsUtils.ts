@@ -1,4 +1,10 @@
-import type { EligibilityStatus, InstitutionSettings, StudentFeeRecord } from '../types/cms';
+import type {
+  AttendanceRecordStatus,
+  AttendanceStatusConfig,
+  EligibilityStatus,
+  InstitutionSettings,
+  StudentFeeRecord,
+} from '../types/cms';
 
 export function computeAttendancePct(
   attended: number,
@@ -243,4 +249,123 @@ export function detectClassTimetableConflicts(
     }
   }
   return conflicts;
+}
+
+export const DEFAULT_ATTENDANCE_STATUS_CONFIGS: AttendanceStatusConfig[] = [
+  { code: 'Present', label: 'Present', countsAsAttended: true, weight: 1.0 },
+  { code: 'Absent', label: 'Absent', countsAsAttended: false, weight: 0.0 },
+  { code: 'Late', label: 'Late', countsAsAttended: true, weight: 1.0 },
+  { code: 'On Duty', label: 'On Duty (OD)', countsAsAttended: true, weight: 1.0 },
+  { code: 'Medical Leave', label: 'Medical Leave', countsAsAttended: false, weight: 0.0 },
+];
+
+export function computeWeightedSessionTotals(
+  items: Array<{ status: AttendanceRecordStatus | string; periodCount?: number }>,
+  statusConfigs: AttendanceStatusConfig[] = DEFAULT_ATTENDANCE_STATUS_CONFIGS,
+  practicalCountingMode: 'PERIOD_WISE' | 'SESSION_WISE' = 'PERIOD_WISE',
+  rounding: InstitutionSettings['roundingMethod'] = 'Round Nearest'
+): { attended: number; conducted: number; percentage: number } {
+  const weights: Record<string, number> = { Unmarked: 0 };
+  statusConfigs.forEach((c) => {
+    weights[c.code] = c.countsAsAttended ? c.weight : 0;
+  });
+  let attended = 0;
+  let conducted = 0;
+  for (const item of items) {
+    if (item.status === 'Unmarked') continue;
+    const unit = practicalCountingMode === 'PERIOD_WISE' ? Math.max(1, item.periodCount ?? 1) : 1;
+    conducted += unit;
+    attended += unit * (weights[item.status] ?? 0);
+  }
+  const roundedAttended = Math.round(attended * 100) / 100;
+  return {
+    attended: roundedAttended,
+    conducted,
+    percentage: computeAttendancePct(roundedAttended, conducted, rounding),
+  };
+}
+
+export function normalizeAttendanceStatusLabel(
+  raw?: string
+): Exclude<AttendanceRecordStatus, 'Unmarked'> | null {
+  const s = (raw ?? '').trim().toLowerCase().replace(/[\s_-]+/g, ' ');
+  if (s === 'present' || s === 'p') return 'Present';
+  if (s === 'absent' || s === 'a') return 'Absent';
+  if (s === 'late' || s === 'l') return 'Late';
+  if (s === 'on duty' || s === 'od') return 'On Duty';
+  if (s === 'medical leave' || s === 'medical' || s === 'ml') return 'Medical Leave';
+  return null;
+}
+
+export async function parseAttendanceSpreadsheetFile(
+  file: File
+): Promise<Array<{ rollNumber: string; status: string }>> {
+  const lower = file.name.toLowerCase();
+  if (!lower.endsWith('.xlsx')) {
+    const text = await file.text();
+    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const dataLines = lines[0]?.toLowerCase().includes('roll') ? lines.slice(1) : lines;
+    return dataLines.map((line) => {
+      const [rollNumber = '', status = ''] = line.split(',').map((c) => c.trim());
+      return { rollNumber, status };
+    });
+  }
+
+  // Lightweight browser .xlsx parser (reads Stored & Deflate ZIP entries via DecompressionStream)
+  const buf = await file.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  const view = new DataView(buf);
+  const decoder = new TextDecoder('utf-8');
+  const xmlFiles = new Map<string, string>();
+  let offset = 0;
+  while (offset + 30 <= bytes.length) {
+    if (view.getUint32(offset, true) !== 0x04034b50) break;
+    const comp = view.getUint16(offset + 8, true);
+    const compSize = view.getUint32(offset + 18, true);
+    const nameLen = view.getUint16(offset + 26, true);
+    const extraLen = view.getUint16(offset + 28, true);
+    const name = decoder.decode(bytes.subarray(offset + 30, offset + 30 + nameLen));
+    const start = offset + 30 + nameLen + extraLen;
+    const end = start + compSize;
+    if (end > bytes.length) break;
+    if (name === 'xl/sharedStrings.xml' || name === 'xl/worksheets/sheet1.xml') {
+      const slice = bytes.subarray(start, end);
+      if (comp === 0) {
+        xmlFiles.set(name, decoder.decode(slice));
+      } else if (comp === 8 && typeof DecompressionStream !== 'undefined') {
+        const ds = new DecompressionStream('deflate-raw');
+        const writer = ds.writable.getWriter();
+        writer.write(slice);
+        writer.close();
+        const out = await new Response(ds.readable).text();
+        xmlFiles.set(name, out);
+      }
+    }
+    offset = end;
+  }
+
+  const shared: string[] = [];
+  (xmlFiles.get('xl/sharedStrings.xml') ?? '').replace(/<si>([\s\S]*?)<\/si>/g, (_, inner: string) => {
+    const text = Array.from(inner.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)).map((m) => m[1]).join('');
+    shared.push(text.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'));
+    return '';
+  });
+
+  const rows: string[][] = [];
+  (xmlFiles.get('xl/worksheets/sheet1.xml') ?? '').replace(/<row[^>]*>([\s\S]*?)<\/row>/g, (_, rInner: string) => {
+    const cells: string[] = [];
+    rInner.replace(/<c\b([^>]*)>([\s\S]*?)<\/c>/g, (__, attrs: string, cInner: string) => {
+      const tMatch = attrs.match(/t="([^"]+)"/);
+      const vMatch = cInner.match(/<v>([\s\S]*?)<\/v>/);
+      const iMatch = cInner.match(/<is>[\s\S]*?<t[^>]*>([\s\S]*?)<\/t>[\s\S]*?<\/is>/);
+      let val = vMatch ? vMatch[1] : iMatch ? iMatch[1] : '';
+      if (tMatch?.[1] === 's' && vMatch) val = shared[Number(vMatch[1])] ?? '';
+      cells.push(val.trim());
+      return '';
+    });
+    if (cells.some((c) => c.length > 0)) rows.push(cells);
+    return '';
+  });
+  const dataRows = rows[0]?.some((c) => c.toLowerCase().includes('roll')) ? rows.slice(1) : rows;
+  return dataRows.map((c) => ({ rollNumber: c[0] ?? '', status: c[1] ?? '' }));
 }

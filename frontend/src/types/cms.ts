@@ -185,19 +185,36 @@ export interface FacultyAllocation {
   effectiveFrom: string;
 }
 
+export type AttendanceRecordStatus =
+  | 'Present'
+  | 'Absent'
+  | 'Late'
+  | 'On Duty'
+  | 'Medical Leave'
+  | 'Unmarked';
+
+export interface AttendanceStatusConfig {
+  code: Exclude<AttendanceRecordStatus, 'Unmarked'>;
+  label: string;
+  countsAsAttended: boolean;
+  weight: number;
+}
+
 export interface AttendanceSession {
   id: string;
   facultyId: string;
   subjectId: string;
   batchId: string;
+  timetableEntryId?: string;
   date: string;
   period: string;
+  periodCount?: number;
   status: 'Draft' | 'Submitted' | 'Locked';
   submittedAt?: string;
   lockedAt?: string;
   lockedBy?: string;
   lockReason?: string;
-  records: Record<string, 'Present' | 'Absent' | 'Unmarked'>;
+  records: Record<string, AttendanceRecordStatus>;
   recordHistory?: Array<{
     studentId: string;
     oldStatus: string;
@@ -213,16 +230,24 @@ export interface AttendanceCorrectionRequest {
   sessionId: string;
   studentId: string;
   subjectId: string;
-  originalStatus: 'Present' | 'Absent';
-  correctedStatus: 'Present' | 'Absent';
+  originalStatus: Exclude<AttendanceRecordStatus, 'Unmarked'>;
+  correctedStatus: Exclude<AttendanceRecordStatus, 'Unmarked'>;
   reason: string;
   requestedBy: string;
   requestedAt: string;
+  facultyReviewDeadline?: string;
   reviewLevel?: 'Faculty' | 'Admin';
   status: 'Pending' | 'Approved' | 'Rejected';
   reviewedBy?: string;
   reviewedAt?: string;
   remarks?: string;
+  approvalHistory?: Array<{
+    level: 'Faculty' | 'Admin';
+    decision: 'Approved' | 'Rejected';
+    reviewedBy: string;
+    reviewedAt: string;
+    remarks?: string;
+  }>;
 }
 
 export interface DocumentRequest {
@@ -525,6 +550,11 @@ export interface InstitutionSettings {
   roundingMethod: 'Round Nearest' | 'Floor' | 'Ceil';
   facultyDirectCorrection: boolean;
   editWindowHours: number;
+  overallCalculationMethod?: 'WEIGHTED' | 'SIMPLE_AVERAGE';
+  practicalCountingMode?: 'PERIOD_WISE' | 'SESSION_WISE';
+  autoLockEnabled?: boolean;
+  autoLockAfterHours?: number;
+  attendanceStatusConfigs?: AttendanceStatusConfig[];
   resultApprovalRequired: boolean;
 }
 

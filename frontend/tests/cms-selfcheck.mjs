@@ -4,9 +4,12 @@ import {
   computeGrade,
   computeRoomGridSeat,
   computeWeightedOverallAttendance,
+  computeWeightedSessionTotals,
+  DEFAULT_ATTENDANCE_STATUS_CONFIGS,
   detectClassTimetableConflicts,
   evaluateDualEligibility,
   formatRollNumberFromConfig,
+  normalizeAttendanceStatusLabel,
   validateStudentRegistrationFields,
 } from '../src/lib/cmsUtils.ts';
 import { INITIAL_CMS_STATE } from '../src/data/seed.ts';
@@ -84,5 +87,32 @@ assert.deepEqual(
   ttConflicts.map((c) => c.type),
   ['FACULTY_CLASH', 'ROOM_CLASH', 'NON_CONSECUTIVE_LAB']
 );
+
+const weightedAtt = computeWeightedSessionTotals(
+  [
+    { status: 'On Duty', periodCount: 1 },
+    { status: 'Medical Leave', periodCount: 1 },
+    { status: 'Present', periodCount: 3 },
+  ],
+  DEFAULT_ATTENDANCE_STATUS_CONFIGS,
+  'PERIOD_WISE',
+  'Round Nearest'
+);
+assert.deepEqual(weightedAtt, { attended: 4, conducted: 5, percentage: 80 });
+assert.deepEqual(
+  computeWeightedSessionTotals(
+    [
+      { status: 'On Duty', periodCount: 1 },
+      { status: 'Medical Leave', periodCount: 1 },
+      { status: 'Present', periodCount: 3 },
+    ],
+    DEFAULT_ATTENDANCE_STATUS_CONFIGS,
+    'SESSION_WISE',
+    'Round Nearest'
+  ),
+  { attended: 2, conducted: 3, percentage: 66.7 }
+);
+assert.equal(normalizeAttendanceStatusLabel('od'), 'On Duty');
+assert.equal(normalizeAttendanceStatusLabel('ml'), 'Medical Leave');
 
 console.log('CMS self-check assertions passed: attendance rounding, grading, dual eligibility, roll config, student validation, and 5 roles verified.');

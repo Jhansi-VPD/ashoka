@@ -15,23 +15,32 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ApprovalStatus, AttendanceStatus, Prisma, SessionStatus, UserRole } from '@prisma/client';
-import { IsArray, IsEnum, IsOptional, IsString, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, IsString, Max, Min, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
-import { computeAttendancePct, computeWeightedOverallAttendance } from '../common/domain.util';
+import {
+  computeWeightedOverallAttendance,
+  computeWeightedSessionTotals,
+  DEFAULT_ATTENDANCE_WEIGHTS,
+  extractXlsxSheetRows,
+  normalizeAttendanceStatusCode,
+} from '../common/domain.util';
 import { PrismaService } from '../prisma/prisma.service';
 
 class RecordItemDto {
   @IsString() studentId!: string;
   @IsEnum(AttendanceStatus) status!: AttendanceStatus;
+  @IsOptional() @IsString() remarks?: string;
 }
 
 class CreateSessionDto {
   @IsString() subjectId!: string;
   @IsString() batchId!: string;
+  @IsOptional() @IsString() timetableEntryId?: string;
   @IsString() date!: string;
   @IsString() period!: string;
+  @IsOptional() @IsInt() @Min(1) @Max(6) periodCount?: number;
   @IsOptional() @IsEnum(SessionStatus) status?: SessionStatus;
   @IsArray() @ValidateNested({ each: true }) @Type(() => RecordItemDto) records!: RecordItemDto[];
 }
@@ -49,7 +58,7 @@ class CreateCorrectionDto {
 }
 
 class ReviewCorrectionDto {
-  @IsEnum(ApprovalStatus) decision!: ApprovalStatus;
+  @IsOptional() @IsEnum(ApprovalStatus) decision?: ApprovalStatus;
   @IsOptional() @IsString() remarks?: string;
 }
 
@@ -60,6 +69,22 @@ class EditSingleRecordDto {
 
 class LockSessionDto {
   @IsOptional() @IsString() lockReason?: string;
+}
+
+class UpdateRuleDto {
+  @IsOptional() @IsNumber() @Min(0) @Max(100) minimumAttendancePercentage?: number;
+  @IsOptional() @IsString() overallCalculationMethod?: string;
+  @IsOptional() @IsString() practicalCountingMode?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(720) correctionWindowHours?: number;
+  @IsOptional() @IsBoolean() autoLockEnabled?: boolean;
+  @IsOptional() @IsInt() @Min(1) @Max(720) autoLockAfterHours?: number;
+  @IsOptional() @IsString() roundingMethod?: string;
+}
+
+class UpdateStatusTypeDto {
+  @IsBoolean() countsAsAttended!: boolean;
+  @IsNumber() @Min(0) @Max(1) weight!: number;
+  @IsOptional() @IsBoolean() isActive?: boolean;
 }
 
 class BulkAttendanceImportRowDto {
@@ -75,7 +100,9 @@ class BulkAttendanceValidateDto {
   @IsString() batchId!: string;
   @IsString() date!: string;
   @IsString() period!: string;
-  @IsArray() rows!: BulkAttendanceImportRowDto[];
+  @IsOptional() @IsArray() rows?: BulkAttendanceImportRowDto[];
+  @IsOptional() @IsString() csvText?: string;
+  @IsOptional() @IsString() fileBase64?: string;
 }
 
 @ApiTags('Attendance')
@@ -87,17 +114,153 @@ export class AttendanceController {
     private readonly audit: AuditService
   ) {}
 
-  private async getSettings() {
-    const rows = await this.prisma.institutionSetting.findMany({
-      where: { key: { in: ['minAttendancePct', 'roundingMethod', 'facultyDirectCorrection', 'editWindowHours'] } },
+  private async getAttendanceConfig() {
+    const [rule, statusTypes, legacyRows] = await Promise.all([
+      this.prisma.attendanceRule.findFirst({ where: { isActive: true }, orderBy: { updatedAt: 'desc' } }),
+      this.prisma.attendanceStatusType.findMany({ where: { isActive: true } }),
+      this.prisma.institutionSetting.findMany({
+        where: { key: { in: ['minAttendancePct', 'roundingMethod', 'facultyDirectCorrection', 'editWindowHours'] } },
+      }),
+    ]);
+    const legacy = Object.fromEntries(legacyRows.map((r) => [r.key, r.value]));
+    const weights: Record<string, number> = { ...DEFAULT_ATTENDANCE_WEIGHTS };
+    statusTypes.forEach((st) => {
+      weights[st.code] = st.countsAsAttended ? st.weight : 0;
     });
-    const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
     return {
-      minAttendancePct: Number(map.minAttendancePct ?? 75),
-      roundingMethod: String(map.roundingMethod ?? 'Round Nearest'),
-      facultyDirectCorrection: Boolean(map.facultyDirectCorrection ?? false),
-      editWindowHours: Number(map.editWindowHours ?? 24),
+      ruleId: rule?.id,
+      minAttendancePct: rule?.minimumAttendancePercentage ?? Number(legacy.minAttendancePct ?? 75),
+      overallCalculationMethod: rule?.overallCalculationMethod ?? 'WEIGHTED',
+      practicalCountingMode: (rule?.practicalCountingMode === 'SESSION_WISE' ? 'SESSION_WISE' : 'PERIOD_WISE') as
+        | 'PERIOD_WISE'
+        | 'SESSION_WISE',
+      editWindowHours: rule?.correctionWindowHours ?? Number(legacy.editWindowHours ?? 48),
+      autoLockEnabled: rule?.autoLockEnabled ?? false,
+      autoLockAfterHours: rule?.autoLockAfterHours ?? 72,
+      roundingMethod: rule?.roundingMethod ?? String(legacy.roundingMethod ?? 'Round Nearest'),
+      facultyDirectCorrection: Boolean(legacy.facultyDirectCorrection ?? false),
+      weights,
     };
+  }
+
+  private async logAttendanceAudit(user: AuthUser, action: string, details: string, sessionId?: string) {
+    await this.prisma.attendanceAuditLog.create({
+      data: { sessionId, actorId: user.id, actorName: user.name, role: user.role, action, details },
+    });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action,
+      module: 'Attendance',
+      entityId: sessionId,
+      details,
+    });
+  }
+
+  private async buildStudentSummary(studentId: string) {
+    const cfg = await this.getAttendanceConfig();
+    const enrolments = await this.prisma.studentSubjectEnrolment.findMany({
+      where: { studentId, active: true },
+      include: { subject: true },
+    });
+    const records = await this.prisma.attendanceRecord.findMany({
+      where: { studentId, session: { status: { in: [SessionStatus.SUBMITTED, SessionStatus.LOCKED] } } },
+      include: { session: { include: { subject: true } } },
+      orderBy: { session: { date: 'desc' } },
+    });
+    const subjects = enrolments.map((e) => {
+      const subRecs = records.filter((r) => r.session.subjectId === e.subjectId);
+      const totals = computeWeightedSessionTotals(
+        subRecs.map((r) => ({ status: r.status, periodCount: r.session.periodCount })),
+        cfg.weights,
+        cfg.practicalCountingMode,
+        cfg.roundingMethod
+      );
+      return {
+        subject: e.subject,
+        conducted: totals.conducted,
+        attended: totals.attended,
+        absent: Math.max(0, Math.round((totals.conducted - totals.attended) * 100) / 100),
+        percentage: totals.percentage,
+        shortage: totals.conducted > 0 && totals.percentage < cfg.minAttendancePct,
+      };
+    });
+    const overall =
+      cfg.overallCalculationMethod === 'SIMPLE_AVERAGE' && subjects.length > 0
+        ? {
+            attended: subjects.reduce((a, b) => a + b.attended, 0),
+            conducted: subjects.reduce((a, b) => a + b.conducted, 0),
+            percentage:
+              Math.round((subjects.reduce((a, b) => a + b.percentage, 0) / subjects.length) * 10) / 10,
+          }
+        : computeWeightedOverallAttendance(subjects, cfg.roundingMethod);
+    return {
+      studentId,
+      thresholdPct: cfg.minAttendancePct,
+      overallCalculationMethod: cfg.overallCalculationMethod,
+      practicalCountingMode: cfg.practicalCountingMode,
+      overall,
+      overallShortage: overall.conducted > 0 && overall.percentage < cfg.minAttendancePct,
+      subjects,
+      summary: subjects,
+      sessions: records,
+    };
+  }
+
+  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.STUDENT, UserRole.EXAMINATION)
+  @Get('attendance/rules')
+  async getRules() {
+    const existing = await this.prisma.attendanceRule.findFirst({ where: { isActive: true }, orderBy: { updatedAt: 'desc' } });
+    if (existing) return existing;
+    return this.prisma.attendanceRule.create({
+      data: {
+        minimumAttendancePercentage: 75,
+        overallCalculationMethod: 'WEIGHTED',
+        practicalCountingMode: 'PERIOD_WISE',
+        correctionWindowHours: 48,
+        autoLockEnabled: false,
+        autoLockAfterHours: 72,
+        roundingMethod: 'Round Nearest',
+        createdBy: 'System',
+      },
+    });
+  }
+
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Patch('attendance/rules/:id')
+  async updateRule(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateRuleDto) {
+    const updated = await this.prisma.attendanceRule.update({ where: { id }, data: dto });
+    await this.logAttendanceAudit(user, 'UPDATE_ATTENDANCE_RULE', JSON.stringify(dto));
+    return updated;
+  }
+
+  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.STUDENT, UserRole.EXAMINATION)
+  @Get('attendance/status-types')
+  async getStatusTypes() {
+    const existing = await this.prisma.attendanceStatusType.findMany({ orderBy: { code: 'asc' } });
+    if (existing.length > 0) return existing;
+    const defaults: Array<{ code: AttendanceStatus; name: string; countsAsAttended: boolean; weight: number; isDefault: boolean }> = [
+      { code: AttendanceStatus.PRESENT, name: 'Present', countsAsAttended: true, weight: 1.0, isDefault: true },
+      { code: AttendanceStatus.ABSENT, name: 'Absent', countsAsAttended: false, weight: 0.0, isDefault: false },
+      { code: AttendanceStatus.LATE, name: 'Late', countsAsAttended: true, weight: 1.0, isDefault: false },
+      { code: AttendanceStatus.ON_DUTY, name: 'On Duty', countsAsAttended: true, weight: 1.0, isDefault: false },
+      { code: AttendanceStatus.MEDICAL_LEAVE, name: 'Medical Leave', countsAsAttended: false, weight: 0.0, isDefault: false },
+    ];
+    await this.prisma.attendanceStatusType.createMany({ data: defaults, skipDuplicates: true });
+    return this.prisma.attendanceStatusType.findMany({ orderBy: { code: 'asc' } });
+  }
+
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Patch('attendance/status-types/:code')
+  async updateStatusType(
+    @CurrentUser() user: AuthUser,
+    @Param('code') code: AttendanceStatus,
+    @Body() dto: UpdateStatusTypeDto
+  ) {
+    const updated = await this.prisma.attendanceStatusType.update({ where: { code }, data: dto });
+    await this.logAttendanceAudit(user, 'UPDATE_STATUS_TYPE', `${code}: counts=${dto.countsAsAttended}, weight=${dto.weight}`);
+    return updated;
   }
 
   @Roles(UserRole.FACULTY)
@@ -108,6 +271,10 @@ export class AttendanceController {
       where: { facultyId: user.facultyId, subjectId: dto.subjectId, batchId: dto.batchId, status: 'Active' },
     });
     if (!allocation) throw new ForbiddenException('Not allocated to this subject and batch');
+
+    const ttEntry = dto.timetableEntryId
+      ? await this.prisma.classTimetableEntry.findUnique({ where: { id: dto.timetableEntryId } })
+      : null;
 
     const duplicate = await this.prisma.attendanceSession.findUnique({
       where: { subjectId_batchId_date_period: { subjectId: dto.subjectId, batchId: dto.batchId, date: dto.date, period: dto.period } },
@@ -121,6 +288,7 @@ export class AttendanceController {
     if (mode === SessionStatus.SUBMITTED && dto.records.some((r) => r.status === AttendanceStatus.UNMARKED)) {
       throw new BadRequestException('Incomplete register: all students must be marked before submission');
     }
+    const periodCount = dto.periodCount ?? (ttEntry?.periodNumbers.length || 1);
 
     const session = await this.prisma.$transaction(async (tx) => {
       if (duplicate) {
@@ -128,8 +296,19 @@ export class AttendanceController {
         const saved = await tx.attendanceSession.update({
           where: { id: duplicate.id },
           data: {
+            timetableEntryId: dto.timetableEntryId ?? duplicate.timetableEntryId,
+            periodCount,
             status: mode,
-            submittedAt: mode === SessionStatus.SUBMITTED ? duplicate.submittedAt ?? new Date() : null,
+            submittedAt: mode === SessionStatus.SUBMITTED ? duplicate.submittedAt ?? new Date() : duplicate.submittedAt,
+          },
+        });
+        await tx.attendanceSessionHistory.create({
+          data: {
+            sessionId: saved.id,
+            oldStatus: duplicate.status,
+            newStatus: mode,
+            action: duplicate.status === SessionStatus.SUBMITTED ? 'EDIT_SUBMITTED' : mode,
+            changedBy: user.name,
           },
         });
         for (const item of dto.records) {
@@ -138,7 +317,7 @@ export class AttendanceController {
             if (prev.status !== item.status) {
               await tx.attendanceRecord.update({
                 where: { id: prev.id },
-                data: { status: item.status, updatedBy: user.name },
+                data: { status: item.status, remarks: item.remarks, updatedBy: user.name },
               });
               if (duplicate.status === SessionStatus.SUBMITTED) {
                 await tx.attendanceRecordHistory.create({
@@ -156,37 +335,96 @@ export class AttendanceController {
             }
           } else {
             await tx.attendanceRecord.create({
-              data: { sessionId: saved.id, studentId: item.studentId, status: item.status, updatedBy: user.name },
+              data: { sessionId: saved.id, studentId: item.studentId, status: item.status, remarks: item.remarks, markedBy: user.name, updatedBy: user.name },
             });
           }
         }
         return tx.attendanceSession.findUnique({ where: { id: saved.id }, include: { records: true } });
       }
-      return tx.attendanceSession.create({
+      const created = await tx.attendanceSession.create({
         data: {
           facultyId: user.facultyId!,
           subjectId: dto.subjectId,
           batchId: dto.batchId,
+          academicYearId: allocation.academicYearId,
+          semesterId: allocation.semesterId,
+          timetableEntryId: dto.timetableEntryId,
           date: dto.date,
           period: dto.period,
+          startTime: ttEntry?.startTime,
+          endTime: ttEntry?.endTime,
+          periodCount,
           status: mode,
           submittedAt: mode === SessionStatus.SUBMITTED ? new Date() : null,
-          records: { create: dto.records.map((r) => ({ studentId: r.studentId, status: r.status, updatedBy: user.name })) },
+          records: {
+            create: dto.records.map((r) => ({
+              studentId: r.studentId,
+              status: r.status,
+              remarks: r.remarks,
+              markedBy: user.name,
+              updatedBy: user.name,
+            })),
+          },
         },
         include: { records: true },
       });
+      await tx.attendanceSessionHistory.create({
+        data: { sessionId: created.id, newStatus: mode, action: `CREATE_${mode}`, changedBy: user.name },
+      });
+      return created;
     });
 
-    await this.audit.log({
-      actorId: user.id,
-      actorName: user.name,
-      role: user.role,
-      action: mode === SessionStatus.SUBMITTED ? 'SUBMIT_ATTENDANCE' : 'SAVE_ATTENDANCE_DRAFT',
-      module: 'Attendance',
-      entityId: session?.id,
-      details: `${dto.date} ${dto.period} (${dto.records.length} students)`,
-    });
+    await this.logAttendanceAudit(
+      user,
+      mode === SessionStatus.SUBMITTED ? 'SUBMIT_ATTENDANCE' : 'SAVE_ATTENDANCE_DRAFT',
+      `${dto.date} ${dto.period} (${dto.records.length} students, ${periodCount} period(s))`,
+      session?.id
+    );
     return session;
+  }
+
+  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Get('attendance/sessions/:id')
+  async getSession(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const session = await this.prisma.attendanceSession.findUnique({
+      where: { id },
+      include: {
+        subject: true,
+        batch: true,
+        records: { include: { student: { select: { id: true, rollNumber: true, name: true } } } },
+        recordHistory: { orderBy: { changedAt: 'desc' } },
+        sessionHistory: { orderBy: { changedAt: 'desc' } },
+      },
+    });
+    if (!session) throw new NotFoundException('Session not found');
+    if (user.role === UserRole.FACULTY && session.facultyId !== user.facultyId) {
+      throw new ForbiddenException('Not your session');
+    }
+    return session;
+  }
+
+  @Roles(UserRole.FACULTY)
+  @Post('attendance/sessions/:id/submit')
+  async submitDraftSession(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const existing = await this.prisma.attendanceSession.findUnique({ where: { id }, include: { records: true } });
+    if (!existing) throw new NotFoundException('Session not found');
+    if (existing.facultyId !== user.facultyId) throw new ForbiddenException('Not your session');
+    if (existing.status === SessionStatus.LOCKED) throw new ConflictException('Session is locked by Admin');
+    if (existing.records.some((r) => r.status === AttendanceStatus.UNMARKED)) {
+      throw new BadRequestException('All students must be marked before submission');
+    }
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.attendanceSessionHistory.create({
+        data: { sessionId: id, oldStatus: existing.status, newStatus: SessionStatus.SUBMITTED, action: 'SUBMIT', changedBy: user.name },
+      });
+      return tx.attendanceSession.update({
+        where: { id },
+        data: { status: SessionStatus.SUBMITTED, submittedAt: existing.submittedAt ?? new Date() },
+        include: { records: true },
+      });
+    });
+    await this.logAttendanceAudit(user, 'SUBMIT_ATTENDANCE', `Submitted session ${existing.date} ${existing.period}`, id);
+    return updated;
   }
 
   @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
@@ -211,7 +449,7 @@ export class AttendanceController {
           if (prev.status !== item.status) {
             await tx.attendanceRecord.update({
               where: { id: prev.id },
-              data: { status: item.status, updatedBy: user.name },
+              data: { status: item.status, remarks: item.remarks, updatedBy: user.name },
             });
             if (existing.status === SessionStatus.SUBMITTED) {
               await tx.attendanceRecordHistory.create({
@@ -229,7 +467,7 @@ export class AttendanceController {
           }
         } else {
           await tx.attendanceRecord.create({
-            data: { sessionId: id, studentId: item.studentId, status: item.status, updatedBy: user.name },
+            data: { sessionId: id, studentId: item.studentId, status: item.status, remarks: item.remarks, markedBy: user.name, updatedBy: user.name },
           });
         }
       }
@@ -237,7 +475,7 @@ export class AttendanceController {
         where: { id },
         data: {
           status: dto.status,
-          submittedAt: dto.status === SessionStatus.SUBMITTED ? existing.submittedAt ?? new Date() : null,
+          submittedAt: dto.status === SessionStatus.SUBMITTED ? existing.submittedAt ?? new Date() : existing.submittedAt,
         },
         include: { records: true },
       });
@@ -283,15 +521,7 @@ export class AttendanceController {
       });
     });
 
-    await this.audit.log({
-      actorId: user.id,
-      actorName: user.name,
-      role: user.role,
-      action: 'EDIT_ATTENDANCE_BEFORE_LOCK',
-      module: 'Attendance',
-      entityId: recordId,
-      details: `${rec.status} -> ${dto.status} (${dto.reason ?? 'pre-lock edit'})`,
-    });
+    await this.logAttendanceAudit(user, 'EDIT_ATTENDANCE_BEFORE_LOCK', `${rec.status} -> ${dto.status} (${dto.reason ?? 'pre-lock edit'})`, sessionId);
     return updated;
   }
 
@@ -303,34 +533,72 @@ export class AttendanceController {
     if (session.status === SessionStatus.DRAFT) {
       throw new BadRequestException('Draft session must be submitted before locking');
     }
-    const locked = await this.prisma.attendanceSession.update({
-      where: { id },
-      data: {
-        status: SessionStatus.LOCKED,
-        lockedAt: new Date(),
-        lockedBy: user.name,
-        lockReason: dto.lockReason?.trim() || 'Locked by Admin',
-      },
+    const lockReason = dto.lockReason?.trim() || 'Locked by Admin';
+    const locked = await this.prisma.$transaction(async (tx) => {
+      await tx.attendanceSessionHistory.create({
+        data: { sessionId: id, oldStatus: session.status, newStatus: SessionStatus.LOCKED, action: 'MANUAL_LOCK', reason: lockReason, changedBy: user.name },
+      });
+      return tx.attendanceSession.update({
+        where: { id },
+        data: { status: SessionStatus.LOCKED, lockedAt: new Date(), lockedBy: user.name, lockReason },
+      });
     });
-    await this.audit.log({
-      actorId: user.id,
-      actorName: user.name,
-      role: user.role,
-      action: 'LOCK_ATTENDANCE_SESSION',
-      module: 'Attendance',
-      entityId: id,
-      details: locked.lockReason ?? 'Locked',
-    });
+    await this.logAttendanceAudit(user, 'LOCK_ATTENDANCE_SESSION', lockReason, id);
     return locked;
+  }
+
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Post('attendance/sessions/auto-lock')
+  async autoLockExpiredSessions(@CurrentUser() user: AuthUser) {
+    const cfg = await this.getAttendanceConfig();
+    if (!cfg.autoLockEnabled) {
+      return { lockedCount: 0, message: 'Auto-lock deadline policy is disabled; enable it in Attendance Rules first.' };
+    }
+    const cutoff = new Date(Date.now() - cfg.autoLockAfterHours * 3600 * 1000);
+    const eligible = await this.prisma.attendanceSession.findMany({
+      where: { status: SessionStatus.SUBMITTED, submittedAt: { lte: cutoff } },
+    });
+    for (const s of eligible) {
+      await this.prisma.$transaction(async (tx) => {
+        await tx.attendanceSessionHistory.create({
+          data: {
+            sessionId: s.id,
+            oldStatus: s.status,
+            newStatus: SessionStatus.LOCKED,
+            action: 'AUTO_LOCK',
+            reason: `Auto-locked after ${cfg.autoLockAfterHours}h deadline`,
+            changedBy: user.name,
+          },
+        });
+        await tx.attendanceSession.update({
+          where: { id: s.id },
+          data: {
+            status: SessionStatus.LOCKED,
+            lockedAt: new Date(),
+            lockedBy: user.name,
+            lockReason: `Auto-locked after ${cfg.autoLockAfterHours}h deadline`,
+          },
+        });
+      });
+    }
+    await this.logAttendanceAudit(user, 'AUTO_LOCK_ATTENDANCE_SESSIONS', `Locked ${eligible.length} expired submitted session(s)`);
+    return { lockedCount: eligible.length, autoLockAfterHours: cfg.autoLockAfterHours };
   }
 
   @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Get('attendance/sessions')
-  listSessions(@CurrentUser() user: AuthUser, @Query('subjectId') subjectId?: string) {
+  listSessions(
+    @CurrentUser() user: AuthUser,
+    @Query('subjectId') subjectId?: string,
+    @Query('batchId') batchId?: string,
+    @Query('status') status?: SessionStatus
+  ) {
     return this.prisma.attendanceSession.findMany({
       where: {
         ...(user.role === UserRole.FACULTY && user.facultyId ? { facultyId: user.facultyId } : {}),
         ...(subjectId ? { subjectId } : {}),
+        ...(batchId ? { batchId } : {}),
+        ...(status ? { status } : {}),
       },
       include: { subject: true, batch: true, records: { include: { student: { select: { id: true, rollNumber: true, name: true } } } } },
       orderBy: { date: 'desc' },
@@ -341,73 +609,36 @@ export class AttendanceController {
   @Get('students/me/attendance')
   async myAttendance(@CurrentUser() user: AuthUser) {
     if (!user.studentId) throw new NotFoundException('Student profile not linked');
-    const settings = await this.getSettings();
-    const enrolments = await this.prisma.studentSubjectEnrolment.findMany({
-      where: { studentId: user.studentId, active: true },
-      include: { subject: true },
-    });
-    const records = await this.prisma.attendanceRecord.findMany({
-      where: { studentId: user.studentId, session: { status: { in: [SessionStatus.SUBMITTED, SessionStatus.LOCKED] } } },
-      include: { session: true },
-    });
-    const summary = enrolments.map((e) => {
-      const subRecs = records.filter((r) => r.session.subjectId === e.subjectId);
-      const conducted = subRecs.length;
-      const attended = subRecs.filter((r) => r.status === AttendanceStatus.PRESENT).length;
-      const pct = computeAttendancePct(attended, conducted, settings.roundingMethod);
-      return {
-        subject: e.subject,
-        conducted,
-        attended,
-        absent: conducted - attended,
-        percentage: pct,
-        shortage: conducted > 0 && pct < settings.minAttendancePct,
-      };
-    });
-    const overall = computeWeightedOverallAttendance(summary, settings.roundingMethod);
-    return { thresholdPct: settings.minAttendancePct, overall, summary, sessions: records };
+    return this.buildStudentSummary(user.studentId);
   }
 
   @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Get('attendance/students/:id/summary')
   async studentSummary(@Param('id') studentId: string) {
-    const settings = await this.getSettings();
-    const enrolments = await this.prisma.studentSubjectEnrolment.findMany({
-      where: { studentId, active: true },
-      include: { subject: true },
-    });
-    const records = await this.prisma.attendanceRecord.findMany({
-      where: { studentId, session: { status: { in: [SessionStatus.SUBMITTED, SessionStatus.LOCKED] } } },
-      include: { session: true },
-    });
-    const subjectSummary = enrolments.map((e) => {
-      const subRecs = records.filter((r) => r.session.subjectId === e.subjectId);
-      const conducted = subRecs.length;
-      const attended = subRecs.filter((r) => r.status === AttendanceStatus.PRESENT).length;
-      const percentage = computeAttendancePct(attended, conducted, settings.roundingMethod);
-      return {
-        subject: e.subject,
-        attended,
-        conducted,
-        percentage,
-        shortage: conducted > 0 && percentage < settings.minAttendancePct,
-      };
-    });
-    return {
-      studentId,
-      thresholdPct: settings.minAttendancePct,
-      overall: computeWeightedOverallAttendance(subjectSummary, settings.roundingMethod),
-      subjects: subjectSummary,
-    };
+    return this.buildStudentSummary(studentId);
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Get('attendance/students/:id/subjects')
+  async studentSubjects(@Param('id') studentId: string) {
+    const res = await this.buildStudentSummary(studentId);
+    return res.subjects;
+  }
+
+  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Get('attendance/students/:id/history')
+  async studentHistory(@Param('id') studentId: string) {
+    const res = await this.buildStudentSummary(studentId);
+    return res.sessions;
+  }
+
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.FACULTY)
   @Get('attendance/summary')
-  async summary() {
-    const settings = await this.getSettings();
+  async summary(@Query('batchId') batchId?: string, @Query('subjectId') subjectId?: string) {
+    const cfg = await this.getAttendanceConfig();
     const students = await this.prisma.student.findMany({
-      where: { status: 'ACTIVE' },
-      include: { subjectEnrolments: { where: { active: true }, include: { subject: true } } },
+      where: { status: 'ACTIVE', ...(batchId ? { batchId } : {}) },
+      include: { batch: true, subjectEnrolments: { where: { active: true, ...(subjectId ? { subjectId } : {}) }, include: { subject: true } } },
     });
     const records = await this.prisma.attendanceRecord.findMany({
       where: { session: { status: { in: [SessionStatus.SUBMITTED, SessionStatus.LOCKED] } } },
@@ -416,19 +647,25 @@ export class AttendanceController {
     return students.flatMap((stu) =>
       stu.subjectEnrolments.map((e) => {
         const subRecs = records.filter((r) => r.studentId === stu.id && r.session.subjectId === e.subjectId);
-        const conducted = subRecs.length;
-        const attended = subRecs.filter((r) => r.status === AttendanceStatus.PRESENT).length;
-        const percentage = computeAttendancePct(attended, conducted, settings.roundingMethod);
+        const totals = computeWeightedSessionTotals(
+          subRecs.map((r) => ({ status: r.status, periodCount: r.session.periodCount })),
+          cfg.weights,
+          cfg.practicalCountingMode,
+          cfg.roundingMethod
+        );
         return {
           studentId: stu.id,
           rollNumber: stu.rollNumber,
           studentName: stu.name,
+          batchId: stu.batchId,
+          batchName: stu.batch.name,
+          subjectId: e.subjectId,
           subjectCode: e.subject.code,
           subjectName: e.subject.name,
-          attended,
-          conducted,
-          percentage,
-          shortage: conducted > 0 && percentage < settings.minAttendancePct,
+          attended: totals.attended,
+          conducted: totals.conducted,
+          percentage: totals.percentage,
+          shortage: totals.conducted > 0 && totals.percentage < cfg.minAttendancePct,
         };
       })
     );
@@ -439,6 +676,24 @@ export class AttendanceController {
   async shortages() {
     const all = await this.summary();
     return all.filter((r) => r.shortage);
+  }
+
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Get('attendance/reports/shortages')
+  async reportShortages() {
+    return this.shortages();
+  }
+
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Get('attendance/reports/subject-wise')
+  async reportSubjectWise(@Query('subjectId') subjectId?: string) {
+    return this.summary(undefined, subjectId);
+  }
+
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Get('attendance/reports/batch-wise')
+  async reportBatchWise(@Query('batchId') batchId?: string) {
+    return this.summary(batchId);
   }
 
   @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
@@ -452,13 +707,12 @@ export class AttendanceController {
     if (record.status === dto.correctedStatus) {
       throw new BadRequestException('Corrected status matches current status');
     }
-    const settings = await this.getSettings();
-    const deadlineMs = settings.editWindowHours * 3600 * 1000;
+    const cfg = await this.getAttendanceConfig();
+    const deadlineMs = cfg.editWindowHours * 3600 * 1000;
     const submittedMs = record.session.submittedAt ? record.session.submittedAt.getTime() : Date.now();
-    const withinFacultyWindow =
-      record.session.status !== SessionStatus.LOCKED && Date.now() - submittedMs <= deadlineMs;
+    const withinFacultyWindow = record.session.status !== SessionStatus.LOCKED && Date.now() - submittedMs <= deadlineMs;
     const facultyReviewDeadline = new Date(submittedMs + deadlineMs);
-    const direct = user.role !== UserRole.FACULTY || (settings.facultyDirectCorrection && record.session.status !== SessionStatus.LOCKED);
+    const direct = user.role !== UserRole.FACULTY || (cfg.facultyDirectCorrection && record.session.status !== SessionStatus.LOCKED);
 
     const correction = await this.prisma.$transaction(async (tx) => {
       if (direct) {
@@ -478,7 +732,7 @@ export class AttendanceController {
           },
         });
       }
-      return tx.attendanceCorrection.create({
+      const created = await tx.attendanceCorrection.create({
         data: {
           sessionId: dto.sessionId,
           studentId: dto.studentId,
@@ -498,17 +752,26 @@ export class AttendanceController {
           reviewedAt: direct ? new Date() : null,
         },
       });
+      if (direct) {
+        await tx.attendanceApprovalHistory.create({
+          data: {
+            correctionId: created.id,
+            reviewLevel: user.role === UserRole.FACULTY ? 'FACULTY' : 'ADMIN',
+            decision: ApprovalStatus.APPROVED,
+            remarks: 'Auto-approved by policy',
+            reviewedBy: user.name,
+          },
+        });
+      }
+      return created;
     });
 
-    await this.audit.log({
-      actorId: user.id,
-      actorName: user.name,
-      role: user.role,
-      action: direct ? 'APPLY_ATTENDANCE_CORRECTION' : 'REQUEST_ATTENDANCE_CORRECTION',
-      module: 'Attendance',
-      entityId: correction.id,
-      details: `${record.status} -> ${dto.correctedStatus} (${withinFacultyWindow ? 'FACULTY window' : 'ADMIN review'}): ${dto.reason}`,
-    });
+    await this.logAttendanceAudit(
+      user,
+      direct ? 'APPLY_ATTENDANCE_CORRECTION' : 'REQUEST_ATTENDANCE_CORRECTION',
+      `${record.status} -> ${dto.correctedStatus} (${withinFacultyWindow ? 'FACULTY window' : 'ADMIN review'}): ${dto.reason}`,
+      dto.sessionId
+    );
     return correction;
   }
 
@@ -516,32 +779,51 @@ export class AttendanceController {
   @Get('attendance/corrections')
   listCorrections(@CurrentUser() user: AuthUser) {
     return this.prisma.attendanceCorrection.findMany({
-      where: user.role === UserRole.FACULTY ? { requestedBy: user.name } : {},
-      include: { student: { select: { rollNumber: true, name: true } }, subject: true, session: true },
+      where: user.role === UserRole.FACULTY && user.facultyId ? { session: { facultyId: user.facultyId } } : {},
+      include: {
+        student: { select: { rollNumber: true, name: true } },
+        subject: true,
+        session: true,
+        approvalHistory: { orderBy: { reviewedAt: 'desc' } },
+      },
       orderBy: { requestedAt: 'desc' },
     });
   }
 
   @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Post('attendance/corrections/:id/approve')
+  approveCorrection(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReviewCorrectionDto) {
+    return this.reviewCorrection(user, id, { decision: ApprovalStatus.APPROVED, remarks: dto.remarks });
+  }
+
+  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Post('attendance/corrections/:id/reject')
+  rejectCorrection(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReviewCorrectionDto) {
+    return this.reviewCorrection(user, id, { decision: ApprovalStatus.REJECTED, remarks: dto.remarks });
+  }
+
+  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Patch('attendance/corrections/:id/review')
   async reviewCorrection(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReviewCorrectionDto) {
+    const decision = dto.decision ?? ApprovalStatus.APPROVED;
     const corr = await this.prisma.attendanceCorrection.findUnique({ where: { id }, include: { session: true } });
     if (!corr) throw new NotFoundException('Correction request not found');
     if (corr.status === ApprovalStatus.APPROVED || corr.status === ApprovalStatus.REJECTED) {
       throw new ConflictException('Correction already reviewed');
     }
     const windowExpired = corr.facultyReviewDeadline ? Date.now() > corr.facultyReviewDeadline.getTime() : true;
-    if (user.role === UserRole.FACULTY) {
+    const isAdmin = user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.SUPER_ADMIN;
+    if (!isAdmin) {
       if (corr.session.facultyId !== user.facultyId) {
         throw new ForbiddenException('Only assigned faculty can review within correction window');
       }
       if (windowExpired || corr.session.status === SessionStatus.LOCKED || corr.reviewLevel === 'ADMIN') {
-        throw new ForbiddenException('Faculty correction window expired or session locked; routed to Admin');
+        throw new ForbiddenException('Faculty correction window expired or session locked; escalated to Admin');
       }
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {
-      if (dto.decision === ApprovalStatus.APPROVED) {
+      if (decision === ApprovalStatus.APPROVED) {
         const rec = await tx.attendanceRecord.update({
           where: { sessionId_studentId: { sessionId: corr.sessionId, studentId: corr.studentId } },
           data: { status: corr.correctedStatus, updatedBy: user.name },
@@ -558,27 +840,57 @@ export class AttendanceController {
           },
         });
       }
+      await tx.attendanceApprovalHistory.create({
+        data: {
+          correctionId: id,
+          reviewLevel: isAdmin ? 'ADMIN' : 'FACULTY',
+          decision,
+          remarks: dto.remarks,
+          reviewedBy: user.name,
+        },
+      });
+      // Preserve existing LOCKED status if session was locked; never silently reopen locked sessions
       return tx.attendanceCorrection.update({
         where: { id },
-        data: { status: dto.decision, reviewedBy: user.name, reviewedAt: new Date(), remarks: dto.remarks },
+        data: { status: decision, reviewedBy: user.name, reviewedAt: new Date(), remarks: dto.remarks },
       });
     });
 
-    await this.audit.log({
-      actorId: user.id,
-      actorName: user.name,
-      role: user.role,
-      action: `CORRECTION_${dto.decision}`,
-      module: 'Attendance',
-      entityId: id,
-      details: `${corr.originalStatus} -> ${corr.correctedStatus} (${dto.decision})`,
-    });
+    await this.logAttendanceAudit(user, `CORRECTION_${decision}`, `${corr.originalStatus} -> ${corr.correctedStatus} (${decision})`, corr.sessionId);
     return updated;
+  }
+
+  private parseRowsFromUpload(dto: BulkAttendanceValidateDto): BulkAttendanceImportRowDto[] {
+    if (dto.rows && dto.rows.length > 0) return dto.rows;
+    if (dto.fileBase64 && dto.fileName.toLowerCase().endsWith('.xlsx')) {
+      const sheetRows = extractXlsxSheetRows(Buffer.from(dto.fileBase64, 'base64'));
+      const dataRows = sheetRows[0]?.some((c) => c.toLowerCase().includes('roll')) ? sheetRows.slice(1) : sheetRows;
+      return dataRows.map((cols) => ({ rollNumber: cols[0], status: cols[1], remarks: cols[2] }));
+    }
+    if (dto.csvText) {
+      const lines = dto.csvText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const dataLines = lines[0]?.toLowerCase().includes('roll') ? lines.slice(1) : lines;
+      return dataLines.map((line) => {
+        const [rollNumber = '', status = '', remarks = ''] = line.split(',').map((s) => s.trim());
+        return { rollNumber, status, remarks };
+      });
+    }
+    return [];
+  }
+
+  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Post('attendance/imports/upload')
+  uploadAndValidateBulkAttendance(@CurrentUser() user: AuthUser, @Body() dto: BulkAttendanceValidateDto) {
+    return this.validateBulkAttendance(user, dto);
   }
 
   @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Post('attendance/import/validate')
   async validateBulkAttendance(@CurrentUser() user: AuthUser, @Body() dto: BulkAttendanceValidateDto) {
+    const ext = dto.fileName.toLowerCase();
+    if (!ext.endsWith('.csv') && !ext.endsWith('.xlsx')) {
+      throw new BadRequestException('Only .xlsx and .csv attendance files are supported');
+    }
     if (user.role === UserRole.FACULTY) {
       const alloc = await this.prisma.facultyAllocation.findFirst({
         where: { facultyId: user.facultyId!, subjectId: dto.subjectId, batchId: dto.batchId, status: 'Active' },
@@ -597,17 +909,14 @@ export class AttendanceController {
     });
     const byRoll = new Map(batchStudents.map((s) => [s.rollNumber.toUpperCase(), s]));
     const seenRolls = new Set<string>();
+    const parsedRows = this.parseRowsFromUpload(dto);
     const validRows: Array<{ studentId: string; rollNumber: string; status: AttendanceStatus; remarks?: string }> = [];
     const errors: Array<{ rowNumber: number; rollNumber?: string; errorCode: string; errorMessage: string; rowData: Prisma.InputJsonValue }> = [];
 
-    dto.rows.forEach((row, idx) => {
+    parsedRows.forEach((row, idx) => {
       const roll = (row.rollNumber ?? '').trim().toUpperCase();
-      const rawStatus = (row.status ?? '').trim().toUpperCase();
-      const status = rawStatus === 'PRESENT' || rawStatus === 'P'
-        ? AttendanceStatus.PRESENT
-        : rawStatus === 'ABSENT' || rawStatus === 'A'
-        ? AttendanceStatus.ABSENT
-        : null;
+      const normalized = normalizeAttendanceStatusCode(row.status);
+      const status = normalized ? AttendanceStatus[normalized] : null;
       if (!roll || !byRoll.has(roll)) {
         errors.push({ rowNumber: idx + 1, rollNumber: roll, errorCode: 'STUDENT_NOT_IN_CLASS', errorMessage: `Roll ${roll || '(blank)'} not enrolled in this subject/batch`, rowData: row as unknown as Prisma.InputJsonValue });
         return;
@@ -617,7 +926,7 @@ export class AttendanceController {
         return;
       }
       if (!status) {
-        errors.push({ rowNumber: idx + 1, rollNumber: roll, errorCode: 'INVALID_STATUS', errorMessage: `Invalid status "${row.status}" (use Present/Absent)`, rowData: row as unknown as Prisma.InputJsonValue });
+        errors.push({ rowNumber: idx + 1, rollNumber: roll, errorCode: 'INVALID_STATUS', errorMessage: `Invalid status "${row.status}" (use Present/Absent/Late/On Duty/Medical Leave)`, rowData: row as unknown as Prisma.InputJsonValue });
         return;
       }
       seenRolls.add(roll);
@@ -629,8 +938,8 @@ export class AttendanceController {
         sessionId: existingSession?.id,
         facultyId: user.facultyId,
         fileName: dto.fileName,
-        fileFormat: dto.fileFormat ?? 'CSV',
-        totalRows: dto.rows.length,
+        fileFormat: dto.fileFormat ?? (ext.endsWith('.xlsx') ? 'XLSX' : 'CSV'),
+        totalRows: parsedRows.length,
         validRows: validRows.length,
         invalidRows: errors.length,
         status: 'VALIDATED',
@@ -640,6 +949,12 @@ export class AttendanceController {
     });
 
     return { batch, validRows };
+  }
+
+  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Post('attendance/imports/:batchId/confirm')
+  confirmBulkAlias(@CurrentUser() user: AuthUser, @Param('batchId') batchId: string, @Body() dto: CreateSessionDto) {
+    return this.confirmBulkAttendance(user, batchId, dto);
   }
 
   @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
@@ -660,6 +975,12 @@ export class AttendanceController {
       include: { errors: true },
     });
     return { batch: updatedBatch, session };
+  }
+
+  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Get('attendance/imports/:batchId/errors')
+  getImportErrors(@Param('batchId') batchId: string) {
+    return this.prisma.attendanceImportError.findMany({ where: { batchId }, orderBy: { rowNumber: 'asc' } });
   }
 }
 

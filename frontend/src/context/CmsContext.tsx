@@ -5,6 +5,8 @@ import { INITIAL_CMS_STATE } from '@/data/seed';
 import {
   computeAttendancePct,
   computeGrade,
+  computeWeightedSessionTotals,
+  DEFAULT_ATTENDANCE_STATUS_CONFIGS,
   evaluateDualEligibility,
   formatRollNumberFromConfig,
   getStudentOutstandingFee,
@@ -208,13 +210,17 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     const sessions = state.attendanceSessions.filter(
       (s) => (s.status === 'Submitted' || s.status === 'Locked') && s.subjectId === subjectId && s.records[studentId]
     );
-    const conducted = sessions.length;
-    const attended = sessions.filter((s) => s.records[studentId] === 'Present').length;
-    return {
-      attended,
-      conducted,
-      pct: computeAttendancePct(attended, conducted, state.settings.roundingMethod),
-    };
+    const items = sessions.map((s) => ({
+      status: s.records[studentId],
+      periodCount: s.periodCount ?? 1,
+    }));
+    const res = computeWeightedSessionTotals(
+      items,
+      state.settings.attendanceStatusConfigs ?? DEFAULT_ATTENDANCE_STATUS_CONFIGS,
+      state.settings.practicalCountingMode ?? 'PERIOD_WISE',
+      state.settings.roundingMethod
+    );
+    return { attended: res.attended, conducted: res.conducted, pct: res.percentage };
   };
 
   const getStudentFeeSummary = (studentId: string) => {

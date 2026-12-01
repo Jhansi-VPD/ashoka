@@ -4,8 +4,11 @@ import {
   computeGrade,
   computeGridSeat,
   computeWeightedOverallAttendance,
+  computeWeightedSessionTotals,
+  DEFAULT_ATTENDANCE_WEIGHTS,
   detectClassTimetableConflicts,
   formatRollNumber,
+  normalizeAttendanceStatusCode,
   toCsv,
   validateStudentRowInput,
 } from './domain.util';
@@ -74,5 +77,25 @@ describe('CMS Domain & Security Utilities', () => {
       { id: '3', dayOfWeek: 'Tuesday', periodNumbers: [1, 3], facultyId: 'f2', batchId: 'b1', roomLabel: 'Lab 1', classType: 'LAB' },
     ]);
     expect(conflicts.map((c) => c.type)).toEqual(['FACULTY_CLASH', 'ROOM_CLASH', 'NON_CONSECUTIVE_LAB']);
+  });
+
+  it('computes configurable status weights and PERIOD_WISE vs SESSION_WISE lab credits', () => {
+    const sessions = [
+      { status: 'ON_DUTY', periodCount: 1 },
+      { status: 'MEDICAL_LEAVE', periodCount: 1 },
+      { status: 'PRESENT', periodCount: 3 },
+    ];
+    expect(computeWeightedSessionTotals(sessions, DEFAULT_ATTENDANCE_WEIGHTS, 'PERIOD_WISE')).toEqual({
+      attended: 4,
+      conducted: 5,
+      percentage: 80,
+    });
+    expect(computeWeightedSessionTotals(sessions, DEFAULT_ATTENDANCE_WEIGHTS, 'SESSION_WISE')).toEqual({
+      attended: 2,
+      conducted: 3,
+      percentage: 66.7,
+    });
+    expect(normalizeAttendanceStatusCode('od')).toBe('ON_DUTY');
+    expect(normalizeAttendanceStatusCode('ml')).toBe('MEDICAL_LEAVE');
   });
 });

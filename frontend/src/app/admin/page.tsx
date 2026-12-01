@@ -38,6 +38,7 @@ import {
 import { useCms } from '@/context/CmsContext';
 import {
   computeAttendancePct,
+  DEFAULT_ATTENDANCE_STATUS_CONFIGS,
   detectClassTimetableConflicts,
   downloadCsv,
   formatCurrency,
@@ -45,7 +46,13 @@ import {
   uid,
   validateStudentRegistrationFields,
 } from '@/lib/cmsUtils';
-import { ClassTimetableEntry, InstitutionSettings, Student, StudentLifecycleStatus } from '@/types/cms';
+import {
+  AttendanceStatusConfig,
+  ClassTimetableEntry,
+  InstitutionSettings,
+  Student,
+  StudentLifecycleStatus,
+} from '@/types/cms';
 
 export default function AdminDashboardPage() {
   const {
@@ -152,11 +159,23 @@ export default function AdminDashboardPage() {
   const [ttClassType, setTtClassType] = useState<ClassTimetableEntry['classType']>('THEORY');
   const [ttPeriods, setTtPeriods] = useState<number[]>([1]);
 
+  // Attendance monitoring filters & rules form
+  const [attBatchFilter, setAttBatchFilter] = useState('all');
+  const [attSubFilter, setAttSubFilter] = useState('all');
+
   // Settings form
   const [minAtt, setMinAtt] = useState(state.settings.minAttendancePct);
   const [condPct, setCondPct] = useState(state.settings.condonationThresholdPct);
   const [rounding, setRounding] = useState<InstitutionSettings['roundingMethod']>(state.settings.roundingMethod);
   const [directCorr, setDirectCorr] = useState(state.settings.facultyDirectCorrection);
+  const [editWinHours, setEditWinHours] = useState(state.settings.editWindowHours ?? 48);
+  const [overallCalc, setOverallCalc] = useState<'WEIGHTED' | 'SIMPLE_AVERAGE'>(state.settings.overallCalculationMethod ?? 'WEIGHTED');
+  const [practicalMode, setPracticalMode] = useState<'PERIOD_WISE' | 'SESSION_WISE'>(state.settings.practicalCountingMode ?? 'PERIOD_WISE');
+  const [autoLockOn, setAutoLockOn] = useState(state.settings.autoLockEnabled ?? false);
+  const [autoLockHrs, setAutoLockHrs] = useState(state.settings.autoLockAfterHours ?? 72);
+  const [statusConfigs, setStatusConfigs] = useState<AttendanceStatusConfig[]>(
+    state.settings.attendanceStatusConfigs ?? DEFAULT_ATTENDANCE_STATUS_CONFIGS
+  );
 
   // Attendance shortages computed across active students
   const shortageList = state.students
@@ -1921,10 +1940,40 @@ export default function AdminDashboardPage() {
             <StatCard tag="Shortages" label="Flagged Subjects" value={shortageList.length} accent={shortageList.length > 0 ? 'coral' : 'green'} icon={<AlertTriangle className="h-5 w-5" />} />
             <StatCard tag="Corrections" label="Pending Faculty Requests" value={pendingCorrections.length} accent="amber" icon={<Inbox className="h-5 w-5" />} />
           </div>
-          <SectionHeader title="Attendance Monitoring & Corrections" description="Monitor shortages institution-wide and review Faculty correction requests." />
+          <SectionHeader
+            title="Attendance Monitoring & Corrections"
+            description="Filter by batch or subject, download institutional reports, lock sessions, and review escalated corrections."
+            actions={
+              <div className="flex flex-wrap items-center gap-2">
+                <select value={attBatchFilter} onChange={(e) => setAttBatchFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                  <option value="all">All Batches</option>
+                  {state.batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </select>
+                <select value={attSubFilter} onChange={(e) => setAttSubFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                  <option value="all">All Subjects</option>
+                  {state.subjects.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
+                </select>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadCsv(
+                      'attendance_shortage_report.csv',
+                      ['Roll Number', 'Student', 'Subject', 'Attended', 'Conducted', 'Percentage'],
+                      shortageList
+                        .filter((r) => (attBatchFilter === 'all' || r.student.batchId === attBatchFilter) && (attSubFilter === 'all' || r.subject?.id === attSubFilter))
+                        .map((r) => [r.student.rollNumber, r.student.name, `${r.subject?.code ?? ''} ${r.subject?.name ?? ''}`, r.attended, r.conducted, `${r.pct}%`])
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
+                >
+                  <Download className="h-3.5 w-3.5" /> Shortage CSV
+                </button>
+              </div>
+            }
+          />
           <Card title={`Attendance Shortage List (< ${state.settings.minAttendancePct}%)`} topAccent="coral">
-            {shortageList.length === 0 ? (
-              <EmptyState title="No shortages detected" description="All active students currently meet the configured attendance threshold." />
+            {shortageList.filter((r) => (attBatchFilter === 'all' || r.student.batchId === attBatchFilter) && (attSubFilter === 'all' || r.subject?.id === attSubFilter)).length === 0 ? (
+              <EmptyState title="No shortages detected" description="All active students matching filters meet the configured attendance threshold." />
             ) : (
               <TableWrap>
                 <thead className="bg-slate-50 text-xs uppercase text-slate-500">
@@ -1936,14 +1985,16 @@ export default function AdminDashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {shortageList.map((row, idx) => (
-                    <tr key={idx}>
-                      <td className="px-4 py-2.5 font-medium">{row.student.rollNumber} — {row.student.name}</td>
-                      <td className="px-4 py-2.5">{row.subject?.code} — {row.subject?.name}</td>
-                      <td className="px-4 py-2.5 text-right">{row.attended} / {row.conducted}</td>
-                      <td className="px-4 py-2.5 text-right font-semibold text-rose-700">{row.pct}%</td>
-                    </tr>
-                  ))}
+                  {shortageList
+                    .filter((r) => (attBatchFilter === 'all' || r.student.batchId === attBatchFilter) && (attSubFilter === 'all' || r.subject?.id === attSubFilter))
+                    .map((row, idx) => (
+                      <tr key={idx}>
+                        <td className="px-4 py-2.5 font-medium">{row.student.rollNumber} — {row.student.name}</td>
+                        <td className="px-4 py-2.5">{row.subject?.code} — {row.subject?.name}</td>
+                        <td className="px-4 py-2.5 text-right">{row.attended} / {row.conducted}</td>
+                        <td className="px-4 py-2.5 text-right font-semibold text-rose-700">{row.pct}%</td>
+                      </tr>
+                    ))}
                 </tbody>
               </TableWrap>
             )}
@@ -1991,7 +2042,35 @@ export default function AdminDashboardPage() {
           <Card
             title="Attendance Session Lock Governance (DRAFT → SUBMITTED → LOCKED)"
             topAccent="blue"
-            subtitle="Submitted sessions remain editable by assigned Faculty until Admin locks them here."
+            subtitle={`Submitted sessions remain editable by Faculty until manually locked or auto-locked (${autoLockOn ? `Auto-lock ON after ${autoLockHrs}h` : 'Auto-lock OFF'}).`}
+            action={
+              <button
+                type="button"
+                onClick={() => {
+                  if (!autoLockOn) {
+                    setToast('Auto-lock deadline is disabled. Enable it under System Settings → Attendance Policy.');
+                    return;
+                  }
+                  const cutoffMs = (autoLockHrs || 72) * 3600 * 1000;
+                  const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+                  let count = 0;
+                  updateState((prev) => ({
+                    ...prev,
+                    attendanceSessions: prev.attendanceSessions.map((x) => {
+                      if (x.status !== 'Submitted' || !x.submittedAt) return x;
+                      const subMs = Date.parse(x.submittedAt.replace(' ', 'T'));
+                      if (!Number.isFinite(subMs) || Date.now() - subMs < cutoffMs) return x;
+                      count++;
+                      return { ...x, status: 'Locked', lockedAt: ts, lockedBy: currentUser?.name ?? 'Admin (Auto-Lock)', lockReason: `Auto-locked after ${autoLockHrs}h deadline` };
+                    }),
+                  }));
+                  setToast(count > 0 ? `Auto-locked ${count} expired submitted session(s).` : 'No submitted sessions exceeded the auto-lock deadline yet.');
+                }}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
+              >
+                Run Auto-Lock Check
+              </button>
+            }
           >
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
@@ -2004,7 +2083,10 @@ export default function AdminDashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {state.attendanceSessions.slice(0, 8).map((sess) => {
+                {state.attendanceSessions
+                  .filter((s) => (attBatchFilter === 'all' || s.batchId === attBatchFilter) && (attSubFilter === 'all' || s.subjectId === attSubFilter))
+                  .slice(0, 10)
+                  .map((sess) => {
                   const sub = state.subjects.find((x) => x.id === sess.subjectId);
                   return (
                     <tr key={sess.id}>
@@ -2301,13 +2383,19 @@ export default function AdminDashboardPage() {
                       condonationThresholdPct: Number(condPct),
                       roundingMethod: rounding,
                       facultyDirectCorrection: directCorr,
+                      editWindowHours: Number(editWinHours) || 48,
+                      overallCalculationMethod: overallCalc,
+                      practicalCountingMode: practicalMode,
+                      autoLockEnabled: autoLockOn,
+                      autoLockAfterHours: Number(autoLockHrs) || 72,
+                      attendanceStatusConfigs: statusConfigs,
                     },
                   }));
-                  setToast(`Global policy saved (e.g. 3/4 rounds to ${computed}%).`);
+                  setToast(`Global policy saved (e.g. 3/4 rounds to ${computed}%, Correction window ${editWinHours}h).`);
                 }}
                 className="space-y-3 text-xs"
               >
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-3 gap-3">
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Min Attendance %</label>
                     <input type="number" disabled={!isSuperAdmin} value={minAtt} onChange={(e) => setMinAtt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
@@ -2316,14 +2404,69 @@ export default function AdminDashboardPage() {
                     <label className="block font-semibold text-slate-600 mb-1">Condonation Min %</label>
                     <input type="number" disabled={!isSuperAdmin} value={condPct} onChange={(e) => setCondPct(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                   </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Faculty Correction Window (hrs)</label>
+                    <input type="number" min={1} max={720} disabled={!isSuperAdmin} value={editWinHours} onChange={(e) => setEditWinHours(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  </div>
                 </div>
-                <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Rounding Method</label>
-                  <select disabled={!isSuperAdmin} value={rounding} onChange={(e) => setRounding(e.target.value as InstitutionSettings['roundingMethod'])} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
-                    <option value="Round Nearest">Round Nearest</option>
-                    <option value="Floor">Floor</option>
-                    <option value="Ceil">Ceil</option>
-                  </select>
+                <div className="grid grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Rounding Method</label>
+                    <select disabled={!isSuperAdmin} value={rounding} onChange={(e) => setRounding(e.target.value as InstitutionSettings['roundingMethod'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                      <option value="Round Nearest">Round Nearest</option>
+                      <option value="Floor">Floor</option>
+                      <option value="Ceil">Ceil</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Overall Calculation</label>
+                    <select disabled={!isSuperAdmin} value={overallCalc} onChange={(e) => setOverallCalc(e.target.value as 'WEIGHTED' | 'SIMPLE_AVERAGE')} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                      <option value="WEIGHTED">Weighted (Recommended)</option>
+                      <option value="SIMPLE_AVERAGE">Simple Subject Average</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Lab / Practical Counting</label>
+                    <select disabled={!isSuperAdmin} value={practicalMode} onChange={(e) => setPracticalMode(e.target.value as 'PERIOD_WISE' | 'SESSION_WISE')} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                      <option value="PERIOD_WISE">Period-Wise Weight</option>
+                      <option value="SESSION_WISE">1 Count Per Session</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                  <label className="flex items-center gap-2 text-slate-700 font-medium">
+                    <input type="checkbox" disabled={!isSuperAdmin} checked={autoLockOn} onChange={(e) => setAutoLockOn(e.target.checked)} />
+                    Enable Auto-Lock After Deadline
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <span className="text-slate-600">Deadline (hrs):</span>
+                    <input type="number" min={1} max={720} disabled={!isSuperAdmin} value={autoLockHrs} onChange={(e) => setAutoLockHrs(Number(e.target.value))} className="w-20 rounded border border-slate-300 px-2 py-1" />
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+                  <p className="font-semibold text-slate-700">Attendance Status Counting Policy</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {statusConfigs.map((cfg) => (
+                      <label key={cfg.code} className="flex items-center justify-between rounded border border-slate-100 bg-slate-50 px-2.5 py-1.5">
+                        <span className="font-medium text-slate-700">{cfg.label}</span>
+                        <span className="inline-flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            disabled={!isSuperAdmin || cfg.code === 'Present' || cfg.code === 'Absent'}
+                            checked={cfg.countsAsAttended}
+                            onChange={(e) =>
+                              setStatusConfigs((prev) =>
+                                prev.map((x) =>
+                                  x.code === cfg.code ? { ...x, countsAsAttended: e.target.checked, weight: e.target.checked ? 1.0 : 0.0 } : x
+                                )
+                              )
+                            }
+                          />
+                          <span className="text-[11px] text-slate-500">{cfg.countsAsAttended ? `Counts (${cfg.weight})` : '0 credit'}</span>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
                 </div>
                 <label className="flex items-center gap-2 text-slate-700">
                   <input type="checkbox" disabled={!isSuperAdmin} checked={directCorr} onChange={(e) => setDirectCorr(e.target.checked)} />

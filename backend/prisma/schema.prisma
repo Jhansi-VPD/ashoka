@@ -28,6 +28,9 @@ enum StudentStatus {
 enum AttendanceStatus {
   PRESENT
   ABSENT
+  LATE
+  ON_DUTY
+  MEDICAL_LEAVE
   UNMARKED
 }
 
@@ -187,6 +190,7 @@ model AcademicYear {
   studentFeeRecords  StudentFeeRecord[]
   examinations       Examination[]
   classTimetables    ClassTimetableVersion[]
+  attendanceSessions AttendanceSession[]
 }
 
 model Course {
@@ -241,6 +245,7 @@ model Semester {
   studentFeeRecords  StudentFeeRecord[]
   examinations       Examination[]
   classTimetables    ClassTimetableVersion[]
+  attendanceSessions AttendanceSession[]
 }
 
 model Batch {
@@ -285,8 +290,9 @@ model Subject {
   examSubjects        ExaminationSubject[]
   eligibilityRecords  EligibilityRecord[]
   timetableSlots      ExamTimetableSlot[]
-  marksRecords        MarksRecord[]
+  marksRecords          MarksRecord[]
   classTimetableEntries ClassTimetableEntry[]
+  shortageAlerts        AttendanceShortageAlert[]
 }
 
 model Student {
@@ -341,6 +347,7 @@ model Student {
   statusHistory      StudentStatusHistory[]
   attendanceRecords  AttendanceRecord[]
   corrections        AttendanceCorrection[]
+  shortageAlerts     AttendanceShortageAlert[]
   documentSubmissions StudentDocumentSubmission[]
   certificates       Certificate[]
   requests           StudentRequest[]
@@ -522,9 +529,14 @@ model AttendanceSession {
   facultyId        String               @db.Uuid
   subjectId        String               @db.Uuid
   batchId          String               @db.Uuid
+  academicYearId   String?              @db.Uuid
+  semesterId       String?              @db.Uuid
   timetableEntryId String?              @db.Uuid
   date             String
   period           String
+  startTime        String?
+  endTime          String?
+  periodCount      Int                  @default(1)
   status           SessionStatus        @default(DRAFT)
   submittedAt      DateTime?            @db.Timestamptz(6)
   lockedAt         DateTime?            @db.Timestamptz(6)
@@ -533,26 +545,57 @@ model AttendanceSession {
   faculty          Faculty              @relation(fields: [facultyId], references: [id])
   subject          Subject              @relation(fields: [subjectId], references: [id])
   batch            Batch                @relation(fields: [batchId], references: [id])
+  academicYear     AcademicYear?        @relation(fields: [academicYearId], references: [id])
+  semester         Semester?            @relation(fields: [semesterId], references: [id])
   timetableEntry   ClassTimetableEntry? @relation(fields: [timetableEntryId], references: [id])
 
-  records       AttendanceRecord[]
-  corrections   AttendanceCorrection[]
-  recordHistory AttendanceRecordHistory[]
-  importBatches AttendanceImportBatch[]
+  records        AttendanceRecord[]
+  sessionHistory AttendanceSessionHistory[]
+  corrections    AttendanceCorrection[]
+  recordHistory  AttendanceRecordHistory[]
+  importBatches  AttendanceImportBatch[]
+  auditLogs      AttendanceAuditLog[]
 
   @@unique([subjectId, batchId, date, period])
 }
 
-model AttendanceRecord {
-  id        String           @id @default(uuid()) @db.Uuid
-  sessionId String           @db.Uuid
-  studentId String           @db.Uuid
-  status    AttendanceStatus
-  remarks   String?
-  updatedBy String?
-  updatedAt DateTime         @updatedAt @db.Timestamptz(6)
+model AttendanceSessionHistory {
+  id        String            @id @default(uuid()) @db.Uuid
+  sessionId String            @db.Uuid
+  oldStatus SessionStatus?
+  newStatus SessionStatus
+  action    String
+  reason    String?
+  changedBy String
+  changedAt DateTime          @default(now()) @db.Timestamptz(6)
   session   AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  student   Student          @relation(fields: [studentId], references: [id])
+}
+
+model AttendanceStatusType {
+  id               String             @id @default(uuid()) @db.Uuid
+  code             AttendanceStatus   @unique
+  name             String
+  countsAsAttended Boolean            @default(true)
+  weight           Float              @default(1.0)
+  isActive         Boolean            @default(true)
+  isDefault        Boolean            @default(false)
+  records          AttendanceRecord[]
+}
+
+model AttendanceRecord {
+  id           String                @id @default(uuid()) @db.Uuid
+  sessionId    String                @db.Uuid
+  studentId    String                @db.Uuid
+  status       AttendanceStatus
+  statusTypeId String?               @db.Uuid
+  remarks      String?
+  markedBy     String?
+  markedAt     DateTime              @default(now()) @db.Timestamptz(6)
+  updatedBy    String?
+  updatedAt    DateTime              @updatedAt @db.Timestamptz(6)
+  session      AttendanceSession     @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student      Student               @relation(fields: [studentId], references: [id])
+  statusType   AttendanceStatusType? @relation(fields: [statusTypeId], references: [id])
 
   history AttendanceRecordHistory[]
 
@@ -560,38 +603,100 @@ model AttendanceRecord {
 }
 
 model AttendanceRecordHistory {
-  id        String           @id @default(uuid()) @db.Uuid
-  recordId  String           @db.Uuid
-  sessionId String           @db.Uuid
-  studentId String           @db.Uuid
+  id        String            @id @default(uuid()) @db.Uuid
+  recordId  String            @db.Uuid
+  sessionId String            @db.Uuid
+  studentId String            @db.Uuid
   oldStatus AttendanceStatus
   newStatus AttendanceStatus
   reason    String?
   changedBy String
-  changedAt DateTime         @default(now()) @db.Timestamptz(6)
-  record    AttendanceRecord @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  changedAt DateTime          @default(now()) @db.Timestamptz(6)
+  record    AttendanceRecord  @relation(fields: [recordId], references: [id], onDelete: Cascade)
   session   AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 }
 
 model AttendanceCorrection {
-  id                    String            @id @default(uuid()) @db.Uuid
-  sessionId             String            @db.Uuid
-  studentId             String            @db.Uuid
-  subjectId             String            @db.Uuid
+  id                    String                      @id @default(uuid()) @db.Uuid
+  sessionId             String                      @db.Uuid
+  studentId             String                      @db.Uuid
+  subjectId             String                      @db.Uuid
   originalStatus        AttendanceStatus
   correctedStatus       AttendanceStatus
   reason                String
   requestedBy           String
-  requestedAt           DateTime          @default(now()) @db.Timestamptz(6)
-  reviewLevel           String            @default("ADMIN")
-  facultyReviewDeadline DateTime?         @db.Timestamptz(6)
-  status                ApprovalStatus    @default(PENDING)
+  requestedAt           DateTime                    @default(now()) @db.Timestamptz(6)
+  reviewLevel           String                      @default("FACULTY")
+  facultyReviewDeadline DateTime?                   @db.Timestamptz(6)
+  status                ApprovalStatus              @default(PENDING)
   reviewedBy            String?
-  reviewedAt            DateTime?         @db.Timestamptz(6)
+  reviewedAt            DateTime?                   @db.Timestamptz(6)
   remarks               String?
-  session               AttendanceSession @relation(fields: [sessionId], references: [id])
-  student               Student           @relation(fields: [studentId], references: [id])
-  subject               Subject           @relation(fields: [subjectId], references: [id])
+  session               AttendanceSession           @relation(fields: [sessionId], references: [id])
+  student               Student                     @relation(fields: [studentId], references: [id])
+  subject               Subject                     @relation(fields: [subjectId], references: [id])
+  approvalHistory       AttendanceApprovalHistory[]
+}
+
+model AttendanceApprovalHistory {
+  id           String               @id @default(uuid()) @db.Uuid
+  correctionId String               @db.Uuid
+  reviewLevel  String
+  decision     ApprovalStatus
+  remarks      String?
+  reviewedBy   String
+  reviewedAt   DateTime             @default(now()) @db.Timestamptz(6)
+  correction   AttendanceCorrection @relation(fields: [correctionId], references: [id], onDelete: Cascade)
+}
+
+model AttendanceRule {
+  id                          String   @id @default(uuid()) @db.Uuid
+  minimumAttendancePercentage Float    @default(75)
+  overallCalculationMethod    String   @default("WEIGHTED")
+  practicalCountingMode       String   @default("PERIOD_WISE")
+  correctionWindowHours       Int      @default(48)
+  autoLockEnabled             Boolean  @default(false)
+  autoLockAfterHours          Int      @default(72)
+  roundingMethod              String   @default("Round Nearest")
+  effectiveFrom               String   @default("2026-07-01")
+  effectiveTo                 String?
+  isActive                    Boolean  @default(true)
+  createdBy                   String   @default("System")
+  updatedAt                   DateTime @updatedAt @db.Timestamptz(6)
+}
+
+model AttendanceShortageAlert {
+  id           String   @id @default(uuid()) @db.Uuid
+  studentId    String   @db.Uuid
+  subjectId    String?  @db.Uuid
+  percentage   Float
+  thresholdPct Float
+  alertType    String   @default("SUBJECT")
+  notifiedAt   DateTime @default(now()) @db.Timestamptz(6)
+  resolved     Boolean  @default(false)
+  student      Student  @relation(fields: [studentId], references: [id])
+  subject      Subject? @relation(fields: [subjectId], references: [id])
+}
+
+model AttendanceReportSnapshot {
+  id          String   @id @default(uuid()) @db.Uuid
+  reportType  String
+  filtersJson Json?
+  summaryJson Json
+  generatedBy String
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+}
+
+model AttendanceAuditLog {
+  id        String             @id @default(uuid()) @db.Uuid
+  sessionId String?            @db.Uuid
+  actorId   String
+  actorName String
+  role      String
+  action    String
+  details   String
+  createdAt DateTime           @default(now()) @db.Timestamptz(6)
+  session   AttendanceSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
 }
 
 model AttendanceImportBatch {

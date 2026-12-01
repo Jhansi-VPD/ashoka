@@ -8,7 +8,7 @@ CREATE TYPE "UserRole" AS ENUM ('STUDENT', 'FACULTY', 'EXAMINATION', 'ACCOUNTS',
 CREATE TYPE "StudentStatus" AS ENUM ('ACTIVE', 'PASSED_OUT', 'DISCONTINUED', 'TRANSFERRED', 'SUSPENDED');
 
 -- CreateEnum
-CREATE TYPE "AttendanceStatus" AS ENUM ('PRESENT', 'ABSENT', 'UNMARKED');
+CREATE TYPE "AttendanceStatus" AS ENUM ('PRESENT', 'ABSENT', 'LATE', 'ON_DUTY', 'MEDICAL_LEAVE', 'UNMARKED');
 
 -- CreateEnum
 CREATE TYPE "SessionStatus" AS ENUM ('DRAFT', 'SUBMITTED', 'LOCKED');
@@ -341,9 +341,14 @@ CREATE TABLE "AttendanceSession" (
     "facultyId" UUID NOT NULL,
     "subjectId" UUID NOT NULL,
     "batchId" UUID NOT NULL,
+    "academicYearId" UUID,
+    "semesterId" UUID,
     "timetableEntryId" UUID,
     "date" TEXT NOT NULL,
     "period" TEXT NOT NULL,
+    "startTime" TEXT,
+    "endTime" TEXT,
+    "periodCount" INTEGER NOT NULL DEFAULT 1,
     "status" "SessionStatus" NOT NULL DEFAULT 'DRAFT',
     "submittedAt" TIMESTAMPTZ(6),
     "lockedAt" TIMESTAMPTZ(6),
@@ -354,12 +359,42 @@ CREATE TABLE "AttendanceSession" (
 );
 
 -- CreateTable
+CREATE TABLE "AttendanceSessionHistory" (
+    "id" UUID NOT NULL,
+    "sessionId" UUID NOT NULL,
+    "oldStatus" "SessionStatus",
+    "newStatus" "SessionStatus" NOT NULL,
+    "action" TEXT NOT NULL,
+    "reason" TEXT,
+    "changedBy" TEXT NOT NULL,
+    "changedAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "AttendanceSessionHistory_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "AttendanceStatusType" (
+    "id" UUID NOT NULL,
+    "code" "AttendanceStatus" NOT NULL,
+    "name" TEXT NOT NULL,
+    "countsAsAttended" BOOLEAN NOT NULL DEFAULT true,
+    "weight" DOUBLE PRECISION NOT NULL DEFAULT 1.0,
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "isDefault" BOOLEAN NOT NULL DEFAULT false,
+
+    CONSTRAINT "AttendanceStatusType_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
 CREATE TABLE "AttendanceRecord" (
     "id" UUID NOT NULL,
     "sessionId" UUID NOT NULL,
     "studentId" UUID NOT NULL,
     "status" "AttendanceStatus" NOT NULL,
+    "statusTypeId" UUID,
     "remarks" TEXT,
+    "markedBy" TEXT,
+    "markedAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedBy" TEXT,
     "updatedAt" TIMESTAMPTZ(6) NOT NULL,
 
@@ -392,7 +427,7 @@ CREATE TABLE "AttendanceCorrection" (
     "reason" TEXT NOT NULL,
     "requestedBy" TEXT NOT NULL,
     "requestedAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "reviewLevel" TEXT NOT NULL DEFAULT 'ADMIN',
+    "reviewLevel" TEXT NOT NULL DEFAULT 'FACULTY',
     "facultyReviewDeadline" TIMESTAMPTZ(6),
     "status" "ApprovalStatus" NOT NULL DEFAULT 'PENDING',
     "reviewedBy" TEXT,
@@ -400,6 +435,78 @@ CREATE TABLE "AttendanceCorrection" (
     "remarks" TEXT,
 
     CONSTRAINT "AttendanceCorrection_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "AttendanceApprovalHistory" (
+    "id" UUID NOT NULL,
+    "correctionId" UUID NOT NULL,
+    "reviewLevel" TEXT NOT NULL,
+    "decision" "ApprovalStatus" NOT NULL,
+    "remarks" TEXT,
+    "reviewedBy" TEXT NOT NULL,
+    "reviewedAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "AttendanceApprovalHistory_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "AttendanceRule" (
+    "id" UUID NOT NULL,
+    "minimumAttendancePercentage" DOUBLE PRECISION NOT NULL DEFAULT 75,
+    "overallCalculationMethod" TEXT NOT NULL DEFAULT 'WEIGHTED',
+    "practicalCountingMode" TEXT NOT NULL DEFAULT 'PERIOD_WISE',
+    "correctionWindowHours" INTEGER NOT NULL DEFAULT 48,
+    "autoLockEnabled" BOOLEAN NOT NULL DEFAULT false,
+    "autoLockAfterHours" INTEGER NOT NULL DEFAULT 72,
+    "roundingMethod" TEXT NOT NULL DEFAULT 'Round Nearest',
+    "effectiveFrom" TEXT NOT NULL DEFAULT '2026-07-01',
+    "effectiveTo" TEXT,
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "createdBy" TEXT NOT NULL DEFAULT 'System',
+    "updatedAt" TIMESTAMPTZ(6) NOT NULL,
+
+    CONSTRAINT "AttendanceRule_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "AttendanceShortageAlert" (
+    "id" UUID NOT NULL,
+    "studentId" UUID NOT NULL,
+    "subjectId" UUID,
+    "percentage" DOUBLE PRECISION NOT NULL,
+    "thresholdPct" DOUBLE PRECISION NOT NULL,
+    "alertType" TEXT NOT NULL DEFAULT 'SUBJECT',
+    "notifiedAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "resolved" BOOLEAN NOT NULL DEFAULT false,
+
+    CONSTRAINT "AttendanceShortageAlert_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "AttendanceReportSnapshot" (
+    "id" UUID NOT NULL,
+    "reportType" TEXT NOT NULL,
+    "filtersJson" JSONB,
+    "summaryJson" JSONB NOT NULL,
+    "generatedBy" TEXT NOT NULL,
+    "createdAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "AttendanceReportSnapshot_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "AttendanceAuditLog" (
+    "id" UUID NOT NULL,
+    "sessionId" UUID,
+    "actorId" TEXT NOT NULL,
+    "actorName" TEXT NOT NULL,
+    "role" TEXT NOT NULL,
+    "action" TEXT NOT NULL,
+    "details" TEXT NOT NULL,
+    "createdAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "AttendanceAuditLog_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
@@ -947,6 +1054,9 @@ CREATE UNIQUE INDEX "FacultyAllocation_facultyId_subjectId_batchId_academicYearI
 CREATE UNIQUE INDEX "AttendanceSession_subjectId_batchId_date_period_key" ON "AttendanceSession"("subjectId", "batchId", "date", "period");
 
 -- CreateIndex
+CREATE UNIQUE INDEX "AttendanceStatusType_code_key" ON "AttendanceStatusType"("code");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "AttendanceRecord_sessionId_studentId_key" ON "AttendanceRecord"("sessionId", "studentId");
 
 -- CreateIndex
@@ -1160,13 +1270,25 @@ ALTER TABLE "AttendanceSession" ADD CONSTRAINT "AttendanceSession_subjectId_fkey
 ALTER TABLE "AttendanceSession" ADD CONSTRAINT "AttendanceSession_batchId_fkey" FOREIGN KEY ("batchId") REFERENCES "Batch"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
+ALTER TABLE "AttendanceSession" ADD CONSTRAINT "AttendanceSession_academicYearId_fkey" FOREIGN KEY ("academicYearId") REFERENCES "AcademicYear"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AttendanceSession" ADD CONSTRAINT "AttendanceSession_semesterId_fkey" FOREIGN KEY ("semesterId") REFERENCES "Semester"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "AttendanceSession" ADD CONSTRAINT "AttendanceSession_timetableEntryId_fkey" FOREIGN KEY ("timetableEntryId") REFERENCES "ClassTimetableEntry"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AttendanceSessionHistory" ADD CONSTRAINT "AttendanceSessionHistory_sessionId_fkey" FOREIGN KEY ("sessionId") REFERENCES "AttendanceSession"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "AttendanceRecord" ADD CONSTRAINT "AttendanceRecord_sessionId_fkey" FOREIGN KEY ("sessionId") REFERENCES "AttendanceSession"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "AttendanceRecord" ADD CONSTRAINT "AttendanceRecord_studentId_fkey" FOREIGN KEY ("studentId") REFERENCES "Student"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AttendanceRecord" ADD CONSTRAINT "AttendanceRecord_statusTypeId_fkey" FOREIGN KEY ("statusTypeId") REFERENCES "AttendanceStatusType"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "AttendanceRecordHistory" ADD CONSTRAINT "AttendanceRecordHistory_recordId_fkey" FOREIGN KEY ("recordId") REFERENCES "AttendanceRecord"("id") ON DELETE CASCADE ON UPDATE CASCADE;
@@ -1182,6 +1304,18 @@ ALTER TABLE "AttendanceCorrection" ADD CONSTRAINT "AttendanceCorrection_studentI
 
 -- AddForeignKey
 ALTER TABLE "AttendanceCorrection" ADD CONSTRAINT "AttendanceCorrection_subjectId_fkey" FOREIGN KEY ("subjectId") REFERENCES "Subject"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AttendanceApprovalHistory" ADD CONSTRAINT "AttendanceApprovalHistory_correctionId_fkey" FOREIGN KEY ("correctionId") REFERENCES "AttendanceCorrection"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AttendanceShortageAlert" ADD CONSTRAINT "AttendanceShortageAlert_studentId_fkey" FOREIGN KEY ("studentId") REFERENCES "Student"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AttendanceShortageAlert" ADD CONSTRAINT "AttendanceShortageAlert_subjectId_fkey" FOREIGN KEY ("subjectId") REFERENCES "Subject"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AttendanceAuditLog" ADD CONSTRAINT "AttendanceAuditLog_sessionId_fkey" FOREIGN KEY ("sessionId") REFERENCES "AttendanceSession"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "AttendanceImportBatch" ADD CONSTRAINT "AttendanceImportBatch_sessionId_fkey" FOREIGN KEY ("sessionId") REFERENCES "AttendanceSession"("id") ON DELETE SET NULL ON UPDATE CASCADE;

@@ -92,7 +92,15 @@ export default function StudentDashboardPage() {
     subject: sub,
     ...getStudentSubjectAttendance(student.id, sub.id),
   }));
-  const overallAtt = computeWeightedOverallAttendance(attendanceStats, state.settings.roundingMethod);
+  const overallAtt =
+    state.settings.overallCalculationMethod === 'SIMPLE_AVERAGE' && attendanceStats.length > 0
+      ? {
+          attended: attendanceStats.reduce((a, b) => a + b.attended, 0),
+          conducted: attendanceStats.reduce((a, b) => a + b.conducted, 0),
+          percentage:
+            Math.round((attendanceStats.reduce((a, b) => a + b.pct, 0) / attendanceStats.length) * 10) / 10,
+        }
+      : computeWeightedOverallAttendance(attendanceStats, state.settings.roundingMethod);
   const overallAttPct = overallAtt.percentage;
 
   const myFees = state.studentFeeRecords.filter((f) => f.studentId === student.id);
@@ -837,8 +845,13 @@ export default function StudentDashboardPage() {
           </div>
           <SectionHeader
             title="Subject-Wise Attendance (Read-Only)"
-            description={`Minimum eligibility threshold: ${state.settings.minAttendancePct}% (${state.settings.roundingMethod}). Contact faculty for corrections.`}
+            description={`Minimum eligibility threshold: ${state.settings.minAttendancePct}% (${state.settings.roundingMethod} · Lab mode: ${state.settings.practicalCountingMode === 'SESSION_WISE' ? 'Session-wise' : 'Period-wise'}). Contact faculty for corrections.`}
           />
+          {overallAtt.conducted > 0 && overallAttPct < state.settings.minAttendancePct && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800">
+              Overall attendance ({overallAttPct}%) is below the {state.settings.minAttendancePct}% examination eligibility threshold.
+            </div>
+          )}
           <Card title="Attendance Summary by Subject" topAccent="blue">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
@@ -881,16 +894,24 @@ export default function StudentDashboardPage() {
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
                 {state.attendanceSessions
-                  .filter((s) => s.status === 'Submitted' && s.records[student.id])
+                  .filter((s) => (s.status === 'Submitted' || s.status === 'Locked') && s.records[student.id])
                   .map((s) => {
                     const sub = state.subjects.find((sb) => sb.id === s.subjectId);
                     const st = s.records[student.id];
+                    const tone =
+                      st === 'Present' || st === 'On Duty'
+                        ? 'green'
+                        : st === 'Late'
+                        ? 'amber'
+                        : st === 'Medical Leave'
+                        ? 'blue'
+                        : 'red';
                     return (
                       <tr key={s.id}>
                         <td className="px-4 py-2.5">{s.date}</td>
                         <td className="px-4 py-2.5 text-slate-600">{s.period}</td>
                         <td className="px-4 py-2.5 font-medium">{sub?.code} — {sub?.name}</td>
-                        <td className="px-4 py-2.5"><Badge>{st}</Badge></td>
+                        <td className="px-4 py-2.5"><Badge tone={tone}>{st}</Badge></td>
                       </tr>
                     );
                   })}

@@ -31,7 +31,13 @@ import {
   WelcomeBanner,
 } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
-import { downloadCsv, uid } from '@/lib/cmsUtils';
+import {
+  downloadCsv,
+  normalizeAttendanceStatusLabel,
+  parseAttendanceSpreadsheetFile,
+  uid,
+} from '@/lib/cmsUtils';
+import type { AttendanceRecordStatus } from '@/types/cms';
 
 const PERIODS = [
   'Period 1 (09:00 - 10:00)',
@@ -45,6 +51,11 @@ export default function FacultyDashboardPage() {
   const { state, currentUser, updateState, markNotificationRead } = useCms();
   const [tab, setTab] = useState('overview');
   const [toast, setToast] = useState<string | null>(null);
+  const [renderNow, setRenderNow] = useState(0);
+  React.useEffect(() => {
+    const id = window.setTimeout(() => setRenderNow(Date.now()), 0);
+    return () => window.clearTimeout(id);
+  }, []);
 
   const faculty = state.faculty.find((f) => f.id === currentUser?.refId) ?? state.faculty[0];
   const myAllocations = state.facultyAllocations.filter(
@@ -55,9 +66,11 @@ export default function FacultyDashboardPage() {
   // Attendance Register state
   const [regSubjectId, setRegSubjectId] = useState(myAllocations[0]?.subjectId ?? '');
   const [regBatchId, setRegBatchId] = useState(myAllocations[0]?.batchId ?? '');
+  const [regTimetableEntryId, setRegTimetableEntryId] = useState('');
   const [regDate, setRegDate] = useState('2026-11-30');
   const [regPeriod, setRegPeriod] = useState(PERIODS[0]);
-  const [marksMap, setMarksMap] = useState<Record<string, 'Present' | 'Absent' | 'Unmarked'>>({});
+  const [regPeriodCount, setRegPeriodCount] = useState(1);
+  const [marksMap, setMarksMap] = useState<Record<string, AttendanceRecordStatus>>({});
 
   // History filter & detail modal
   const [histSubjectFilter, setHistSubjectFilter] = useState('all');
@@ -68,7 +81,7 @@ export default function FacultyDashboardPage() {
     state.attendanceSessions.find((s) => s.facultyId === faculty?.id)?.id ?? ''
   );
   const [corrStudentId, setCorrStudentId] = useState('stu-1');
-  const [corrNewStatus, setCorrNewStatus] = useState<'Present' | 'Absent'>('Present');
+  const [corrNewStatus, setCorrNewStatus] = useState<Exclude<AttendanceRecordStatus, 'Unmarked'>>('Present');
   const [corrReason, setCorrReason] = useState('');
 
   // Document request creation state
@@ -82,10 +95,10 @@ export default function FacultyDashboardPage() {
   // Profile mobile edit
   const [facMobile, setFacMobile] = useState(faculty?.mobile ?? '');
 
-  // Bulk attendance CSV import
-  const [attCsvInput, setAttCsvInput] = useState('24CSE001,Present\n24CSE002,Absent\n24CSE003,Present\n24CSE004,Present');
+  // Bulk attendance CSV/XLSX import
+  const [attCsvInput, setAttCsvInput] = useState('24CSE001,Present\n24CSE002,Absent\n24CSE003,On Duty\n24CSE004,Late');
   const [attImportPreview, setAttImportPreview] = useState<
-    Array<{ row: number; roll: string; status?: 'Present' | 'Absent'; studentId?: string; valid: boolean; reason: string }> | null
+    Array<{ row: number; roll: string; status?: Exclude<AttendanceRecordStatus, 'Unmarked'>; studentId?: string; valid: boolean; reason: string }> | null
   >(null);
 
   // Schedule change request state
@@ -139,7 +152,7 @@ export default function FacultyDashboardPage() {
     const enrolled = state.students.filter(
       (s) => s.status === 'Active' && s.batchId === batchId && s.enrolledSubjectIds.includes(subjectId)
     );
-    const initial: Record<string, 'Present' | 'Absent' | 'Unmarked'> = {};
+    const initial: Record<string, AttendanceRecordStatus> = {};
     enrolled.forEach((s) => {
       initial[s.id] = 'Present';
     });
@@ -171,7 +184,7 @@ export default function FacultyDashboardPage() {
       return;
     }
 
-    const finalRecords: Record<string, 'Present' | 'Absent' | 'Unmarked'> = {};
+    const finalRecords: Record<string, AttendanceRecordStatus> = {};
     registerStudents.forEach((s) => {
       finalRecords[s.id] = marksMap[s.id] ?? 'Unmarked';
     });
@@ -209,8 +222,10 @@ export default function FacultyDashboardPage() {
           facultyId: faculty.id,
           subjectId: regSubjectId,
           batchId: regBatchId,
+          timetableEntryId: regTimetableEntryId || existingSession?.timetableEntryId,
           date: regDate,
           period: regPeriod,
+          periodCount: Math.max(1, Number(regPeriodCount) || 1),
           status: mode,
           submittedAt: mode === 'Submitted' ? existingSession?.submittedAt ?? ts : undefined,
           records: finalRecords,
@@ -225,7 +240,7 @@ export default function FacultyDashboardPage() {
           role: 'faculty',
           action: existingSession?.status === 'Submitted' ? 'EDIT_SUBMITTED_BEFORE_LOCK' : mode === 'Submitted' ? 'SUBMIT_ATTENDANCE' : 'SAVE_ATTENDANCE_DRAFT',
           module: 'Attendance',
-          details: `${subName} · ${regDate} · ${regPeriod} (${registerStudents.length} students)`,
+          details: `${subName} · ${regDate} · ${regPeriod} (${regPeriodCount} period(s), ${registerStudents.length} students)`,
           timestamp: ts,
         },
         ...prev.auditLogs,
@@ -239,23 +254,48 @@ export default function FacultyDashboardPage() {
     );
   };
 
+  const validateImportRows = (rawRows: Array<{ rollNumber: string; status: string }>) => {
+    const seen = new Set<string>();
+    const preview = rawRows.map((row, i) => {
+      const roll = (row.rollNumber ?? '').trim().toUpperCase();
+      const stu = registerStudents.find((s) => s.rollNumber.toUpperCase() === roll);
+      const status = normalizeAttendanceStatusLabel(row.status);
+      if (!stu) return { row: i + 1, roll, valid: false, reason: 'Student not enrolled in this subject/batch' };
+      if (seen.has(roll)) return { row: i + 1, roll, valid: false, reason: 'Duplicate roll number in file' };
+      if (!status) return { row: i + 1, roll, valid: false, reason: `Invalid status "${row.status}"` };
+      seen.add(roll);
+      return { row: i + 1, roll, status, studentId: stu.id, valid: true, reason: 'Valid' };
+    });
+    setAttImportPreview(preview);
+  };
+
   const handleValidateAttendanceCsv = () => {
     const lines = attCsvInput.split('\n').map((l) => l.trim()).filter(Boolean);
     const dataLines = lines[0]?.toLowerCase().includes('roll') ? lines.slice(1) : lines;
-    const seen = new Set<string>();
-    const preview = dataLines.map((line, i) => {
-      const [rawRoll = '', rawStatus = ''] = line.split(',').map((c) => c.trim());
-      const roll = rawRoll.toUpperCase();
-      const stu = registerStudents.find((s) => s.rollNumber.toUpperCase() === roll);
-      const stLower = rawStatus.toLowerCase();
-      const status = stLower === 'present' || stLower === 'p' ? 'Present' : stLower === 'absent' || stLower === 'a' ? 'Absent' : undefined;
-      if (!stu) return { row: i + 1, roll, valid: false, reason: 'Student not enrolled in this subject/batch' };
-      if (seen.has(roll)) return { row: i + 1, roll, valid: false, reason: 'Duplicate roll number in CSV' };
-      if (!status) return { row: i + 1, roll, valid: false, reason: `Invalid status "${rawStatus}"` };
-      seen.add(roll);
-      return { row: i + 1, roll, status: status as 'Present' | 'Absent', studentId: stu.id, valid: true, reason: 'Valid' };
-    });
-    setAttImportPreview(preview);
+    validateImportRows(
+      dataLines.map((line) => {
+        const [rollNumber = '', status = ''] = line.split(',').map((c) => c.trim());
+        return { rollNumber, status };
+      })
+    );
+  };
+
+  const handleUploadSpreadsheetFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const lower = file.name.toLowerCase();
+    if (!lower.endsWith('.csv') && !lower.endsWith('.xlsx')) {
+      setToast('Only .xlsx and .csv files are supported for bulk attendance import.');
+      return;
+    }
+    try {
+      const parsed = await parseAttendanceSpreadsheetFile(file);
+      setAttCsvInput(parsed.map((r) => `${r.rollNumber},${r.status}`).join('\n'));
+      validateImportRows(parsed);
+      setToast(`Parsed ${parsed.length} rows from ${file.name}. Review validation preview below.`);
+    } catch {
+      setToast(`Failed to read ${file.name}. Ensure standard CSV or XLSX sheet format.`);
+    }
   };
 
   const handleConfirmAttendanceCsv = () => {
@@ -272,7 +312,7 @@ export default function FacultyDashboardPage() {
       setToast('Import blocked: Session is locked by Admin.');
       return;
     }
-    const nextRecords: Record<string, 'Present' | 'Absent' | 'Unmarked'> = {};
+    const nextRecords: Record<string, AttendanceRecordStatus> = {};
     registerStudents.forEach((s) => {
       const imported = valid.find((v) => v.studentId === s.id);
       nextRecords[s.id] = imported?.status ?? marksMap[s.id] ?? 'Present';
@@ -282,7 +322,7 @@ export default function FacultyDashboardPage() {
     setToast(`Loaded ${valid.length} valid attendance row(s) into register. Review & click Submit Attendance.`);
   };
 
-  const handleEditRecordInRoster = (sessionId: string, studentId: string, newStatus: 'Present' | 'Absent') => {
+  const handleEditRecordInRoster = (sessionId: string, studentId: string, newStatus: Exclude<AttendanceRecordStatus, 'Unmarked'>) => {
     const sess = state.attendanceSessions.find((x) => x.id === sessionId);
     if (!sess) return;
     if (sess.status === 'Locked') {
@@ -695,6 +735,10 @@ export default function FacultyDashboardPage() {
                                   onClick={() => {
                                     setRegSubjectId(entry.subjectId);
                                     setRegBatchId(entry.batchId);
+                                    setRegTimetableEntryId(entry.id);
+                                    setRegPeriodCount(Math.max(1, entry.periodNumbers.length));
+                                    const pMatch = PERIODS.find((p) => p.includes(`Period ${entry.periodNumbers[0]}`));
+                                    if (pMatch) setRegPeriod(pMatch);
                                     handleLoadOrResetRegister(entry.subjectId, entry.batchId);
                                     setTab('register');
                                   }}
@@ -960,16 +1004,27 @@ export default function FacultyDashboardPage() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Period</label>
-                <select
-                  value={regPeriod}
-                  onChange={(e) => setRegPeriod(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                >
-                  {PERIODS.map((p) => (
-                    <option key={p} value={p}>{p}</option>
-                  ))}
-                </select>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Period ({regPeriodCount} period credit{regPeriodCount > 1 ? 's' : ''})</label>
+                <div className="flex gap-2">
+                  <select
+                    value={regPeriod}
+                    onChange={(e) => setRegPeriod(e.target.value)}
+                    className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
+                  >
+                    {PERIODS.map((p) => (
+                      <option key={p} value={p}>{p}</option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min={1}
+                    max={4}
+                    title="Period weight (e.g., 2 or 3 for Labs)"
+                    value={regPeriodCount}
+                    onChange={(e) => setRegPeriodCount(Math.max(1, Number(e.target.value) || 1))}
+                    className="w-16 rounded-lg border border-slate-300 px-2 py-2 text-xs text-center font-semibold"
+                  />
+                </div>
               </div>
             </div>
           </Card>
@@ -1026,16 +1081,20 @@ export default function FacultyDashboardPage() {
                         <td className="px-4 py-2.5 font-mono font-semibold">{st.rollNumber}</td>
                         <td className="px-4 py-2.5 font-medium text-slate-900">{st.name}</td>
                         <td className="px-4 py-2.5">
-                          <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-50">
-                            {(['Present', 'Absent'] as const).map((status) => (
+                          <div className="inline-flex flex-wrap rounded-lg border border-slate-200 p-0.5 bg-slate-50 gap-0.5">
+                            {(['Present', 'Absent', 'Late', 'On Duty', 'Medical Leave'] as const).map((status) => (
                               <button
                                 key={status}
                                 type="button"
                                 onClick={() => setMarksMap((p) => ({ ...p, [st.id]: status }))}
-                                className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
+                                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                                   val === status
-                                    ? status === 'Present'
+                                    ? status === 'Present' || status === 'On Duty'
                                       ? 'bg-emerald-600 text-white'
+                                      : status === 'Late'
+                                      ? 'bg-amber-600 text-white'
+                                      : status === 'Medical Leave'
+                                      ? 'bg-sky-600 text-white'
                                       : 'bg-rose-600 text-white'
                                     : 'text-slate-600 hover:text-slate-900'
                                 }`}
@@ -1074,6 +1133,13 @@ export default function FacultyDashboardPage() {
             }
           >
             <div className="space-y-3 text-xs">
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-[#0061F2] bg-blue-50/50 px-3 py-1.5 font-semibold text-[#0061F2] hover:bg-blue-50">
+                  Upload .xlsx / .csv File
+                  <input type="file" accept=".csv,.xlsx" onChange={handleUploadSpreadsheetFile} className="hidden" />
+                </label>
+                <span className="text-slate-500">Supports Present (P), Absent (A), Late (L), On Duty (OD), Medical Leave (ML)</span>
+              </div>
               <textarea
                 rows={4}
                 value={attCsvInput}
@@ -1216,11 +1282,14 @@ export default function FacultyDashboardPage() {
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Corrected Status</label>
                   <select
                     value={corrNewStatus}
-                    onChange={(e) => setCorrNewStatus(e.target.value as 'Present' | 'Absent')}
+                    onChange={(e) => setCorrNewStatus(e.target.value as Exclude<AttendanceRecordStatus, 'Unmarked'>)}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
                   >
                     <option value="Present">Present</option>
                     <option value="Absent">Absent</option>
+                    <option value="Late">Late</option>
+                    <option value="On Duty">On Duty</option>
+                    <option value="Medical Leave">Medical Leave</option>
                   </select>
                 </div>
                 <div>
@@ -1257,6 +1326,10 @@ export default function FacultyDashboardPage() {
                     const sub = state.subjects.find((s) => s.id === c.subjectId);
                     const sess = state.attendanceSessions.find((x) => x.id === c.sessionId);
                     const isLocked = sess?.status === 'Locked';
+                    const windowHours = state.settings.editWindowHours ?? 48;
+                    const submittedMs = sess?.submittedAt ? Date.parse(sess.submittedAt.replace(' ', 'T')) : NaN;
+                    const windowExpired = renderNow > 0 && Number.isFinite(submittedMs) && renderNow - submittedMs > windowHours * 3600 * 1000;
+                    const escalated = isLocked || windowExpired || c.reviewLevel === 'Admin';
                     return (
                       <tr key={c.id}>
                         <td className="px-3 py-2 font-medium">{st?.rollNumber} — {st?.name}</td>
@@ -1266,11 +1339,11 @@ export default function FacultyDashboardPage() {
                         <td className="px-3 py-2">
                           <Badge>{c.status}</Badge>
                           <span className="ml-1 text-[10px] text-slate-500">
-                            ({isLocked ? 'Locked -> Admin' : `Within ${state.settings.editWindowHours}h Faculty Window`})
+                            ({isLocked ? 'Locked → Admin' : windowExpired ? `${windowHours}h Expired → Admin` : `Within ${windowHours}h Faculty Window`})
                           </span>
                         </td>
                         <td className="px-3 py-2 text-right">
-                          {c.status === 'Pending' && !isLocked && (
+                          {c.status === 'Pending' && !escalated && (
                             <div className="inline-flex gap-1">
                               <button type="button" onClick={() => handleFacultyReviewCorrection(c.id, 'Approved')} className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] font-semibold text-white">Approve</button>
                               <button type="button" onClick={() => handleFacultyReviewCorrection(c.id, 'Rejected')} className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white">Reject</button>
@@ -1475,8 +1548,8 @@ export default function FacultyDashboardPage() {
                         <td className="px-3 py-2"><Badge tone={status === 'Present' ? 'green' : 'red'}>{status}</Badge></td>
                         <td className="px-3 py-2 text-right">
                           {!isLocked && (
-                            <div className="inline-flex gap-1">
-                              {(['Present', 'Absent'] as const).map((nextSt) => (
+                            <div className="inline-flex flex-wrap gap-1 justify-end">
+                              {(['Present', 'Absent', 'Late', 'On Duty', 'Medical Leave'] as const).map((nextSt) => (
                                 <button
                                   key={nextSt}
                                   type="button"
@@ -1484,7 +1557,7 @@ export default function FacultyDashboardPage() {
                                   onClick={() => handleEditRecordInRoster(s.id, sid, nextSt)}
                                   className="rounded border border-slate-300 px-2 py-0.5 text-[11px] font-semibold disabled:opacity-40 hover:bg-slate-100"
                                 >
-                                  Set {nextSt}
+                                  {nextSt}
                                 </button>
                               ))}
                             </div>
