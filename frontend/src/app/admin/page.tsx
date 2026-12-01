@@ -124,6 +124,7 @@ export default function AdminDashboardPage() {
   const [newFacName, setNewFacName] = useState('');
   const [newFacEmail, setNewFacEmail] = useState('');
   const [newFacDesig, setNewFacDesig] = useState('Assistant Professor');
+  const [newFacDeptId, setNewFacDeptId] = useState(state.departments[0]?.id ?? 'dept-cse');
 
   // Department creation
   const [newDeptCode, setNewDeptCode] = useState('');
@@ -1119,7 +1120,9 @@ export default function AdminDashboardPage() {
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!newFacName.trim() || !newFacEmail.trim()) return;
-                const code = `FAC-CSE-${String(state.faculty.length + 1).padStart(2, '0')}`;
+                const selectedDept = state.departments.find((d) => d.id === newFacDeptId) ?? state.departments[0];
+                const deptCode = selectedDept?.code ?? 'GEN';
+                const code = `FAC-${deptCode}-${String(state.faculty.length + 1).padStart(2, '0')}`;
                 updateState((prev) => ({
                   ...prev,
                   faculty: [
@@ -1130,7 +1133,7 @@ export default function AdminDashboardPage() {
                       name: newFacName.trim(),
                       institutionalEmail: newFacEmail.trim(),
                       mobile: '+91 99100 00000',
-                      departmentId: 'dept-cse',
+                      departmentId: selectedDept?.id ?? 'dept-cse',
                       designation: newFacDesig,
                       status: 'Active',
                     },
@@ -1138,13 +1141,27 @@ export default function AdminDashboardPage() {
                 }));
                 setNewFacName('');
                 setNewFacEmail('');
-                setToast(`Added faculty profile ${code}.`);
+                setToast(`Added faculty profile ${code} (${selectedDept?.name ?? deptCode}).`);
               }}
-              className="grid grid-cols-1 sm:grid-cols-4 gap-3"
+              className="grid grid-cols-1 sm:grid-cols-5 gap-3"
             >
               <input value={newFacName} onChange={(e) => setNewFacName(e.target.value)} placeholder="Faculty Name" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
               <input type="email" value={newFacEmail} onChange={(e) => setNewFacEmail(e.target.value)} placeholder="Institutional Email" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
               <input value={newFacDesig} onChange={(e) => setNewFacDesig(e.target.value)} placeholder="Designation" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+              <select
+                value={newFacDeptId}
+                onChange={(e) => setNewFacDeptId(e.target.value)}
+                aria-label="Department"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+              >
+                {state.departments
+                  .filter((d) => d.status === 'Active')
+                  .map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.code} — {d.name}
+                    </option>
+                  ))}
+              </select>
               <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">Create Faculty</button>
             </form>
           </Card>
