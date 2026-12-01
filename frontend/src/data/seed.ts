@@ -110,14 +110,18 @@ export const INITIAL_CMS_STATE: CmsState = {
     { id: 'br-ece', code: 'ECE', name: 'Electronics & Comm.', courseId: 'crs-btech', departmentId: 'dept-ece' },
   ],
   semesters: [
+    { id: 'sem-1', number: 1, label: 'Semester 1' },
     { id: 'sem-2', number: 2, label: 'Semester 2' },
     { id: 'sem-3', number: 3, label: 'Semester 3' },
   ],
   batches: [
+    { id: 'bat-cse-sem1-a', name: 'Batch A (Sem 1)', branchId: 'br-cse', semesterId: 'sem-1', academicYearId: 'ay-26' },
     { id: 'bat-cse-a', name: 'Batch A', branchId: 'br-cse', semesterId: 'sem-3', academicYearId: 'ay-26' },
     { id: 'bat-cse-b', name: 'Batch B', branchId: 'br-cse', semesterId: 'sem-3', academicYearId: 'ay-26' },
   ],
   subjects: [
+    { id: 'sub-cprog', code: 'CS101', name: 'Programming for Problem Solving', credits: 4, branchId: 'br-cse', semesterId: 'sem-1', isElective: false, maxMarks: 100 },
+    { id: 'sub-math1', code: 'MA101', name: 'Engineering Mathematics I', credits: 4, branchId: 'br-cse', semesterId: 'sem-1', isElective: false, maxMarks: 100 },
     { id: 'sub-dbms', code: 'CS301', name: 'Database Management Systems', credits: 4, branchId: 'br-cse', semesterId: 'sem-3', isElective: false, maxMarks: 100 },
     { id: 'sub-os', code: 'CS302', name: 'Operating Systems', credits: 4, branchId: 'br-cse', semesterId: 'sem-3', isElective: false, maxMarks: 100 },
     { id: 'sub-cn', code: 'CS303', name: 'Computer Networks', credits: 3, branchId: 'br-cse', semesterId: 'sem-3', isElective: false, maxMarks: 100 },

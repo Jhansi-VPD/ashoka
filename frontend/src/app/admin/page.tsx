@@ -82,11 +82,11 @@ export default function AdminDashboardPage() {
   const [newStuGuardianMobile, setNewStuGuardianMobile] = useState('');
   const [newStuPrevQual, setNewStuPrevQual] = useState('Class XII (CBSE)');
   const [newStuBranchId, setNewStuBranchId] = useState('br-cse');
-  const [newStuSemId, setNewStuSemId] = useState('sem-3');
+  const [newStuSemId] = useState('sem-1');
 
   // Bulk CSV registration state
   const [stuCsvText, setStuCsvText] = useState(
-    'Full Name,Email,Mobile,Admission No,Branch Code,Semester\nIshaan Kapur,ishaan.k@ashoka.edu,9876501122,ADM2026-101,CSE,3\nNeha Joshi,neha.j@ashoka.edu,bad-mobile,ADM2026-102,CSE,3\nRiya Sharma,aarav.sharma@ashoka.edu,9876501133,ADM2026-103,CSE,3'
+    'Full Name,Email,Mobile,Admission No,Branch Code,Semester\nIshaan Kapur,ishaan.k@ashoka.edu,9876501122,ADM2026-101,CSE,1\nNeha Joshi,neha.j@ashoka.edu,bad-mobile,ADM2026-102,CSE,1\nRiya Sharma,aarav.sharma@ashoka.edu,9876501133,ADM2026-103,CSE,1'
   );
   const [stuBulkPreview, setStuBulkPreview] = useState<{
     fileName: string;
@@ -115,10 +115,17 @@ export default function AdminDashboardPage() {
   const [certMethod, setCertMethod] = useState<'Template' | 'Uploaded'>('Template');
   const [certFileName, setCertFileName] = useState('');
 
-  // Profile & Lifecycle modal
+  // Profile & Lifecycle modal (Admin edit authority)
   const [inspectStudentId, setInspectStudentId] = useState<string | null>(null);
   const [lifecycleNextStatus, setLifecycleNextStatus] = useState<StudentLifecycleStatus>('Passed Out');
   const [lifecycleReason, setLifecycleReason] = useState('');
+  const [editStuName, setEditStuName] = useState('');
+  const [editStuEmail, setEditStuEmail] = useState('');
+  const [editStuMobile, setEditStuMobile] = useState('');
+  const [editStuGuardian, setEditStuGuardian] = useState('');
+  const [editStuBranchId, setEditStuBranchId] = useState('br-cse');
+  const [editStuSemId, setEditStuSemId] = useState('sem-1');
+  const [editStuBatchId, setEditStuBatchId] = useState('bat-cse-sem1-a');
 
   // Faculty creation
   const [newFacName, setNewFacName] = useState('');
@@ -215,11 +222,13 @@ export default function AdminDashboardPage() {
     const branch = state.branches.find((b) => b.id === newStuBranchId) ?? state.branches[0];
     const course = state.courses.find((c) => c.id === branch?.courseId) ?? state.courses[0];
     const ay = state.academicYears.find((a) => a.isCurrent) ?? state.academicYears[0];
+    const joiningSem = state.semesters.find((s) => s.id === newStuSemId || s.number === 1) ?? state.semesters[0];
+    const semId = joiningSem?.id ?? 'sem-1';
     const batch =
-      state.batches.find((bt) => bt.branchId === branch?.id && bt.semesterId === newStuSemId) ?? state.batches[0];
+      state.batches.find((bt) => bt.branchId === branch?.id && bt.semesterId === semId) ?? state.batches[0];
 
-    if (!branch || !course || !ay || !batch) {
-      setToast('Configure Academic Year, Course, Branch, and Batch before registering students.');
+    if (!branch || !course || !ay || !batch || !joiningSem) {
+      setToast('Configure Academic Year, Course, Branch, Semester, and Batch before registering students.');
       return;
     }
 
@@ -239,7 +248,7 @@ export default function AdminDashboardPage() {
         branchId: branch.id,
         batchId: batch.id,
         academicYearId: ay.id,
-        semesterId: newStuSemId,
+        semesterId: semId,
       },
     ]);
     if (!res.ok) {
@@ -408,6 +417,74 @@ export default function AdminDashboardPage() {
       ],
     }));
     setToast(`Updated academic enrolment for ${stu.name} (${semLabel}). Previous academic history preserved.`);
+  };
+
+  const handleAdminEditStudentDetails = (e: React.FormEvent) => {
+    e.preventDefault();
+    const stu = state.students.find((s) => s.id === inspectStudentId);
+    if (!stu) return;
+    if (!editStuName.trim() || !editStuEmail.trim() || !editStuMobile.trim()) {
+      setToast('Name, institutional email, and mobile cannot be empty.');
+      return;
+    }
+    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const actor = currentUser?.name ?? 'Admin';
+    const nextBranch = state.branches.find((b) => b.id === editStuBranchId);
+    const changes: Student['profileHistory'] = [];
+    const recordChange = (field: string, previousValue: string, newValue: string) => {
+      if (previousValue !== newValue) {
+        changes.push({ id: uid('ph'), field, previousValue, newValue, modifiedBy: actor, modifiedAt: ts });
+      }
+    };
+    recordChange('name', stu.name, editStuName.trim());
+    recordChange('institutionalEmail', stu.institutionalEmail, editStuEmail.trim());
+    recordChange('mobile', stu.mobile, editStuMobile.trim());
+    recordChange('guardianName', stu.guardianName ?? '', editStuGuardian.trim());
+    recordChange('branchId', stu.branchId, editStuBranchId);
+    recordChange('semesterId', stu.semesterId, editStuSemId);
+    recordChange('batchId', stu.batchId, editStuBatchId);
+
+    if (changes.length === 0) {
+      setToast('No changes detected on student profile.');
+      return;
+    }
+
+    updateState((prev) => ({
+      ...prev,
+      students: prev.students.map((s) =>
+        s.id === stu.id
+          ? {
+              ...s,
+              name: editStuName.trim(),
+              institutionalEmail: editStuEmail.trim(),
+              mobile: editStuMobile.trim(),
+              guardianName: editStuGuardian.trim() || s.guardianName,
+              branchId: editStuBranchId,
+              courseId: nextBranch?.courseId ?? s.courseId,
+              departmentId: nextBranch?.departmentId ?? s.departmentId,
+              semesterId: editStuSemId,
+              batchId: editStuBatchId,
+              profileHistory: [...changes, ...s.profileHistory],
+            }
+          : s
+      ),
+      users: prev.users.map((u) =>
+        u.refId === stu.id ? { ...u, name: editStuName.trim(), email: editStuEmail.trim() } : u
+      ),
+      auditLogs: [
+        {
+          id: uid('aud'),
+          actor,
+          role: 'admin',
+          action: 'ADMIN_MODIFY_STUDENT_PROFILE',
+          module: 'Students',
+          details: `Updated ${changes.map((c) => c.field).join(', ')} for ${stu.rollNumber}`,
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    setToast(`Updated student details for ${stu.rollNumber} (${changes.length} change(s) audited).`);
   };
 
   const handleTransitionStudentLifecycle = (e: React.FormEvent) => {
@@ -838,10 +915,17 @@ export default function AdminDashboardPage() {
                               onClick={() => {
                                 setInspectStudentId(s.id);
                                 setLifecycleNextStatus(s.status === 'Active' ? 'Passed Out' : 'Active');
+                                setEditStuName(s.name);
+                                setEditStuEmail(s.institutionalEmail);
+                                setEditStuMobile(s.mobile);
+                                setEditStuGuardian(s.guardianName ?? '');
+                                setEditStuBranchId(s.branchId);
+                                setEditStuSemId(s.semesterId);
+                                setEditStuBatchId(s.batchId);
                               }}
                               className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-[#0052CC] hover:bg-blue-50"
                             >
-                              Inspect / Lifecycle
+                              Inspect / Modify
                             </button>
                           </td>
                         </tr>
@@ -902,10 +986,15 @@ export default function AdminDashboardPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Semester</label>
-                  <select value={newStuSemId} onChange={(e) => setNewStuSemId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
-                    {state.semesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                  </select>
+                  <label className="block font-semibold text-slate-600 mb-1">Joining Semester (College Entry)</label>
+                  <input
+                    readOnly
+                    value={
+                      (state.semesters.find((s) => s.id === newStuSemId || s.number === 1)?.label ?? 'Semester 1') +
+                      ' (Initial Entry — editable later by Admin)'
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 text-slate-600 cursor-not-allowed"
+                  />
                 </div>
                 <div className="flex items-end">
                   <button type="submit" className="w-full rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
@@ -929,7 +1018,7 @@ export default function AdminDashboardPage() {
                       downloadCsv(
                         'student_import_template.csv',
                         ['Full Name', 'Email', 'Mobile', 'Admission No', 'Branch Code', 'Semester'],
-                        [['Student A', 'student.a@ashoka.edu', '9876543210', 'ADM2026-201', 'CSE', '3']]
+                        [['Student A', 'student.a@ashoka.edu', '9876543210', 'ADM2026-201', 'CSE', '1']]
                       )
                     }
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
@@ -2531,6 +2620,28 @@ export default function AdminDashboardPage() {
                 <div><span className="text-slate-500">Guardian:</span> <strong>{stu.guardianName ?? stu.emergencyContact}</strong></div>
                 <div><span className="text-slate-500">Certificates / Docs:</span> <strong>{certs.length} certs · {docs.length} docs</strong></div>
               </div>
+
+              <form onSubmit={handleAdminEditStudentDetails} className="space-y-2 rounded-lg border border-blue-200 bg-blue-50/40 p-3">
+                <p className="font-semibold text-slate-800">Admin Authority: Modify Student Details (Semester, Branch & Profile)</p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input value={editStuName} onChange={(e) => setEditStuName(e.target.value)} placeholder="Full Name" className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
+                  <input type="email" value={editStuEmail} onChange={(e) => setEditStuEmail(e.target.value)} placeholder="Institutional Email" className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
+                  <input value={editStuMobile} onChange={(e) => setEditStuMobile(e.target.value)} placeholder="Mobile" className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
+                  <input value={editStuGuardian} onChange={(e) => setEditStuGuardian(e.target.value)} placeholder="Guardian Name" className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
+                  <select value={editStuBranchId} onChange={(e) => setEditStuBranchId(e.target.value)} className="rounded border border-slate-300 bg-white px-2.5 py-1.5">
+                    {state.branches.map((b) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}
+                  </select>
+                  <select value={editStuSemId} onChange={(e) => setEditStuSemId(e.target.value)} className="rounded border border-slate-300 bg-white px-2.5 py-1.5">
+                    {state.semesters.map((sm) => <option key={sm.id} value={sm.id}>{sm.label}</option>)}
+                  </select>
+                  <select value={editStuBatchId} onChange={(e) => setEditStuBatchId(e.target.value)} className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5">
+                    {state.batches.map((bt) => <option key={bt.id} value={bt.id}>{bt.name}</option>)}
+                  </select>
+                  <button type="submit" className="rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC]">
+                    Save Modifications
+                  </button>
+                </div>
+              </form>
 
               <form onSubmit={handleTransitionStudentLifecycle} className="space-y-2 rounded-lg border border-amber-200 bg-amber-50/50 p-3">
                 <p className="font-semibold text-slate-800">Lifecycle Status Transition (Preserves Academic History)</p>

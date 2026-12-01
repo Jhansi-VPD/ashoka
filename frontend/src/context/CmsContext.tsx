@@ -103,9 +103,30 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         const rawState = localStorage.getItem(STATE_KEY);
         if (rawState) {
           const parsed = JSON.parse(rawState) as Partial<CmsState>;
+          const mergedSemesters = [
+            ...INITIAL_CMS_STATE.semesters.filter(
+              (s) => !(parsed.semesters ?? []).some((ps) => ps.id === s.id)
+            ),
+            ...(parsed.semesters ?? []),
+          ].sort((a, b) => a.number - b.number);
+          const mergedBatches = [
+            ...INITIAL_CMS_STATE.batches.filter(
+              (b) => !(parsed.batches ?? []).some((pb) => pb.id === b.id)
+            ),
+            ...(parsed.batches ?? []),
+          ];
+          const mergedSubjects = [
+            ...INITIAL_CMS_STATE.subjects.filter(
+              (s) => !(parsed.subjects ?? []).some((ps) => ps.id === s.id)
+            ),
+            ...(parsed.subjects ?? []),
+          ];
           setState({
             ...INITIAL_CMS_STATE,
             ...parsed,
+            semesters: mergedSemesters,
+            batches: mergedBatches,
+            subjects: mergedSubjects,
             rollNumberConfigs: parsed.rollNumberConfigs ?? INITIAL_CMS_STATE.rollNumberConfigs,
             studentImportBatches: parsed.studentImportBatches ?? INITIAL_CMS_STATE.studentImportBatches,
             timetablePeriods: parsed.timetablePeriods ?? INITIAL_CMS_STATE.timetablePeriods,
