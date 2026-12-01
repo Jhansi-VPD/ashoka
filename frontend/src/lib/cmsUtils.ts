@@ -299,18 +299,15 @@ export function normalizeAttendanceStatusLabel(
   return null;
 }
 
-export async function parseAttendanceSpreadsheetFile(
-  file: File
-): Promise<Array<{ rollNumber: string; status: string }>> {
+export async function parseSpreadsheetMatrix(file: File): Promise<string[][]> {
   const lower = file.name.toLowerCase();
   if (!lower.endsWith('.xlsx')) {
     const text = await file.text();
-    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    const dataLines = lines[0]?.toLowerCase().includes('roll') ? lines.slice(1) : lines;
-    return dataLines.map((line) => {
-      const [rollNumber = '', status = ''] = line.split(',').map((c) => c.trim());
-      return { rollNumber, status };
-    });
+    return text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .map((line) => line.split(',').map((c) => c.trim()));
   }
 
   // Lightweight browser .xlsx parser (reads Stored & Deflate ZIP entries via DecompressionStream)
@@ -368,8 +365,41 @@ export async function parseAttendanceSpreadsheetFile(
     if (cells.some((c) => c.length > 0)) rows.push(cells);
     return '';
   });
+  return rows;
+}
+
+export async function parseAttendanceSpreadsheetFile(
+  file: File
+): Promise<Array<{ rollNumber: string; status: string }>> {
+  const rows = await parseSpreadsheetMatrix(file);
   const dataRows = rows[0]?.some((c) => c.toLowerCase().includes('roll')) ? rows.slice(1) : rows;
   return dataRows.map((c) => ({ rollNumber: c[0] ?? '', status: c[1] ?? '' }));
+}
+
+export async function parseStudentSpreadsheetFile(file: File): Promise<
+  Array<{
+    name: string;
+    email: string;
+    mobile: string;
+    admissionNumber: string;
+    branchCode: string;
+    semesterNumber: string;
+    gender: string;
+  }>
+> {
+  const rows = await parseSpreadsheetMatrix(file);
+  const dataRows = rows[0]?.some((c) => c.toLowerCase().includes('email') || c.toLowerCase().includes('name'))
+    ? rows.slice(1)
+    : rows;
+  return dataRows.map((c) => ({
+    name: c[0] ?? '',
+    email: c[1] ?? '',
+    mobile: c[2] ?? '',
+    admissionNumber: c[3] ?? '',
+    branchCode: c[4] || 'CSE',
+    semesterNumber: c[5] || '1',
+    gender: c[6] || 'Male',
+  }));
 }
 
 const FEMALE_FIRST_NAMES = new Set([

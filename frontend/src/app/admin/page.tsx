@@ -44,6 +44,7 @@ import {
   downloadCsv,
   formatCurrency,
   formatRollNumberFromConfig,
+  parseStudentSpreadsheetFile,
   uid,
   validateStudentRegistrationFields,
 } from '@/lib/cmsUtils';
@@ -85,15 +86,23 @@ export default function AdminDashboardPage() {
   const [newStuBranchId, setNewStuBranchId] = useState('br-cse');
   const [newStuEntryType, setNewStuEntryType] = useState<'REGULAR' | 'LATERAL'>('REGULAR');
 
-  // Bulk CSV registration state
+  // Bulk CSV / XLSX registration state (staged table awaiting Admin edits & approval)
   const [stuCsvText, setStuCsvText] = useState(
-    'Full Name,Email,Mobile,Admission No,Branch Code,Semester\nIshaan Kapur,ishaan.k@ashoka.edu,9876501122,ADM2026-101,CSE,1\nNeha Joshi,neha.j@ashoka.edu,bad-mobile,ADM2026-102,CSE,1\nRiya Sharma,aarav.sharma@ashoka.edu,9876501133,ADM2026-103,CSE,1'
+    'Full Name,Email,Mobile,Admission No,Branch Code,Semester,Gender\nIshaan Kapur,ishaan.k@ashoka.edu,9876501122,ADM2026-101,CSE,1,Male\nNeha Joshi,neha.j@ashoka.edu,bad-mobile,ADM2026-102,CSE,1,Female\nRiya Sharma,aarav.sharma@ashoka.edu,9876501133,ADM2026-103,CSE,3,Female'
   );
+  type StagedBulkRow = {
+    rowNumber: number;
+    name: string;
+    email: string;
+    mobile: string;
+    admissionNumber: string;
+    branchCode: string;
+    semesterNumber: string;
+    gender: string;
+  };
   const [stuBulkPreview, setStuBulkPreview] = useState<{
     fileName: string;
-    totalRows: number;
-    validRows: Parameters<typeof registerStudentsBatch>[0];
-    errors: { rowNumber: number; field: string; message: string; name?: string; email?: string }[];
+    rows: StagedBulkRow[];
   } | null>(null);
 
   // Roll Number configuration state
@@ -266,43 +275,45 @@ export default function AdminDashboardPage() {
     setStuView('directory');
   };
 
-  const handlePreviewBulkStudentCsv = () => {
-    const lines = stuCsvText.split('\n').map((l) => l.trim()).filter(Boolean);
-    const dataLines = lines[0]?.toLowerCase().includes('email') ? lines.slice(1) : lines;
-    const validRows: Parameters<typeof registerStudentsBatch>[0] = [];
-    const errors: { rowNumber: number; field: string; message: string; name?: string; email?: string }[] = [];
+  const evaluateStagedStudentRows = (rows: StagedBulkRow[]) => {
     const existingEmails = new Set(state.students.map((s) => s.institutionalEmail.toLowerCase()));
     const seenEmails = new Set<string>();
     const ay = state.academicYears.find((a) => a.isCurrent) ?? state.academicYears[0];
+    const validRows: Parameters<typeof registerStudentsBatch>[0] = [];
+    const errors: { rowNumber: number; field: string; message: string; name?: string; email?: string }[] = [];
+    const rowStatus = new Map<number, { valid: boolean; error?: string }>();
 
-    dataLines.forEach((line, idx) => {
-      const [name = '', email = '', mobile = '', admNo = '', brCode = 'CSE', semNum = '3'] = line
-        .split(',')
-        .map((c) => c.trim());
-      const check = validateStudentRegistrationFields({ name, email, mobile });
+    rows.forEach((row) => {
+      const check = validateStudentRegistrationFields({ name: row.name, email: row.email, mobile: row.mobile });
       if (!check.valid) {
-        errors.push({ rowNumber: idx + 1, field: check.field!, message: check.message!, name, email });
+        errors.push({ rowNumber: row.rowNumber, field: check.field!, message: check.message!, name: row.name, email: row.email });
+        rowStatus.set(row.rowNumber, { valid: false, error: `${check.field}: ${check.message}` });
         return;
       }
-      const cleanEmail = email.toLowerCase();
+      const cleanEmail = row.email.trim().toLowerCase();
       if (seenEmails.has(cleanEmail) || existingEmails.has(cleanEmail)) {
-        errors.push({ rowNumber: idx + 1, field: 'email', message: `Duplicate email: ${cleanEmail}`, name, email });
+        errors.push({ rowNumber: row.rowNumber, field: 'email', message: `Duplicate email: ${cleanEmail}`, name: row.name, email: row.email });
+        rowStatus.set(row.rowNumber, { valid: false, error: `Duplicate email: ${cleanEmail}` });
         return;
       }
-      const br = state.branches.find((b) => b.code.toUpperCase() === brCode.toUpperCase());
-      const sem = state.semesters.find((s) => String(s.number) === semNum);
+      const br = state.branches.find((b) => b.code.toUpperCase() === row.branchCode.trim().toUpperCase());
+      const sem = state.semesters.find((s) => String(s.number) === row.semesterNumber.trim());
       const crs = br ? state.courses.find((c) => c.id === br.courseId) : undefined;
       const bat = state.batches.find((bt) => bt.branchId === br?.id && bt.semesterId === sem?.id) ?? state.batches[0];
       if (!br || !sem || !crs || !ay || !bat) {
-        errors.push({ rowNumber: idx + 1, field: 'academic', message: `Unknown Branch (${brCode}) or Semester (${semNum})`, name, email });
+        errors.push({ rowNumber: row.rowNumber, field: 'academic', message: `Unknown Branch (${row.branchCode}) or Sem (${row.semesterNumber})`, name: row.name, email: row.email });
+        rowStatus.set(row.rowNumber, { valid: false, error: `Unknown Branch/Sem (${row.branchCode}/${row.semesterNumber})` });
         return;
       }
       seenEmails.add(cleanEmail);
+      rowStatus.set(row.rowNumber, { valid: true });
       validRows.push({
-        name,
+        name: row.name.trim(),
         institutionalEmail: cleanEmail,
-        mobile,
-        admissionNumber: admNo || undefined,
+        mobile: row.mobile.trim(),
+        gender: row.gender || 'Male',
+        admissionNumber: row.admissionNumber.trim() || undefined,
+        admissionCategory: sem.number === 3 ? 'Lateral Entry' : 'Regular',
         departmentId: br.departmentId,
         courseId: crs.id,
         branchId: br.id,
@@ -312,20 +323,58 @@ export default function AdminDashboardPage() {
       });
     });
 
+    return { validRows, errors, rowStatus };
+  };
+
+  const handlePreviewBulkStudentCsv = () => {
+    const lines = stuCsvText.split('\n').map((l) => l.trim()).filter(Boolean);
+    const dataLines = lines[0]?.toLowerCase().includes('email') ? lines.slice(1) : lines;
+    const rows: StagedBulkRow[] = dataLines.map((line, idx) => {
+      const [name = '', email = '', mobile = '', admissionNumber = '', branchCode = 'CSE', semesterNumber = '1', gender = 'Male'] =
+        line.split(',').map((c) => c.trim());
+      return { rowNumber: idx + 1, name, email, mobile, admissionNumber, branchCode, semesterNumber, gender };
+    });
     setStuBulkPreview({
       fileName: `bulk_students_${new Date().toISOString().slice(0, 10)}.csv`,
-      totalRows: dataLines.length,
-      validRows,
-      errors,
+      rows,
     });
+  };
+
+  const handleUploadBulkStudentFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const lower = file.name.toLowerCase();
+    if (!lower.endsWith('.csv') && !lower.endsWith('.xlsx')) {
+      setToast('Only .csv and .xlsx files are supported.');
+      return;
+    }
+    try {
+      const parsed = await parseStudentSpreadsheetFile(file);
+      const rows: StagedBulkRow[] = parsed.map((r, idx) => ({ rowNumber: idx + 1, ...r }));
+      setStuCsvText(
+        [
+          'Full Name,Email,Mobile,Admission No,Branch Code,Semester,Gender',
+          ...rows.map((r) => `${r.name},${r.email},${r.mobile},${r.admissionNumber},${r.branchCode},${r.semesterNumber},${r.gender}`),
+        ].join('\n')
+      );
+      setStuBulkPreview({ fileName: file.name, rows });
+      setToast(`Loaded ${rows.length} student row(s) from ${file.name}. Review, edit if needed, and approve to create accounts.`);
+    } catch {
+      setToast(`Unable to read ${file.name}. Ensure valid CSV or XLSX worksheet format.`);
+    }
   };
 
   const handleConfirmBulkStudentImport = () => {
     if (!stuBulkPreview) return;
-    const res = registerStudentsBatch(stuBulkPreview.validRows, {
+    const evaluated = evaluateStagedStudentRows(stuBulkPreview.rows);
+    if (evaluated.validRows.length === 0) {
+      setToast('No valid student rows to approve. Fix errors in the staging table or remove invalid rows.');
+      return;
+    }
+    const res = registerStudentsBatch(evaluated.validRows, {
       fileName: stuBulkPreview.fileName,
-      totalRows: stuBulkPreview.totalRows,
-      preErrors: stuBulkPreview.errors,
+      totalRows: stuBulkPreview.rows.length,
+      preErrors: evaluated.errors,
     });
     setStuBulkPreview(null);
     setToast(res.message);
@@ -1008,69 +1057,157 @@ export default function AdminDashboardPage() {
             </Card>
           )}
 
-          {stuView === 'bulk' && (
+          {stuView === 'bulk' && (() => {
+            const evaluated = stuBulkPreview ? evaluateStagedStudentRows(stuBulkPreview.rows) : null;
+            const updateStagedCell = (rowNum: number, field: keyof StagedBulkRow, val: string) => {
+              setStuBulkPreview((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      rows: prev.rows.map((r) => (r.rowNumber === rowNum ? { ...r, [field]: val } : r)),
+                    }
+                  : null
+              );
+            };
+            return (
             <div className="space-y-6">
               <Card
-                title="Bulk Student Registration (CSV Import)"
+                title="Bulk Student Upload (.csv / .xlsx) & Approval Staging"
                 topAccent="amber"
-                subtitle="Validates row-by-row before creating students. Supports partial success without overwriting existing profiles."
+                subtitle="Upload a CSV or Excel (.xlsx) file to automatically stage rows into an editable review table, modify any fields if needed, and approve to create students & login credentials."
                 action={
                   <button
                     type="button"
                     onClick={() =>
                       downloadCsv(
                         'student_import_template.csv',
-                        ['Full Name', 'Email', 'Mobile', 'Admission No', 'Branch Code', 'Semester'],
-                        [['Student A', 'student.a@ashoka.edu', '9876543210', 'ADM2026-201', 'CSE', '1']]
+                        ['Full Name', 'Email', 'Mobile', 'Admission No', 'Branch Code', 'Semester', 'Gender'],
+                        [
+                          ['Student A', 'student.a@ashoka.edu', '9876543210', 'ADM2026-201', 'CSE', '1', 'Male'],
+                          ['Student B (Lateral)', 'student.b@ashoka.edu', '9876543211', 'LAT2026-301', 'CSE', '3', 'Female'],
+                        ]
                       )
                     }
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
                   >
-                    <Download className="h-3.5 w-3.5" /> Download CSV Template
+                    <Download className="h-3.5 w-3.5" /> Download Template
                   </button>
                 }
               >
                 <div className="space-y-3 text-xs">
-                  <textarea rows={5} value={stuCsvText} onChange={(e) => setStuCsvText(e.target.value)} className="w-full rounded-lg border border-slate-300 p-2.5 font-mono text-xs" />
+                  <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-[#0061F2] bg-blue-50/50 p-3">
+                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#0061F2] px-3.5 py-2 font-semibold text-white hover:bg-[#0052CC]">
+                      Upload Student CSV / XLSX File
+                      <input type="file" accept=".csv,.xlsx" onChange={handleUploadBulkStudentFile} className="hidden" />
+                    </label>
+                    <span className="text-slate-600">
+                      Automatically populates the approval table below. All approved students receive initial password <span className="font-mono font-semibold">{DEFAULT_INITIAL_PASSWORD}</span>.
+                    </span>
+                  </div>
+                  <textarea rows={4} value={stuCsvText} onChange={(e) => setStuCsvText(e.target.value)} className="w-full rounded-lg border border-slate-300 p-2.5 font-mono text-xs" />
                   <div className="flex flex-wrap gap-2">
                     <button type="button" onClick={handlePreviewBulkStudentCsv} className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-semibold hover:bg-slate-50">
-                      Validate & Preview Rows
+                      Load Text into Approval Table
                     </button>
-                    {stuBulkPreview && stuBulkPreview.validRows.length > 0 && (
+                    {stuBulkPreview && evaluated && evaluated.validRows.length > 0 && (
                       <button type="button" onClick={handleConfirmBulkStudentImport} className="rounded-lg bg-emerald-600 px-3.5 py-2 font-semibold text-white hover:bg-emerald-700">
-                        Confirm Import ({stuBulkPreview.validRows.length} Valid / {stuBulkPreview.errors.length} Failed)
+                        Approve & Create Credentials ({evaluated.validRows.length} Valid / {evaluated.errors.length} Issues)
                       </button>
                     )}
-                    {stuBulkPreview && stuBulkPreview.errors.length > 0 && (
+                    {stuBulkPreview && (
+                      <button type="button" onClick={() => setStuBulkPreview(null)} className="rounded-lg border border-slate-300 px-3 py-2 font-semibold text-slate-600 hover:bg-slate-50">
+                        Discard Batch
+                      </button>
+                    )}
+                    {stuBulkPreview && evaluated && evaluated.errors.length > 0 && (
                       <button
                         type="button"
                         onClick={() =>
                           downloadCsv(
                             'failed_rows_report.csv',
                             ['Row', 'Field', 'Error', 'Name', 'Email'],
-                            stuBulkPreview.errors.map((err) => [err.rowNumber, err.field, err.message, err.name ?? '', err.email ?? ''])
+                            evaluated.errors.map((err) => [err.rowNumber, err.field, err.message, err.name ?? '', err.email ?? ''])
                           )
                         }
                         className="rounded-lg bg-rose-50 px-3 py-2 font-semibold text-rose-700 hover:bg-rose-100"
                       >
-                        Download Failed-Row Report
+                        Download Error Report
                       </button>
                     )}
                   </div>
-                  {stuBulkPreview && (
-                    <div className="rounded-lg border border-slate-200 divide-y divide-slate-100">
-                      {stuBulkPreview.validRows.map((r, i) => (
-                        <div key={`v-${i}`} className="flex items-center justify-between px-3 py-1.5">
-                          <span className="font-mono">{r.name} · {r.institutionalEmail} · {r.mobile}</span>
-                          <Badge tone="green">Valid</Badge>
-                        </div>
-                      ))}
-                      {stuBulkPreview.errors.map((err, i) => (
-                        <div key={`e-${i}`} className="flex items-center justify-between px-3 py-1.5 bg-rose-50/40">
-                          <span className="font-mono">Row {err.rowNumber}: {err.name || err.email || '-'}</span>
-                          <Badge tone="red">{err.field}: {err.message}</Badge>
-                        </div>
-                      ))}
+
+                  {stuBulkPreview && evaluated && (
+                    <div className="mt-2">
+                      <p className="mb-2 font-semibold text-slate-800">
+                        Staged Batch Review Table — {stuBulkPreview.fileName} (Edit any cell directly before Admin approval)
+                      </p>
+                      <TableWrap>
+                        <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
+                          <tr>
+                            <th className="px-2.5 py-2">#</th>
+                            <th className="px-2.5 py-2">Full Name</th>
+                            <th className="px-2.5 py-2">Email</th>
+                            <th className="px-2.5 py-2">Mobile</th>
+                            <th className="px-2.5 py-2">Adm No</th>
+                            <th className="px-2.5 py-2">Branch</th>
+                            <th className="px-2.5 py-2">Sem</th>
+                            <th className="px-2.5 py-2">Gender</th>
+                            <th className="px-2.5 py-2">Status</th>
+                            <th className="px-2.5 py-2 text-right">Remove</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-xs">
+                          {stuBulkPreview.rows.map((r) => {
+                            const status = evaluated.rowStatus.get(r.rowNumber);
+                            return (
+                              <tr key={r.rowNumber} className={status?.valid ? '' : 'bg-rose-50/40'}>
+                                <td className="px-2.5 py-1.5 font-mono text-slate-500">{r.rowNumber}</td>
+                                <td className="px-1.5 py-1.5"><input value={r.name} onChange={(e) => updateStagedCell(r.rowNumber, 'name', e.target.value)} className="w-32 rounded border border-slate-200 px-2 py-1" /></td>
+                                <td className="px-1.5 py-1.5"><input value={r.email} onChange={(e) => updateStagedCell(r.rowNumber, 'email', e.target.value)} className="w-40 rounded border border-slate-200 px-2 py-1" /></td>
+                                <td className="px-1.5 py-1.5"><input value={r.mobile} onChange={(e) => updateStagedCell(r.rowNumber, 'mobile', e.target.value)} className="w-28 rounded border border-slate-200 px-2 py-1" /></td>
+                                <td className="px-1.5 py-1.5"><input value={r.admissionNumber} onChange={(e) => updateStagedCell(r.rowNumber, 'admissionNumber', e.target.value)} className="w-24 rounded border border-slate-200 px-2 py-1" /></td>
+                                <td className="px-1.5 py-1.5">
+                                  <select value={r.branchCode} onChange={(e) => updateStagedCell(r.rowNumber, 'branchCode', e.target.value)} className="rounded border border-slate-200 bg-white px-1.5 py-1">
+                                    {state.branches.map((b) => <option key={b.id} value={b.code}>{b.code}</option>)}
+                                  </select>
+                                </td>
+                                <td className="px-1.5 py-1.5">
+                                  <select value={r.semesterNumber} onChange={(e) => updateStagedCell(r.rowNumber, 'semesterNumber', e.target.value)} className="rounded border border-slate-200 bg-white px-1.5 py-1">
+                                    <option value="1">Sem 1 (Regular)</option>
+                                    <option value="3">Sem 3 (Lateral)</option>
+                                    {state.semesters.filter((s) => s.number !== 1 && s.number !== 3).map((s) => (
+                                      <option key={s.id} value={String(s.number)}>Sem {s.number}</option>
+                                    ))}
+                                  </select>
+                                </td>
+                                <td className="px-1.5 py-1.5">
+                                  <select value={r.gender} onChange={(e) => updateStagedCell(r.rowNumber, 'gender', e.target.value)} className="rounded border border-slate-200 bg-white px-1.5 py-1">
+                                    <option value="Male">Male</option>
+                                    <option value="Female">Female</option>
+                                    <option value="Other">Other</option>
+                                  </select>
+                                </td>
+                                <td className="px-2.5 py-1.5">
+                                  {status?.valid ? <Badge tone="green">Ready</Badge> : <Badge tone="red">{status?.error}</Badge>}
+                                </td>
+                                <td className="px-2.5 py-1.5 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setStuBulkPreview((prev) =>
+                                        prev ? { ...prev, rows: prev.rows.filter((x) => x.rowNumber !== r.rowNumber) } : null
+                                      )
+                                    }
+                                    className="text-rose-600 hover:underline font-semibold"
+                                  >
+                                    Remove
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </TableWrap>
                     </div>
                   )}
                 </div>
@@ -1105,7 +1242,8 @@ export default function AdminDashboardPage() {
                 )}
               </Card>
             </div>
-          )}
+            );
+          })()}
 
           {stuView === 'rollconfig' && (
             <Card title="Roll Number Pattern Configuration" topAccent="blue" subtitle="Single & Bulk registrations atomically reserve sequences from this rule.">
