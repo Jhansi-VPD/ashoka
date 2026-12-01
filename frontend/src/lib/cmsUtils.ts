@@ -12,6 +12,19 @@ export function computeAttendancePct(
   return Math.round(raw * 10) / 10;
 }
 
+export function computeWeightedOverallAttendance(
+  items: { attended: number; conducted: number }[],
+  rounding: InstitutionSettings['roundingMethod'] = 'Round Nearest'
+): { attended: number; conducted: number; percentage: number } {
+  const attended = items.reduce((s, x) => s + x.attended, 0);
+  const conducted = items.reduce((s, x) => s + x.conducted, 0);
+  return {
+    attended,
+    conducted,
+    percentage: computeAttendancePct(attended, conducted, rounding),
+  };
+}
+
 export function computeGrade(marksObtained: number, maxMarks: number): { grade: string; passed: boolean } {
   if (maxMarks <= 0) return { grade: 'F', passed: false };
   const pct = (marksObtained / maxMarks) * 100;

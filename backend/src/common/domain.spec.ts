@@ -2,6 +2,7 @@ import { decryptSensitive, encryptSensitive, maskAadhaar } from './crypto.util';
 import {
   computeAttendancePct,
   computeGrade,
+  computeWeightedOverallAttendance,
   formatRollNumber,
   toCsv,
   validateStudentRowInput,
@@ -13,6 +14,16 @@ describe('CMS Domain & Security Utilities', () => {
     expect(computeAttendancePct(2, 3, 'Floor')).toBe(66);
     expect(computeAttendancePct(2, 3, 'Ceil')).toBe(67);
     expect(computeAttendancePct(0, 0, 'Round Nearest')).toBe(100);
+    expect(
+      computeWeightedOverallAttendance(
+        [
+          { attended: 36, conducted: 45 },
+          { attended: 30, conducted: 40 },
+          { attended: 45, conducted: 50 },
+        ],
+        'Round Nearest'
+      ).percentage
+    ).toBe(82.2);
   });
 
   it('computes grade and pass/fail boundaries accurately', () => {

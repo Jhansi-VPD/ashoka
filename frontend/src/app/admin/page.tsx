@@ -1369,6 +1369,57 @@ export default function AdminDashboardPage() {
             )}
           </Card>
 
+          <Card
+            title="Attendance Session Lock Governance (DRAFT → SUBMITTED → LOCKED)"
+            topAccent="blue"
+            subtitle="Submitted sessions remain editable by assigned Faculty until Admin locks them here."
+          >
+            <TableWrap>
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Date & Period</th>
+                  <th className="px-4 py-2.5">Subject</th>
+                  <th className="px-4 py-2.5">Edits Tracked</th>
+                  <th className="px-4 py-2.5">Status</th>
+                  <th className="px-4 py-2.5 text-right">Lock Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {state.attendanceSessions.slice(0, 8).map((sess) => {
+                  const sub = state.subjects.find((x) => x.id === sess.subjectId);
+                  return (
+                    <tr key={sess.id}>
+                      <td className="px-4 py-2.5">{sess.date} · {sess.period}</td>
+                      <td className="px-4 py-2.5">{sub?.code} — {sub?.name}</td>
+                      <td className="px-4 py-2.5">{sess.recordHistory?.length ?? 0} edit(s)</td>
+                      <td className="px-4 py-2.5"><Badge tone={sess.status === 'Locked' ? 'red' : sess.status === 'Submitted' ? 'green' : 'amber'}>{sess.status}</Badge></td>
+                      <td className="px-4 py-2.5 text-right">
+                        {sess.status === 'Submitted' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+                              updateState((prev) => ({
+                                ...prev,
+                                attendanceSessions: prev.attendanceSessions.map((x) =>
+                                  x.id === sess.id ? { ...x, status: 'Locked', lockedAt: ts, lockedBy: currentUser?.name ?? 'Admin', lockReason: 'Locked after Admin review' } : x
+                                ),
+                              }));
+                              setToast(`Locked attendance session ${sess.date} (${sub?.code}). Direct Faculty edits disabled.`);
+                            }}
+                            className="inline-flex items-center gap-1 rounded bg-[#14233C] px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-800"
+                          >
+                            <Lock className="h-3 w-3" /> Lock Session
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </TableWrap>
+          </Card>
+
           <Card title="Faculty Attendance Correction Queue" topAccent="amber">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">

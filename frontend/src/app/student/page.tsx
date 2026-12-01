@@ -33,7 +33,7 @@ import {
   WelcomeBanner,
 } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
-import { formatCurrency, isEligibilityPassingStatus, randomDigits, uid } from '@/lib/cmsUtils';
+import { computeWeightedOverallAttendance, formatCurrency, isEligibilityPassingStatus, randomDigits, uid } from '@/lib/cmsUtils';
 import { Examination, HallTicket, Receipt } from '@/types/cms';
 
 export default function StudentDashboardPage() {
@@ -92,10 +92,8 @@ export default function StudentDashboardPage() {
     subject: sub,
     ...getStudentSubjectAttendance(student.id, sub.id),
   }));
-  const overallAttPct =
-    attendanceStats.length > 0
-      ? Math.round(attendanceStats.reduce((a, b) => a + b.pct, 0) / attendanceStats.length)
-      : 100;
+  const overallAtt = computeWeightedOverallAttendance(attendanceStats, state.settings.roundingMethod);
+  const overallAttPct = overallAtt.percentage;
 
   const myFees = state.studentFeeRecords.filter((f) => f.studentId === student.id);
   const totalDue = myFees.reduce((a, f) => a + f.outstandingAmount, 0);

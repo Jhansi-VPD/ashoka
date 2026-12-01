@@ -34,10 +34,13 @@ enum AttendanceStatus {
 enum SessionStatus {
   DRAFT
   SUBMITTED
+  LOCKED
 }
 
 enum ApprovalStatus {
   PENDING
+  PENDING_FACULTY_REVIEW
+  PENDING_ADMIN_REVIEW
   APPROVED
   REJECTED
 }
@@ -515,12 +518,17 @@ model AttendanceSession {
   period      String
   status      SessionStatus @default(DRAFT)
   submittedAt DateTime?     @db.Timestamptz(6)
+  lockedAt    DateTime?     @db.Timestamptz(6)
+  lockedBy    String?
+  lockReason  String?
   faculty     Faculty       @relation(fields: [facultyId], references: [id])
   subject     Subject       @relation(fields: [subjectId], references: [id])
   batch       Batch         @relation(fields: [batchId], references: [id])
 
-  records     AttendanceRecord[]
-  corrections AttendanceCorrection[]
+  records       AttendanceRecord[]
+  corrections   AttendanceCorrection[]
+  recordHistory AttendanceRecordHistory[]
+  importBatches AttendanceImportBatch[]
 
   @@unique([subjectId, batchId, date, period])
 }
@@ -530,29 +538,76 @@ model AttendanceRecord {
   sessionId String           @db.Uuid
   studentId String           @db.Uuid
   status    AttendanceStatus
+  remarks   String?
+  updatedBy String?
+  updatedAt DateTime         @updatedAt @db.Timestamptz(6)
   session   AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   student   Student          @relation(fields: [studentId], references: [id])
+
+  history AttendanceRecordHistory[]
 
   @@unique([sessionId, studentId])
 }
 
+model AttendanceRecordHistory {
+  id        String           @id @default(uuid()) @db.Uuid
+  recordId  String           @db.Uuid
+  sessionId String           @db.Uuid
+  studentId String           @db.Uuid
+  oldStatus AttendanceStatus
+  newStatus AttendanceStatus
+  reason    String?
+  changedBy String
+  changedAt DateTime         @default(now()) @db.Timestamptz(6)
+  record    AttendanceRecord @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  session   AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+}
+
 model AttendanceCorrection {
-  id              String           @id @default(uuid()) @db.Uuid
-  sessionId       String           @db.Uuid
-  studentId       String           @db.Uuid
-  subjectId       String           @db.Uuid
-  originalStatus  AttendanceStatus
-  correctedStatus AttendanceStatus
-  reason          String
-  requestedBy     String
-  requestedAt     DateTime         @default(now()) @db.Timestamptz(6)
-  status          ApprovalStatus   @default(PENDING)
-  reviewedBy      String?
-  reviewedAt      DateTime?        @db.Timestamptz(6)
-  remarks         String?
-  session         AttendanceSession @relation(fields: [sessionId], references: [id])
-  student         Student          @relation(fields: [studentId], references: [id])
-  subject         Subject          @relation(fields: [subjectId], references: [id])
+  id                    String            @id @default(uuid()) @db.Uuid
+  sessionId             String            @db.Uuid
+  studentId             String            @db.Uuid
+  subjectId             String            @db.Uuid
+  originalStatus        AttendanceStatus
+  correctedStatus       AttendanceStatus
+  reason                String
+  requestedBy           String
+  requestedAt           DateTime          @default(now()) @db.Timestamptz(6)
+  reviewLevel           String            @default("ADMIN")
+  facultyReviewDeadline DateTime?         @db.Timestamptz(6)
+  status                ApprovalStatus    @default(PENDING)
+  reviewedBy            String?
+  reviewedAt            DateTime?         @db.Timestamptz(6)
+  remarks               String?
+  session               AttendanceSession @relation(fields: [sessionId], references: [id])
+  student               Student           @relation(fields: [studentId], references: [id])
+  subject               Subject           @relation(fields: [subjectId], references: [id])
+}
+
+model AttendanceImportBatch {
+  id          String                  @id @default(uuid()) @db.Uuid
+  sessionId   String?                 @db.Uuid
+  facultyId   String?                 @db.Uuid
+  fileName    String
+  fileFormat  String                  @default("CSV")
+  totalRows   Int
+  validRows   Int                     @default(0)
+  invalidRows Int                     @default(0)
+  status      String                  @default("VALIDATED")
+  createdAt   DateTime                @default(now()) @db.Timestamptz(6)
+  session     AttendanceSession?      @relation(fields: [sessionId], references: [id])
+  errors      AttendanceImportError[]
+}
+
+model AttendanceImportError {
+  id           String                @id @default(uuid()) @db.Uuid
+  batchId      String                @db.Uuid
+  rowNumber    Int
+  rollNumber   String?
+  errorCode    String
+  errorMessage String
+  rowData      Json?
+  batch        AttendanceImportBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
 }
 
 model DocumentRequest {

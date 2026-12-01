@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   computeAttendancePct,
   computeGrade,
+  computeWeightedOverallAttendance,
   evaluateDualEligibility,
   formatRollNumberFromConfig,
   validateStudentRegistrationFields,
@@ -13,6 +14,17 @@ assert.equal(computeAttendancePct(3, 4, 'Round Nearest'), 75);
 assert.equal(computeAttendancePct(2, 3, 'Floor'), 66);
 assert.equal(computeAttendancePct(2, 3, 'Ceil'), 67);
 assert.equal(computeAttendancePct(0, 0, 'Round Nearest'), 100);
+assert.equal(
+  computeWeightedOverallAttendance(
+    [
+      { attended: 36, conducted: 45 },
+      { attended: 30, conducted: 40 },
+      { attended: 45, conducted: 50 },
+    ],
+    'Round Nearest'
+  ).percentage,
+  82.2
+);
 
 // Verify grading boundaries
 assert.deepEqual(computeGrade(92, 100), { grade: 'O', passed: true });

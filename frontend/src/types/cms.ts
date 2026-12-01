@@ -192,9 +192,20 @@ export interface AttendanceSession {
   batchId: string;
   date: string;
   period: string;
-  status: 'Draft' | 'Submitted';
+  status: 'Draft' | 'Submitted' | 'Locked';
   submittedAt?: string;
+  lockedAt?: string;
+  lockedBy?: string;
+  lockReason?: string;
   records: Record<string, 'Present' | 'Absent' | 'Unmarked'>;
+  recordHistory?: Array<{
+    studentId: string;
+    oldStatus: string;
+    newStatus: string;
+    changedBy: string;
+    changedAt: string;
+    reason: string;
+  }>;
 }
 
 export interface AttendanceCorrectionRequest {
@@ -207,6 +218,7 @@ export interface AttendanceCorrectionRequest {
   reason: string;
   requestedBy: string;
   requestedAt: string;
+  reviewLevel?: 'Faculty' | 'Admin';
   status: 'Pending' | 'Approved' | 'Rejected';
   reviewedBy?: string;
   reviewedAt?: string;

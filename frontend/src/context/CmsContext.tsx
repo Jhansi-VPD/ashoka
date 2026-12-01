@@ -202,7 +202,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
 
   const getStudentSubjectAttendance = (studentId: string, subjectId: string) => {
     const sessions = state.attendanceSessions.filter(
-      (s) => s.status === 'Submitted' && s.subjectId === subjectId && s.records[studentId]
+      (s) => (s.status === 'Submitted' || s.status === 'Locked') && s.subjectId === subjectId && s.records[studentId]
     );
     const conducted = sessions.length;
     const attended = sessions.filter((s) => s.records[studentId] === 'Present').length;
@@ -580,7 +580,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
           (e) => e.examId === examId && e.studentId === studentId && e.subjectId === subId
         );
         const sessions = state.attendanceSessions.filter(
-          (s) => s.status === 'Submitted' && s.subjectId === subId && s.records[studentId]
+          (s) => (s.status === 'Submitted' || s.status === 'Locked') && s.subjectId === subId && s.records[studentId]
         );
         const conducted = sessions.length;
         const attended = sessions.filter((s) => s.records[studentId] === 'Present').length;

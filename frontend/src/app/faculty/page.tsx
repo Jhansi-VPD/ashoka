@@ -6,10 +6,12 @@ import {
   BookOpen,
   CheckSquare,
   ClipboardCheck,
+  Download,
   FileEdit,
   FileText,
   History,
   LayoutDashboard,
+  Lock,
   User,
   Users,
 } from 'lucide-react';
@@ -28,7 +30,7 @@ import {
   WelcomeBanner,
 } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
-import { uid } from '@/lib/cmsUtils';
+import { downloadCsv, uid } from '@/lib/cmsUtils';
 
 const PERIODS = [
   'Period 1 (09:00 - 10:00)',
@@ -78,6 +80,12 @@ export default function FacultyDashboardPage() {
 
   // Profile mobile edit
   const [facMobile, setFacMobile] = useState(faculty?.mobile ?? '');
+
+  // Bulk attendance CSV import
+  const [attCsvInput, setAttCsvInput] = useState('24CSE001,Present\n24CSE002,Absent\n24CSE003,Present\n24CSE004,Present');
+  const [attImportPreview, setAttImportPreview] = useState<
+    Array<{ row: number; roll: string; status?: 'Present' | 'Absent'; studentId?: string; valid: boolean; reason: string }> | null
+  >(null);
 
   // Classes filter
   const [classSubFilter, setClassSubFilter] = useState('all');
@@ -142,16 +150,15 @@ export default function FacultyDashboardPage() {
       return;
     }
 
-    const duplicate = state.attendanceSessions.find(
+    const existingSession = state.attendanceSessions.find(
       (s) =>
         s.subjectId === regSubjectId &&
         s.batchId === regBatchId &&
         s.date === regDate &&
-        s.period === regPeriod &&
-        s.status === 'Submitted'
+        s.period === regPeriod
     );
-    if (duplicate) {
-      setToast('Duplicate blocked: Attendance for this session is already submitted. Use Correction Requests.');
+    if (existingSession?.status === 'Locked') {
+      setToast('Locked by Admin: This session is locked and cannot be edited directly. Submit a Correction Request.');
       return;
     }
 
@@ -171,37 +178,43 @@ export default function FacultyDashboardPage() {
     const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
     const subName = state.subjects.find((s) => s.id === regSubjectId)?.code ?? regSubjectId;
 
+    const directEditDiffs =
+      existingSession?.status === 'Submitted'
+        ? Object.entries(finalRecords)
+            .filter(([sid, st]) => existingSession.records[sid] && existingSession.records[sid] !== st)
+            .map(([sid, st]) => ({
+              studentId: sid,
+              oldStatus: existingSession.records[sid],
+              newStatus: st,
+              changedBy: faculty.name,
+              changedAt: ts,
+              reason: 'Direct edit before Admin lock',
+            }))
+        : [];
+
     updateState((prev) => ({
       ...prev,
       attendanceSessions: [
         {
-          id: uid('att'),
+          id: existingSession?.id ?? uid('att'),
           facultyId: faculty.id,
           subjectId: regSubjectId,
           batchId: regBatchId,
           date: regDate,
           period: regPeriod,
           status: mode,
-          submittedAt: mode === 'Submitted' ? ts : undefined,
+          submittedAt: mode === 'Submitted' ? existingSession?.submittedAt ?? ts : undefined,
           records: finalRecords,
+          recordHistory: [...(existingSession?.recordHistory ?? []), ...directEditDiffs],
         },
-        ...prev.attendanceSessions.filter(
-          (s) =>
-            !(
-              s.subjectId === regSubjectId &&
-              s.batchId === regBatchId &&
-              s.date === regDate &&
-              s.period === regPeriod &&
-              s.status === 'Draft'
-            )
-        ),
+        ...prev.attendanceSessions.filter((s) => s.id !== existingSession?.id),
       ],
       auditLogs: [
         {
           id: uid('aud'),
           actor: faculty.name,
           role: 'faculty',
-          action: mode === 'Submitted' ? 'SUBMIT_ATTENDANCE' : 'SAVE_ATTENDANCE_DRAFT',
+          action: existingSession?.status === 'Submitted' ? 'EDIT_SUBMITTED_BEFORE_LOCK' : mode === 'Submitted' ? 'SUBMIT_ATTENDANCE' : 'SAVE_ATTENDANCE_DRAFT',
           module: 'Attendance',
           details: `${subName} · ${regDate} · ${regPeriod} (${registerStudents.length} students)`,
           timestamp: ts,
@@ -212,9 +225,118 @@ export default function FacultyDashboardPage() {
 
     setToast(
       mode === 'Submitted'
-        ? 'Attendance submitted! Student Dashboard and Eligibility Engine now see updated attendance.'
+        ? 'Attendance submitted! Editable until Admin locks the session. Synced to Student & Eligibility.'
         : 'Attendance saved as draft.'
     );
+  };
+
+  const handleValidateAttendanceCsv = () => {
+    const lines = attCsvInput.split('\n').map((l) => l.trim()).filter(Boolean);
+    const dataLines = lines[0]?.toLowerCase().includes('roll') ? lines.slice(1) : lines;
+    const seen = new Set<string>();
+    const preview = dataLines.map((line, i) => {
+      const [rawRoll = '', rawStatus = ''] = line.split(',').map((c) => c.trim());
+      const roll = rawRoll.toUpperCase();
+      const stu = registerStudents.find((s) => s.rollNumber.toUpperCase() === roll);
+      const stLower = rawStatus.toLowerCase();
+      const status = stLower === 'present' || stLower === 'p' ? 'Present' : stLower === 'absent' || stLower === 'a' ? 'Absent' : undefined;
+      if (!stu) return { row: i + 1, roll, valid: false, reason: 'Student not enrolled in this subject/batch' };
+      if (seen.has(roll)) return { row: i + 1, roll, valid: false, reason: 'Duplicate roll number in CSV' };
+      if (!status) return { row: i + 1, roll, valid: false, reason: `Invalid status "${rawStatus}"` };
+      seen.add(roll);
+      return { row: i + 1, roll, status: status as 'Present' | 'Absent', studentId: stu.id, valid: true, reason: 'Valid' };
+    });
+    setAttImportPreview(preview);
+  };
+
+  const handleConfirmAttendanceCsv = () => {
+    if (!attImportPreview) return;
+    const valid = attImportPreview.filter((r) => r.valid && r.studentId && r.status);
+    if (valid.length === 0) {
+      setToast('No valid attendance rows to import.');
+      return;
+    }
+    const existingSession = state.attendanceSessions.find(
+      (s) => s.subjectId === regSubjectId && s.batchId === regBatchId && s.date === regDate && s.period === regPeriod
+    );
+    if (existingSession?.status === 'Locked') {
+      setToast('Import blocked: Session is locked by Admin.');
+      return;
+    }
+    const nextRecords: Record<string, 'Present' | 'Absent' | 'Unmarked'> = {};
+    registerStudents.forEach((s) => {
+      const imported = valid.find((v) => v.studentId === s.id);
+      nextRecords[s.id] = imported?.status ?? marksMap[s.id] ?? 'Present';
+    });
+    setMarksMap(nextRecords);
+    setAttImportPreview(null);
+    setToast(`Loaded ${valid.length} valid attendance row(s) into register. Review & click Submit Attendance.`);
+  };
+
+  const handleEditRecordInRoster = (sessionId: string, studentId: string, newStatus: 'Present' | 'Absent') => {
+    const sess = state.attendanceSessions.find((x) => x.id === sessionId);
+    if (!sess) return;
+    if (sess.status === 'Locked') {
+      setToast('Locked by Admin: Cannot edit directly.');
+      return;
+    }
+    const oldStatus = sess.records[studentId];
+    if (oldStatus === newStatus) return;
+    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    updateState((prev) => ({
+      ...prev,
+      attendanceSessions: prev.attendanceSessions.map((s) =>
+        s.id === sessionId
+          ? {
+              ...s,
+              records: { ...s.records, [studentId]: newStatus },
+              recordHistory: [
+                ...(s.recordHistory ?? []),
+                {
+                  studentId,
+                  oldStatus,
+                  newStatus,
+                  changedBy: faculty.name,
+                  changedAt: ts,
+                  reason: 'Direct edit before Admin lock',
+                },
+              ],
+            }
+          : s
+      ),
+      auditLogs: [
+        {
+          id: uid('aud'),
+          actor: faculty.name,
+          role: 'faculty',
+          action: 'EDIT_ATTENDANCE_BEFORE_LOCK',
+          module: 'Attendance',
+          details: `Session ${sess.date} (${sess.period}): ${oldStatus} -> ${newStatus}`,
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    setToast(`Updated status (${oldStatus} → ${newStatus}) and recorded audit history.`);
+  };
+
+  const handleFacultyReviewCorrection = (corrId: string, decision: 'Approved' | 'Rejected') => {
+    const corr = state.attendanceCorrections.find((c) => c.id === corrId);
+    if (!corr) return;
+    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    updateState((prev) => ({
+      ...prev,
+      attendanceCorrections: prev.attendanceCorrections.map((c) =>
+        c.id === corrId ? { ...c, status: decision, reviewedBy: faculty.name, reviewedAt: ts } : c
+      ),
+      attendanceSessions:
+        decision === 'Approved'
+          ? prev.attendanceSessions.map((s) =>
+              s.id === corr.sessionId ? { ...s, records: { ...s.records, [corr.studentId]: corr.correctedStatus } } : s
+            )
+          : prev.attendanceSessions,
+    }));
+    setToast(`Faculty correction ${decision.toLowerCase()} within edit window.`);
   };
 
   const handleSubmitCorrection = (e: React.FormEvent) => {
@@ -765,6 +887,56 @@ export default function FacultyDashboardPage() {
               </TableWrap>
             )}
           </Card>
+
+          <Card
+            title="Bulk Attendance CSV Import (Excel/CSV Template)"
+            topAccent="cyan"
+            subtitle="Validates enrolled Roll Numbers & attendance statuses before populating register. Cannot overwrite Admin-locked sessions."
+            action={
+              <button
+                type="button"
+                onClick={() =>
+                  downloadCsv(
+                    'attendance_template.csv',
+                    ['Roll Number', 'Attendance Status'],
+                    registerStudents.map((s) => [s.rollNumber, 'Present'])
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
+              >
+                <Download className="h-3.5 w-3.5" /> Download CSV Template
+              </button>
+            }
+          >
+            <div className="space-y-3 text-xs">
+              <textarea
+                rows={4}
+                value={attCsvInput}
+                onChange={(e) => setAttCsvInput(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 p-2.5 font-mono text-xs"
+              />
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={handleValidateAttendanceCsv} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold hover:bg-slate-50">
+                  Validate & Preview Attendance CSV
+                </button>
+                {attImportPreview && attImportPreview.some((r) => r.valid) && (
+                  <button type="button" onClick={handleConfirmAttendanceCsv} className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700">
+                    Load Valid Rows ({attImportPreview.filter((r) => r.valid).length}/{attImportPreview.length})
+                  </button>
+                )}
+              </div>
+              {attImportPreview && (
+                <div className="max-h-36 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100">
+                  {attImportPreview.map((r, i) => (
+                    <div key={i} className="flex items-center justify-between px-3 py-1.5">
+                      <span className="font-mono">Row {r.row}: {r.roll} → {r.status ?? '-'}</span>
+                      <Badge tone={r.valid ? 'green' : 'red'}>{r.reason}</Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </Card>
         </div>
       )}
 
@@ -910,20 +1082,36 @@ export default function FacultyDashboardPage() {
                     <th className="px-3 py-2">Subject</th>
                     <th className="px-3 py-2">Change</th>
                     <th className="px-3 py-2">Reason</th>
-                    <th className="px-3 py-2">Status</th>
+                    <th className="px-3 py-2">Status / Window</th>
+                    <th className="px-3 py-2 text-right">Faculty Window Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
                   {myCorrections.map((c) => {
                     const st = state.students.find((s) => s.id === c.studentId);
                     const sub = state.subjects.find((s) => s.id === c.subjectId);
+                    const sess = state.attendanceSessions.find((x) => x.id === c.sessionId);
+                    const isLocked = sess?.status === 'Locked';
                     return (
                       <tr key={c.id}>
                         <td className="px-3 py-2 font-medium">{st?.rollNumber} — {st?.name}</td>
                         <td className="px-3 py-2">{sub?.code}</td>
                         <td className="px-3 py-2">{c.originalStatus} → <strong>{c.correctedStatus}</strong></td>
                         <td className="px-3 py-2 text-slate-600">{c.reason}</td>
-                        <td className="px-3 py-2"><Badge>{c.status}</Badge></td>
+                        <td className="px-3 py-2">
+                          <Badge>{c.status}</Badge>
+                          <span className="ml-1 text-[10px] text-slate-500">
+                            ({isLocked ? 'Locked -> Admin' : `Within ${state.settings.editWindowHours}h Faculty Window`})
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          {c.status === 'Pending' && !isLocked && (
+                            <div className="inline-flex gap-1">
+                              <button type="button" onClick={() => handleFacultyReviewCorrection(c.id, 'Approved')} className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] font-semibold text-white">Approve</button>
+                              <button type="button" onClick={() => handleFacultyReviewCorrection(c.id, 'Rejected')} className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white">Reject</button>
+                            </div>
+                          )}
+                        </td>
                       </tr>
                     );
                   })}
@@ -1090,33 +1278,59 @@ export default function FacultyDashboardPage() {
         </div>
       )}
 
-      {/* SESSION ROSTER MODAL */}
-      <Modal open={!!detailSessionId} onClose={() => setDetailSessionId(null)} title="Session Attendance Roster">
+      {/* SESSION ROSTER MODAL (Direct Edit Allowed Before Admin Lock) */}
+      <Modal open={!!detailSessionId} onClose={() => setDetailSessionId(null)} title="Session Attendance Roster & Direct Edit">
         {(() => {
           const s = state.attendanceSessions.find((x) => x.id === detailSessionId);
           if (!s) return null;
+          const isLocked = s.status === 'Locked';
           return (
-            <TableWrap>
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                <tr>
-                  <th className="px-3 py-2">Roll No</th>
-                  <th className="px-3 py-2">Student Name</th>
-                  <th className="px-3 py-2">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {Object.entries(s.records).map(([sid, status]) => {
-                  const st = state.students.find((x) => x.id === sid);
-                  return (
-                    <tr key={sid}>
-                      <td className="px-3 py-2 font-mono">{st?.rollNumber}</td>
-                      <td className="px-3 py-2">{st?.name}</td>
-                      <td className="px-3 py-2"><Badge>{status}</Badge></td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </TableWrap>
+            <div className="space-y-3">
+              <div className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs ${isLocked ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-blue-200 bg-blue-50 text-blue-900'}`}>
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  {isLocked ? <><Lock className="h-3.5 w-3.5" /> Locked by Admin ({s.lockedBy ?? 'Admin'}) — Direct Edits Blocked</> : `Session Status: ${s.status} — Assigned Faculty may edit directly until Admin locks`}
+                </span>
+              </div>
+              <TableWrap>
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-3 py-2">Roll No</th>
+                    <th className="px-3 py-2">Student Name</th>
+                    <th className="px-3 py-2">Status</th>
+                    <th className="px-3 py-2 text-right">Edit (Pre-Lock)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {Object.entries(s.records).map(([sid, status]) => {
+                    const st = state.students.find((x) => x.id === sid);
+                    return (
+                      <tr key={sid}>
+                        <td className="px-3 py-2 font-mono">{st?.rollNumber}</td>
+                        <td className="px-3 py-2">{st?.name}</td>
+                        <td className="px-3 py-2"><Badge tone={status === 'Present' ? 'green' : 'red'}>{status}</Badge></td>
+                        <td className="px-3 py-2 text-right">
+                          {!isLocked && (
+                            <div className="inline-flex gap-1">
+                              {(['Present', 'Absent'] as const).map((nextSt) => (
+                                <button
+                                  key={nextSt}
+                                  type="button"
+                                  disabled={status === nextSt}
+                                  onClick={() => handleEditRecordInRoster(s.id, sid, nextSt)}
+                                  className="rounded border border-slate-300 px-2 py-0.5 text-[11px] font-semibold disabled:opacity-40 hover:bg-slate-100"
+                                >
+                                  Set {nextSt}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </TableWrap>
+            </div>
           );
         })()}
       </Modal>

@@ -265,7 +265,7 @@ export class ExaminationsController {
       where: { examId, status: { not: ExamRegistrationStatus.WITHDRAWN } },
     });
     const allRecords = await this.prisma.attendanceRecord.findMany({
-      where: { session: { status: SessionStatus.SUBMITTED } },
+      where: { session: { status: { in: [SessionStatus.SUBMITTED, SessionStatus.LOCKED] } } },
       include: { session: true },
     });
     const allFees = await this.prisma.studentFeeRecord.findMany();
