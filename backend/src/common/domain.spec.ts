@@ -1,0 +1,30 @@
+import { decryptSensitive, encryptSensitive, maskAadhaar } from './crypto.util';
+import { computeAttendancePct, computeGrade, toCsv } from './domain.util';
+
+describe('CMS Domain & Security Utilities', () => {
+  it('computes attendance percentages with configurable rounding', () => {
+    expect(computeAttendancePct(3, 4, 'Round Nearest')).toBe(75);
+    expect(computeAttendancePct(2, 3, 'Floor')).toBe(66);
+    expect(computeAttendancePct(2, 3, 'Ceil')).toBe(67);
+    expect(computeAttendancePct(0, 0, 'Round Nearest')).toBe(100);
+  });
+
+  it('computes grade and pass/fail boundaries accurately', () => {
+    expect(computeGrade(95, 100)).toEqual({ grade: 'O', passed: true });
+    expect(computeGrade(40, 100)).toEqual({ grade: 'C', passed: true });
+    expect(computeGrade(39, 100)).toEqual({ grade: 'F', passed: false });
+  });
+
+  it('encrypts, decrypts, and masks Aadhaar numbers via AES-256-GCM', () => {
+    const raw = '1234-5678-4821';
+    const cipher = encryptSensitive(raw);
+    expect(cipher).not.toContain('4821');
+    expect(decryptSensitive(cipher)).toBe(raw);
+    expect(maskAadhaar(raw)).toBe('XXXX-XXXX-4821');
+  });
+
+  it('exports properly escaped CSV strings', () => {
+    const csv = toCsv(['Roll', 'Name'], [['24CSE001', 'Sharma, Aarav']]);
+    expect(csv).toBe('Roll,Name\n24CSE001,"Sharma, Aarav"');
+  });
+});

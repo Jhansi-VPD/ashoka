@@ -1,0 +1,244 @@
+import {
+  BadRequestException,
+  Body,
+  ConflictException,
+  Controller,
+  Get,
+  Module,
+  NotFoundException,
+  Param,
+  Post,
+  Query,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ExamStatus, MarksWorkflowStatus, NotificationType, UserRole } from '@prisma/client';
+import { IsArray, IsInt, IsOptional, IsString, Max, Min, ValidateNested } from 'class-validator';
+import { Type } from 'class-transformer';
+import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
+import { AuditService } from '../common/audit.module';
+import { computeGrade } from '../common/domain.util';
+import { StorageService } from '../common/storage.module';
+import { PrismaService } from '../prisma/prisma.service';
+
+class EnterMarkDto {
+  @IsString() studentId!: string;
+  @IsString() subjectId!: string;
+  @IsInt() @Min(0) marksObtained!: number;
+  @IsOptional() @IsInt() @Min(1) @Max(500) maxMarks?: number;
+}
+
+class BulkMarkRowDto {
+  @IsString() rollNumber!: string;
+  @IsString() subjectCode!: string;
+  @IsInt() marksObtained!: number;
+}
+
+class BulkImportDto {
+  @IsArray() @ValidateNested({ each: true }) @Type(() => BulkMarkRowDto) rows!: BulkMarkRowDto[];
+}
+
+@ApiTags('Results')
+@ApiBearerAuth()
+@Controller()
+export class ResultsController {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+    private readonly storage: StorageService
+  ) {}
+
+  @Roles(UserRole.EXAMINATION)
+  @Post('examinations/:id/marks')
+  async upsertMark(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Body() dto: EnterMarkDto) {
+    const sub = await this.prisma.subject.findUnique({ where: { id: dto.subjectId } });
+    const max = dto.maxMarks ?? sub?.maxMarks ?? 100;
+    if (dto.marksObtained < 0 || dto.marksObtained > max) {
+      throw new BadRequestException(`Marks must be between 0 and ${max}`);
+    }
+    const { grade } = computeGrade(dto.marksObtained, max);
+    const saved = await this.prisma.marksRecord.upsert({
+      where: { examId_studentId_subjectId: { examId, studentId: dto.studentId, subjectId: dto.subjectId } },
+      update: { marksObtained: dto.marksObtained, maxMarks: max, grade, status: MarksWorkflowStatus.DRAFT },
+      create: { examId, studentId: dto.studentId, subjectId: dto.subjectId, marksObtained: dto.marksObtained, maxMarks: max, grade },
+    });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'ENTER_MARKS',
+      module: 'Results',
+      entityId: saved.id,
+      details: `Exam ${examId}, Student ${dto.studentId}, Marks ${dto.marksObtained}/${max}`,
+    });
+    return saved;
+  }
+
+  @Roles(UserRole.EXAMINATION)
+  @Post('examinations/:id/marks/import')
+  async bulkImport(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Body() dto: BulkImportDto) {
+    const batchId = `BATCH-${Date.now().toString(36).toUpperCase()}`;
+    const errors: { row: BulkMarkRowDto; reason: string }[] = [];
+    let imported = 0;
+
+    for (const row of dto.rows) {
+      const st = await this.prisma.student.findUnique({ where: { rollNumber: row.rollNumber } });
+      const sub = await this.prisma.subject.findUnique({ where: { code: row.subjectCode } });
+      if (!st) {
+        errors.push({ row, reason: 'Unknown roll number' });
+        continue;
+      }
+      if (!sub) {
+        errors.push({ row, reason: 'Unknown subject code' });
+        continue;
+      }
+      if (row.marksObtained < 0 || row.marksObtained > sub.maxMarks) {
+        errors.push({ row, reason: `Marks out of range (0-${sub.maxMarks})` });
+        continue;
+      }
+      const { grade } = computeGrade(row.marksObtained, sub.maxMarks);
+      await this.prisma.marksRecord.upsert({
+        where: { examId_studentId_subjectId: { examId, studentId: st.id, subjectId: sub.id } },
+        update: { marksObtained: row.marksObtained, maxMarks: sub.maxMarks, grade, status: MarksWorkflowStatus.SUBMITTED, importBatchId: batchId },
+        create: { examId, studentId: st.id, subjectId: sub.id, marksObtained: row.marksObtained, maxMarks: sub.maxMarks, grade, status: MarksWorkflowStatus.SUBMITTED, importBatchId: batchId },
+      });
+      imported++;
+    }
+
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'BULK_IMPORT_MARKS',
+      module: 'Results',
+      entityId: examId,
+      details: `Batch ${batchId}: ${imported} imported, ${errors.length} invalid`,
+    });
+    return { batchId, imported, errors };
+  }
+
+  @Roles(UserRole.EXAMINATION)
+  @Post('examinations/:id/results/submit')
+  submitBatch(@Param('id') examId: string) {
+    return this.prisma.marksRecord.updateMany({ where: { examId }, data: { status: MarksWorkflowStatus.SUBMITTED } });
+  }
+
+  @Roles(UserRole.EXAMINATION)
+  @Post('examinations/:id/results/review')
+  reviewBatch(@Param('id') examId: string) {
+    return this.prisma.marksRecord.updateMany({ where: { examId, status: MarksWorkflowStatus.SUBMITTED }, data: { status: MarksWorkflowStatus.REVIEWED } });
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Post('examinations/:id/results/approve')
+  async approveBatch(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
+    const res = await this.prisma.marksRecord.updateMany({ where: { examId }, data: { status: MarksWorkflowStatus.APPROVED } });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'APPROVE_RESULTS',
+      module: 'Results',
+      entityId: examId,
+      details: `Approved ${res.count} marks record(s)`,
+    });
+    return res;
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Post('examinations/:id/results/publish')
+  async publishResults(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
+    const marks = await this.prisma.marksRecord.findMany({ where: { examId } });
+    if (marks.length === 0) throw new ConflictException('No marks records found to publish');
+
+    const studentIds = Array.from(new Set(marks.map((m) => m.studentId)));
+    await this.prisma.$transaction(async (tx) => {
+      await tx.marksRecord.updateMany({ where: { examId }, data: { status: MarksWorkflowStatus.PUBLISHED } });
+      await tx.examination.update({ where: { id: examId }, data: { status: ExamStatus.RESULTS_PUBLISHED } });
+
+      for (const studentId of studentIds) {
+        const sMarks = marks.filter((m) => m.studentId === studentId);
+        const totalMarks = sMarks.reduce((a, b) => a + b.marksObtained, 0);
+        const maxMarks = sMarks.reduce((a, b) => a + b.maxMarks, 0);
+        const overallPass = sMarks.every((m) => m.grade !== 'F');
+        const memoNumber = `MEMO-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 89999)}`;
+        await tx.marksMemo.upsert({
+          where: { examId_studentId: { examId, studentId } },
+          update: { totalMarks, maxMarks, overallPass },
+          create: {
+            examId,
+            studentId,
+            memoNumber,
+            totalMarks,
+            maxMarks,
+            overallPass,
+            documentUri: this.storage.buildPrivateUri('marks-memos', studentId, `${memoNumber}.pdf`),
+          },
+        });
+      }
+
+      await tx.notification.create({
+        data: {
+          title: 'Official Results & Marks Memos Released',
+          message: 'Your semester examination results and official Marks Memo are now available.',
+          type: NotificationType.EXAM,
+          targetRoles: [UserRole.STUDENT],
+          createdBy: user.name,
+        },
+      });
+    });
+
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'PUBLISH_RESULTS',
+      module: 'Results',
+      entityId: examId,
+      details: `Published results and generated ${studentIds.length} Marks Memo(s)`,
+    });
+    return { publishedStudents: studentIds.length };
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Get('examinations/:id/results')
+  getExamResults(@Param('id') examId: string) {
+    return this.prisma.marksRecord.findMany({
+      where: { examId },
+      include: { student: { select: { rollNumber: true, name: true } }, subject: true },
+    });
+  }
+
+  @Roles(UserRole.STUDENT)
+  @Get('results/me')
+  myReleasedResults(@CurrentUser() user: AuthUser, @Query('examId') examId?: string) {
+    if (!user.studentId) throw new NotFoundException('Student profile not linked');
+    return this.prisma.marksRecord.findMany({
+      where: {
+        studentId: user.studentId,
+        status: MarksWorkflowStatus.PUBLISHED,
+        ...(examId ? { examId } : {}),
+      },
+      include: { subject: true, exam: true },
+    });
+  }
+
+  @Roles(UserRole.STUDENT)
+  @Get('results/me/history')
+  async myMemos(@CurrentUser() user: AuthUser) {
+    if (!user.studentId) throw new NotFoundException('Student profile not linked');
+    const memos = await this.prisma.marksMemo.findMany({
+      where: { studentId: user.studentId },
+      include: { exam: true },
+      orderBy: { publishedAt: 'desc' },
+    });
+    return Promise.all(
+      memos.map(async (m) => ({
+        ...m,
+        signedUrl: m.documentUri ? await this.storage.getSignedUrl(m.documentUri) : null,
+      }))
+    );
+  }
+}
+
+@Module({ controllers: [ResultsController] })
+export class ResultsModule {}

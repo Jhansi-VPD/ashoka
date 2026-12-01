@@ -1,0 +1,596 @@
+import {
+  BadRequestException,
+  Body,
+  ConflictException,
+  Controller,
+  Get,
+  Module,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import {
+  AttendanceStatus,
+  CondonationStatus,
+  EligibilityStatus,
+  ExamRegistrationStatus,
+  ExamStatus,
+  ExamType,
+  FeeCategory,
+  NotificationType,
+  SessionStatus,
+  UserRole,
+} from '@prisma/client';
+import { IsArray, IsBoolean, IsEnum, IsInt, IsOptional, IsString } from 'class-validator';
+import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
+import { AuditService } from '../common/audit.module';
+import { computeAttendancePct } from '../common/domain.util';
+import { StorageService } from '../common/storage.module';
+import { PrismaService } from '../prisma/prisma.service';
+
+class CreateExamDto {
+  @IsString() name!: string;
+  @IsEnum(ExamType) type!: ExamType;
+  @IsString() academicYearId!: string;
+  @IsString() semesterId!: string;
+  @IsString() courseId!: string;
+  @IsString() branchId!: string;
+  @IsArray() subjectIds!: string[];
+  @IsString() regStart!: string;
+  @IsString() regEnd!: string;
+  @IsString() examStart!: string;
+  @IsString() examEnd!: string;
+  @IsOptional() @IsArray() shifts?: string[];
+  @IsOptional() @IsInt() minAttendancePct?: number;
+  @IsOptional() @IsBoolean() condonationAllowed?: boolean;
+  @IsOptional() @IsInt() examFeePaise?: number;
+  @IsOptional() @IsInt() condonationFeePaise?: number;
+}
+
+class RegisterExamDto {
+  @IsArray() subjectIds!: string[];
+}
+
+class ExamNotifDto {
+  @IsString() title!: string;
+  @IsString() message!: string;
+}
+
+class CreateRoomDto {
+  @IsString() roomNumber!: string;
+  @IsString() building!: string;
+  @IsInt() capacity!: number;
+  @IsOptional() @IsBoolean() accessible?: boolean;
+}
+
+@ApiTags('Examinations')
+@ApiBearerAuth()
+@Controller()
+export class ExaminationsController {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+    private readonly storage: StorageService
+  ) {}
+
+  @Get('examinations')
+  listExams(@Query('type') type?: ExamType) {
+    return this.prisma.examination.findMany({
+      where: { ...(type ? { type } : {}) },
+      include: { subjects: { include: { subject: true } }, semester: true, branch: true },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Post('examinations')
+  async createExam(@CurrentUser() user: AuthUser, @Body() dto: CreateExamDto) {
+    const exam = await this.prisma.examination.create({
+      data: {
+        name: dto.name,
+        type: dto.type,
+        academicYearId: dto.academicYearId,
+        semesterId: dto.semesterId,
+        courseId: dto.courseId,
+        branchId: dto.branchId,
+        regStart: dto.regStart,
+        regEnd: dto.regEnd,
+        examStart: dto.examStart,
+        examEnd: dto.examEnd,
+        shifts: dto.shifts ?? ['Morning (09:30 - 12:30)', 'Afternoon (14:00 - 17:00)'],
+        minAttendancePct: dto.type === ExamType.SUPPLEMENTARY ? 0 : dto.minAttendancePct ?? 75,
+        condonationAllowed: dto.condonationAllowed ?? dto.type === ExamType.REGULAR,
+        examFeePaise: dto.examFeePaise ?? 250000,
+        condonationFeePaise: dto.condonationFeePaise ?? 150000,
+        status: ExamStatus.REGISTRATION_OPEN,
+        subjects: { create: dto.subjectIds.map((subjectId) => ({ subjectId })) },
+      },
+      include: { subjects: true },
+    });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'CREATE_EXAMINATION',
+      module: 'Examinations',
+      entityId: exam.id,
+      details: `${exam.type}: ${exam.name}`,
+    });
+    return exam;
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Patch('examinations/:id')
+  updateStatus(@Param('id') id: string, @Body('status') status: ExamStatus) {
+    return this.prisma.examination.update({ where: { id }, data: { status } });
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Post('examinations/:id/notifications')
+  async publishNotification(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ExamNotifDto) {
+    const exam = await this.prisma.examination.findUnique({ where: { id } });
+    if (!exam) throw new NotFoundException('Examination not found');
+    return this.prisma.notification.create({
+      data: {
+        title: dto.title,
+        message: dto.message,
+        type: NotificationType.EXAM,
+        targetRoles: [UserRole.STUDENT, UserRole.EXAMINATION],
+        createdBy: user.name,
+      },
+    });
+  }
+
+  @Roles(UserRole.STUDENT)
+  @Post('examinations/:id/register')
+  async register(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Body() dto: RegisterExamDto) {
+    if (!user.studentId) throw new NotFoundException('Student profile not linked');
+    const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
+    if (!exam) throw new NotFoundException('Examination not found');
+    if (exam.status !== ExamStatus.REGISTRATION_OPEN) {
+      throw new ConflictException('Registration window is not open');
+    }
+    const existing = await this.prisma.examRegistration.findUnique({
+      where: { examId_studentId: { examId, studentId: user.studentId } },
+    });
+    if (existing) throw new ConflictException('Duplicate registration not allowed');
+    if (!dto.subjectIds?.length) throw new BadRequestException('Select at least one subject');
+
+    const examFeeDue = await this.prisma.studentFeeRecord.findFirst({
+      where: { studentId: user.studentId, category: FeeCategory.EXAMINATION_FEE, semesterId: exam.semesterId },
+    });
+    const feePaid = examFeeDue ? examFeeDue.status === 'PAID' : exam.examFeePaise === 0;
+    const appNo = `APP-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 8999)}`;
+
+    return this.prisma.$transaction(async (tx) => {
+      if (!examFeeDue && exam.examFeePaise > 0) {
+        let fs = await tx.feeStructure.findFirst({ where: { category: FeeCategory.EXAMINATION_FEE, semesterId: exam.semesterId } });
+        if (!fs) {
+          fs = await tx.feeStructure.create({
+            data: {
+              name: `${exam.name} Fee`,
+              category: FeeCategory.EXAMINATION_FEE,
+              academicYearId: exam.academicYearId,
+              courseId: exam.courseId,
+              branchId: exam.branchId,
+              semesterId: exam.semesterId,
+              amountPaise: exam.examFeePaise,
+              dueDate: exam.regEnd,
+              description: 'Examination fee',
+            },
+          });
+        }
+        await tx.studentFeeRecord.create({
+          data: {
+            studentId: user.studentId!,
+            feeStructureId: fs.id,
+            feeName: `${exam.name} Fee`,
+            category: FeeCategory.EXAMINATION_FEE,
+            academicYearId: exam.academicYearId,
+            semesterId: exam.semesterId,
+            assignedPaise: exam.examFeePaise,
+            outstandingPaise: exam.examFeePaise,
+            dueDate: exam.regEnd,
+          },
+        });
+      }
+      return tx.examRegistration.create({
+        data: {
+          examId,
+          studentId: user.studentId!,
+          applicationNo: appNo,
+          subjectIds: dto.subjectIds,
+          feePaid,
+          status: feePaid ? ExamRegistrationStatus.CONFIRMED : ExamRegistrationStatus.PENDING_PAYMENT,
+        },
+      });
+    });
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Get('examinations/:id/registrations')
+  listRegistrations(@Param('id') examId: string) {
+    return this.prisma.examRegistration.findMany({
+      where: { examId },
+      include: { student: { select: { rollNumber: true, name: true, status: true } } },
+    });
+  }
+
+  // Eligibility Engine
+  private async evaluateExamInternal(examId: string) {
+    const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
+    if (!exam) throw new NotFoundException('Examination not found');
+    const roundingSetting = await this.prisma.institutionSetting.findUnique({ where: { key: 'roundingMethod' } });
+    const roundingMethod = String(roundingSetting?.value ?? 'Round Nearest');
+
+    const regs = await this.prisma.examRegistration.findMany({
+      where: { examId, status: ExamRegistrationStatus.CONFIRMED },
+    });
+    const allRecords = await this.prisma.attendanceRecord.findMany({
+      where: { session: { status: SessionStatus.SUBMITTED } },
+      include: { session: true },
+    });
+
+    const results = [];
+    for (const reg of regs) {
+      for (const subjectId of reg.subjectIds) {
+        const subRecs = allRecords.filter((r) => r.studentId === reg.studentId && r.session.subjectId === subjectId);
+        const conducted = subRecs.length;
+        const attended = subRecs.filter((r) => r.status === AttendanceStatus.PRESENT).length;
+        const pct = computeAttendancePct(attended, conducted, roundingMethod);
+        const reqPct = exam.type === ExamType.SUPPLEMENTARY ? 0 : exam.minAttendancePct;
+
+        const prev = await this.prisma.eligibilityRecord.findUnique({
+          where: { examId_studentId_subjectId: { examId, studentId: reg.studentId, subjectId } },
+        });
+        const overridePaid = prev?.condonationStatus === CondonationStatus.APPROVED_AND_PAID;
+        const eligible = pct >= reqPct || overridePaid;
+
+        const saved = await this.prisma.eligibilityRecord.upsert({
+          where: { examId_studentId_subjectId: { examId, studentId: reg.studentId, subjectId } },
+          update: {
+            attendedClasses: attended,
+            conductedClasses: conducted,
+            attendancePct: pct,
+            requiredPct: reqPct,
+            status: overridePaid ? EligibilityStatus.APPROVED_OVERRIDE : eligible ? EligibilityStatus.ELIGIBLE : EligibilityStatus.INELIGIBLE,
+            reasonCode: overridePaid ? 'CONDONATION_PAID_AND_APPROVED' : eligible ? 'MEETS_THRESHOLD' : 'ATTENDANCE_SHORTAGE',
+            evaluatedAt: new Date(),
+          },
+          create: {
+            examId,
+            studentId: reg.studentId,
+            subjectId,
+            attendedClasses: attended,
+            conductedClasses: conducted,
+            attendancePct: pct,
+            requiredPct: reqPct,
+            status: overridePaid ? EligibilityStatus.APPROVED_OVERRIDE : eligible ? EligibilityStatus.ELIGIBLE : EligibilityStatus.INELIGIBLE,
+            reasonCode: overridePaid ? 'CONDONATION_PAID_AND_APPROVED' : eligible ? 'MEETS_THRESHOLD' : 'ATTENDANCE_SHORTAGE',
+          },
+        });
+        results.push(saved);
+      }
+    }
+    return results;
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Post('examinations/:id/eligibility/check')
+  async runEligibility(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
+    const evaluated = await this.evaluateExamInternal(examId);
+    await this.prisma.examination.update({
+      where: { id: examId },
+      data: { status: ExamStatus.ELIGIBILITY_EVALUATED },
+    });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'RUN_ELIGIBILITY_ENGINE',
+      module: 'Examinations',
+      entityId: examId,
+      details: `Evaluated ${evaluated.length} subject eligibility record(s)`,
+    });
+    return { count: evaluated.length, records: evaluated };
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Get('examinations/:id/eligibility')
+  getEligibility(@Param('id') examId: string) {
+    return this.prisma.eligibilityRecord.findMany({
+      where: { examId },
+      include: { student: { select: { rollNumber: true, name: true } }, subject: true },
+    });
+  }
+
+  @Roles(UserRole.STUDENT)
+  @Get('eligibility/me')
+  myEligibility(@CurrentUser() user: AuthUser, @Query('examId') examId?: string) {
+    if (!user.studentId) throw new NotFoundException('Student profile not linked');
+    return this.prisma.eligibilityRecord.findMany({
+      where: { studentId: user.studentId, ...(examId ? { examId } : {}) },
+      include: { subject: true, exam: true },
+    });
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Post('examinations/:id/eligibility/:eligId/condonation')
+  async approveCondonation(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Param('eligId') eligId: string) {
+    const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
+    const elig = await this.prisma.eligibilityRecord.findUnique({ where: { id: eligId } });
+    if (!exam || !elig) throw new NotFoundException('Record not found');
+    if (!exam.condonationAllowed) throw new BadRequestException('Condonation not allowed for this exam');
+
+    const condFee = await this.prisma.studentFeeRecord.findFirst({
+      where: { studentId: elig.studentId, category: FeeCategory.CONDONATION_FEE, semesterId: exam.semesterId },
+    });
+    const paid = condFee?.status === 'PAID' || exam.condonationFeePaise === 0;
+
+    return this.prisma.$transaction(async (tx) => {
+      if (!condFee && exam.condonationFeePaise > 0) {
+        let fs = await tx.feeStructure.findFirst({ where: { category: FeeCategory.CONDONATION_FEE, semesterId: exam.semesterId } });
+        if (!fs) {
+          fs = await tx.feeStructure.create({
+            data: {
+              name: `Attendance Condonation Fee — ${exam.name}`,
+              category: FeeCategory.CONDONATION_FEE,
+              academicYearId: exam.academicYearId,
+              courseId: exam.courseId,
+              branchId: exam.branchId,
+              semesterId: exam.semesterId,
+              amountPaise: exam.condonationFeePaise,
+              dueDate: exam.examStart,
+              description: 'Condonation fee',
+            },
+          });
+        }
+        await tx.studentFeeRecord.create({
+          data: {
+            studentId: elig.studentId,
+            feeStructureId: fs.id,
+            feeName: `Attendance Condonation Fee — ${exam.name}`,
+            category: FeeCategory.CONDONATION_FEE,
+            academicYearId: exam.academicYearId,
+            semesterId: exam.semesterId,
+            assignedPaise: exam.condonationFeePaise,
+            outstandingPaise: exam.condonationFeePaise,
+            dueDate: exam.examStart,
+          },
+        });
+      }
+      return tx.eligibilityRecord.update({
+        where: { id: eligId },
+        data: {
+          status: paid ? EligibilityStatus.APPROVED_OVERRIDE : EligibilityStatus.INELIGIBLE,
+          condonationStatus: paid ? CondonationStatus.APPROVED_AND_PAID : CondonationStatus.REQUESTED,
+          reasonCode: paid ? 'CONDONATION_PAID_AND_APPROVED' : 'AWAITING_CONDONATION_FEE',
+          approvedBy: user.name,
+        },
+      });
+    });
+  }
+
+  // Timetable & Seating
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Post('examinations/:id/timetable/generate')
+  async generateTimetable(@Param('id') examId: string) {
+    const exam = await this.prisma.examination.findUnique({ where: { id: examId }, include: { subjects: true } });
+    if (!exam) throw new NotFoundException('Examination not found');
+    const base = new Date(exam.examStart);
+
+    await this.prisma.examTimetableSlot.deleteMany({ where: { examId } });
+    const slots = [];
+    for (let i = 0; i < exam.subjects.length; i++) {
+      const d = new Date(base);
+      d.setDate(d.getDate() + i * 2);
+      const created = await this.prisma.examTimetableSlot.create({
+        data: {
+          examId,
+          subjectId: exam.subjects[i].subjectId,
+          date: d.toISOString().slice(0, 10),
+          shift: i % 2 === 0 ? 'Morning (09:30 - 12:30)' : 'Afternoon (14:00 - 17:00)',
+        },
+      });
+      slots.push(created);
+    }
+    return slots;
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Post('examinations/:id/timetable/approve')
+  async approveTimetable(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
+    const slots = await this.prisma.examTimetableSlot.findMany({ where: { examId } });
+    const regs = await this.prisma.examRegistration.findMany({ where: { examId, status: ExamRegistrationStatus.CONFIRMED } });
+
+    // Clash detection across student subject pairs
+    for (let i = 0; i < slots.length; i++) {
+      for (let j = i + 1; j < slots.length; j++) {
+        if (slots[i].date === slots[j].date && slots[i].shift === slots[j].shift) {
+          const clash = regs.some(
+            (r) => r.subjectIds.includes(slots[i].subjectId) && r.subjectIds.includes(slots[j].subjectId)
+          );
+          if (clash) {
+            throw new ConflictException(`Student clash detected on ${slots[i].date} (${slots[i].shift})`);
+          }
+        }
+      }
+    }
+
+    await this.prisma.examTimetableSlot.updateMany({ where: { examId }, data: { approved: true, published: true } });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'PUBLISH_EXAM_TIMETABLE',
+      module: 'Examinations',
+      entityId: examId,
+      details: `Approved & published ${slots.length} timetable slot(s)`,
+    });
+    return { approved: slots.length };
+  }
+
+  @Get('exam-rooms')
+  listRooms() {
+    return this.prisma.examRoom.findMany({ orderBy: { roomNumber: 'asc' } });
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Post('exam-rooms')
+  createRoom(@Body() dto: CreateRoomDto) {
+    return this.prisma.examRoom.create({ data: dto });
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Post('examinations/:id/seating/generate')
+  async generateSeating(@Param('id') examId: string) {
+    const slots = await this.prisma.examTimetableSlot.findMany({ where: { examId } });
+    const rooms = await this.prisma.examRoom.findMany({ where: { status: 'Available' } });
+    const regs = await this.prisma.examRegistration.findMany({ where: { examId, status: ExamRegistrationStatus.CONFIRMED } });
+    if (!slots.length || !rooms.length) throw new BadRequestException('Timetable slots and rooms required');
+
+    await this.prisma.seatingAllocation.deleteMany({ where: { examId } });
+    const allocations = [];
+    for (const slot of slots) {
+      const candidates = regs.filter((r) => r.subjectIds.includes(slot.subjectId));
+      let roomIdx = 0;
+      let seatNo = 1;
+      for (const reg of candidates) {
+        while (roomIdx < rooms.length && seatNo > rooms[roomIdx].capacity) {
+          roomIdx++;
+          seatNo = 1;
+        }
+        const room = rooms[roomIdx];
+        if (!room) throw new ConflictException('Insufficient total room capacity for seating');
+        const created = await this.prisma.seatingAllocation.create({
+          data: {
+            examId,
+            slotId: slot.id,
+            roomId: room.id,
+            studentId: reg.studentId,
+            seatNumber: `${room.roomNumber}-S${String(seatNo).padStart(2, '0')}`,
+          },
+        });
+        allocations.push(created);
+        seatNo++;
+      }
+    }
+    return allocations;
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Post('examinations/:id/seating/approve')
+  async approveSeating(@Param('id') examId: string) {
+    await this.prisma.seatingAllocation.updateMany({ where: { examId }, data: { approved: true } });
+    await this.prisma.examination.update({ where: { id: examId }, data: { status: ExamStatus.TIMETABLE_SEATING_APPROVED } });
+    return { approved: true };
+  }
+
+  // Hall Tickets (always revalidates latest eligibility!)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Post('examinations/:id/hall-tickets/generate')
+  async generateHallTickets(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
+    const evaluated = await this.evaluateExamInternal(examId);
+    const regs = await this.prisma.examRegistration.findMany({ where: { examId, status: ExamRegistrationStatus.CONFIRMED } });
+
+    const generated = [];
+    let blocked = 0;
+    for (const reg of regs) {
+      const stuEligs = evaluated.filter((e) => e.studentId === reg.studentId);
+      const ok =
+        stuEligs.length > 0 &&
+        stuEligs.every((e) => e.status === EligibilityStatus.ELIGIBLE || e.status === EligibilityStatus.APPROVED_OVERRIDE);
+      if (!ok) {
+        blocked++;
+        continue;
+      }
+      const existing = await this.prisma.hallTicket.findUnique({ where: { examId_studentId: { examId, studentId: reg.studentId } } });
+      if (!existing) {
+        const ticketNumber = `HT-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 89999)}`;
+        const ht = await this.prisma.hallTicket.create({
+          data: {
+            examId,
+            studentId: reg.studentId,
+            ticketNumber,
+            documentUri: this.storage.buildPrivateUri('hall-tickets', reg.studentId, `${ticketNumber}.pdf`),
+          },
+        });
+        generated.push(ht);
+      }
+    }
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'GENERATE_HALL_TICKETS',
+      module: 'Examinations',
+      entityId: examId,
+      details: `Generated ${generated.length}, blocked ${blocked} ineligible`,
+    });
+    return { generated: generated.length, blocked };
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Post('examinations/:id/hall-tickets/publish')
+  async publishHallTickets(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
+    await this.prisma.hallTicket.updateMany({ where: { examId, status: 'Generated' }, data: { status: 'Published' } });
+    await this.prisma.notification.create({
+      data: {
+        title: 'Examination Hall Tickets Released',
+        message: 'Eligible students may now view and download their hall tickets.',
+        type: NotificationType.EXAM,
+        targetRoles: [UserRole.STUDENT],
+        createdBy: user.name,
+      },
+    });
+    return { published: true };
+  }
+
+  @Roles(UserRole.STUDENT)
+  @Get('hall-tickets/me')
+  async myHallTickets(@CurrentUser() user: AuthUser) {
+    if (!user.studentId) throw new NotFoundException('Student profile not linked');
+    const tickets = await this.prisma.hallTicket.findMany({
+      where: { studentId: user.studentId, status: 'Published' },
+      include: { exam: true },
+    });
+    return Promise.all(
+      tickets.map(async (t) => ({
+        ...t,
+        signedUrl: t.documentUri ? await this.storage.getSignedUrl(t.documentUri) : null,
+      }))
+    );
+  }
+
+  @Roles(UserRole.STUDENT)
+  @Get('exam-schedule/me')
+  async mySchedule(@CurrentUser() user: AuthUser) {
+    if (!user.studentId) throw new NotFoundException('Student profile not linked');
+    const regs = await this.prisma.examRegistration.findMany({
+      where: { studentId: user.studentId, status: ExamRegistrationStatus.CONFIRMED },
+    });
+    const examIds = regs.map((r) => r.examId);
+    return this.prisma.examTimetableSlot.findMany({
+      where: { examId: { in: examIds }, published: true },
+      include: {
+        subject: true,
+        exam: true,
+        seatingAllocations: { where: { studentId: user.studentId, approved: true }, include: { room: true } },
+      },
+    });
+  }
+
+  @Get('supplementary-examinations')
+  listSupplementary() {
+    return this.prisma.examination.findMany({
+      where: { type: ExamType.SUPPLEMENTARY },
+      include: { registrations: { include: { student: { select: { id: true, rollNumber: true, name: true, status: true } } } } },
+    });
+  }
+}
+
+@Module({ controllers: [ExaminationsController] })
+export class ExaminationsModule {}

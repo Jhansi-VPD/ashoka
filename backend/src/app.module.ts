@@ -1,0 +1,50 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { AcademicsModule } from './academics/academics.module';
+import { AdminModule } from './admin/admin.module';
+import { AttendanceModule } from './attendance/attendance.module';
+import { AuthModule } from './auth/auth.module';
+import { JwtAuthGuard } from './auth/jwt-auth.guard';
+import { RolesGuard } from './auth/roles.guard';
+import { AuditModule } from './common/audit.module';
+import { GlobalExceptionFilter } from './common/http-exception.filter';
+import { StorageModule } from './common/storage.module';
+import { ExaminationsModule } from './examinations/examinations.module';
+import { FacultyModule } from './faculty/faculty.module';
+import { FeesModule } from './fees/fees.module';
+import { HealthController } from './health/health.controller';
+import { NotificationsModule } from './notifications/notifications.module';
+import { PrismaModule } from './prisma/prisma.module';
+import { ReportsModule } from './reports/reports.module';
+import { RequestsModule } from './requests/requests.module';
+import { ResultsModule } from './results/results.module';
+import { StudentsModule } from './students/students.module';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true }),
+    PrismaModule,
+    AuditModule,
+    StorageModule,
+    AuthModule,
+    StudentsModule,
+    AcademicsModule,
+    FacultyModule,
+    AttendanceModule,
+    RequestsModule,
+    ExaminationsModule,
+    ResultsModule,
+    FeesModule,
+    NotificationsModule,
+    ReportsModule,
+    AdminModule,
+  ],
+  controllers: [HealthController],
+  providers: [
+    { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: RolesGuard },
+    { provide: APP_FILTER, useClass: GlobalExceptionFilter },
+  ],
+})
+export class AppModule {}
