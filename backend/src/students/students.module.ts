@@ -19,7 +19,7 @@ import { IsArray, IsBoolean, IsEmail, IsInt, IsOptional, IsString, Min } from 'c
 import { AuthUser, CurrentUser, Permissions, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
 import { decryptSensitive, encryptSensitive, maskAadhaar } from '../common/crypto.util';
-import { formatRollNumber, validateStudentRowInput } from '../common/domain.util';
+import { DEFAULT_INITIAL_PASSWORD, formatRollNumber, validateStudentRowInput } from '../common/domain.util';
 import { PrismaService } from '../prisma/prisma.service';
 
 class UpdateSelfProfileDto {
@@ -357,11 +357,12 @@ export class StudentsController {
     if (dto.provisionAccount !== false) {
       const existingUser = await tx.user.findUnique({ where: { email } });
       if (!existingUser) {
-        const passwordHash = await bcrypt.hash('Student@123', 10);
+        const passwordHash = await bcrypt.hash(DEFAULT_INITIAL_PASSWORD, 10);
         const createdUser = await tx.user.create({
           data: {
             email,
             passwordHash,
+            mustResetPassword: true,
             name: dto.name.trim(),
             role: UserRole.STUDENT,
             permissions: ['student.self.view', 'student.self.edit_contact', 'exam.register', 'fee.pay'],

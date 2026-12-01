@@ -60,6 +60,7 @@ CREATE TABLE "User" (
     "id" UUID NOT NULL,
     "email" TEXT NOT NULL,
     "passwordHash" TEXT NOT NULL,
+    "mustResetPassword" BOOLEAN NOT NULL DEFAULT false,
     "name" TEXT NOT NULL,
     "role" "UserRole" NOT NULL,
     "active" BOOLEAN NOT NULL DEFAULT true,

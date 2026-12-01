@@ -6,6 +6,8 @@ import type {
   StudentFeeRecord,
 } from '../types/cms';
 
+export const DEFAULT_INITIAL_PASSWORD = 'Ashoka@123';
+
 export function computeAttendancePct(
   attended: number,
   conducted: number,

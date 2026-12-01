@@ -6,6 +6,7 @@ import {
   Bell,
   ChevronDown,
   GraduationCap,
+  KeyRound,
   LogOut,
   Menu,
   Search,
@@ -13,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { roleDashboardPath, useCms } from '@/context/CmsContext';
-import { getUserAvatarPath } from '@/lib/cmsUtils';
+import { DEFAULT_INITIAL_PASSWORD, getUserAvatarPath } from '@/lib/cmsUtils';
 import { Role } from '@/types/cms';
 
 export interface NavItem {
@@ -45,11 +46,16 @@ export function DashboardShell({
   onSelectTab: (id: string) => void;
   children: React.ReactNode;
 }) {
-  const { state, currentUser, hydrated, logout, markNotificationRead } = useCms();
+  const { state, currentUser, hydrated, logout, changePassword, markNotificationRead } = useCms();
   const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [pwOpen, setPwOpen] = useState(false);
+  const [curPw, setCurPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [confirmPw, setConfirmPw] = useState('');
+  const [pwFeedback, setPwFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [navSearch, setNavSearch] = useState('');
 
   useEffect(() => {
@@ -384,34 +390,127 @@ export function DashboardShell({
                       </div>
                     )}
                   </div>
-                  <div className="pt-2 border-t border-slate-100 flex items-center gap-2">
-                    {hasProfileTab && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSelectTab('profile');
-                          setProfileOpen(false);
-                        }}
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
-                      >
-                        <UserIcon className="h-3.5 w-3.5" />
-                        My Profile
-                      </button>
-                    )}
+                  <div className="pt-2 border-t border-slate-100 space-y-2">
                     <button
                       type="button"
-                      onClick={handleLogout}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      onClick={() => {
+                        setPwOpen((v) => !v);
+                        setPwFeedback(null);
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-1.5 text-xs font-semibold text-[#0052CC] hover:bg-blue-100/70"
                     >
-                      <LogOut className="h-3.5 w-3.5" />
-                      Sign Out
+                      <KeyRound className="h-3.5 w-3.5" />
+                      {pwOpen ? 'Hide Password Reset' : 'Reset Password'}
                     </button>
+
+                    {pwOpen && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (newPw !== confirmPw) {
+                            setPwFeedback({ ok: false, text: 'New password and confirmation do not match.' });
+                            return;
+                          }
+                          const res = changePassword(curPw, newPw);
+                          setPwFeedback({ ok: res.ok, text: res.message });
+                          if (res.ok) {
+                            setCurPw('');
+                            setNewPw('');
+                            setConfirmPw('');
+                          }
+                        }}
+                        className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs"
+                      >
+                        <input
+                          type="password"
+                          required
+                          value={curPw}
+                          onChange={(e) => setCurPw(e.target.value)}
+                          placeholder="Current / Initial Password"
+                          className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                        />
+                        <input
+                          type="password"
+                          required
+                          minLength={6}
+                          value={newPw}
+                          onChange={(e) => setNewPw(e.target.value)}
+                          placeholder="New Password (min 6 chars)"
+                          className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                        />
+                        <input
+                          type="password"
+                          required
+                          minLength={6}
+                          value={confirmPw}
+                          onChange={(e) => setConfirmPw(e.target.value)}
+                          placeholder="Confirm New Password"
+                          className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                        />
+                        {pwFeedback && (
+                          <p className={`text-[11px] font-medium ${pwFeedback.ok ? 'text-emerald-700' : 'text-rose-600'}`}>
+                            {pwFeedback.text}
+                          </p>
+                        )}
+                        <button
+                          type="submit"
+                          className="w-full rounded bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC]"
+                        >
+                          Update Password
+                        </button>
+                      </form>
+                    )}
+
+                    <div className="flex items-center gap-2">
+                      {hasProfileTab && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectTab('profile');
+                            setProfileOpen(false);
+                          }}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
+                        >
+                          <UserIcon className="h-3.5 w-3.5" />
+                          My Profile
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleLogout}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <LogOut className="h-3.5 w-3.5" />
+                        Sign Out
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
             </div>
           </div>
         </header>
+
+        {currentUser.mustResetPassword && (
+          <div className="bg-amber-50 border-b border-amber-200 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 no-print">
+            <span>
+              <strong>First-Time Login Security:</strong> Your account uses the temporary default password (
+              <span className="font-mono">{DEFAULT_INITIAL_PASSWORD}</span>). Please reset your password now.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setProfileOpen(true);
+                setPwOpen(true);
+                setCurPw(DEFAULT_INITIAL_PASSWORD);
+                setPwFeedback(null);
+              }}
+              className="rounded-lg bg-amber-600 px-3 py-1 font-semibold text-white hover:bg-amber-700"
+            >
+              Reset Password Now
+            </button>
+          </div>
+        )}
 
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">{children}</main>
       </div>

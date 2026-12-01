@@ -39,6 +39,7 @@ import { useCms } from '@/context/CmsContext';
 import {
   computeAttendancePct,
   DEFAULT_ATTENDANCE_STATUS_CONFIGS,
+  DEFAULT_INITIAL_PASSWORD,
   detectClassTimetableConflicts,
   downloadCsv,
   formatCurrency,
@@ -1209,28 +1210,61 @@ export default function AdminDashboardPage() {
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!newFacName.trim() || !newFacEmail.trim()) return;
+                const email = newFacEmail.trim().toLowerCase();
+                if (state.users.some((u) => u.email.toLowerCase() === email)) {
+                  setToast(`An account with email ${email} already exists.`);
+                  return;
+                }
                 const selectedDept = state.departments.find((d) => d.id === newFacDeptId) ?? state.departments[0];
                 const deptCode = selectedDept?.code ?? 'GEN';
+                const facId = uid('fac');
                 const code = `FAC-${deptCode}-${String(state.faculty.length + 1).padStart(2, '0')}`;
+                const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
                 updateState((prev) => ({
                   ...prev,
                   faculty: [
                     ...prev.faculty,
                     {
-                      id: uid('fac'),
+                      id: facId,
                       facultyCode: code,
                       name: newFacName.trim(),
-                      institutionalEmail: newFacEmail.trim(),
+                      institutionalEmail: email,
                       mobile: '+91 99100 00000',
                       departmentId: selectedDept?.id ?? 'dept-cse',
                       designation: newFacDesig,
                       status: 'Active',
                     },
                   ],
+                  users: [
+                    ...prev.users,
+                    {
+                      id: uid('usr'),
+                      email,
+                      password: DEFAULT_INITIAL_PASSWORD,
+                      mustResetPassword: true,
+                      name: newFacName.trim(),
+                      role: 'faculty',
+                      refId: facId,
+                      active: true,
+                      permissions: ['faculty.self.view', 'attendance.mark', 'attendance.correction.request', 'documents.review'],
+                    },
+                  ],
+                  auditLogs: [
+                    {
+                      id: uid('aud'),
+                      actor: currentUser?.name ?? 'Admin',
+                      role: 'admin',
+                      action: 'CREATE_FACULTY_WITH_LOGIN',
+                      module: 'Faculty Management',
+                      details: `Added ${newFacName.trim()} (${code}, ${selectedDept?.name ?? deptCode}) with initial password`,
+                      timestamp: ts,
+                    },
+                    ...prev.auditLogs,
+                  ],
                 }));
                 setNewFacName('');
                 setNewFacEmail('');
-                setToast(`Added faculty profile ${code} (${selectedDept?.name ?? deptCode}).`);
+                setToast(`Added faculty ${code} (${selectedDept?.name ?? deptCode}) & created login (${email} / Initial password: ${DEFAULT_INITIAL_PASSWORD}).`);
               }}
               className="grid grid-cols-1 sm:grid-cols-5 gap-3"
             >

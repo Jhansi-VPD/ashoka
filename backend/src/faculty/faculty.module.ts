@@ -14,9 +14,11 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
+import * as bcrypt from 'bcryptjs';
 import { IsEmail, IsOptional, IsString } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
+import { DEFAULT_INITIAL_PASSWORD } from '../common/domain.util';
 import { PrismaService } from '../prisma/prisma.service';
 
 class CreateFacultyDto {
@@ -103,19 +105,46 @@ export class FacultyController {
   @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Post('faculty')
   async createFaculty(@CurrentUser() user: AuthUser, @Body() dto: CreateFacultyDto) {
-    const count = await this.prisma.faculty.count();
-    const code = dto.facultyCode?.trim() || `FAC-${String(count + 1).padStart(3, '0')}`;
-    const created = await this.prisma.faculty.create({
-      data: {
-        facultyCode: code,
-        name: dto.name,
-        institutionalEmail: dto.institutionalEmail.toLowerCase(),
-        mobile: dto.mobile || '+91 99100 00000',
-        departmentId: dto.departmentId,
-        designation: dto.designation,
-      },
+    const email = dto.institutionalEmail.trim().toLowerCase();
+    const dupUser = await this.prisma.user.findUnique({ where: { email } });
+    if (dupUser) {
+      throw new ConflictException(`Account with email ${email} already exists`);
+    }
+    const passwordHash = await bcrypt.hash(DEFAULT_INITIAL_PASSWORD, 10);
+    const created = await this.prisma.$transaction(async (tx) => {
+      const count = await tx.faculty.count();
+      const code = dto.facultyCode?.trim() || `FAC-${String(count + 1).padStart(3, '0')}`;
+      const account = await tx.user.create({
+        data: {
+          email,
+          passwordHash,
+          mustResetPassword: true,
+          name: dto.name.trim(),
+          role: UserRole.FACULTY,
+          permissions: ['faculty.self.view', 'attendance.mark', 'attendance.correction.request', 'documents.review'],
+        },
+      });
+      return tx.faculty.create({
+        data: {
+          userId: account.id,
+          facultyCode: code,
+          name: dto.name.trim(),
+          institutionalEmail: email,
+          mobile: dto.mobile || '+91 99100 00000',
+          departmentId: dto.departmentId,
+          designation: dto.designation,
+        },
+      });
     });
-    await this.audit.log({ actorId: user.id, actorName: user.name, role: user.role, action: 'CREATE_FACULTY', module: 'Faculty', entityId: created.id, details: `${created.facultyCode} (${created.name})` });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'CREATE_FACULTY',
+      module: 'Faculty',
+      entityId: created.id,
+      details: `${created.facultyCode} (${created.name}) with default faculty credentials`,
+    });
     return created;
   }
 

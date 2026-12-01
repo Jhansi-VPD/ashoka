@@ -5,6 +5,7 @@ export interface UserAccount {
   id: string;
   email: string;
   password: string;
+  mustResetPassword?: boolean;
   name: string;
   gender?: 'Male' | 'Female' | string;
   avatarUrl?: string;

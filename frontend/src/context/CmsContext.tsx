@@ -7,6 +7,7 @@ import {
   computeGrade,
   computeWeightedSessionTotals,
   DEFAULT_ATTENDANCE_STATUS_CONFIGS,
+  DEFAULT_INITIAL_PASSWORD,
   evaluateDualEligibility,
   formatRollNumberFromConfig,
   getStudentOutstandingFee,
@@ -35,6 +36,7 @@ interface CmsContextValue {
   hydrated: boolean;
   login: (email: string, password: string) => { ok: boolean; error?: string; user?: UserAccount };
   logout: () => void;
+  changePassword: (currentPassword: string, newPassword: string) => { ok: boolean; message: string };
   resetDemoData: () => void;
   updateState: (updater: (prev: CmsState) => CmsState) => void;
   addAudit: (action: string, module: string, details: string) => void;
@@ -190,6 +192,48 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Ignore
     }
+  };
+
+  const changePassword = (currentPassword: string, newPassword: string) => {
+    if (!currentUser) {
+      return { ok: false, message: 'No authenticated user session found.' };
+    }
+    const trimmedNew = newPassword.trim();
+    if (trimmedNew.length < 6) {
+      return { ok: false, message: 'New password must be at least 6 characters.' };
+    }
+    const storedUser = state.users.find((u) => u.id === currentUser.id) ?? currentUser;
+    if (storedUser.password !== currentPassword) {
+      return { ok: false, message: 'Current password is incorrect.' };
+    }
+    if (trimmedNew === currentPassword) {
+      return { ok: false, message: 'Choose a new password different from the default/current password.' };
+    }
+    const updatedUser: UserAccount = { ...storedUser, password: trimmedNew, mustResetPassword: false };
+    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    updateState((prev) => ({
+      ...prev,
+      users: prev.users.map((u) => (u.id === storedUser.id ? updatedUser : u)),
+      auditLogs: [
+        {
+          id: uid('aud'),
+          actor: storedUser.name,
+          role: storedUser.role,
+          action: 'USER_PASSWORD_RESET',
+          module: 'Auth',
+          details: `${storedUser.email} updated their login password`,
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    setCurrentUser(updatedUser);
+    try {
+      localStorage.setItem(USER_KEY, JSON.stringify(updatedUser));
+    } catch {
+      // Ignore
+    }
+    return { ok: true, message: 'Password updated successfully.' };
   };
 
   const resetDemoData = () => {
@@ -796,8 +840,10 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
           nextUsers.push({
             id: uid('usr'),
             email,
-            password: 'Student@123',
+            password: DEFAULT_INITIAL_PASSWORD,
+            mustResetPassword: true,
             name: newStu.name,
+            gender: newStu.gender,
             role: 'student',
             refId: stuId,
             active: true,
@@ -860,8 +906,8 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       created,
       errors,
       message: bulkMeta
-        ? `Imported ${created.length} student(s); ${errors.length} failed row(s). Login password: Student@123`
-        : `Registered ${created[0].name} (${created[0].rollNumber}) and provisioned login account (Student@123).`,
+        ? `Imported ${created.length} student(s); ${errors.length} failed row(s). Initial password: ${DEFAULT_INITIAL_PASSWORD}`
+        : `Registered ${created[0].name} (${created[0].rollNumber}) and provisioned login account (Initial password: ${DEFAULT_INITIAL_PASSWORD}).`,
     };
   };
 
@@ -873,6 +919,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         hydrated,
         login,
         logout,
+        changePassword,
         resetDemoData,
         updateState,
         addAudit,

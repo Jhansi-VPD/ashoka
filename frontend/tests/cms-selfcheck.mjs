@@ -6,6 +6,7 @@ import {
   computeWeightedOverallAttendance,
   computeWeightedSessionTotals,
   DEFAULT_ATTENDANCE_STATUS_CONFIGS,
+  DEFAULT_INITIAL_PASSWORD,
   detectClassTimetableConflicts,
   evaluateDualEligibility,
   formatRollNumberFromConfig,
@@ -118,5 +119,6 @@ assert.equal(normalizeAttendanceStatusLabel('ml'), 'Medical Leave');
 assert.equal(getUserAvatarPath({ name: 'Dr. Priya Nair', gender: 'Female' }), '/avatars/female.svg');
 assert.equal(getUserAvatarPath({ name: 'Vikram Desai', gender: 'Male' }), '/avatars/male.svg');
 assert.equal(getUserAvatarPath({ name: 'Meera Kulkarni' }), '/avatars/female.svg');
+assert.equal(DEFAULT_INITIAL_PASSWORD, 'Ashoka@123');
 
 console.log('CMS self-check assertions passed: attendance rounding, grading, dual eligibility, roll config, student validation, and 5 roles verified.');
