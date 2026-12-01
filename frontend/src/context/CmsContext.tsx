@@ -2,10 +2,17 @@
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { INITIAL_CMS_STATE } from '@/data/seed';
-import { computeAttendancePct, computeGrade, uid } from '@/lib/cmsUtils';
+import {
+  computeAttendancePct,
+  computeGrade,
+  evaluateDualEligibility,
+  getStudentOutstandingFee,
+  uid,
+} from '@/lib/cmsUtils';
 import {
   AttendanceSession,
   CmsState,
+  EligibilityRecord,
   ExamStatus,
   MarksRecord,
   Role,
@@ -26,7 +33,28 @@ interface CmsContextValue {
   addAudit: (action: string, module: string, details: string) => void;
   markNotificationRead: (notifId: string) => void;
   getStudentSubjectAttendance: (studentId: string, subjectId: string) => { attended: number; conducted: number; pct: number };
+  getStudentFeeSummary: (studentId: string) => { totalAssigned: number; totalPaid: number; outstanding: number; feeCleared: boolean };
+  evaluateStudentExamEligibility: (
+    examId: string,
+    studentId: string,
+    subjectIdsOverride?: string[]
+  ) => {
+    overallEligible: boolean;
+    feeCleared: boolean;
+    outstandingFeeAmount: number;
+    blockedReason: string;
+    subjectChecks: Array<{
+      subjectId: string;
+      attended: number;
+      conducted: number;
+      pct: number;
+      requiredPct: number;
+      status: EligibilityRecord['status'];
+      reasonCode: string;
+    }>;
+  };
   processPayment: (feeRecordId: string, outcome: 'Successful' | 'Pending' | 'Failed') => string;
+  reconcileTransaction: (txId: string, note?: string) => string;
   runEligibilityForExam: (examId: string) => number;
 }
 
@@ -42,7 +70,13 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       try {
         const rawState = localStorage.getItem(STATE_KEY);
         if (rawState) {
-          setState(JSON.parse(rawState));
+          const parsed = JSON.parse(rawState) as Partial<CmsState>;
+          setState({
+            ...INITIAL_CMS_STATE,
+            ...parsed,
+            examDayAttendance: parsed.examDayAttendance ?? INITIAL_CMS_STATE.examDayAttendance,
+            settings: { ...INITIAL_CMS_STATE.settings, ...(parsed.settings ?? {}) },
+          });
         }
         const rawUser = localStorage.getItem(USER_KEY);
         if (rawUser) {
@@ -147,6 +181,123 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     };
   };
 
+  const getStudentFeeSummary = (studentId: string) => {
+    const records = state.studentFeeRecords.filter((f) => f.studentId === studentId);
+    const totalAssigned = records.reduce((s, f) => s + f.assignedAmount, 0);
+    const totalPaid = records.reduce((s, f) => s + f.paidAmount, 0);
+    const outstanding = records.reduce((s, f) => s + Math.max(0, f.outstandingAmount), 0);
+    return { totalAssigned, totalPaid, outstanding, feeCleared: outstanding <= 0 };
+  };
+
+  const evaluateStudentExamEligibility = (
+    examId: string,
+    studentId: string,
+    subjectIdsOverride?: string[]
+  ) => {
+    const exam = state.examinations.find((e) => e.id === examId);
+    const student = state.students.find((s) => s.id === studentId);
+    const outstandingFeeAmount = getStudentOutstandingFee(state.studentFeeRecords, studentId);
+    const feeCleared = outstandingFeeAmount <= 0;
+
+    if (!exam || !student) {
+      return {
+        overallEligible: false,
+        feeCleared,
+        outstandingFeeAmount,
+        blockedReason: !student ? 'Student record not found' : 'Examination not found',
+        subjectChecks: [],
+      };
+    }
+
+    const reg = state.examRegistrations.find((r) => r.examId === examId && r.studentId === studentId);
+    const targetSubjectIds =
+      subjectIdsOverride ??
+      reg?.subjectIds ??
+      student.enrolledSubjectIds.filter((sid) => exam.subjectIds.includes(sid));
+    const subjectsToCheck = targetSubjectIds.length > 0 ? targetSubjectIds : exam.subjectIds;
+
+    const subjectChecks = subjectsToCheck.map((subjectId) => {
+      const existing = state.eligibilityRecords.find(
+        (e) => e.examId === examId && e.studentId === studentId && e.subjectId === subjectId
+      );
+      const att = getStudentSubjectAttendance(studentId, subjectId);
+      const reqPct = exam.type === 'Supplementary' ? 0 : exam.minAttendancePct;
+      const isEnrolled =
+        student.status === 'Active' &&
+        (exam.type === 'Supplementary' || student.enrolledSubjectIds.includes(subjectId));
+      const res = evaluateDualEligibility({
+        attendancePct: att.pct,
+        requiredPct: reqPct,
+        outstandingFeeAmount,
+        isOverridePaid: existing?.condonationStatus === 'Approved & Paid',
+        isEnrolled,
+      });
+      return {
+        subjectId,
+        attended: att.attended,
+        conducted: att.conducted,
+        pct: att.pct,
+        requiredPct: reqPct,
+        status: res.status,
+        reasonCode: res.reasonCode,
+      };
+    });
+
+    const allSubjectsPass =
+      subjectChecks.length > 0 &&
+      subjectChecks.every((c) => c.status === 'Eligible' || c.status === 'Approved Override');
+    const overallEligible = allSubjectsPass && feeCleared && student.status === 'Active';
+
+    const hasAttendanceShortage = subjectChecks.some(
+      (c) => c.reasonCode === 'ATTENDANCE_SHORTAGE' || c.reasonCode === 'ATTENDANCE_AND_FEE_BLOCK'
+    );
+    const blockedReason = overallEligible
+      ? 'Eligible for Hall Ticket (Attendance & Fee Cleared)'
+      : hasAttendanceShortage && !feeCleared
+      ? `Attendance shortage below ${exam.minAttendancePct}% AND outstanding fee due (₹${outstandingFeeAmount})`
+      : hasAttendanceShortage
+      ? `Attendance shortage in ${subjectChecks.filter((c) => c.reasonCode.includes('ATTENDANCE')).length} subject(s)`
+      : !feeCleared
+      ? `Outstanding fee balance of ₹${outstandingFeeAmount} must be cleared in Accounts`
+      : 'Student enrolment check failed';
+
+    return {
+      overallEligible,
+      feeCleared,
+      outstandingFeeAmount,
+      blockedReason,
+      subjectChecks,
+    };
+  };
+
+  const syncStudentEligibilityWithFees = (
+    eligibilityRecords: EligibilityRecord[],
+    nextFeeRecords: CmsState['studentFeeRecords'],
+    studentId: string,
+    condonationPaid = false
+  ): EligibilityRecord[] => {
+    const nextOutstanding = getStudentOutstandingFee(nextFeeRecords, studentId);
+    return eligibilityRecords.map((e) => {
+      if (e.studentId !== studentId) return e;
+      const nextCondonationStatus =
+        condonationPaid && e.condonationStatus === 'Requested' ? ('Approved & Paid' as const) : e.condonationStatus;
+      const res = evaluateDualEligibility({
+        attendancePct: e.attendancePct,
+        requiredPct: e.requiredPct,
+        outstandingFeeAmount: nextOutstanding,
+        isOverridePaid: nextCondonationStatus === 'Approved & Paid',
+      });
+      return {
+        ...e,
+        outstandingFeeAmount: nextOutstanding,
+        feeCleared: res.feeCleared,
+        condonationStatus: nextCondonationStatus,
+        status: res.status,
+        reasonCode: res.reasonCode,
+      };
+    });
+  };
+
   const processPayment = (feeRecordId: string, outcome: 'Successful' | 'Pending' | 'Failed') => {
     const fee = state.studentFeeRecords.find((f) => f.id === feeRecordId);
     if (!fee) return 'Fee record not found.';
@@ -211,16 +362,12 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
           : prev.examRegistrations;
 
       const nextEligibility =
-        outcome === 'Successful' && fee.category === 'Condonation Fee'
-          ? prev.eligibilityRecords.map((e) =>
-              e.studentId === fee.studentId && e.condonationStatus === 'Requested'
-                ? {
-                    ...e,
-                    status: 'Approved Override' as const,
-                    condonationStatus: 'Approved & Paid' as const,
-                    reasonCode: 'CONDONATION_PAID_AND_APPROVED',
-                  }
-                : e
+        outcome === 'Successful'
+          ? syncStudentEligibilityWithFees(
+              prev.eligibilityRecords,
+              nextFeeRecords,
+              fee.studentId,
+              fee.category === 'Condonation Fee'
             )
           : prev.eligibilityRecords;
 
@@ -270,43 +417,168 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       : `Payment Failed (${gwId}). No amount deducted; please retry.`;
   };
 
+  const reconcileTransaction = (txId: string, note = 'Verified settlement via Accounts reconciliation') => {
+    const tx = state.transactions.find((t) => t.id === txId);
+    if (!tx) return 'Transaction not found.';
+    const fee = state.studentFeeRecords.find((f) => f.id === tx.studentFeeRecordId);
+    const ts = nowStr();
+    const receiptNo = tx.receiptNumber ?? `RCP-2026-${String(state.receipts.length + 1).padStart(4, '0')}`;
+
+    updateState((prev) => {
+      const nextFeeRecords = prev.studentFeeRecords.map((f) =>
+        f.id === tx.studentFeeRecordId
+          ? { ...f, paidAmount: f.assignedAmount, outstandingAmount: 0, status: 'Paid' as const }
+          : f
+      );
+      const nextEligibility = syncStudentEligibilityWithFees(
+        prev.eligibilityRecords,
+        nextFeeRecords,
+        tx.studentId,
+        fee?.category === 'Condonation Fee'
+      );
+      const nextRegistrations =
+        fee?.category === 'Examination Fee'
+          ? prev.examRegistrations.map((r) =>
+              r.studentId === tx.studentId && !r.feePaid
+                ? { ...r, feePaid: true, transactionId: tx.id, status: 'Confirmed' as const }
+                : r
+            )
+          : prev.examRegistrations;
+
+      return {
+        ...prev,
+        transactions: prev.transactions.map((t) =>
+          t.id === txId
+            ? {
+                ...t,
+                status: 'Reconciled' as const,
+                completedAt: ts,
+                receiptNumber: receiptNo,
+                reconciliationNote: note,
+              }
+            : t
+        ),
+        studentFeeRecords: nextFeeRecords,
+        examRegistrations: nextRegistrations,
+        eligibilityRecords: nextEligibility,
+        receipts: prev.receipts.some((r) => r.transactionId === txId)
+          ? prev.receipts
+          : [
+              {
+                id: uid('rcp'),
+                receiptNumber: receiptNo,
+                transactionId: tx.id,
+                studentId: tx.studentId,
+                feeName: fee?.feeName ?? 'Verified Fee Settlement',
+                category: fee?.category ?? 'Semester Fee',
+                amount: tx.amount,
+                issuedAt: ts.slice(0, 10),
+              },
+              ...prev.receipts,
+            ],
+        notifications: [
+          {
+            id: uid('notif'),
+            title: `Fee Reconciled & Receipt ${receiptNo}`,
+            message: `Accounts verified payment ${tx.gatewayTxId} (₹${tx.amount}). Examination fee clearance updated.`,
+            type: 'Fee',
+            targetRoles: ['student', 'exam', 'accounts'],
+            targetStudentId: tx.studentId,
+            createdBy: currentUser?.name ?? 'Accounts Staff',
+            createdAt: ts,
+            readBy: [],
+          },
+          ...prev.notifications,
+        ],
+        auditLogs: [
+          {
+            id: uid('aud'),
+            actor: currentUser?.name ?? 'Accounts Staff',
+            role: currentUser?.role ?? 'accounts',
+            action: 'RECONCILE_PAYMENT',
+            module: 'Accounts',
+            details: `Reconciled ${tx.gatewayTxId} (₹${tx.amount}) -> cleared fee & synced eligibility`,
+            timestamp: ts,
+          },
+          ...prev.auditLogs,
+        ],
+      };
+    });
+
+    return `Reconciled ${tx.gatewayTxId}. Receipt ${receiptNo} issued and Exam Eligibility synced.`;
+  };
+
   const runEligibilityForExam = (examId: string) => {
     const exam = state.examinations.find((e) => e.id === examId);
     if (!exam) return 0;
     const regs = state.examRegistrations.filter((r) => r.examId === examId && r.status === 'Confirmed');
+    const cohortStudents = state.students.filter(
+      (s) =>
+        s.status === 'Active' &&
+        s.courseId === exam.courseId &&
+        s.branchId === exam.branchId &&
+        s.semesterId === exam.semesterId
+    );
+    const regByStudent = new Map(regs.map((r) => [r.studentId, r]));
+    const studentSubjectPairs: Array<{ studentId: string; subjectIds: string[] }> = [];
+    const seenStudents = new Set<string>();
+
+    regs.forEach((r) => {
+      seenStudents.add(r.studentId);
+      studentSubjectPairs.push({ studentId: r.studentId, subjectIds: r.subjectIds });
+    });
+    cohortStudents.forEach((s) => {
+      if (!seenStudents.has(s.id)) {
+        const enrolledExamSubjects = s.enrolledSubjectIds.filter((sid) => exam.subjectIds.includes(sid));
+        if (enrolledExamSubjects.length > 0) {
+          studentSubjectPairs.push({ studentId: s.id, subjectIds: enrolledExamSubjects });
+        }
+      }
+    });
+
     const ts = nowStr();
     const evaluated: CmsState['eligibilityRecords'] = [];
 
-    regs.forEach((reg) => {
-      reg.subjectIds.forEach((subId) => {
+    studentSubjectPairs.forEach(({ studentId, subjectIds }) => {
+      const student = state.students.find((s) => s.id === studentId);
+      const outstandingFeeAmount = getStudentOutstandingFee(state.studentFeeRecords, studentId);
+
+      subjectIds.forEach((subId) => {
         const existing = state.eligibilityRecords.find(
-          (e) => e.examId === examId && e.studentId === reg.studentId && e.subjectId === subId
+          (e) => e.examId === examId && e.studentId === studentId && e.subjectId === subId
         );
         const sessions = state.attendanceSessions.filter(
-          (s) => s.status === 'Submitted' && s.subjectId === subId && s.records[reg.studentId]
+          (s) => s.status === 'Submitted' && s.subjectId === subId && s.records[studentId]
         );
         const conducted = sessions.length;
-        const attended = sessions.filter((s) => s.records[reg.studentId] === 'Present').length;
+        const attended = sessions.filter((s) => s.records[studentId] === 'Present').length;
         const pct = computeAttendancePct(attended, conducted, state.settings.roundingMethod);
         const reqPct = exam.type === 'Supplementary' ? 0 : exam.minAttendancePct;
-        const isOverridePaid = existing?.condonationStatus === 'Approved & Paid';
-        const eligible = pct >= reqPct || isOverridePaid;
+        const isEnrolled =
+          Boolean(student) &&
+          student!.status === 'Active' &&
+          (exam.type === 'Supplementary' || student!.enrolledSubjectIds.includes(subId));
+        const res = evaluateDualEligibility({
+          attendancePct: pct,
+          requiredPct: reqPct,
+          outstandingFeeAmount,
+          isOverridePaid: existing?.condonationStatus === 'Approved & Paid',
+          isEnrolled,
+        });
 
         evaluated.push({
           id: existing?.id ?? uid('elig'),
           examId,
-          studentId: reg.studentId,
+          studentId,
           subjectId: subId,
           attendedClasses: attended,
           conductedClasses: conducted,
           attendancePct: pct,
           requiredPct: reqPct,
-          status: isOverridePaid ? 'Approved Override' : eligible ? 'Eligible' : 'Ineligible',
-          reasonCode: isOverridePaid
-            ? 'CONDONATION_PAID_AND_APPROVED'
-            : eligible
-            ? 'MEETS_THRESHOLD'
-            : 'ATTENDANCE_SHORTAGE',
+          outstandingFeeAmount,
+          feeCleared: res.feeCleared,
+          status: res.status,
+          reasonCode: regByStudent.has(studentId) ? res.reasonCode : res.reasonCode,
           condonationStatus: existing?.condonationStatus ?? 'None',
           evaluatedAt: ts,
           approvedBy: existing?.approvedBy,
@@ -332,7 +604,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
           role: currentUser?.role ?? 'exam',
           action: 'RUN_ELIGIBILITY_ENGINE',
           module: 'Examinations',
-          details: `Evaluated ${evaluated.length} subject-wise eligibility records for ${exam.name}`,
+          details: `Evaluated ${evaluated.length} dual-condition (Attendance >= ${exam.minAttendancePct}% & Fee Clearance) records for ${exam.name}`,
           timestamp: ts,
         },
         ...prev.auditLogs,
@@ -355,7 +627,10 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         addAudit,
         markNotificationRead,
         getStudentSubjectAttendance,
+        getStudentFeeSummary,
+        evaluateStudentExamEligibility,
         processPayment,
+        reconcileTransaction,
         runEligibilityForExam,
       }}
     >

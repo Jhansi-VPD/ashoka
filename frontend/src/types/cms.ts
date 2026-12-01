@@ -308,6 +308,16 @@ export interface ExamRegistration {
   status: 'Pending Payment' | 'Confirmed';
 }
 
+export type EligibilityStatus =
+  | 'Eligible'
+  | 'Approved Override'
+  | 'Attendance Shortage'
+  | 'Fee Due'
+  | 'Attendance & Fee Block'
+  | 'Review Required'
+  | 'Not Enrolled'
+  | 'Ineligible';
+
 export interface EligibilityRecord {
   id: string;
   examId: string;
@@ -317,7 +327,9 @@ export interface EligibilityRecord {
   conductedClasses: number;
   attendancePct: number;
   requiredPct: number;
-  status: 'Eligible' | 'Ineligible' | 'Approved Override';
+  outstandingFeeAmount: number;
+  feeCleared: boolean;
+  status: EligibilityStatus;
   reasonCode: string;
   condonationStatus: 'None' | 'Requested' | 'Approved & Paid' | 'Rejected';
   evaluatedAt: string;
@@ -342,6 +354,8 @@ export interface ExamRoom {
   status: 'Available' | 'Maintenance';
 }
 
+export type SeatingPolicy = 'CONSECUTIVE' | 'ALTERNATE' | 'INTERLEAVED';
+
 export interface SeatingAllocation {
   id: string;
   examId: string;
@@ -349,6 +363,7 @@ export interface SeatingAllocation {
   roomId: string;
   studentId: string;
   seatNumber: string;
+  policy?: SeatingPolicy;
   approved: boolean;
 }
 
@@ -358,8 +373,25 @@ export interface HallTicket {
   studentId: string;
   ticketNumber: string;
   generatedAt: string;
-  status: 'Generated' | 'Published' | 'Revoked';
+  status: 'Generated' | 'Verified' | 'Published' | 'Blocked' | 'Revoked';
+  version: number;
+  verifiedBy?: string;
+  revokeReason?: string;
 }
+
+export interface ExamDayAttendance {
+  id: string;
+  examId: string;
+  slotId: string;
+  roomId: string;
+  studentId: string;
+  status: 'Present' | 'Absent' | 'Malpractice';
+  incidentNote?: string;
+  recordedBy: string;
+  recordedAt: string;
+}
+
+export type ResultCase = 'Present' | 'Absent' | 'Withheld' | 'Exempted';
 
 export interface MarksRecord {
   id: string;
@@ -369,9 +401,15 @@ export interface MarksRecord {
   maxMarks: number;
   marksObtained: number;
   grade: string;
+  resultCase?: ResultCase;
   status: 'Draft' | 'Submitted' | 'Reviewed' | 'Approved' | 'Published';
   importBatchId?: string;
   remarks?: string;
+  originalMarks?: number;
+  correctionReason?: string;
+  memoVersion?: number;
+  correctedBy?: string;
+  correctedAt?: string;
 }
 
 export interface NotificationItem {
@@ -436,6 +474,7 @@ export interface CmsState {
   examRooms: ExamRoom[];
   seatingAllocations: SeatingAllocation[];
   hallTickets: HallTicket[];
+  examDayAttendance: ExamDayAttendance[];
   marksRecords: MarksRecord[];
   notifications: NotificationItem[];
   auditLogs: AuditLog[];

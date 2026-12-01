@@ -45,13 +45,18 @@ export function HallTicketView({
         </div>
 
         <div className="grid grid-cols-2 gap-3 text-xs">
-          <div><span className="text-slate-500">Hall Ticket No:</span> <strong className="font-mono">{ticket.ticketNumber}</strong></div>
+          <div><span className="text-slate-500">Hall Ticket No:</span> <strong className="font-mono">{ticket.ticketNumber}</strong> <span className="text-[10px] text-slate-500">(v{ticket.version ?? 1})</span></div>
           <div><span className="text-slate-500">Roll Number:</span> <strong className="font-mono">{student.rollNumber}</strong></div>
           <div><span className="text-slate-500">Student Name:</span> <strong>{student.name}</strong></div>
           <div><span className="text-slate-500">Reg. Number:</span> <strong className="font-mono">{student.registrationNumber}</strong></div>
           <div><span className="text-slate-500">Program / Branch:</span> <strong>{course} — {branch}</strong></div>
           <div><span className="text-slate-500">Semester:</span> <strong>{sem}</strong></div>
         </div>
+        {ticket.status === 'Revoked' && (
+          <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-800 font-semibold">
+            REVOKED HALL TICKET — Reason: {ticket.revokeReason ?? 'Administrative hold / eligibility change'}
+          </div>
+        )}
 
         <div className="overflow-x-auto border border-slate-300 rounded-lg">
           <table className="min-w-full divide-y divide-slate-200 text-xs">
@@ -76,7 +81,7 @@ export function HallTicketView({
                     <td className="px-3 py-2 font-medium">{sub ? `${sub.code} — ${sub.name}` : sid}</td>
                     <td className="px-3 py-2">{slot?.date ?? 'TBA'}</td>
                     <td className="px-3 py-2">{slot?.shift ?? 'TBA'}</td>
-                    <td className="px-3 py-2 font-mono">{room && seat ? `${room.roomNumber} / ${seat.seatNumber}` : 'TBA'}</td>
+                    <td className="px-3 py-2 font-mono">{room && seat ? `${room.roomNumber} (${room.building}) / ${seat.seatNumber}` : 'TBA'}</td>
                   </tr>
                 );
               })}
@@ -107,7 +112,10 @@ export function MarksMemoView({
   );
   const totalObtained = marks.reduce((acc, m) => acc + m.marksObtained, 0);
   const totalMax = marks.reduce((acc, m) => acc + m.maxMarks, 0);
-  const allPassed = marks.length > 0 && marks.every((m) => m.grade !== 'F');
+  const allPassed =
+    marks.length > 0 &&
+    marks.every((m) => m.resultCase !== 'Absent' && m.resultCase !== 'Withheld' && m.grade !== 'F');
+  const memoVersion = Math.max(1, ...marks.map((m) => m.memoVersion ?? 1));
   const course = state.courses.find((c) => c.id === student.courseId)?.name ?? '';
   const branch = state.branches.find((b) => b.id === student.branchId)?.name ?? '';
   const sem = state.semesters.find((s) => s.id === exam.semesterId)?.label ?? '';
@@ -153,15 +161,29 @@ export function MarksMemoView({
             <tbody className="divide-y divide-slate-200">
               {marks.map((m) => {
                 const sub = state.subjects.find((s) => s.id === m.subjectId);
-                const passed = m.grade !== 'F';
+                const rc = m.resultCase ?? 'Present';
+                const passed = rc === 'Exempted' || (rc === 'Present' && m.grade !== 'F');
+                const resultLabel =
+                  rc === 'Absent'
+                    ? 'ABSENT'
+                    : rc === 'Withheld'
+                    ? 'WITHHELD'
+                    : rc === 'Exempted'
+                    ? 'EXEMPTED'
+                    : passed
+                    ? 'PASS'
+                    : 'FAIL';
                 return (
                   <tr key={m.id}>
-                    <td className="px-3 py-2 font-medium">{sub ? `${sub.code} — ${sub.name}` : m.subjectId}</td>
+                    <td className="px-3 py-2 font-medium">
+                      {sub ? `${sub.code} — ${sub.name}` : m.subjectId}
+                      {m.correctionReason && <span className="ml-1.5 text-[10px] text-amber-700 font-semibold">(Revised)</span>}
+                    </td>
                     <td className="px-3 py-2 text-right">{m.maxMarks}</td>
-                    <td className="px-3 py-2 text-right font-semibold">{m.marksObtained}</td>
+                    <td className="px-3 py-2 text-right font-semibold">{rc === 'Present' ? m.marksObtained : '-'}</td>
                     <td className="px-3 py-2 text-center font-semibold">{m.grade}</td>
                     <td className={`px-3 py-2 text-center font-semibold ${passed ? 'text-emerald-700' : 'text-rose-700'}`}>
-                      {passed ? 'PASS' : 'FAIL'}
+                      {resultLabel}
                     </td>
                   </tr>
                 );
@@ -182,7 +204,7 @@ export function MarksMemoView({
         </div>
 
         <div className="flex items-center justify-between pt-3 text-[11px] text-slate-500 border-t border-slate-200">
-          <span>Published Date: {exam.examEnd}</span>
+          <span>Published Date: {exam.examEnd} · Memo v{memoVersion}</span>
           <span>Examination Branch — Official Digital Memo</span>
         </div>
       </div>

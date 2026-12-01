@@ -25,6 +25,7 @@ class EnterMarkDto {
   @IsString() subjectId!: string;
   @IsInt() @Min(0) marksObtained!: number;
   @IsOptional() @IsInt() @Min(1) @Max(500) maxMarks?: number;
+  @IsOptional() @IsString() resultCase?: 'PRESENT' | 'ABSENT' | 'WITHHELD' | 'EXEMPTED';
 }
 
 class BulkMarkRowDto {
@@ -35,6 +36,13 @@ class BulkMarkRowDto {
 
 class BulkImportDto {
   @IsArray() @ValidateNested({ each: true }) @Type(() => BulkMarkRowDto) rows!: BulkMarkRowDto[];
+}
+
+class CorrectPublishedDto {
+  @IsString() studentId!: string;
+  @IsString() subjectId!: string;
+  @IsInt() @Min(0) correctedMarks!: number;
+  @IsString() reason!: string;
 }
 
 @ApiTags('Results')
@@ -50,16 +58,25 @@ export class ResultsController {
   @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/marks')
   async upsertMark(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Body() dto: EnterMarkDto) {
+    const existing = await this.prisma.marksRecord.findUnique({
+      where: { examId_studentId_subjectId: { examId, studentId: dto.studentId, subjectId: dto.subjectId } },
+    });
+    if (existing && (existing.status === MarksWorkflowStatus.SUBMITTED || existing.status === MarksWorkflowStatus.PUBLISHED)) {
+      throw new ConflictException('Submitted or published marks cannot be directly overwritten; use controlled correction');
+    }
+
     const sub = await this.prisma.subject.findUnique({ where: { id: dto.subjectId } });
     const max = dto.maxMarks ?? sub?.maxMarks ?? 100;
     if (dto.marksObtained < 0 || dto.marksObtained > max) {
       throw new BadRequestException(`Marks must be between 0 and ${max}`);
     }
-    const { grade } = computeGrade(dto.marksObtained, max);
+    const rCase = dto.resultCase ?? 'PRESENT';
+    const grade = rCase === 'ABSENT' ? 'AB' : rCase === 'WITHHELD' ? 'WH' : computeGrade(dto.marksObtained, max).grade;
+
     const saved = await this.prisma.marksRecord.upsert({
       where: { examId_studentId_subjectId: { examId, studentId: dto.studentId, subjectId: dto.subjectId } },
-      update: { marksObtained: dto.marksObtained, maxMarks: max, grade, status: MarksWorkflowStatus.DRAFT },
-      create: { examId, studentId: dto.studentId, subjectId: dto.subjectId, marksObtained: dto.marksObtained, maxMarks: max, grade },
+      update: { marksObtained: dto.marksObtained, maxMarks: max, grade, resultCase: rCase, status: MarksWorkflowStatus.DRAFT },
+      create: { examId, studentId: dto.studentId, subjectId: dto.subjectId, marksObtained: dto.marksObtained, maxMarks: max, grade, resultCase: rCase },
     });
     await this.audit.log({
       actorId: user.id,
@@ -68,7 +85,7 @@ export class ResultsController {
       action: 'ENTER_MARKS',
       module: 'Results',
       entityId: saved.id,
-      details: `Exam ${examId}, Student ${dto.studentId}, Marks ${dto.marksObtained}/${max}`,
+      details: `Exam ${examId}, Student ${dto.studentId}, Marks ${dto.marksObtained}/${max} (${rCase})`,
     });
     return saved;
   }
@@ -93,6 +110,13 @@ export class ResultsController {
       }
       if (row.marksObtained < 0 || row.marksObtained > sub.maxMarks) {
         errors.push({ row, reason: `Marks out of range (0-${sub.maxMarks})` });
+        continue;
+      }
+      const existing = await this.prisma.marksRecord.findUnique({
+        where: { examId_studentId_subjectId: { examId, studentId: st.id, subjectId: sub.id } },
+      });
+      if (existing && (existing.status === MarksWorkflowStatus.SUBMITTED || existing.status === MarksWorkflowStatus.PUBLISHED)) {
+        errors.push({ row, reason: 'Locked: already submitted/published' });
         continue;
       }
       const { grade } = computeGrade(row.marksObtained, sub.maxMarks);
@@ -159,7 +183,7 @@ export class ResultsController {
         const sMarks = marks.filter((m) => m.studentId === studentId);
         const totalMarks = sMarks.reduce((a, b) => a + b.marksObtained, 0);
         const maxMarks = sMarks.reduce((a, b) => a + b.maxMarks, 0);
-        const overallPass = sMarks.every((m) => m.grade !== 'F');
+        const overallPass = sMarks.every((m) => m.grade !== 'F' && m.grade !== 'AB' && m.grade !== 'WH');
         const memoNumber = `MEMO-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 89999)}`;
         await tx.marksMemo.upsert({
           where: { examId_studentId: { examId, studentId } },
@@ -197,6 +221,63 @@ export class ResultsController {
       details: `Published results and generated ${studentIds.length} Marks Memo(s)`,
     });
     return { publishedStudents: studentIds.length };
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Post('examinations/:id/results/correct-published')
+  async correctPublishedResult(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Body() dto: CorrectPublishedDto) {
+    const existing = await this.prisma.marksRecord.findUnique({
+      where: { examId_studentId_subjectId: { examId, studentId: dto.studentId, subjectId: dto.subjectId } },
+    });
+    if (!existing) throw new NotFoundException('Marks record not found');
+    if (dto.correctedMarks < 0 || dto.correctedMarks > existing.maxMarks) {
+      throw new BadRequestException(`Marks must be between 0 and ${existing.maxMarks}`);
+    }
+    const { grade } = computeGrade(dto.correctedMarks, existing.maxMarks);
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const m = await tx.marksRecord.update({
+        where: { id: existing.id },
+        data: {
+          originalMarks: existing.originalMarks ?? existing.marksObtained,
+          marksObtained: dto.correctedMarks,
+          grade,
+          correctionReason: dto.reason,
+        },
+      });
+      const allStudentMarks = await tx.marksRecord.findMany({ where: { examId, studentId: dto.studentId } });
+      const totalMarks = allStudentMarks.reduce((a, b) => a + b.marksObtained, 0);
+      const maxMarks = allStudentMarks.reduce((a, b) => a + b.maxMarks, 0);
+      const overallPass = allStudentMarks.every((x) => x.grade !== 'F' && x.grade !== 'AB' && x.grade !== 'WH');
+
+      await tx.marksMemo.updateMany({
+        where: { examId, studentId: dto.studentId },
+        data: { totalMarks, maxMarks, overallPass, version: { increment: 1 } },
+      });
+
+      await tx.notification.create({
+        data: {
+          title: 'Marks Memo Updated (Revised Result)',
+          message: `Your result was revised (${dto.reason}). An updated Marks Memo version is available.`,
+          type: NotificationType.EXAM,
+          targetRoles: [UserRole.STUDENT],
+          targetStudentId: dto.studentId,
+          createdBy: user.name,
+        },
+      });
+      return m;
+    });
+
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'CORRECT_PUBLISHED_RESULT',
+      module: 'Results',
+      entityId: existing.id,
+      details: `${existing.marksObtained} -> ${dto.correctedMarks} (${dto.reason})`,
+    });
+    return updated;
   }
 
   @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)

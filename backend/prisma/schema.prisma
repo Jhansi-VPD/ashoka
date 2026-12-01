@@ -99,7 +99,18 @@ enum ExamRegistrationStatus {
 enum EligibilityStatus {
   ELIGIBLE
   INELIGIBLE
+  ATTENDANCE_SHORTAGE
+  FEE_DUE
+  ATTENDANCE_AND_FEE_BLOCK
+  REVIEW_REQUIRED
+  NOT_ENROLLED
   APPROVED_OVERRIDE
+}
+
+enum ExamDayStatus {
+  PRESENT
+  ABSENT
+  MALPRACTICE
 }
 
 enum CondonationStatus {
@@ -308,6 +319,7 @@ model Student {
   hallTickets        HallTicket[]
   marksRecords       MarksRecord[]
   marksMemos         MarksMemo[]
+  examDayAttendance  ExamCandidateAttendance[]
 }
 
 model StudentProfileHistory {
@@ -616,6 +628,7 @@ model Examination {
   hallTickets        HallTicket[]
   marksRecords       MarksRecord[]
   marksMemos         MarksMemo[]
+  examDayAttendance  ExamCandidateAttendance[]
 }
 
 model ExaminationSubject {
@@ -645,22 +658,24 @@ model ExamRegistration {
 }
 
 model EligibilityRecord {
-  id                String            @id @default(uuid()) @db.Uuid
-  examId            String            @db.Uuid
-  studentId         String            @db.Uuid
-  subjectId         String            @db.Uuid
-  attendedClasses   Int
-  conductedClasses  Int
-  attendancePct     Float
-  requiredPct       Float
-  status            EligibilityStatus
-  reasonCode        String
-  condonationStatus CondonationStatus @default(NONE)
-  evaluatedAt       DateTime          @default(now()) @db.Timestamptz(6)
-  approvedBy        String?
-  exam              Examination       @relation(fields: [examId], references: [id])
-  student           Student           @relation(fields: [studentId], references: [id])
-  subject           Subject           @relation(fields: [subjectId], references: [id])
+  id                  String            @id @default(uuid()) @db.Uuid
+  examId              String            @db.Uuid
+  studentId           String            @db.Uuid
+  subjectId           String            @db.Uuid
+  attendedClasses     Int
+  conductedClasses    Int
+  attendancePct       Float
+  requiredPct         Float
+  outstandingFeePaise Int               @default(0)
+  feeCleared          Boolean           @default(false)
+  status              EligibilityStatus
+  reasonCode          String
+  condonationStatus   CondonationStatus @default(NONE)
+  evaluatedAt         DateTime          @default(now()) @db.Timestamptz(6)
+  approvedBy          String?
+  exam                Examination       @relation(fields: [examId], references: [id])
+  student             Student           @relation(fields: [studentId], references: [id])
+  subject             Subject           @relation(fields: [subjectId], references: [id])
 
   @@unique([examId, studentId, subjectId])
 }
@@ -677,6 +692,7 @@ model ExamTimetableSlot {
   subject   Subject     @relation(fields: [subjectId], references: [id])
 
   seatingAllocations SeatingAllocation[]
+  examDayAttendance  ExamCandidateAttendance[]
 
   @@unique([examId, subjectId])
 }
@@ -690,6 +706,7 @@ model ExamRoom {
   status     String  @default("Available")
 
   seatingAllocations SeatingAllocation[]
+  examDayAttendance  ExamCandidateAttendance[]
 }
 
 model SeatingAllocation {
@@ -699,6 +716,7 @@ model SeatingAllocation {
   roomId     String            @db.Uuid
   studentId  String            @db.Uuid
   seatNumber String
+  policy     String            @default("CONSECUTIVE")
   approved   Boolean           @default(false)
   exam       Examination       @relation(fields: [examId], references: [id])
   slot       ExamTimetableSlot @relation(fields: [slotId], references: [id])
@@ -709,11 +727,32 @@ model SeatingAllocation {
   @@unique([slotId, studentId])
 }
 
+model ExamCandidateAttendance {
+  id           String            @id @default(uuid()) @db.Uuid
+  examId       String            @db.Uuid
+  slotId       String            @db.Uuid
+  roomId       String            @db.Uuid
+  studentId    String            @db.Uuid
+  seatNumber   String
+  status       ExamDayStatus     @default(PRESENT)
+  incidentNote String?
+  recordedBy   String
+  recordedAt   DateTime          @default(now()) @db.Timestamptz(6)
+  exam         Examination       @relation(fields: [examId], references: [id])
+  slot         ExamTimetableSlot @relation(fields: [slotId], references: [id])
+  room         ExamRoom          @relation(fields: [roomId], references: [id])
+  student      Student           @relation(fields: [studentId], references: [id])
+
+  @@unique([slotId, studentId])
+}
+
 model HallTicket {
   id           String      @id @default(uuid()) @db.Uuid
   examId       String      @db.Uuid
   studentId    String      @db.Uuid
   ticketNumber String      @unique
+  version      Int         @default(1)
+  revokeReason String?
   documentUri  String?
   generatedAt  DateTime    @default(now()) @db.Timestamptz(6)
   status       String      @default("Generated")
@@ -724,35 +763,39 @@ model HallTicket {
 }
 
 model MarksRecord {
-  id            String              @id @default(uuid()) @db.Uuid
-  examId        String              @db.Uuid
-  studentId     String              @db.Uuid
-  subjectId     String              @db.Uuid
-  maxMarks      Int                 @default(100)
-  marksObtained Int
-  grade         String
-  status        MarksWorkflowStatus @default(DRAFT)
-  importBatchId String?
-  remarks       String?
-  exam          Examination         @relation(fields: [examId], references: [id])
-  student       Student             @relation(fields: [studentId], references: [id])
-  subject       Subject             @relation(fields: [subjectId], references: [id])
+  id               String              @id @default(uuid()) @db.Uuid
+  examId           String              @db.Uuid
+  studentId        String              @db.Uuid
+  subjectId        String              @db.Uuid
+  maxMarks         Int                 @default(100)
+  marksObtained    Int
+  originalMarks    Int?
+  grade            String
+  resultCase       String              @default("PRESENT")
+  status           MarksWorkflowStatus @default(DRAFT)
+  importBatchId    String?
+  remarks          String?
+  correctionReason String?
+  exam             Examination         @relation(fields: [examId], references: [id])
+  student          Student             @relation(fields: [studentId], references: [id])
+  subject          Subject             @relation(fields: [subjectId], references: [id])
 
   @@unique([examId, studentId, subjectId])
 }
 
 model MarksMemo {
-  id           String      @id @default(uuid()) @db.Uuid
-  examId       String      @db.Uuid
-  studentId    String      @db.Uuid
-  memoNumber   String      @unique
-  totalMarks   Int
-  maxMarks     Int
-  overallPass  Boolean
-  documentUri  String?
-  publishedAt  DateTime    @default(now()) @db.Timestamptz(6)
-  exam         Examination @relation(fields: [examId], references: [id])
-  student      Student     @relation(fields: [studentId], references: [id])
+  id          String      @id @default(uuid()) @db.Uuid
+  examId      String      @db.Uuid
+  studentId   String      @db.Uuid
+  memoNumber  String      @unique
+  version     Int         @default(1)
+  totalMarks  Int
+  maxMarks    Int
+  overallPass Boolean
+  documentUri String?
+  publishedAt DateTime    @default(now()) @db.Timestamptz(6)
+  exam        Examination @relation(fields: [examId], references: [id])
+  student     Student     @relation(fields: [studentId], references: [id])
 
   @@unique([examId, studentId])
 }

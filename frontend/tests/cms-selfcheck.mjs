@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { computeAttendancePct, computeGrade } from '../src/lib/cmsUtils.ts';
+import { computeAttendancePct, computeGrade, evaluateDualEligibility } from '../src/lib/cmsUtils.ts';
 import { INITIAL_CMS_STATE } from '../src/data/seed.ts';
 
 // Verify attendance percentage & rounding rules
@@ -19,4 +19,26 @@ for (const required of ['student', 'faculty', 'exam', 'accounts', 'admin']) {
   assert.ok(roles.has(required), `Missing active user for role: ${required}`);
 }
 
-console.log('CMS self-check assertions passed: attendance rounding, grading, and all 5 role credentials verified.');
+// Verify dual-condition eligibility engine (Attendance >= minPct AND Fee Clearance == 0)
+assert.equal(
+  evaluateDualEligibility({ attendancePct: 80, requiredPct: 75, outstandingFeeAmount: 0, isOverridePaid: false }).status,
+  'Eligible'
+);
+assert.equal(
+  evaluateDualEligibility({ attendancePct: 80, requiredPct: 75, outstandingFeeAmount: 2500, isOverridePaid: false }).reasonCode,
+  'FEE_DUE'
+);
+assert.equal(
+  evaluateDualEligibility({ attendancePct: 68, requiredPct: 75, outstandingFeeAmount: 0, isOverridePaid: false }).reasonCode,
+  'ATTENDANCE_SHORTAGE'
+);
+assert.equal(
+  evaluateDualEligibility({ attendancePct: 68, requiredPct: 75, outstandingFeeAmount: 65000, isOverridePaid: false }).reasonCode,
+  'ATTENDANCE_AND_FEE_BLOCK'
+);
+assert.equal(
+  evaluateDualEligibility({ attendancePct: 68, requiredPct: 75, outstandingFeeAmount: 65000, isOverridePaid: true }).reasonCode,
+  'FEE_DUE'
+);
+
+console.log('CMS self-check assertions passed: attendance rounding, grading, dual-condition eligibility, and all 5 role credentials verified.');

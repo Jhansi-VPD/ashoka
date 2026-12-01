@@ -33,7 +33,7 @@ import {
   WelcomeBanner,
 } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
-import { formatCurrency, randomDigits, uid } from '@/lib/cmsUtils';
+import { formatCurrency, isEligibilityPassingStatus, randomDigits, uid } from '@/lib/cmsUtils';
 import { Examination, HallTicket, Receipt } from '@/types/cms';
 
 export default function StudentDashboardPage() {
@@ -43,6 +43,7 @@ export default function StudentDashboardPage() {
     updateState,
     markNotificationRead,
     getStudentSubjectAttendance,
+    evaluateStudentExamEligibility,
     processPayment,
   } = useCms();
 
@@ -867,10 +868,12 @@ export default function StudentDashboardPage() {
           <div className="space-y-4">
             {applicableExams.map((exam) => {
               const reg = state.examRegistrations.find((r) => r.examId === exam.id && r.studentId === student.id);
+              const liveEligibility = evaluateStudentExamEligibility(exam.id, student.id);
               const eligList = state.eligibilityRecords.filter((e) => e.examId === exam.id && e.studentId === student.id);
               const ticket = state.hallTickets.find(
                 (t) => t.examId === exam.id && t.studentId === student.id && t.status === 'Published'
               );
+              const publishedSlots = state.timetableSlots.filter((t) => t.examId === exam.id && t.approved);
               const defaultSubs = exam.type === 'Regular' ? enrolledSubjects.map((s) => s.id) : exam.subjectIds;
               const currentSelection = selectedExamSubjects[exam.id] ?? defaultSubs;
 
@@ -883,6 +886,45 @@ export default function StudentDashboardPage() {
                   action={<Badge>{exam.status}</Badge>}
                 >
                   <div className="space-y-4">
+                    {/* Live Dual-Condition Eligibility Check (Stage 1 / Stage 2 / Stage 3) */}
+                    <div
+                      className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 text-xs ${
+                        liveEligibility.overallEligible
+                          ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900'
+                          : 'border-amber-200 bg-amber-50/70 text-amber-900'
+                      }`}
+                    >
+                      <div className="space-y-0.5">
+                        <p className="font-semibold">
+                          Live Dual Eligibility Status: {liveEligibility.overallEligible ? 'Cleared for Hall Ticket' : 'Action Required'}
+                        </p>
+                        <p>
+                          1) Attendance (&ge; {exam.minAttendancePct}%):{' '}
+                          <strong>
+                            {liveEligibility.subjectChecks.every((c) => isEligibilityPassingStatus(c.status) || c.reasonCode === 'FEE_DUE')
+                              ? 'All Subjects Clear'
+                              : 'Shortage Flagged'}
+                          </strong>{' '}
+                          · 2) Accounts Fee Clearance:{' '}
+                          <strong>
+                            {liveEligibility.feeCleared ? '₹0 Cleared' : `${formatCurrency(liveEligibility.outstandingFeeAmount)} Due`}
+                          </strong>
+                        </p>
+                        {!liveEligibility.overallEligible && (
+                          <p className="text-[11px] font-medium text-rose-700">{liveEligibility.blockedReason}</p>
+                        )}
+                      </div>
+                      {!liveEligibility.feeCleared && (
+                        <button
+                          type="button"
+                          onClick={() => setTab('fees')}
+                          className="rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
+                        >
+                          Clear Dues in Fees & Payments
+                        </button>
+                      )}
+                    </div>
+
                     {!reg && exam.status === 'Registration Open' && (
                       <div className="space-y-3 rounded-lg bg-slate-50 p-4 border border-slate-200">
                         <p className="text-xs font-semibold text-slate-800">Select Enrolled Subjects for Registration (Exam Fee: {formatCurrency(exam.examFeeAmount)})</p>
@@ -955,6 +997,7 @@ export default function StudentDashboardPage() {
                             <tr>
                               <th className="px-3 py-2">Subject</th>
                               <th className="px-3 py-2 text-right">Attendance</th>
+                              <th className="px-3 py-2">Fee Status</th>
                               <th className="px-3 py-2">Eligibility</th>
                               <th className="px-3 py-2">Reason / Condonation</th>
                             </tr>
@@ -962,15 +1005,60 @@ export default function StudentDashboardPage() {
                           <tbody className="divide-y divide-slate-100 text-xs">
                             {eligList.map((el) => {
                               const sub = state.subjects.find((s) => s.id === el.subjectId);
+                              const feeCleared = el.feeCleared ?? liveEligibility.feeCleared;
                               return (
                                 <tr key={el.id}>
                                   <td className="px-3 py-2 font-medium">{sub?.code} — {sub?.name}</td>
                                   <td className="px-3 py-2 text-right">{el.attendancePct}% (Req: {el.requiredPct}%)</td>
-                                  <td className="px-3 py-2"><Badge>{el.status}</Badge></td>
+                                  <td className="px-3 py-2">
+                                    <Badge tone={feeCleared ? 'green' : 'red'}>
+                                      {feeCleared ? 'Cleared' : 'Fee Due'}
+                                    </Badge>
+                                  </td>
+                                  <td className="px-3 py-2">
+                                    <Badge tone={isEligibilityPassingStatus(el.status) ? 'green' : 'red'}>{el.status}</Badge>
+                                  </td>
                                   <td className="px-3 py-2 text-slate-600">{el.reasonCode} · {el.condonationStatus}</td>
                                 </tr>
                               );
                             })}
+                          </tbody>
+                        </TableWrap>
+                      </div>
+                    )}
+
+                    {publishedSlots.length > 0 && (
+                      <div>
+                        <p className="text-xs font-semibold text-slate-700 mb-2">Published Examination Schedule & Seat Details</p>
+                        <TableWrap>
+                          <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                            <tr>
+                              <th className="px-3 py-2">Subject</th>
+                              <th className="px-3 py-2">Date</th>
+                              <th className="px-3 py-2">Shift</th>
+                              <th className="px-3 py-2">Room / Building & Seat</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 text-xs">
+                            {publishedSlots
+                              .filter((s) => !reg || reg.subjectIds.includes(s.subjectId))
+                              .map((slot) => {
+                                const sub = state.subjects.find((s) => s.id === slot.subjectId);
+                                const seat = state.seatingAllocations.find(
+                                  (a) => a.examId === exam.id && a.slotId === slot.id && a.studentId === student.id && a.approved
+                                );
+                                const room = seat ? state.examRooms.find((r) => r.id === seat.roomId) : undefined;
+                                return (
+                                  <tr key={slot.id}>
+                                    <td className="px-3 py-2 font-medium">{sub?.code} — {sub?.name}</td>
+                                    <td className="px-3 py-2">{slot.date}</td>
+                                    <td className="px-3 py-2">{slot.shift}</td>
+                                    <td className="px-3 py-2 font-mono font-semibold">
+                                      {room && seat ? `${room.roomNumber} (${room.building}) · Seat ${seat.seatNumber}` : 'Seating Pending Approval'}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
                           </tbody>
                         </TableWrap>
                       </div>
@@ -1014,12 +1102,13 @@ export default function StudentDashboardPage() {
                   const rows = state.marksRecords.filter(
                     (m) => m.examId === eid && m.studentId === student.id && m.status === 'Published'
                   );
+                  const memoVer = Math.max(1, ...rows.map((r) => r.memoVersion ?? 1));
                   return (
                     <Card
                       key={eid}
                       title={exam.name}
                       topAccent="green"
-                      subtitle={`Released · ${rows.length} subjects`}
+                      subtitle={`Released · ${rows.length} subjects · Marks Memo v${memoVer}`}
                       action={
                         <button
                           type="button"

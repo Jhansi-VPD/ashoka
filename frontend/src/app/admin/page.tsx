@@ -765,6 +765,45 @@ export default function AdminDashboardPage() {
             )}
           </Card>
 
+          <Card
+            title="Examination Eligibility Impact (Attendance + Accounts Dues)"
+            topAccent="blue"
+            subtitle="Cross-dashboard view combining Faculty attendance and Accounts fee clearance."
+          >
+            {state.eligibilityRecords.length === 0 ? (
+              <EmptyState title="No eligibility evaluations yet" description="Examination Controller has not evaluated any active exam." />
+            ) : (
+              <TableWrap>
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2.5">Student</th>
+                    <th className="px-4 py-2.5">Subject</th>
+                    <th className="px-4 py-2.5 text-right">Attendance</th>
+                    <th className="px-4 py-2.5">Accounts Fee Due</th>
+                    <th className="px-4 py-2.5">Exam Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {state.eligibilityRecords.map((el) => {
+                    const st = state.students.find((s) => s.id === el.studentId);
+                    const sub = state.subjects.find((s) => s.id === el.subjectId);
+                    return (
+                      <tr key={el.id}>
+                        <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
+                        <td className="px-4 py-2.5">{sub?.code}</td>
+                        <td className="px-4 py-2.5 text-right">{el.attendancePct}%</td>
+                        <td className="px-4 py-2.5">{el.feeCleared ? 'Cleared (₹0)' : formatCurrency(el.outstandingFeeAmount ?? 0)}</td>
+                        <td className="px-4 py-2.5">
+                          <Badge tone={el.status === 'Eligible' || el.status === 'Approved Override' ? 'green' : 'red'}>{el.status}</Badge>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </TableWrap>
+            )}
+          </Card>
+
           <Card title="Faculty Attendance Correction Queue" topAccent="amber">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">

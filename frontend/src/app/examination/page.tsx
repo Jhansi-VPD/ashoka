@@ -2,7 +2,9 @@
 
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   Award,
+  Ban,
   BarChart3,
   Bell,
   Building2,
@@ -10,12 +12,14 @@ import {
   CheckCircle2,
   ClipboardList,
   Download,
+  Edit3,
   FileSpreadsheet,
   LayoutDashboard,
   RefreshCw,
   Settings,
   ShieldCheck,
   Ticket,
+  UserCheck,
   Users,
 } from 'lucide-react';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
@@ -34,8 +38,24 @@ import {
   WelcomeBanner,
 } from '@/components/ui/SharedUI';
 import { createMarksEntry, useCms } from '@/context/CmsContext';
-import { computeGrade, downloadCsv, formatCurrency, uid } from '@/lib/cmsUtils';
-import { Examination, ExamStatus, HallTicket, Student } from '@/types/cms';
+import {
+  computeGrade,
+  downloadCsv,
+  evaluateDualEligibility,
+  formatCurrency,
+  getStudentOutstandingFee,
+  isEligibilityPassingStatus,
+  uid,
+} from '@/lib/cmsUtils';
+import {
+  Examination,
+  ExamStatus,
+  HallTicket,
+  MarksRecord,
+  ResultCase,
+  SeatingPolicy,
+  Student,
+} from '@/types/cms';
 
 const LIFECYCLE_STEPS: ExamStatus[] = [
   'Draft',
@@ -48,10 +68,26 @@ const LIFECYCLE_STEPS: ExamStatus[] = [
 ];
 
 export default function ExaminationDashboardPage() {
-  const { state, currentUser, updateState, runEligibilityForExam, markNotificationRead } = useCms();
+  const {
+    state,
+    currentUser,
+    updateState,
+    runEligibilityForExam,
+    evaluateStudentExamEligibility,
+    markNotificationRead,
+  } = useCms();
   const [tab, setTab] = useState('overview');
   const [toast, setToast] = useState<string | null>(null);
   const [selectedExamId, setSelectedExamId] = useState('exam-sem3');
+  const [eligFilter, setEligFilter] = useState<'ALL' | 'ELIGIBLE' | 'BLOCKED'>('ALL');
+  const [seatingPolicy, setSeatingPolicy] = useState<SeatingPolicy>('CONSECUTIVE');
+
+  // Exam-day operations state
+  const [examDaySlotId, setExamDaySlotId] = useState('');
+  const [examDayRoomId, setExamDayRoomId] = useState('');
+  const [examDayDraft, setExamDayDraft] = useState<
+    Record<string, { status: 'Present' | 'Absent' | 'Malpractice'; note: string }>
+  >({});
 
   // New exam form
   const [newExamName, setNewExamName] = useState('');
@@ -69,6 +105,7 @@ export default function ExaminationDashboardPage() {
   const [markStudentId, setMarkStudentId] = useState('stu-3');
   const [markSubjectId, setMarkSubjectId] = useState('sub-dbms');
   const [markValue, setMarkValue] = useState('78');
+  const [markResultCase, setMarkResultCase] = useState<ResultCase>('Present');
 
   // Bulk CSV import
   const [csvInput, setCsvInput] = useState(
@@ -84,6 +121,8 @@ export default function ExaminationDashboardPage() {
   // Modals
   const [ticketPreview, setTicketPreview] = useState<{ student: Student; ticket: HallTicket } | null>(null);
   const [memoPreviewStudent, setMemoPreviewStudent] = useState<Student | null>(null);
+  const [revokeModal, setRevokeModal] = useState<{ ticket: HallTicket; reason: string } | null>(null);
+  const [correctionModal, setCorrectionModal] = useState<{ mark: MarksRecord; newMarks: string; reason: string } | null>(null);
 
   const exam = state.examinations.find((e) => e.id === selectedExamId) ?? state.examinations[0];
   const examRegs = state.examRegistrations.filter((r) => r.examId === exam?.id);
@@ -91,17 +130,20 @@ export default function ExaminationDashboardPage() {
   const examSlots = state.timetableSlots.filter((t) => t.examId === exam?.id);
   const examSeating = state.seatingAllocations.filter((s) => s.examId === exam?.id);
   const examTickets = state.hallTickets.filter((h) => h.examId === exam?.id);
+  const examDayRows = (state.examDayAttendance ?? []).filter((d) => d.examId === exam?.id);
   const examMarks = state.marksRecords.filter((m) => m.examId === exam?.id);
+  const blockedEligCount = examElig.filter((e) => !isEligibilityPassingStatus(e.status)).length;
 
   const navItems: NavItem[] = [
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
     { id: 'config', label: 'Configuration', icon: <Settings className="h-4 w-4" /> },
     { id: 'notifications', label: 'Notifications', icon: <Bell className="h-4 w-4" /> },
     { id: 'registrations', label: 'Registrations', icon: <ClipboardList className="h-4 w-4" />, badge: examRegs.length },
-    { id: 'eligibility', label: 'Eligibility Engine', icon: <ShieldCheck className="h-4 w-4" />, badge: examElig.filter((e) => e.status === 'Ineligible').length },
+    { id: 'eligibility', label: 'Eligibility Engine', icon: <ShieldCheck className="h-4 w-4" />, badge: blockedEligCount },
     { id: 'halltickets', label: 'Hall Tickets', icon: <Ticket className="h-4 w-4" /> },
     { id: 'timetable', label: 'Timetable & Shifts', icon: <Calendar className="h-4 w-4" /> },
     { id: 'seating', label: 'Room & Seating', icon: <Building2 className="h-4 w-4" /> },
+    { id: 'examday', label: 'Exam-Day Ops', icon: <UserCheck className="h-4 w-4" />, badge: examDayRows.filter((d) => d.status === 'Malpractice').length || undefined },
     { id: 'marks', label: 'Marks Management', icon: <FileSpreadsheet className="h-4 w-4" /> },
     { id: 'results', label: 'Results & Approval', icon: <Award className="h-4 w-4" /> },
     { id: 'supplementary', label: 'Supplementary', icon: <RefreshCw className="h-4 w-4" /> },
@@ -207,17 +249,26 @@ export default function ExaminationDashboardPage() {
               },
             ]
           : prev.studentFeeRecords,
-      eligibilityRecords: prev.eligibilityRecords.map((e) =>
-        e.id === eligId
-          ? {
-              ...e,
-              status: alreadyPaid || exam.condonationFeeAmount === 0 ? 'Approved Override' : 'Ineligible',
-              condonationStatus: alreadyPaid || exam.condonationFeeAmount === 0 ? 'Approved & Paid' : 'Requested',
-              reasonCode: alreadyPaid ? 'CONDONATION_PAID_AND_APPROVED' : 'AWAITING_CONDONATION_FEE',
-              approvedBy: currentUser?.name,
-            }
-          : e
-      ),
+      eligibilityRecords: prev.eligibilityRecords.map((e) => {
+        if (e.id !== eligId) return e;
+        const nextCondStatus = alreadyPaid || exam.condonationFeeAmount === 0 ? ('Approved & Paid' as const) : ('Requested' as const);
+        const outstanding = getStudentOutstandingFee(prev.studentFeeRecords, e.studentId) + (alreadyPaid || existingCondFee ? 0 : exam.condonationFeeAmount);
+        const res = evaluateDualEligibility({
+          attendancePct: e.attendancePct,
+          requiredPct: e.requiredPct,
+          outstandingFeeAmount: outstanding,
+          isOverridePaid: nextCondStatus === 'Approved & Paid',
+        });
+        return {
+          ...e,
+          status: res.status,
+          condonationStatus: nextCondStatus,
+          feeCleared: res.feeCleared,
+          outstandingFeeAmount: outstanding,
+          reasonCode: nextCondStatus === 'Requested' ? 'AWAITING_CONDONATION_FEE' : res.reasonCode,
+          approvedBy: currentUser?.name,
+        };
+      }),
     }));
     setToast(
       alreadyPaid || exam.condonationFeeAmount === 0
@@ -227,27 +278,27 @@ export default function ExaminationDashboardPage() {
   };
 
   const handleGenerateHallTickets = () => {
-    // Critical revalidation: always run latest eligibility check right before hall-ticket generation
+    // Stage 3 critical revalidation: re-evaluate BOTH subject attendance & Accounts fee clearance live
     runEligibilityForExam(exam.id);
     const ts = new Date().toISOString().slice(0, 10);
     let generatedCount = 0;
     let blockedCount = 0;
 
     updateState((prev) => {
-      const latestElig = prev.eligibilityRecords.filter((e) => e.examId === exam.id);
       const confirmedRegs = prev.examRegistrations.filter((r) => r.examId === exam.id && r.status === 'Confirmed');
       const newTickets: HallTicket[] = [];
+      const blockedReasons: Record<string, string> = {};
 
       confirmedRegs.forEach((reg) => {
-        const studentEligs = latestElig.filter((e) => e.studentId === reg.studentId);
-        const allOk =
-          studentEligs.length > 0 &&
-          studentEligs.every((e) => e.status === 'Eligible' || e.status === 'Approved Override');
-        if (!allOk) {
+        const liveCheck = evaluateStudentExamEligibility(exam.id, reg.studentId, reg.subjectIds);
+        if (!liveCheck.overallEligible) {
           blockedCount++;
+          blockedReasons[reg.studentId] = liveCheck.blockedReason;
           return;
         }
-        const exists = prev.hallTickets.find((t) => t.examId === exam.id && t.studentId === reg.studentId);
+        const exists = prev.hallTickets.find(
+          (t) => t.examId === exam.id && t.studentId === reg.studentId && t.status !== 'Revoked' && t.status !== 'Blocked'
+        );
         if (!exists) {
           generatedCount++;
           newTickets.push({
@@ -257,17 +308,69 @@ export default function ExaminationDashboardPage() {
             ticketNumber: `HT-2026-${Math.floor(10000 + Math.random() * 89999)}`,
             generatedAt: ts,
             status: 'Generated',
+            version: 1,
           });
         }
       });
 
+      // Automatically block previously issued tickets if student became ineligible (attendance/fee change)
+      const updatedExisting = prev.hallTickets.map((t) => {
+        if (t.examId !== exam.id || t.status === 'Revoked') return t;
+        const reason = blockedReasons[t.studentId];
+        return reason ? { ...t, status: 'Blocked' as const, revokeReason: reason } : t;
+      });
+
       return {
         ...prev,
-        hallTickets: [...newTickets, ...prev.hallTickets],
+        hallTickets: [...newTickets, ...updatedExisting],
       };
     });
 
-    setToast(`Revalidated eligibility. Generated ${generatedCount} new hall ticket(s); blocked ${blockedCount} ineligible student(s).`);
+    setToast(`Dual-condition revalidation complete: generated ${generatedCount} hall ticket(s); blocked ${blockedCount} ineligible student(s).`);
+  };
+
+  const handleVerifyHallTicket = (ticketId: string) => {
+    updateState((prev) => ({
+      ...prev,
+      hallTickets: prev.hallTickets.map((t) =>
+        t.id === ticketId && t.status === 'Generated'
+          ? { ...t, status: 'Verified', verifiedBy: currentUser?.name ?? 'Exam Controller' }
+          : t
+      ),
+    }));
+    setToast('Hall ticket verified and ready for student publication.');
+  };
+
+  const handleConfirmRevokeTicket = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!revokeModal || !revokeModal.reason.trim()) {
+      setToast('Revocation reason is mandatory.');
+      return;
+    }
+    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const { ticket, reason } = revokeModal;
+    updateState((prev) => ({
+      ...prev,
+      hallTickets: prev.hallTickets.map((t) =>
+        t.id === ticket.id ? { ...t, status: 'Revoked', revokeReason: reason.trim() } : t
+      ),
+      notifications: [
+        {
+          id: uid('notif'),
+          title: `Hall Ticket Revoked — ${exam.name}`,
+          message: `Ticket ${ticket.ticketNumber} was revoked: ${reason.trim()}.`,
+          type: 'Exam',
+          targetRoles: ['student', 'exam'],
+          targetStudentId: ticket.studentId,
+          createdBy: currentUser?.name ?? 'Examination Controller',
+          createdAt: ts,
+          readBy: [],
+        },
+        ...prev.notifications,
+      ],
+    }));
+    setRevokeModal(null);
+    setToast(`Revoked hall ticket ${ticket.ticketNumber} and notified student.`);
   };
 
   const handlePublishHallTickets = () => {
@@ -275,7 +378,9 @@ export default function ExaminationDashboardPage() {
     updateState((prev) => ({
       ...prev,
       hallTickets: prev.hallTickets.map((t) =>
-        t.examId === exam.id && t.status === 'Generated' ? { ...t, status: 'Published' } : t
+        t.examId === exam.id && (t.status === 'Generated' || t.status === 'Verified')
+          ? { ...t, status: 'Published' }
+          : t
       ),
       notifications: [
         {
@@ -291,7 +396,7 @@ export default function ExaminationDashboardPage() {
         ...prev.notifications,
       ],
     }));
-    setToast('Generated hall tickets published to Student Dashboard!');
+    setToast('Verified/Generated hall tickets published to Student Dashboard!');
   };
 
   const detectTimetableClashes = () => {
@@ -353,11 +458,27 @@ export default function ExaminationDashboardPage() {
       setToast('Ensure timetable slots and available rooms exist first.');
       return;
     }
+    const step = seatingPolicy === 'ALTERNATE' ? 2 : 1;
+    const totalEffectiveSeats = rooms.reduce((sum, r) => sum + Math.floor((r.capacity + step - 1) / step), 0);
+
     const allocations: typeof state.seatingAllocations = [];
-    examSlots.forEach((slot) => {
-      const candidates = examRegs.filter(
-        (r) => r.status === 'Confirmed' && r.subjectIds.includes(slot.subjectId)
+    for (const slot of examSlots) {
+      let candidates = examRegs.filter(
+        (r) =>
+          r.status === 'Confirmed' &&
+          r.subjectIds.includes(slot.subjectId) &&
+          evaluateStudentExamEligibility(exam.id, r.studentId, [slot.subjectId]).overallEligible
       );
+      if (candidates.length > totalEffectiveSeats) {
+        const sub = state.subjects.find((s) => s.id === slot.subjectId);
+        setToast(
+          `Capacity overflow blocked for ${sub?.code ?? slot.subjectId}: ${candidates.length} eligible student(s), only ${totalEffectiveSeats} effective seat(s) under ${seatingPolicy} policy.`
+        );
+        return;
+      }
+      if (seatingPolicy === 'INTERLEAVED') {
+        candidates = [...candidates].sort((a, b) => a.studentId.localeCompare(b.studentId)).reverse();
+      }
       let roomIdx = 0;
       let seatCounter = 1;
       candidates.forEach((reg) => {
@@ -374,17 +495,18 @@ export default function ExaminationDashboardPage() {
           roomId: room.id,
           studentId: reg.studentId,
           seatNumber: `${room.roomNumber}-S${String(seatCounter).padStart(2, '0')}`,
+          policy: seatingPolicy,
           approved: false,
         });
-        seatCounter++;
+        seatCounter += step;
       });
-    });
+    }
 
     updateState((prev) => ({
       ...prev,
       seatingAllocations: [...prev.seatingAllocations.filter((s) => s.examId !== exam.id), ...allocations],
     }));
-    setToast(`Allocated ${allocations.length} unique seat(s) with capacity validation.`);
+    setToast(`Allocated ${allocations.length} eligible seat(s) using ${seatingPolicy} policy.`);
   };
 
   const handleApproveSeating = () => {
@@ -398,34 +520,120 @@ export default function ExaminationDashboardPage() {
     setToast('Room & Seating allocations approved and synced to Hall Tickets.');
   };
 
+  const handleSaveExamDayAttendance = () => {
+    const activeSlotId = examDaySlotId || examSlots[0]?.id;
+    const activeRoomId = examDayRoomId || state.examRooms[0]?.id;
+    if (!activeSlotId || !activeRoomId) {
+      setToast('Select a valid examination timetable slot and room.');
+      return;
+    }
+    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const roomAllocations = examSeating.filter((s) => s.slotId === activeSlotId && s.roomId === activeRoomId);
+    const slotObj = examSlots.find((t) => t.id === activeSlotId);
+    const candidateIds =
+      roomAllocations.length > 0
+        ? roomAllocations.map((a) => a.studentId)
+        : examRegs.filter((r) => slotObj && r.subjectIds.includes(slotObj.subjectId)).map((r) => r.studentId);
+
+    if (candidateIds.length === 0) {
+      setToast('No candidates scheduled in this slot/room.');
+      return;
+    }
+
+    const entries = candidateIds.map((studentId) => {
+      const draft = examDayDraft[studentId];
+      return {
+        id: uid('exatt'),
+        examId: exam.id,
+        slotId: activeSlotId,
+        roomId: activeRoomId,
+        studentId,
+        status: draft?.status ?? 'Present',
+        incidentNote: draft?.note?.trim() || undefined,
+        recordedBy: currentUser?.name ?? 'Exam Invigilator',
+        recordedAt: ts,
+      };
+    });
+    const malpracticeCount = entries.filter((e) => e.status === 'Malpractice').length;
+
+    updateState((prev) => ({
+      ...prev,
+      examDayAttendance: [
+        ...(prev.examDayAttendance ?? []).filter(
+          (d) => !(d.examId === exam.id && d.slotId === activeSlotId && d.roomId === activeRoomId)
+        ),
+        ...entries,
+      ],
+      notifications:
+        malpracticeCount > 0
+          ? [
+              {
+                id: uid('notif'),
+                title: `Exam-Day Malpractice Incident Flagged (${exam.name})`,
+                message: `${malpracticeCount} malpractice incident(s) logged in room ${state.examRooms.find((r) => r.id === activeRoomId)?.roomNumber ?? activeRoomId}. Classroom attendance unaffected.`,
+                type: 'Exam',
+                targetRoles: ['exam', 'admin'],
+                createdBy: currentUser?.name ?? 'Exam Invigilator',
+                createdAt: ts,
+                readBy: [],
+              },
+              ...prev.notifications,
+            ]
+          : prev.notifications,
+    }));
+    setToast(`Saved exam-day attendance for ${entries.length} candidate(s) (separate from classroom 75% attendance).`);
+  };
+
   const handleSaveIndividualMark = (e: React.FormEvent) => {
     e.preventDefault();
-    const val = Number(markValue);
     const sub = state.subjects.find((s) => s.id === markSubjectId);
     const max = sub?.maxMarks ?? 100;
-    if (Number.isNaN(val) || val < 0 || val > max) {
+    const val = markResultCase === 'Present' ? Number(markValue) : 0;
+    if (markResultCase === 'Present' && (Number.isNaN(val) || val < 0 || val > max)) {
       setToast(`Invalid marks: must be between 0 and ${max}.`);
       return;
     }
-    const { grade } = computeGrade(val, max);
+    const existing = state.marksRecords.find(
+      (m) => m.examId === exam.id && m.studentId === markStudentId && m.subjectId === markSubjectId
+    );
+    if (existing && existing.status !== 'Draft') {
+      setToast(`Marks already locked in ${existing.status} stage. Return to Draft or use Controlled Published Correction.`);
+      return;
+    }
+    const grade =
+      markResultCase === 'Absent'
+        ? 'AB'
+        : markResultCase === 'Withheld'
+        ? 'WH'
+        : markResultCase === 'Exempted'
+        ? 'EX'
+        : computeGrade(val, max).grade;
+
     updateState((prev) => {
-      const existing = prev.marksRecords.find(
-        (m) => m.examId === exam.id && m.studentId === markStudentId && m.subjectId === markSubjectId
-      );
       if (existing) {
         return {
           ...prev,
           marksRecords: prev.marksRecords.map((m) =>
-            m.id === existing.id ? { ...m, marksObtained: val, grade, status: 'Draft' } : m
+            m.id === existing.id
+              ? { ...m, marksObtained: val, grade, resultCase: markResultCase, status: 'Draft' }
+              : m
           ),
         };
       }
       return {
         ...prev,
-        marksRecords: [createMarksEntry(exam.id, markStudentId, markSubjectId, val, max, 'Draft'), ...prev.marksRecords],
+        marksRecords: [
+          {
+            ...createMarksEntry(exam.id, markStudentId, markSubjectId, val, max, 'Draft'),
+            grade,
+            resultCase: markResultCase,
+            memoVersion: 1,
+          },
+          ...prev.marksRecords,
+        ],
       };
     });
-    setToast('Saved draft marks entry.');
+    setToast(`Saved draft ${markResultCase} entry.`);
   };
 
   const handlePreviewCsv = () => {
@@ -449,20 +657,101 @@ export default function ExaminationDashboardPage() {
     if (!importPreview) return;
     const validRows = importPreview.filter((r) => r.valid && r.studentId && r.subjectId);
     const batchId = uid('batch');
+    let skippedLocked = 0;
+    let importedCount = 0;
+
     updateState((prev) => {
       let next = [...prev.marksRecords];
       validRows.forEach((row) => {
+        const existing = next.find(
+          (m) => m.examId === exam.id && m.studentId === row.studentId && m.subjectId === row.subjectId
+        );
+        if (existing && existing.status !== 'Draft') {
+          skippedLocked++;
+          return;
+        }
         next = next.filter(
           (m) => !(m.examId === exam.id && m.studentId === row.studentId && m.subjectId === row.subjectId)
         );
-        next.unshift(
-          createMarksEntry(exam.id, row.studentId!, row.subjectId!, row.marks, row.maxMarks ?? 100, 'Submitted', batchId)
-        );
+        importedCount++;
+        next.unshift({
+          ...createMarksEntry(exam.id, row.studentId!, row.subjectId!, row.marks, row.maxMarks ?? 100, 'Submitted', batchId),
+          resultCase: 'Present',
+          memoVersion: 1,
+        });
       });
       return { ...prev, marksRecords: next };
     });
     setImportPreview(null);
-    setToast(`Imported ${validRows.length} valid marks record(s) under batch ${batchId}.`);
+    setToast(
+      `Imported ${importedCount} record(s) under ${batchId}.${skippedLocked > 0 ? ` Skipped ${skippedLocked} locked record(s).` : ''}`
+    );
+  };
+
+  const handleCorrectPublishedMark = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!correctionModal) return;
+    const val = Number(correctionModal.newMarks);
+    const { mark, reason } = correctionModal;
+    if (!reason.trim()) {
+      setToast('Mandatory audit reason is required for post-publication correction.');
+      return;
+    }
+    if (Number.isNaN(val) || val < 0 || val > mark.maxMarks) {
+      setToast(`Marks must be between 0 and ${mark.maxMarks}.`);
+      return;
+    }
+    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const { grade } = computeGrade(val, mark.maxMarks);
+    const nextMemoVer = (mark.memoVersion ?? 1) + 1;
+    const sub = state.subjects.find((s) => s.id === mark.subjectId);
+
+    updateState((prev) => ({
+      ...prev,
+      marksRecords: prev.marksRecords.map((m) =>
+        m.id === mark.id
+          ? {
+              ...m,
+              originalMarks: m.originalMarks ?? m.marksObtained,
+              marksObtained: val,
+              grade,
+              resultCase: 'Present',
+              correctionReason: reason.trim(),
+              memoVersion: nextMemoVer,
+              correctedBy: currentUser?.name ?? 'Controller of Examinations',
+              correctedAt: ts,
+            }
+          : m
+      ),
+      notifications: [
+        {
+          id: uid('notif'),
+          title: `Revised Marks Memo v${nextMemoVer} Issued (${exam.name})`,
+          message: `Corrected ${sub?.code ?? mark.subjectId} marks to ${val}/${mark.maxMarks} (Grade ${grade}). Reason: ${reason.trim()}.`,
+          type: 'Exam',
+          targetRoles: ['student', 'exam'],
+          targetStudentId: mark.studentId,
+          createdBy: currentUser?.name ?? 'Result Approver',
+          createdAt: ts,
+          readBy: [],
+        },
+        ...prev.notifications,
+      ],
+      auditLogs: [
+        {
+          id: uid('aud'),
+          actor: currentUser?.name ?? 'Result Approver',
+          role: currentUser?.role ?? 'exam',
+          action: 'POST_PUBLICATION_CORRECTION',
+          module: 'Results',
+          details: `Corrected ${mark.id} (${sub?.code}): ${mark.marksObtained} -> ${val}, Memo v${nextMemoVer}. Reason: ${reason.trim()}`,
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    setCorrectionModal(null);
+    setToast(`Published marks corrected safely. Original preserved & Memo v${nextMemoVer} notified.`);
   };
 
   const handleMarksWorkflow = (nextStatus: 'Submitted' | 'Reviewed' | 'Approved' | 'Draft' | 'Published') => {
@@ -585,11 +874,11 @@ export default function ExaminationDashboardPage() {
             <StatCard
               tag="Eligibility"
               label="Eligible Subject Records"
-              value={examElig.filter((e) => e.status !== 'Ineligible').length}
-              subtext={`${examElig.filter((e) => e.status === 'Ineligible').length} shortage flagged`}
+              value={examElig.filter((e) => isEligibilityPassingStatus(e.status)).length}
+              subtext={`${blockedEligCount} blocked (att / fee)`}
               progress={
                 examElig.length > 0
-                  ? Math.round((examElig.filter((e) => e.status !== 'Ineligible').length / examElig.length) * 100)
+                  ? Math.round((examElig.filter((e) => isEligibilityPassingStatus(e.status)).length / examElig.length) * 100)
                   : 0
               }
               icon={<ShieldCheck className="h-5 w-5" />}
@@ -876,28 +1165,44 @@ export default function ExaminationDashboardPage() {
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <StatCard tag="Evaluated" label="Total Subject Records" value={examElig.length} accent="blue" icon={<ShieldCheck className="h-5 w-5" />} />
-            <StatCard tag="Cleared" label="Eligible / Override" value={examElig.filter((e) => e.status !== 'Ineligible').length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
-            <StatCard tag="Flagged" label="Attendance Shortage" value={examElig.filter((e) => e.status === 'Ineligible').length} accent="coral" icon={<Users className="h-5 w-5" />} />
+            <StatCard tag="Cleared" label="Eligible / Override" value={examElig.filter((e) => isEligibilityPassingStatus(e.status)).length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
+            <StatCard tag="Flagged" label="Attendance or Fee Block" value={blockedEligCount} accent="coral" icon={<Users className="h-5 w-5" />} />
           </div>
           <SectionHeader
-            title="Eligibility Engine"
-            description="Computes subject-wise eligibility from latest approved Attendance records. Supports Condonation & Override workflow."
+            title="Dual-Condition Eligibility Engine"
+            description="Validates BOTH subject-wise approved Attendance (>= threshold) AND Accounts Fee Clearance (₹0 due). Pending payments stay blocked until verified."
             actions={
-              <button
-                type="button"
-                onClick={() => {
-                  const count = runEligibilityForExam(exam.id);
-                  setToast(`Eligibility Engine evaluated ${count} subject record(s) from latest attendance.`);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]"
-              >
-                <RefreshCw className="h-3.5 w-3.5" /> Run Latest Eligibility Check
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {(['ALL', 'ELIGIBLE', 'BLOCKED'] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setEligFilter(f)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold border ${
+                      eligFilter === f
+                        ? 'bg-[#14233C] text-white border-[#14233C]'
+                        : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    {f === 'ALL' ? 'All Records' : f === 'ELIGIBLE' ? 'Cleared Only' : 'Blocked Only'}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const count = runEligibilityForExam(exam.id);
+                    setToast(`Dual-condition check evaluated ${count} record(s) from Attendance & Accounts.`);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" /> Run Latest Eligibility Check
+                </button>
+              </div>
             }
           />
-          <Card title={`Subject-wise Eligibility Evaluations (${examElig.length})`} topAccent="amber">
+          <Card title={`Subject-wise & Fee Eligibility Evaluations (${examElig.length})`} topAccent="amber">
             {examElig.length === 0 ? (
-              <EmptyState title="No evaluations run yet" description="Click 'Run Latest Eligibility Check' to evaluate registered students." />
+              <EmptyState title="No evaluations run yet" description="Click 'Run Latest Eligibility Check' to evaluate attendance and fee clearance." />
             ) : (
               <TableWrap>
                 <thead className="bg-slate-50 text-xs uppercase text-slate-500">
@@ -905,36 +1210,55 @@ export default function ExaminationDashboardPage() {
                     <th className="px-4 py-2.5">Student</th>
                     <th className="px-4 py-2.5">Subject</th>
                     <th className="px-4 py-2.5 text-right">Attendance</th>
-                    <th className="px-4 py-2.5">Result</th>
+                    <th className="px-4 py-2.5">Accounts Fee Status</th>
+                    <th className="px-4 py-2.5">Eligibility Decision</th>
                     <th className="px-4 py-2.5">Reason / Condonation</th>
                     <th className="px-4 py-2.5 text-right">Exception Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {examElig.map((e) => {
-                    const st = state.students.find((s) => s.id === e.studentId);
-                    const sub = state.subjects.find((s) => s.id === e.subjectId);
-                    return (
-                      <tr key={e.id}>
-                        <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
-                        <td className="px-4 py-2.5">{sub?.code} — {sub?.name}</td>
-                        <td className="px-4 py-2.5 text-right font-semibold">{e.attendancePct}% ({e.attendedClasses}/{e.conductedClasses})</td>
-                        <td className="px-4 py-2.5"><Badge>{e.status}</Badge></td>
-                        <td className="px-4 py-2.5 text-slate-600">{e.reasonCode} · {e.condonationStatus}</td>
-                        <td className="px-4 py-2.5 text-right">
-                          {e.status === 'Ineligible' && exam.condonationAllowed && e.condonationStatus === 'None' && (
-                            <button
-                              type="button"
-                              onClick={() => handleApproveCondonation(e.id)}
-                              className="rounded-lg bg-amber-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-600"
-                            >
-                              Approve Condonation
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {examElig
+                    .filter((e) =>
+                      eligFilter === 'ALL'
+                        ? true
+                        : eligFilter === 'ELIGIBLE'
+                        ? isEligibilityPassingStatus(e.status)
+                        : !isEligibilityPassingStatus(e.status)
+                    )
+                    .map((e) => {
+                      const st = state.students.find((s) => s.id === e.studentId);
+                      const sub = state.subjects.find((s) => s.id === e.subjectId);
+                      const liveFeeDue = e.outstandingFeeAmount ?? getStudentOutstandingFee(state.studentFeeRecords, e.studentId);
+                      const feeCleared = e.feeCleared ?? liveFeeDue <= 0;
+                      const attShort = e.attendancePct < e.requiredPct;
+                      return (
+                        <tr key={e.id}>
+                          <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
+                          <td className="px-4 py-2.5">{sub?.code} — {sub?.name}</td>
+                          <td className="px-4 py-2.5 text-right font-semibold">{e.attendancePct}% ({e.attendedClasses}/{e.conductedClasses})</td>
+                          <td className="px-4 py-2.5">
+                            <Badge tone={feeCleared ? 'green' : 'red'}>
+                              {feeCleared ? '₹0 Cleared' : `${formatCurrency(liveFeeDue)} Due`}
+                            </Badge>
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <Badge tone={isEligibilityPassingStatus(e.status) ? 'green' : 'red'}>{e.status}</Badge>
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-600">{e.reasonCode} · {e.condonationStatus}</td>
+                          <td className="px-4 py-2.5 text-right">
+                            {attShort && exam.condonationAllowed && e.condonationStatus === 'None' && (
+                              <button
+                                type="button"
+                                onClick={() => handleApproveCondonation(e.id)}
+                                className="rounded-lg bg-amber-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-600"
+                              >
+                                Approve Condonation
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                 </tbody>
               </TableWrap>
             )}
@@ -951,8 +1275,8 @@ export default function ExaminationDashboardPage() {
             <StatCard tag="Published" label="Visible to Students" value={examTickets.filter((t) => t.status === 'Published').length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
           </div>
           <SectionHeader
-            title="Hall-Ticket Management"
-            description="Revalidates latest attendance eligibility immediately before generation. Ineligible students are blocked."
+            title="Hall-Ticket Lifecycle & Revalidation"
+            description="Revalidates latest Attendance & Accounts Fee Clearance before issuance. Lifecycle: Generated → Verified → Published (or Revoked/Blocked)."
             actions={
               <div className="flex flex-wrap gap-2">
                 <button
@@ -974,7 +1298,7 @@ export default function ExaminationDashboardPage() {
           />
           <Card title={`Hall Tickets (${examTickets.length})`} topAccent="blue">
             {examTickets.length === 0 ? (
-              <EmptyState title="No hall tickets generated yet" description="Ensure students are confirmed and eligible, then click Generate Bulk Tickets." />
+              <EmptyState title="No hall tickets generated yet" description="Ensure students meet BOTH attendance and fee clearance, then click Revalidate & Generate Bulk Tickets." />
             ) : (
               <TableWrap>
                 <thead className="bg-slate-50 text-xs uppercase text-slate-500">
@@ -982,8 +1306,8 @@ export default function ExaminationDashboardPage() {
                     <th className="px-4 py-2.5">Ticket No</th>
                     <th className="px-4 py-2.5">Student</th>
                     <th className="px-4 py-2.5">Generated Date</th>
-                    <th className="px-4 py-2.5">Status</th>
-                    <th className="px-4 py-2.5 text-right">Preview</th>
+                    <th className="px-4 py-2.5">Status / Version</th>
+                    <th className="px-4 py-2.5 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
@@ -994,17 +1318,44 @@ export default function ExaminationDashboardPage() {
                         <td className="px-4 py-2.5 font-mono font-semibold">{t.ticketNumber}</td>
                         <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
                         <td className="px-4 py-2.5">{t.generatedAt}</td>
-                        <td className="px-4 py-2.5"><Badge>{t.status}</Badge></td>
+                        <td className="px-4 py-2.5">
+                          <div className="flex items-center gap-1.5">
+                            <Badge tone={t.status === 'Published' || t.status === 'Verified' ? 'green' : t.status === 'Revoked' || t.status === 'Blocked' ? 'red' : 'amber'}>
+                              {t.status} (v{t.version ?? 1})
+                            </Badge>
+                            {t.revokeReason && <span className="text-[11px] text-rose-700">{t.revokeReason}</span>}
+                          </div>
+                        </td>
                         <td className="px-4 py-2.5 text-right">
-                          {st && (
-                            <button
-                              type="button"
-                              onClick={() => setTicketPreview({ student: st, ticket: t })}
-                              className="text-[#0061F2] font-semibold hover:underline"
-                            >
-                              Preview / Print
-                            </button>
-                          )}
+                          <div className="inline-flex items-center gap-2">
+                            {t.status === 'Generated' && (
+                              <button
+                                type="button"
+                                onClick={() => handleVerifyHallTicket(t.id)}
+                                className="rounded bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200"
+                              >
+                                Verify
+                              </button>
+                            )}
+                            {t.status !== 'Revoked' && (
+                              <button
+                                type="button"
+                                onClick={() => setRevokeModal({ ticket: t, reason: '' })}
+                                className="inline-flex items-center gap-1 rounded bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                              >
+                                <Ban className="h-3 w-3" /> Revoke
+                              </button>
+                            )}
+                            {st && (
+                              <button
+                                type="button"
+                                onClick={() => setTicketPreview({ student: st, ticket: t })}
+                                className="text-[#0061F2] font-semibold hover:underline"
+                              >
+                                Preview / Print
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1103,9 +1454,18 @@ export default function ExaminationDashboardPage() {
         <div className="space-y-6">
           <SectionHeader
             title="Room & Seating Allocation"
-            description="Prevents capacity overflow, duplicate student allocation, and duplicate seat numbers."
+            description="Allocates eligible confirmed candidates with policy control and strict room capacity validation."
             actions={
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={seatingPolicy}
+                  onChange={(e) => setSeatingPolicy(e.target.value as SeatingPolicy)}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
+                >
+                  <option value="CONSECUTIVE">Policy: Consecutive Seats</option>
+                  <option value="ALTERNATE">Policy: Alternate Bench (1-Gap)</option>
+                  <option value="INTERLEAVED">Policy: Interleaved / Reverse Order</option>
+                </select>
                 <button type="button" onClick={handleGenerateSeating} className="rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
                   Run Seating Engine
                 </button>
@@ -1125,7 +1485,7 @@ export default function ExaminationDashboardPage() {
 
           <Card title={`Seating Allocations (${examSeating.length})`} topAccent="amber">
             {examSeating.length === 0 ? (
-              <EmptyState title="No seats allocated yet" description="Click 'Run Seating Engine' to assign rooms and unique seat numbers." />
+              <EmptyState title="No seats allocated yet" description="Choose a Seating Policy above and click 'Run Seating Engine' to assign rooms and unique seat numbers." />
             ) : (
               <TableWrap>
                 <thead className="bg-slate-50 text-xs uppercase text-slate-500">
@@ -1134,6 +1494,7 @@ export default function ExaminationDashboardPage() {
                     <th className="px-4 py-2.5">Subject</th>
                     <th className="px-4 py-2.5">Room</th>
                     <th className="px-4 py-2.5">Seat Number</th>
+                    <th className="px-4 py-2.5">Policy</th>
                     <th className="px-4 py-2.5">Status</th>
                   </tr>
                 </thead>
@@ -1147,14 +1508,154 @@ export default function ExaminationDashboardPage() {
                       <tr key={a.id}>
                         <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
                         <td className="px-4 py-2.5">{sub?.code}</td>
-                        <td className="px-4 py-2.5">{room?.roomNumber}</td>
+                        <td className="px-4 py-2.5">{room?.roomNumber} ({room?.building})</td>
                         <td className="px-4 py-2.5 font-mono font-semibold">{a.seatNumber}</td>
+                        <td className="px-4 py-2.5 text-slate-600">{a.policy ?? 'CONSECUTIVE'}</td>
                         <td className="px-4 py-2.5"><Badge tone={a.approved ? 'green' : 'amber'}>{a.approved ? 'Approved' : 'Draft'}</Badge></td>
                       </tr>
                     );
                   })}
                 </tbody>
               </TableWrap>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* EXAM-DAY OPERATIONS */}
+      {tab === 'examday' && (
+        <div className="space-y-6">
+          <SectionHeader
+            title="Examination-Day Room Attendance & Invigilation"
+            description="Marks candidate presence, absence, or malpractice per room session. Completely isolated from Faculty classroom 75% attendance."
+          />
+          <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-900 flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+            <span>
+              <strong>Domain Separation Rule:</strong> Exam-day invigilation logs track room presence and malpractice incidents for Result Processing (`Present`, `Absent`, `Malpractice`) and never alter classroom attendance percentages.
+            </span>
+          </div>
+          <Card title="Room Verification Sheet" topAccent="blue">
+            {examSlots.length === 0 ? (
+              <EmptyState title="No exam timetable slots" description="Create and approve timetable slots before recording exam-day attendance." />
+            ) : (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Exam Session Slot</label>
+                    <select
+                      value={examDaySlotId || examSlots[0]?.id}
+                      onChange={(e) => setExamDaySlotId(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                    >
+                      {examSlots.map((slot) => {
+                        const sub = state.subjects.find((s) => s.id === slot.subjectId);
+                        return (
+                          <option key={slot.id} value={slot.id}>
+                            {sub?.code} — {slot.date} ({slot.shift})
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Examination Room</label>
+                    <select
+                      value={examDayRoomId || state.examRooms[0]?.id}
+                      onChange={(e) => setExamDayRoomId(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                    >
+                      {state.examRooms.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.roomNumber} — {r.building}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex items-end">
+                    <button
+                      type="button"
+                      onClick={handleSaveExamDayAttendance}
+                      className="w-full rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]"
+                    >
+                      Save Room Attendance Log
+                    </button>
+                  </div>
+                </div>
+                {(() => {
+                  const activeSlotId = examDaySlotId || examSlots[0]?.id;
+                  const activeRoomId = examDayRoomId || state.examRooms[0]?.id;
+                  const slotObj = examSlots.find((t) => t.id === activeSlotId);
+                  const roomAlloc = examSeating.filter((s) => s.slotId === activeSlotId && s.roomId === activeRoomId);
+                  const rows =
+                    roomAlloc.length > 0
+                      ? roomAlloc.map((a) => ({ studentId: a.studentId, seat: a.seatNumber }))
+                      : examRegs
+                          .filter((r) => slotObj && r.subjectIds.includes(slotObj.subjectId))
+                          .map((r) => ({ studentId: r.studentId, seat: 'Unassigned Seat' }));
+                  return rows.length === 0 ? (
+                    <EmptyState title="No candidates in this room/slot" description="Run Seating Engine or select a slot with registered candidates." />
+                  ) : (
+                    <TableWrap>
+                      <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                        <tr>
+                          <th className="px-4 py-2.5">Student</th>
+                          <th className="px-4 py-2.5">Seat / Hall Ticket</th>
+                          <th className="px-4 py-2.5">Exam-Day Status</th>
+                          <th className="px-4 py-2.5">Invigilator Note</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-xs">
+                        {rows.map(({ studentId, seat }) => {
+                          const st = state.students.find((s) => s.id === studentId);
+                          const ticket = examTickets.find((t) => t.studentId === studentId);
+                          const saved = examDayRows.find(
+                            (d) => d.slotId === activeSlotId && d.roomId === activeRoomId && d.studentId === studentId
+                          );
+                          const currentStatus = examDayDraft[studentId]?.status ?? saved?.status ?? 'Present';
+                          const currentNote = examDayDraft[studentId]?.note ?? saved?.incidentNote ?? '';
+                          return (
+                            <tr key={studentId}>
+                              <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
+                              <td className="px-4 py-2.5 font-mono">{seat} · {ticket?.ticketNumber ?? 'No Ticket'}</td>
+                              <td className="px-4 py-2.5">
+                                <select
+                                  value={currentStatus}
+                                  onChange={(e) =>
+                                    setExamDayDraft((prev) => ({
+                                      ...prev,
+                                      [studentId]: { status: e.target.value as 'Present' | 'Absent' | 'Malpractice', note: currentNote },
+                                    }))
+                                  }
+                                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold"
+                                >
+                                  <option value="Present">Present</option>
+                                  <option value="Absent">Absent</option>
+                                  <option value="Malpractice">Malpractice</option>
+                                </select>
+                              </td>
+                              <td className="px-4 py-2.5">
+                                <input
+                                  type="text"
+                                  placeholder="Optional incident / book no note..."
+                                  value={currentNote}
+                                  onChange={(e) =>
+                                    setExamDayDraft((prev) => ({
+                                      ...prev,
+                                      [studentId]: { status: currentStatus, note: e.target.value },
+                                    }))
+                                  }
+                                  className="w-full rounded border border-slate-300 px-2.5 py-1 text-xs"
+                                />
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </TableWrap>
+                  );
+                })()}
+              </div>
             )}
           </Card>
         </div>
@@ -1176,7 +1677,7 @@ export default function ExaminationDashboardPage() {
                     {state.students.map((s) => <option key={s.id} value={s.id}>{s.rollNumber} — {s.name}</option>)}
                   </select>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Subject</label>
                     <select value={markSubjectId} onChange={(e) => setMarkSubjectId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
@@ -1187,8 +1688,23 @@ export default function ExaminationDashboardPage() {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Marks Obtained (Max 100)</label>
-                    <input type="number" value={markValue} onChange={(e) => setMarkValue(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Result Case</label>
+                    <select value={markResultCase} onChange={(e) => setMarkResultCase(e.target.value as ResultCase)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+                      <option value="Present">Present</option>
+                      <option value="Absent">Absent (AB)</option>
+                      <option value="Withheld">Withheld (WH)</option>
+                      <option value="Exempted">Exempted (EX)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Marks (Max 100)</label>
+                    <input
+                      type="number"
+                      disabled={markResultCase !== 'Present'}
+                      value={markResultCase === 'Present' ? markValue : '0'}
+                      onChange={(e) => setMarkValue(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs disabled:bg-slate-100"
+                    />
                   </div>
                 </div>
                 <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
@@ -1248,8 +1764,9 @@ export default function ExaminationDashboardPage() {
                     <th className="px-4 py-2.5">Student</th>
                     <th className="px-4 py-2.5">Subject</th>
                     <th className="px-4 py-2.5 text-right">Marks</th>
-                    <th className="px-4 py-2.5 text-center">Grade</th>
+                    <th className="px-4 py-2.5 text-center">Grade / Case</th>
                     <th className="px-4 py-2.5">Workflow Status</th>
+                    <th className="px-4 py-2.5 text-right">Post-Pub Correction</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
@@ -1259,10 +1776,28 @@ export default function ExaminationDashboardPage() {
                     return (
                       <tr key={m.id}>
                         <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
-                        <td className="px-4 py-2.5">{sub?.code} — {sub?.name}</td>
+                        <td className="px-4 py-2.5">
+                          {sub?.code} — {sub?.name}
+                          {m.correctionReason && (
+                            <p className="text-[11px] text-amber-700 mt-0.5">
+                              Revised from {m.originalMarks}: {m.correctionReason}
+                            </p>
+                          )}
+                        </td>
                         <td className="px-4 py-2.5 text-right font-semibold">{m.marksObtained} / {m.maxMarks}</td>
-                        <td className="px-4 py-2.5 text-center font-semibold">{m.grade}</td>
-                        <td className="px-4 py-2.5"><Badge>{m.status}</Badge></td>
+                        <td className="px-4 py-2.5 text-center font-semibold">{m.grade} ({m.resultCase ?? 'Present'})</td>
+                        <td className="px-4 py-2.5"><Badge>{m.status} · v{m.memoVersion ?? 1}</Badge></td>
+                        <td className="px-4 py-2.5 text-right">
+                          {m.status === 'Published' && (
+                            <button
+                              type="button"
+                              onClick={() => setCorrectionModal({ mark: m, newMarks: String(m.marksObtained), reason: '' })}
+                              className="inline-flex items-center gap-1 rounded bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                            >
+                              <Edit3 className="h-3 w-3" /> Correct Published
+                            </button>
+                          )}
+                        </td>
                       </tr>
                     );
                   })}
@@ -1453,8 +1988,8 @@ export default function ExaminationDashboardPage() {
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
                 <tr><td className="px-4 py-2">Confirmed Registrations</td><td className="px-4 py-2 text-right font-semibold">{examRegs.filter((r) => r.status === 'Confirmed').length}</td></tr>
-                <tr><td className="px-4 py-2">Eligible Subject Evaluations</td><td className="px-4 py-2 text-right font-semibold text-emerald-700">{examElig.filter((e) => e.status !== 'Ineligible').length}</td></tr>
-                <tr><td className="px-4 py-2">Attendance Shortage Flagged</td><td className="px-4 py-2 text-right font-semibold text-rose-700">{examElig.filter((e) => e.status === 'Ineligible').length}</td></tr>
+                <tr><td className="px-4 py-2">Eligible Subject Evaluations</td><td className="px-4 py-2 text-right font-semibold text-emerald-700">{examElig.filter((e) => isEligibilityPassingStatus(e.status)).length}</td></tr>
+                <tr><td className="px-4 py-2">Blocked (Attendance Shortage / Fee Due)</td><td className="px-4 py-2 text-right font-semibold text-rose-700">{blockedEligCount}</td></tr>
                 <tr><td className="px-4 py-2">Published Hall Tickets</td><td className="px-4 py-2 text-right font-semibold">{examTickets.filter((t) => t.status === 'Published').length}</td></tr>
                 <tr><td className="px-4 py-2">Published Marks Records</td><td className="px-4 py-2 text-right font-semibold">{examMarks.filter((m) => m.status === 'Published').length}</td></tr>
               </tbody>
@@ -1469,6 +2004,74 @@ export default function ExaminationDashboardPage() {
       </Modal>
       <Modal open={!!memoPreviewStudent} onClose={() => setMemoPreviewStudent(null)} title="Marks Memo Preview" maxWidth="max-w-2xl">
         {memoPreviewStudent && <MarksMemoView state={state} student={memoPreviewStudent} exam={exam} />}
+      </Modal>
+      <Modal open={!!revokeModal} onClose={() => setRevokeModal(null)} title="Revoke Hall Ticket (Mandatory Audit Reason)">
+        {revokeModal && (
+          <form onSubmit={handleConfirmRevokeTicket} className="space-y-4">
+            <p className="text-xs text-slate-600">
+              Revoking hall ticket <strong className="font-mono">{revokeModal.ticket.ticketNumber}</strong> immediately invalidates admission to the exam hall and notifies the student.
+            </p>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Revocation Reason</label>
+              <input
+                type="text"
+                required
+                placeholder="e.g. Post-registration attendance shortage or pending fee holdback"
+                value={revokeModal.reason}
+                onChange={(e) => setRevokeModal({ ...revokeModal, reason: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setRevokeModal(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold">
+                Cancel
+              </button>
+              <button type="submit" className="rounded-lg bg-rose-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-rose-700">
+                Confirm Revocation
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+      <Modal open={!!correctionModal} onClose={() => setCorrectionModal(null)} title="Controlled Post-Publication Result Correction">
+        {correctionModal && (
+          <form onSubmit={handleCorrectPublishedMark} className="space-y-4">
+            <p className="text-xs text-slate-600">
+              Preserves original marks (<strong>{correctionModal.mark.originalMarks ?? correctionModal.mark.marksObtained}</strong>), increments Marks Memo version, logs an audit entry, and alerts the student.
+            </p>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Corrected Marks (Max {correctionModal.mark.maxMarks})</label>
+              <input
+                type="number"
+                required
+                min={0}
+                max={correctionModal.mark.maxMarks}
+                value={correctionModal.newMarks}
+                onChange={(e) => setCorrectionModal({ ...correctionModal, newMarks: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Mandatory Correction Reason</label>
+              <input
+                type="text"
+                required
+                placeholder="e.g. Re-totalling script variance approved by Controller"
+                value={correctionModal.reason}
+                onChange={(e) => setCorrectionModal({ ...correctionModal, reason: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setCorrectionModal(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold">
+                Cancel
+              </button>
+              <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]">
+                Apply Revision & Bump Memo
+              </button>
+            </div>
+          </form>
+        )}
       </Modal>
     </DashboardShell>
   );

@@ -1,4 +1,4 @@
-import type { InstitutionSettings } from '../types/cms';
+import type { EligibilityStatus, InstitutionSettings, StudentFeeRecord } from '../types/cms';
 
 export function computeAttendancePct(
   attended: number,
@@ -22,6 +22,68 @@ export function computeGrade(marksObtained: number, maxMarks: number): { grade: 
   if (pct >= 50) return { grade: 'B', passed: true };
   if (pct >= 40) return { grade: 'C', passed: true };
   return { grade: 'F', passed: false };
+}
+
+export function getStudentOutstandingFee(feeRecords: Pick<StudentFeeRecord, 'studentId' | 'outstandingAmount'>[], studentId: string): number {
+  return feeRecords
+    .filter((f) => f.studentId === studentId)
+    .reduce((sum, f) => sum + Math.max(0, f.outstandingAmount), 0);
+}
+
+export function isEligibilityPassingStatus(status: EligibilityStatus): boolean {
+  return status === 'Eligible' || status === 'Approved Override';
+}
+
+export function evaluateDualEligibility(input: {
+  attendancePct: number;
+  requiredPct: number;
+  outstandingFeeAmount: number;
+  isOverridePaid: boolean;
+  isEnrolled?: boolean;
+}): {
+  status: EligibilityStatus;
+  reasonCode: string;
+  feeCleared: boolean;
+  isEligible: boolean;
+} {
+  const feeCleared = input.outstandingFeeAmount <= 0;
+  if (input.isEnrolled === false) {
+    return { status: 'Not Enrolled', reasonCode: 'NOT_ENROLLED', feeCleared, isEligible: false };
+  }
+  const attPass = input.requiredPct <= 0 || input.attendancePct >= input.requiredPct;
+
+  if (input.isOverridePaid) {
+    if (feeCleared) {
+      return {
+        status: 'Approved Override',
+        reasonCode: 'CONDONATION_PAID_AND_APPROVED',
+        feeCleared: true,
+        isEligible: true,
+      };
+    }
+    return { status: 'Fee Due', reasonCode: 'FEE_DUE', feeCleared: false, isEligible: false };
+  }
+
+  if (attPass && feeCleared) {
+    return {
+      status: 'Eligible',
+      reasonCode: 'MEETS_ATTENDANCE_AND_FEE_CLEARANCE',
+      feeCleared: true,
+      isEligible: true,
+    };
+  }
+  if (attPass && !feeCleared) {
+    return { status: 'Fee Due', reasonCode: 'FEE_DUE', feeCleared: false, isEligible: false };
+  }
+  if (!attPass && feeCleared) {
+    return { status: 'Attendance Shortage', reasonCode: 'ATTENDANCE_SHORTAGE', feeCleared: true, isEligible: false };
+  }
+  return {
+    status: 'Attendance & Fee Block',
+    reasonCode: 'ATTENDANCE_AND_FEE_BLOCK',
+    feeCleared: false,
+    isEligible: false,
+  };
 }
 
 export function downloadCsv(filename: string, headers: string[], rows: (string | number)[][]) {

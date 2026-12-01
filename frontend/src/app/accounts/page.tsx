@@ -35,7 +35,7 @@ import { downloadCsv, formatCurrency, uid } from '@/lib/cmsUtils';
 import { FeeStructure, Receipt } from '@/types/cms';
 
 export default function AccountsDashboardPage() {
-  const { state, currentUser, updateState, markNotificationRead } = useCms();
+  const { state, currentUser, updateState, markNotificationRead, reconcileTransaction } = useCms();
   const [tab, setTab] = useState('overview');
   const [toast, setToast] = useState<string | null>(null);
 
@@ -146,57 +146,31 @@ export default function AccountsDashboardPage() {
   const handleReconcile = (txId: string, action: 'Reconcile Success' | 'Mark Failed') => {
     const tx = state.transactions.find((t) => t.id === txId);
     if (!tx) return;
-    const fee = state.studentFeeRecords.find((f) => f.id === tx.studentFeeRecordId);
     const note = reconNotes[txId]?.trim() || `Verified against gateway settlement (${tx.gatewayTxId})`;
+    if (action === 'Reconcile Success') {
+      const msg = reconcileTransaction(txId, note);
+      setToast(msg);
+      return;
+    }
     const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-    const receiptNo =
-      action === 'Reconcile Success' && !tx.receiptNumber
-        ? `RCP-2026-${String(state.receipts.length + 1).padStart(4, '0')}`
-        : tx.receiptNumber;
-
     updateState((prev) => ({
       ...prev,
       transactions: prev.transactions.map((t) =>
         t.id === tx.id
           ? {
               ...t,
-              status: action === 'Reconcile Success' ? 'Reconciled' : 'Failed',
+              status: 'Failed',
               completedAt: ts,
               reconciliationNote: note,
-              receiptNumber: receiptNo,
             }
           : t
       ),
-      studentFeeRecords:
-        action === 'Reconcile Success' && fee
-          ? prev.studentFeeRecords.map((f) =>
-              f.id === fee.id
-                ? { ...f, paidAmount: f.assignedAmount, outstandingAmount: 0, status: 'Paid' as const }
-                : f
-            )
-          : prev.studentFeeRecords,
-      receipts:
-        action === 'Reconcile Success' && fee && receiptNo && !prev.receipts.some((r) => r.transactionId === tx.id)
-          ? [
-              {
-                id: uid('rcp'),
-                receiptNumber: receiptNo,
-                transactionId: tx.id,
-                studentId: tx.studentId,
-                feeName: fee.feeName,
-                category: fee.category,
-                amount: tx.amount,
-                issuedAt: ts.slice(0, 10),
-              },
-              ...prev.receipts,
-            ]
-          : prev.receipts,
       auditLogs: [
         {
           id: uid('aud'),
           actor: currentUser?.name ?? 'Accounts Staff',
           role: 'accounts',
-          action: action === 'Reconcile Success' ? 'RECONCILE_PAYMENT' : 'RECONCILE_MARK_FAILED',
+          action: 'RECONCILE_MARK_FAILED',
           module: 'Accounts',
           details: `${tx.gatewayTxId} (${formatCurrency(tx.amount)}): ${note}`,
           timestamp: ts,
@@ -205,11 +179,7 @@ export default function AccountsDashboardPage() {
       ],
     }));
 
-    setToast(
-      action === 'Reconcile Success'
-        ? `Transaction ${tx.gatewayTxId} reconciled, fee cleared, and receipt ${receiptNo} issued.`
-        : `Transaction ${tx.gatewayTxId} marked Failed with audit trail.`
-    );
+    setToast(`Transaction ${tx.gatewayTxId} marked Failed. Fee due remains unpaid and Hall Ticket remains blocked.`);
   };
 
   const filteredStudentFees = state.studentFeeRecords.filter((f) => {
