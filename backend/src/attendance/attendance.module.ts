@@ -26,6 +26,7 @@ import {
   extractXlsxSheetRows,
   normalizeAttendanceStatusCode,
 } from '../common/domain.util';
+import { getMinAttendancePct } from '../common/settings.util';
 import { PrismaService } from '../prisma/prisma.service';
 
 class RecordItemDto {
@@ -129,7 +130,8 @@ export class AttendanceController {
     });
     return {
       ruleId: rule?.id,
-      minAttendancePct: rule?.minimumAttendancePercentage ?? Number(legacy.minAttendancePct ?? 75),
+      minAttendancePct:
+        rule?.minimumAttendancePercentage ?? Number(legacy.minAttendancePct ?? (await getMinAttendancePct(this.prisma))),
       overallCalculationMethod: rule?.overallCalculationMethod ?? 'WEIGHTED',
       practicalCountingMode: (rule?.practicalCountingMode === 'SESSION_WISE' ? 'SESSION_WISE' : 'PERIOD_WISE') as
         | 'PERIOD_WISE'
@@ -215,7 +217,7 @@ export class AttendanceController {
     if (existing) return existing;
     return this.prisma.attendanceRule.create({
       data: {
-        minimumAttendancePercentage: 75,
+        minimumAttendancePercentage: await getMinAttendancePct(this.prisma),
         overallCalculationMethod: 'WEIGHTED',
         practicalCountingMode: 'PERIOD_WISE',
         correctionWindowHours: 48,

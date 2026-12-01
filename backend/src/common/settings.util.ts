@@ -1,0 +1,56 @@
+// PRD §8: institutional rules are configurable — defaults below are used only
+// until the corresponding InstitutionSetting row exists (admin settings API).
+import { PrismaService } from '../prisma/prisma.service';
+
+export interface GradeBand {
+  minPct: number;
+  grade: string;
+  passed: boolean;
+}
+
+export const SETTING_KEYS = {
+  minAttendancePct: 'attendance.minAttendancePct',
+  examFeePaise: 'fees.examFeePaise',
+  condonationFeePaise: 'fees.condonationFeePaise',
+  gradeBands: 'grading.gradeBands',
+} as const;
+
+export const DEFAULT_GRADE_BANDS: GradeBand[] = [
+  { minPct: 90, grade: 'O', passed: true },
+  { minPct: 80, grade: 'A+', passed: true },
+  { minPct: 70, grade: 'A', passed: true },
+  { minPct: 60, grade: 'B+', passed: true },
+  { minPct: 50, grade: 'B', passed: true },
+  { minPct: 40, grade: 'C', passed: true },
+  { minPct: 0, grade: 'F', passed: false },
+];
+
+export const DEFAULT_MIN_ATTENDANCE_PCT = 75;
+export const DEFAULT_EXAM_FEE_PAISE = 250000;
+export const DEFAULT_CONDONATION_FEE_PAISE = 150000;
+
+async function getSetting<T>(prisma: PrismaService, key: string, fallback: T): Promise<T> {
+  try {
+    const row = await prisma.institutionSetting.findUnique({ where: { key } });
+    if (row?.value === null || row?.value === undefined) return fallback;
+    return row.value as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function getMinAttendancePct(prisma: PrismaService): Promise<number> {
+  return getSetting<number>(prisma, SETTING_KEYS.minAttendancePct, DEFAULT_MIN_ATTENDANCE_PCT);
+}
+
+export function getExamFeePaise(prisma: PrismaService): Promise<number> {
+  return getSetting<number>(prisma, SETTING_KEYS.examFeePaise, DEFAULT_EXAM_FEE_PAISE);
+}
+
+export function getCondonationFeePaise(prisma: PrismaService): Promise<number> {
+  return getSetting<number>(prisma, SETTING_KEYS.condonationFeePaise, DEFAULT_CONDONATION_FEE_PAISE);
+}
+
+export function getGradeBands(prisma: PrismaService): Promise<GradeBand[]> {
+  return getSetting<GradeBand[]>(prisma, SETTING_KEYS.gradeBands, DEFAULT_GRADE_BANDS);
+}

@@ -16,6 +16,22 @@ async function main() {
     { key: 'facultyDirectCorrection', value: false },
     { key: 'editWindowHours', value: 24 },
     { key: 'resultApprovalRequired', value: true },
+    // §8 canonical keys read by settings.util (defaults until institution overrides)
+    { key: 'attendance.minAttendancePct', value: 75 },
+    { key: 'fees.examFeePaise', value: 250000 },
+    { key: 'fees.condonationFeePaise', value: 150000 },
+    {
+      key: 'grading.gradeBands',
+      value: [
+        { minPct: 90, grade: 'O', passed: true },
+        { minPct: 80, grade: 'A+', passed: true },
+        { minPct: 70, grade: 'A', passed: true },
+        { minPct: 60, grade: 'B+', passed: true },
+        { minPct: 50, grade: 'B', passed: true },
+        { minPct: 40, grade: 'C', passed: true },
+        { minPct: 0, grade: 'F', passed: false },
+      ],
+    },
   ];
   for (const s of settings) {
     await prisma.institutionSetting.upsert({
@@ -179,7 +195,9 @@ async function main() {
       institutionalEmail: 'aarav.sharma@ashoka.edu',
       personalEmail: 'aarav.s@gmail.com',
       mobile: '+91 98765 43210',
-      emergencyContact: '+91 98765 00001 (Father)',
+      emergencyContactName: 'Rajesh Sharma',
+      emergencyContactRelation: 'Father',
+      emergencyContactNumber: '+91 98765 00001',
       address: '42 Maple Enclave, Sector 14, Gurugram',
       aadhaarMasked: 'XXXX-XXXX-4821',
       departmentId: deptCse.id,

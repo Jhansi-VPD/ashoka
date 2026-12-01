@@ -1,37 +1,82 @@
-import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  HttpStatus,
+  HttpException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { createHash, randomBytes } from 'crypto';
 import * as bcrypt from 'bcryptjs';
+import { REFRESH_TOKEN_MAX_AGE_MS } from './auth.constants';
 import { AuditService } from '../common/audit.module';
 import { PrismaService } from '../prisma/prisma.service';
 
+const MAX_LOGIN_ATTEMPTS = 5;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+
 @Injectable()
 export class AuthService {
+  private readonly loginAttempts = new Map<string, number[]>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
     private readonly audit: AuditService
   ) {}
 
+  private hashToken(raw: string): string {
+    return createHash('sha256').update(raw).digest('hex');
+  }
+
+  private async issueRefreshToken(userId: string): Promise<string> {
+    const raw = randomBytes(48).toString('hex');
+    await this.prisma.refreshToken.create({
+      data: {
+        userId,
+        tokenHash: this.hashToken(raw),
+        expiresAt: new Date(Date.now() + REFRESH_TOKEN_MAX_AGE_MS),
+      },
+    });
+    return raw;
+  }
+
+  private assertLoginAllowed(key: string): number[] {
+    const now = Date.now();
+    const attempts = (this.loginAttempts.get(key) ?? []).filter((t) => now - t < LOGIN_WINDOW_MS);
+    if (attempts.length >= MAX_LOGIN_ATTEMPTS) {
+      throw new HttpException(
+        'Too many failed login attempts. Try again in 15 minutes.',
+        HttpStatus.TOO_MANY_REQUESTS
+      );
+    }
+    return attempts;
+  }
+
   async login(email: string, password: string) {
+    const key = email.trim().toLowerCase();
+    const attempts = this.assertLoginAllowed(key);
+
     const user = await this.prisma.user.findUnique({
-      where: { email: email.trim().toLowerCase() },
+      where: { email: key },
       include: {
         student: { select: { id: true, rollNumber: true } },
         faculty: { select: { id: true, facultyCode: true } },
       },
     });
-    if (!user || !user.active) {
+    const valid = user && user.active ? await bcrypt.compare(password, user.passwordHash) : false;
+    if (!user || !user.active || !valid) {
+      attempts.push(Date.now());
+      this.loginAttempts.set(key, attempts);
       throw new UnauthorizedException('Invalid credentials or inactive account');
     }
-    const valid = await bcrypt.compare(password, user.passwordHash);
-    if (!valid) {
-      throw new UnauthorizedException('Invalid credentials');
-    }
+    this.loginAttempts.delete(key);
 
     const accessToken = await this.jwtService.signAsync({
       sub: user.id,
       role: user.role,
     });
+    const refreshToken = await this.issueRefreshToken(user.id);
 
     await this.audit.log({
       actorId: user.id,
@@ -45,6 +90,7 @@ export class AuthService {
 
     return {
       accessToken,
+      refreshToken,
       user: {
         id: user.id,
         email: user.email,
@@ -56,6 +102,57 @@ export class AuthService {
         facultyId: user.faculty?.id ?? null,
       },
     };
+  }
+
+  async refreshSession(rawToken: string) {
+    const stored = await this.prisma.refreshToken.findUnique({
+      where: { tokenHash: this.hashToken(rawToken) },
+      include: {
+        user: {
+          include: {
+            student: { select: { id: true } },
+            faculty: { select: { id: true } },
+          },
+        },
+      },
+    });
+    if (!stored || stored.revokedAt || stored.expiresAt < new Date() || !stored.user.active) {
+      throw new UnauthorizedException('Refresh token is invalid, expired, or revoked');
+    }
+
+    // Rotation: the presented token is single-use.
+    await this.prisma.refreshToken.update({
+      where: { id: stored.id },
+      data: { revokedAt: new Date() },
+    });
+    const nextRefreshToken = await this.issueRefreshToken(stored.user.id);
+    const accessToken = await this.jwtService.signAsync({
+      sub: stored.user.id,
+      role: stored.user.role,
+    });
+
+    return {
+      accessToken,
+      refreshToken: nextRefreshToken,
+      user: {
+        id: stored.user.id,
+        email: stored.user.email,
+        name: stored.user.name,
+        role: stored.user.role,
+        mustResetPassword: stored.user.mustResetPassword,
+        permissions: stored.user.permissions,
+        studentId: stored.user.student?.id ?? null,
+        facultyId: stored.user.faculty?.id ?? null,
+      },
+    };
+  }
+
+  async revokeRefreshToken(rawToken?: string): Promise<void> {
+    if (!rawToken) return;
+    await this.prisma.refreshToken.updateMany({
+      where: { tokenHash: this.hashToken(rawToken), revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
   }
 
   async changePassword(userId: string, currentPassword: string, newPassword: string) {
@@ -77,6 +174,11 @@ export class AuthService {
     await this.prisma.user.update({
       where: { id: userId },
       data: { passwordHash, mustResetPassword: false },
+    });
+    // Password changed: invalidate every active refresh session on all devices.
+    await this.prisma.refreshToken.updateMany({
+      where: { userId, revokedAt: null },
+      data: { revokedAt: new Date() },
     });
     await this.audit.log({
       actorId: user.id,

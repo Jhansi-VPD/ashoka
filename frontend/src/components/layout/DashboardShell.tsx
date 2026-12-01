@@ -77,14 +77,21 @@ export function DashboardShell({
     );
   }
 
+  const linkedStudent = role === 'student' ? state.students.find((s) => s.id === currentUser.refId) : undefined;
+  // PRD §4: circulars may be scoped to course/branch/semester/batch audiences.
   const myNotifs = state.notifications.filter((n) => {
     if (!n.targetRoles.includes(role)) return false;
     if (role === 'student' && n.targetStudentId && n.targetStudentId !== currentUser.refId) return false;
+    if (role === 'student' && linkedStudent) {
+      if (n.targetCourseId && n.targetCourseId !== linkedStudent.courseId) return false;
+      if (n.targetBranchId && n.targetBranchId !== linkedStudent.branchId) return false;
+      if (n.targetSemesterId && n.targetSemesterId !== linkedStudent.semesterId) return false;
+      if (n.targetBatchId && n.targetBatchId !== linkedStudent.batchId) return false;
+    }
     return true;
   });
   const unreadCount = myNotifs.filter((n) => !n.readBy.includes(currentUser.id)).length;
   const activeNav = navItems.find((i) => i.id === activeTab);
-  const linkedStudent = role === 'student' ? state.students.find((s) => s.id === currentUser.refId) : undefined;
   const avatarSrc = getUserAvatarPath(currentUser, linkedStudent?.gender);
   const hasProfileTab = navItems.some((item) => item.id === 'profile');
 

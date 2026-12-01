@@ -139,7 +139,9 @@ export interface Student {
   institutionalEmail: string;
   personalEmail: string;
   mobile: string;
-  emergencyContact: string;
+  emergencyContactName: string;
+  emergencyContactRelation: string;
+  emergencyContactNumber: string;
   address: string;
   guardianName?: string;
   guardianRelation?: string;
@@ -532,6 +534,10 @@ export interface NotificationItem {
   type: 'Exam' | 'Fee' | 'Attendance' | 'Document' | 'Certificate' | 'General';
   targetRoles: Role[];
   targetStudentId?: string;
+  targetCourseId?: string;
+  targetBranchId?: string;
+  targetSemesterId?: string;
+  targetBatchId?: string;
   createdBy: string;
   createdAt: string;
   readBy: string[];
@@ -545,6 +551,12 @@ export interface AuditLog {
   module: string;
   details: string;
   timestamp: string;
+}
+
+export interface GradeBand {
+  minPct: number;
+  grade: string;
+  passed: boolean;
 }
 
 export interface InstitutionSettings {
@@ -561,6 +573,9 @@ export interface InstitutionSettings {
   autoLockAfterHours?: number;
   attendanceStatusConfigs?: AttendanceStatusConfig[];
   resultApprovalRequired: boolean;
+  examFeeAmount?: number;
+  condonationFeeAmount?: number;
+  gradeBands?: GradeBand[];
 }
 
 export interface TimetablePeriod {

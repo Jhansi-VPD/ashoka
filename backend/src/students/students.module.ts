@@ -25,7 +25,9 @@ import { PrismaService } from '../prisma/prisma.service';
 class UpdateSelfProfileDto {
   @IsOptional() @IsString() mobile?: string;
   @IsOptional() @IsEmail() personalEmail?: string;
-  @IsOptional() @IsString() emergencyContact?: string;
+  @IsOptional() @IsString() emergencyContactName?: string;
+  @IsOptional() @IsString() emergencyContactRelation?: string;
+  @IsOptional() @IsString() emergencyContactNumber?: string;
   @IsOptional() @IsString() address?: string;
 }
 
@@ -42,7 +44,9 @@ class CreateStudentDto {
   @IsEmail() institutionalEmail!: string;
   @IsOptional() @IsString() personalEmail?: string;
   @IsOptional() @IsString() mobile?: string;
-  @IsOptional() @IsString() emergencyContact?: string;
+  @IsOptional() @IsString() emergencyContactName?: string;
+  @IsOptional() @IsString() emergencyContactRelation?: string;
+  @IsOptional() @IsString() emergencyContactNumber?: string;
   @IsOptional() @IsString() address?: string;
   @IsOptional() @IsString() guardianName?: string;
   @IsOptional() @IsString() guardianRelation?: string;
@@ -155,7 +159,14 @@ export class StudentsController {
     const existing = await this.prisma.student.findUnique({ where: { id: user.studentId } });
     if (!existing) throw new NotFoundException('Student not found');
 
-    const fields: (keyof UpdateSelfProfileDto)[] = ['mobile', 'personalEmail', 'emergencyContact', 'address'];
+    const fields: (keyof UpdateSelfProfileDto)[] = [
+      'mobile',
+      'personalEmail',
+      'emergencyContactName',
+      'emergencyContactRelation',
+      'emergencyContactNumber',
+      'address',
+    ];
     const changes: { field: string; previousValue: string; newValue: string }[] = [];
     for (const f of fields) {
       const next = dto[f];
@@ -171,7 +182,9 @@ export class StudentsController {
         data: {
           ...(dto.mobile !== undefined ? { mobile: dto.mobile } : {}),
           ...(dto.personalEmail !== undefined ? { personalEmail: dto.personalEmail } : {}),
-          ...(dto.emergencyContact !== undefined ? { emergencyContact: dto.emergencyContact } : {}),
+          ...(dto.emergencyContactName !== undefined ? { emergencyContactName: dto.emergencyContactName } : {}),
+          ...(dto.emergencyContactRelation !== undefined ? { emergencyContactRelation: dto.emergencyContactRelation } : {}),
+          ...(dto.emergencyContactNumber !== undefined ? { emergencyContactNumber: dto.emergencyContactNumber } : {}),
           ...(dto.address !== undefined ? { address: dto.address } : {}),
         },
       });
@@ -389,7 +402,9 @@ export class StudentsController {
         institutionalEmail: email,
         personalEmail: dto.personalEmail,
         mobile: dto.mobile || '+91 98000 00000',
-        emergencyContact: dto.emergencyContact || 'Pending Update',
+        emergencyContactName: dto.emergencyContactName || 'Pending Update',
+        emergencyContactRelation: dto.emergencyContactRelation || 'Guardian',
+        emergencyContactNumber: dto.emergencyContactNumber || '+91 98000 00001',
         address: dto.address || 'Campus',
         guardianName: dto.guardianName,
         guardianRelation: dto.guardianRelation,
@@ -840,7 +855,9 @@ export class StudentsController {
     return {
       studentId: stu.id,
       rollNumber: stu.rollNumber,
-      emergencyContact: stu.emergencyContact,
+      emergencyContactName: stu.emergencyContactName,
+      emergencyContactRelation: stu.emergencyContactRelation,
+      emergencyContactNumber: stu.emergencyContactNumber,
       aadhaarMasked: stu.aadhaarMasked,
       ...(aadhaarPlain ? { aadhaar: aadhaarPlain } : {}),
     };

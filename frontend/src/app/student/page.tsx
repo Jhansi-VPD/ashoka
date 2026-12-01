@@ -55,7 +55,9 @@ export default function StudentDashboardPage() {
   // Profile editing state
   const [mobile, setMobile] = useState(student?.mobile ?? '');
   const [personalEmail, setPersonalEmail] = useState(student?.personalEmail ?? '');
-  const [emergencyContact, setEmergencyContact] = useState(student?.emergencyContact ?? '');
+  const [emergencyContactName, setEmergencyContactName] = useState(student?.emergencyContactName ?? '');
+  const [emergencyContactRelation, setEmergencyContactRelation] = useState(student?.emergencyContactRelation ?? '');
+  const [emergencyContactNumber, setEmergencyContactNumber] = useState(student?.emergencyContactNumber ?? '');
   const [address, setAddress] = useState(student?.address ?? '');
 
   // Elective change request state
@@ -126,9 +128,40 @@ export default function StudentDashboardPage() {
 
   const myCerts = state.certificates.filter((c) => c.studentId === student.id);
   const myNotifs = state.notifications.filter(
-    (n) => n.targetRoles.includes('student') && (!n.targetStudentId || n.targetStudentId === student.id)
+    (n) =>
+      n.targetRoles.includes('student') &&
+      (!n.targetStudentId || n.targetStudentId === student.id) &&
+      (!n.targetCourseId || n.targetCourseId === student.courseId) &&
+      (!n.targetBranchId || n.targetBranchId === student.branchId) &&
+      (!n.targetSemesterId || n.targetSemesterId === student.semesterId) &&
+      (!n.targetBatchId || n.targetBatchId === student.batchId)
   );
   const unreadNotifs = myNotifs.filter((n) => !n.readBy.includes(currentUser?.id ?? '')).length;
+
+  // PRD §2.1: historical results incl. supplementary attempts (published marks only)
+  const historyExams = state.examinations
+    .filter((e) => state.marksRecords.some((m) => m.examId === e.id && m.studentId === student.id && m.status === 'Published'))
+    .sort((a, b) => (b.examStart ?? '').localeCompare(a.examStart ?? ''));
+  const historyEnrolments = historyExams.map((e) => ({
+    key: `${e.academicYearId}-${e.semesterId}`,
+    year: state.academicYears.find((y) => y.id === e.academicYearId)?.label ?? '-',
+    sem: state.semesters.find((s) => s.id === e.semesterId)?.label ?? '-',
+    program: `${state.courses.find((c) => c.id === e.courseId)?.name ?? '-'} — ${state.branches.find((b) => b.id === e.branchId)?.name ?? '-'}`,
+    status: 'Completed',
+    tone: 'green' as const,
+  }));
+  const currentEnrolment = {
+    key: `${student.academicYearId}-${student.semesterId}`,
+    year: academicYear?.label ?? '-',
+    sem: semester?.label ?? '-',
+    program: `${course?.name} — ${branch?.name}`,
+    status: 'In Progress',
+    tone: 'blue' as const,
+  };
+  const historyTimeline = [
+    ...historyEnrolments,
+    ...(!historyEnrolments.some((r) => r.key === currentEnrolment.key) ? [currentEnrolment] : []),
+  ];
 
   const navItems: NavItem[] = [
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
@@ -151,7 +184,9 @@ export default function StudentDashboardPage() {
     const changes: { field: string; prev: string; next: string }[] = [];
     if (mobile !== student.mobile) changes.push({ field: 'mobile', prev: student.mobile, next: mobile });
     if (personalEmail !== student.personalEmail) changes.push({ field: 'personalEmail', prev: student.personalEmail, next: personalEmail });
-    if (emergencyContact !== student.emergencyContact) changes.push({ field: 'emergencyContact', prev: student.emergencyContact, next: emergencyContact });
+    if (emergencyContactName !== student.emergencyContactName) changes.push({ field: 'emergencyContactName', prev: student.emergencyContactName, next: emergencyContactName });
+    if (emergencyContactRelation !== student.emergencyContactRelation) changes.push({ field: 'emergencyContactRelation', prev: student.emergencyContactRelation, next: emergencyContactRelation });
+    if (emergencyContactNumber !== student.emergencyContactNumber) changes.push({ field: 'emergencyContactNumber', prev: student.emergencyContactNumber, next: emergencyContactNumber });
     if (address !== student.address) changes.push({ field: 'address', prev: student.address, next: address });
 
     if (changes.length === 0) {
@@ -167,7 +202,9 @@ export default function StudentDashboardPage() {
               ...s,
               mobile,
               personalEmail,
-              emergencyContact,
+              emergencyContactName,
+              emergencyContactRelation,
+              emergencyContactNumber,
               address,
               profileHistory: [
                 ...changes.map((c) => ({
@@ -631,11 +668,28 @@ export default function StudentDashboardPage() {
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#0061F2] focus:outline-none focus:ring-2 focus:ring-[#0061F2]/15"
                   />
                 </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Emergency Contact</label>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Emergency Contact Name</label>
                   <input
-                    value={emergencyContact}
-                    onChange={(e) => setEmergencyContact(e.target.value)}
+                    value={emergencyContactName}
+                    onChange={(e) => setEmergencyContactName(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#0061F2] focus:outline-none focus:ring-2 focus:ring-[#0061F2]/15"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Emergency Contact Relationship</label>
+                  <input
+                    placeholder="Father / Mother / Guardian"
+                    value={emergencyContactRelation}
+                    onChange={(e) => setEmergencyContactRelation(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#0061F2] focus:outline-none focus:ring-2 focus:ring-[#0061F2]/15"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Emergency Contact Number</label>
+                  <input
+                    value={emergencyContactNumber}
+                    onChange={(e) => setEmergencyContactNumber(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#0061F2] focus:outline-none focus:ring-2 focus:ring-[#0061F2]/15"
                   />
                 </div>
@@ -1548,7 +1602,7 @@ export default function StudentDashboardPage() {
       {/* ACADEMIC HISTORY */}
       {tab === 'history' && (
         <div className="space-y-6">
-          <SectionHeader title="Academic History" description="Preserved semester enrolments and historical examination records." />
+          <SectionHeader title="Academic History" description="Preserved semester enrolments and historical examination records (regular + supplementary)." />
           <Card title="Enrolment & Examination Timeline" topAccent="blue">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
@@ -1560,21 +1614,73 @@ export default function StudentDashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                <tr>
-                  <td className="px-4 py-2.5">2025-2026</td>
-                  <td className="px-4 py-2.5">Semester 2</td>
-                  <td className="px-4 py-2.5">{course?.name} — {branch?.name}</td>
-                  <td className="px-4 py-2.5"><Badge tone="green">Completed</Badge></td>
-                </tr>
-                <tr>
-                  <td className="px-4 py-2.5">2026-2027</td>
-                  <td className="px-4 py-2.5">Semester 3</td>
-                  <td className="px-4 py-2.5">{course?.name} — {branch?.name}</td>
-                  <td className="px-4 py-2.5"><Badge tone="blue">In Progress</Badge></td>
-                </tr>
+                {historyTimeline.map((row) => (
+                  <tr key={`${row.key}-${row.status}`}>
+                    <td className="px-4 py-2.5">{row.year}</td>
+                    <td className="px-4 py-2.5">{row.sem}</td>
+                    <td className="px-4 py-2.5">{row.program}</td>
+                    <td className="px-4 py-2.5"><Badge tone={row.tone}>{row.status}</Badge></td>
+                  </tr>
+                ))}
               </tbody>
             </TableWrap>
           </Card>
+
+          <SectionHeader title="Published Examination Record" description="Subject-wise official results preserved from every released examination, including supplementary attempts." />
+          {historyExams.length === 0 ? (
+            <EmptyState
+              title="No published examination records yet"
+              description="Once the Examination Cell publishes results (regular or supplementary), your permanent historical record appears here."
+            />
+          ) : (
+            historyExams.map((e) => {
+              const rows = state.marksRecords.filter(
+                (m) => m.examId === e.id && m.studentId === student.id && m.status === 'Published'
+              );
+              const total = rows.reduce((a, b) => a + b.marksObtained, 0);
+              const max = rows.reduce((a, b) => a + b.maxMarks, 0);
+              const allPass = rows.every((m) => m.grade !== 'F' && m.grade !== 'AB' && m.grade !== 'WH');
+              return (
+                <Card
+                  key={e.id}
+                  title={`${e.name} (${e.type})`}
+                  subtitle={`${state.semesters.find((s) => s.id === e.semesterId)?.label ?? '-'} · Official Marks Memo available in the Results tab`}
+                  topAccent="cyan"
+                  action={<Badge tone={allPass ? 'green' : 'red'}>{allPass ? 'Pass' : 'Not Cleared'}</Badge>}
+                >
+                  <TableWrap>
+                    <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                      <tr>
+                        <th className="px-4 py-2.5">Code</th>
+                        <th className="px-4 py-2.5">Subject</th>
+                        <th className="px-4 py-2.5 text-right">Marks</th>
+                        <th className="px-4 py-2.5 text-right">Max</th>
+                        <th className="px-4 py-2.5">Grade</th>
+                        <th className="px-4 py-2.5">Result</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs">
+                      {rows.map((m) => {
+                        const sub = state.subjects.find((s) => s.id === m.subjectId);
+                        const failed = m.grade === 'F' || m.grade === 'AB' || m.grade === 'WH';
+                        return (
+                          <tr key={m.id}>
+                            <td className="px-4 py-2.5 font-mono font-semibold">{sub?.code ?? '-'}</td>
+                            <td className="px-4 py-2.5">{sub?.name ?? '-'}</td>
+                            <td className="px-4 py-2.5 text-right font-semibold">{m.marksObtained}</td>
+                            <td className="px-4 py-2.5 text-right">{m.maxMarks}</td>
+                            <td className="px-4 py-2.5 font-semibold">{m.grade}</td>
+                            <td className="px-4 py-2.5"><Badge tone={failed ? 'red' : 'green'}>{failed ? 'Fail' : 'Pass'}</Badge></td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </TableWrap>
+                  <p className="mt-3 text-xs text-slate-600">Grand Total: <strong>{total}/{max}</strong></p>
+                </Card>
+              );
+            })
+          )}
         </div>
       )}
 

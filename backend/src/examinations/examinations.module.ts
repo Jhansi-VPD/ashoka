@@ -32,6 +32,8 @@ import { IsArray, IsBoolean, IsEnum, IsInt, IsOptional, IsString } from 'class-v
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
 import { computeEffectiveSeatingCapacity, computeGridSeat, computeWeightedSessionTotals, DEFAULT_ATTENDANCE_WEIGHTS, detectExamScheduleClashes, packExamSchedule } from '../common/domain.util';
+import { buildPdfDocument } from '../common/pdf.util';
+import { getCondonationFeePaise, getExamFeePaise, getMinAttendancePct } from '../common/settings.util';
 import { StorageService } from '../common/storage.module';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -132,6 +134,11 @@ export class ExaminationsController {
   @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Post('examinations')
   async createExam(@CurrentUser() user: AuthUser, @Body() dto: CreateExamDto) {
+    const [defaultMinPct, defaultExamFeePaise, defaultCondonationFeePaise] = await Promise.all([
+      getMinAttendancePct(this.prisma),
+      getExamFeePaise(this.prisma),
+      getCondonationFeePaise(this.prisma),
+    ]);
     const exam = await this.prisma.examination.create({
       data: {
         name: dto.name,
@@ -145,10 +152,10 @@ export class ExaminationsController {
         examStart: dto.examStart,
         examEnd: dto.examEnd,
         shifts: dto.shifts ?? ['Morning (09:30 - 12:30)', 'Afternoon (14:00 - 17:00)'],
-        minAttendancePct: dto.type === ExamType.SUPPLEMENTARY ? 0 : dto.minAttendancePct ?? 75,
+        minAttendancePct: dto.type === ExamType.SUPPLEMENTARY ? 0 : dto.minAttendancePct ?? defaultMinPct,
         condonationAllowed: dto.condonationAllowed ?? dto.type === ExamType.REGULAR,
-        examFeePaise: dto.examFeePaise ?? 250000,
-        condonationFeePaise: dto.condonationFeePaise ?? 150000,
+        examFeePaise: dto.examFeePaise ?? defaultExamFeePaise,
+        condonationFeePaise: dto.condonationFeePaise ?? defaultCondonationFeePaise,
         status: ExamStatus.REGISTRATION_OPEN,
         subjects: { create: dto.subjectIds.map((subjectId) => ({ subjectId })) },
       },
@@ -841,6 +848,8 @@ export class ExaminationsController {
   async generateHallTickets(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
     const evaluated = await this.evaluateExamInternal(examId);
     const regs = await this.prisma.examRegistration.findMany({ where: { examId, status: ExamRegistrationStatus.CONFIRMED } });
+    const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
+    if (!exam) throw new NotFoundException('Examination not found');
 
     const generated = [];
     let blocked = 0;
@@ -864,6 +873,62 @@ export class ExaminationsController {
             documentUri: this.storage.buildPrivateUri('hall-tickets', reg.studentId, `${ticketNumber}.pdf`),
           },
         });
+        // Render the actual PDF artifact the signed URL will resolve to.
+        const stu = await this.prisma.student.findUnique({
+          where: { id: reg.studentId },
+          include: { course: true, branch: true },
+        });
+        const slots = await this.prisma.examTimetableSlot.findMany({
+          where: {
+            examId,
+            published: true,
+            ...(reg.subjectIds.length > 0 ? { subjectId: { in: reg.subjectIds } } : {}),
+          },
+          include: {
+            subject: true,
+            seatingAllocations: { where: { studentId: reg.studentId }, include: { room: true } },
+          },
+          orderBy: { date: 'asc' },
+        });
+        const pdf = buildPdfDocument({
+          title: 'Examination Hall Ticket',
+          subtitle: `${exam.name} (${exam.type})`,
+          metaRows: [
+            { label: 'Ticket Number', value: ticketNumber },
+            { label: 'Roll Number', value: stu?.rollNumber ?? '-' },
+            { label: 'Student Name', value: stu?.name ?? '-' },
+            { label: 'Course / Branch', value: `${stu?.course?.name ?? '-'} / ${stu?.branch?.name ?? '-'}` },
+            { label: 'Generated On', value: new Date().toISOString().slice(0, 10) },
+          ],
+          sections: [
+            {
+              heading: 'Date Sheet & Seating',
+              table: {
+                headers: ['Date', 'Shift', 'Code', 'Subject', 'Room', 'Seat'],
+                rows: slots.map((s) => [
+                  s.date,
+                  s.shift,
+                  s.subject.code,
+                  s.subject.name,
+                  s.seatingAllocations[0]?.room?.roomNumber ?? '-',
+                  s.seatingAllocations[0]?.seatNumber ?? '-',
+                ]),
+              },
+            },
+            {
+              heading: 'Instructions to Candidates',
+              paragraphs: [
+                '1. Carry this hall ticket and a valid photo ID to every examination session.',
+                '2. Report at least 30 minutes before the scheduled shift start time.',
+                '3. Mobile phones and unauthorized material are strictly prohibited in the hall.',
+                '4. This hall ticket is valid only when its status is Published by the Examination Cell.',
+              ],
+            },
+          ],
+        });
+        if (ht.documentUri) {
+          await this.storage.putObject(ht.documentUri, pdf);
+        }
         generated.push(ht);
       }
     }

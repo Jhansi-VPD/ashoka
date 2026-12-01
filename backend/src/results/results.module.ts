@@ -17,6 +17,8 @@ import { Type } from 'class-transformer';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
 import { computeGrade } from '../common/domain.util';
+import { buildPdfDocument } from '../common/pdf.util';
+import { getGradeBands } from '../common/settings.util';
 import { StorageService } from '../common/storage.module';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -71,7 +73,8 @@ export class ResultsController {
       throw new BadRequestException(`Marks must be between 0 and ${max}`);
     }
     const rCase = dto.resultCase ?? 'PRESENT';
-    const grade = rCase === 'ABSENT' ? 'AB' : rCase === 'WITHHELD' ? 'WH' : computeGrade(dto.marksObtained, max).grade;
+    const bands = await getGradeBands(this.prisma);
+    const grade = rCase === 'ABSENT' ? 'AB' : rCase === 'WITHHELD' ? 'WH' : computeGrade(dto.marksObtained, max, bands).grade;
 
     const saved = await this.prisma.marksRecord.upsert({
       where: { examId_studentId_subjectId: { examId, studentId: dto.studentId, subjectId: dto.subjectId } },
@@ -96,6 +99,7 @@ export class ResultsController {
     const batchId = `BATCH-${Date.now().toString(36).toUpperCase()}`;
     const errors: { row: BulkMarkRowDto; reason: string }[] = [];
     let imported = 0;
+    const bands = await getGradeBands(this.prisma);
 
     for (const row of dto.rows) {
       const st = await this.prisma.student.findUnique({ where: { rollNumber: row.rollNumber } });
@@ -119,7 +123,7 @@ export class ResultsController {
         errors.push({ row, reason: 'Locked: already submitted/published' });
         continue;
       }
-      const { grade } = computeGrade(row.marksObtained, sub.maxMarks);
+      const { grade } = computeGrade(row.marksObtained, sub.maxMarks, bands);
       await this.prisma.marksRecord.upsert({
         where: { examId_studentId_subjectId: { examId, studentId: st.id, subjectId: sub.id } },
         update: { marksObtained: row.marksObtained, maxMarks: sub.maxMarks, grade, status: MarksWorkflowStatus.SUBMITTED, importBatchId: batchId },
@@ -175,6 +179,7 @@ export class ResultsController {
     if (marks.length === 0) throw new ConflictException('No marks records found to publish');
 
     const studentIds = Array.from(new Set(marks.map((m) => m.studentId)));
+    const memos: { studentId: string; memoNumber: string; documentUri: string }[] = [];
     await this.prisma.$transaction(async (tx) => {
       await tx.marksRecord.updateMany({ where: { examId }, data: { status: MarksWorkflowStatus.PUBLISHED } });
       await tx.examination.update({ where: { id: examId }, data: { status: ExamStatus.RESULTS_PUBLISHED } });
@@ -185,7 +190,7 @@ export class ResultsController {
         const maxMarks = sMarks.reduce((a, b) => a + b.maxMarks, 0);
         const overallPass = sMarks.every((m) => m.grade !== 'F' && m.grade !== 'AB' && m.grade !== 'WH');
         const memoNumber = `MEMO-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 89999)}`;
-        await tx.marksMemo.upsert({
+        const memo = await tx.marksMemo.upsert({
           where: { examId_studentId: { examId, studentId } },
           update: { totalMarks, maxMarks, overallPass },
           create: {
@@ -198,6 +203,9 @@ export class ResultsController {
             documentUri: this.storage.buildPrivateUri('marks-memos', studentId, `${memoNumber}.pdf`),
           },
         });
+        if (memo.documentUri) {
+          memos.push({ studentId, memoNumber: memo.memoNumber, documentUri: memo.documentUri });
+        }
       }
 
       await tx.notification.create({
@@ -210,6 +218,10 @@ export class ResultsController {
         },
       });
     });
+
+    for (const memo of memos) {
+      await this.renderMemoArtifact(examId, memo.studentId, memo.memoNumber, memo.documentUri);
+    }
 
     await this.audit.log({
       actorId: user.id,
@@ -233,7 +245,7 @@ export class ResultsController {
     if (dto.correctedMarks < 0 || dto.correctedMarks > existing.maxMarks) {
       throw new BadRequestException(`Marks must be between 0 and ${existing.maxMarks}`);
     }
-    const { grade } = computeGrade(dto.correctedMarks, existing.maxMarks);
+    const { grade } = computeGrade(dto.correctedMarks, existing.maxMarks, await getGradeBands(this.prisma));
 
     const updated = await this.prisma.$transaction(async (tx) => {
       const m = await tx.marksRecord.update({
@@ -277,7 +289,54 @@ export class ResultsController {
       entityId: existing.id,
       details: `${existing.marksObtained} -> ${dto.correctedMarks} (${dto.reason})`,
     });
+
+    const memo = await this.prisma.marksMemo.findUnique({
+      where: { examId_studentId: { examId, studentId: dto.studentId } },
+    });
+    if (memo?.documentUri) {
+      await this.renderMemoArtifact(examId, dto.studentId, memo.memoNumber, memo.documentUri);
+    }
     return updated;
+  }
+
+  private async renderMemoArtifact(examId: string, studentId: string, memoNumber: string, documentUri: string) {
+    const [exam, stu, records] = await Promise.all([
+      this.prisma.examination.findUnique({ where: { id: examId } }),
+      this.prisma.student.findUnique({ where: { id: studentId }, include: { course: true, branch: true } }),
+      this.prisma.marksRecord.findMany({
+        where: { examId, studentId, status: MarksWorkflowStatus.PUBLISHED },
+        include: { subject: true },
+      }),
+    ]);
+    const pdf = buildPdfDocument({
+      title: 'Official Marks Memo',
+      subtitle: `${exam?.name ?? 'Examination'} (${exam?.type ?? '-'})`,
+      metaRows: [
+        { label: 'Memo Number', value: memoNumber },
+        { label: 'Roll Number', value: stu?.rollNumber ?? '-' },
+        { label: 'Student Name', value: stu?.name ?? '-' },
+        { label: 'Course / Branch', value: `${stu?.course?.name ?? '-'} / ${stu?.branch?.name ?? '-'}` },
+        { label: 'Published On', value: new Date().toISOString().slice(0, 10) },
+      ],
+      sections: [
+        {
+          heading: 'Subject-wise Result',
+          table: {
+            headers: ['Code', 'Subject', 'Marks', 'Max', 'Grade', 'Result'],
+            rows: records.map((r) => [
+              r.subject.code,
+              r.subject.name,
+              String(r.marksObtained),
+              String(r.maxMarks),
+              r.grade,
+              r.grade === 'F' || r.grade === 'AB' || r.grade === 'WH' ? 'FAIL' : 'PASS',
+            ]),
+          },
+        },
+      ],
+      footerNote: 'This memo is computer generated by Ashoka CMS and carries the official result of record.',
+    });
+    await this.storage.putObject(documentUri, pdf);
   }
 
   @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)

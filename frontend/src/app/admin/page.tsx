@@ -39,6 +39,7 @@ import { useCms } from '@/context/CmsContext';
 import {
   computeAttendancePct,
   DEFAULT_ATTENDANCE_STATUS_CONFIGS,
+  DEFAULT_GRADE_BANDS,
   DEFAULT_INITIAL_PASSWORD,
   detectClassTimetableConflicts,
   downloadCsv,
@@ -51,7 +52,10 @@ import {
 import {
   AttendanceStatusConfig,
   ClassTimetableEntry,
+  GradeBand,
   InstitutionSettings,
+  NotificationItem,
+  Role,
   Student,
   StudentLifecycleStatus,
 } from '@/types/cms';
@@ -194,6 +198,75 @@ export default function AdminDashboardPage() {
   const [statusConfigs, setStatusConfigs] = useState<AttendanceStatusConfig[]>(
     state.settings.attendanceStatusConfigs ?? DEFAULT_ATTENDANCE_STATUS_CONFIGS
   );
+  const [examFeeAmt, setExamFeeAmt] = useState(state.settings.examFeeAmount ?? 2500);
+  const [condFeeAmt, setCondFeeAmt] = useState(state.settings.condonationFeeAmount ?? 1500);
+  const [bandsText, setBandsText] = useState(
+    JSON.stringify(state.settings.gradeBands ?? DEFAULT_GRADE_BANDS, null, 2)
+  );
+
+  // Circular / notice composer (PRD §4 role + scope targeting)
+  const [circTitle, setCircTitle] = useState('');
+  const [circMessage, setCircMessage] = useState('');
+  const [circType, setCircType] = useState<NotificationItem['type']>('General');
+  const [circRoles, setCircRoles] = useState<Role[]>(['student']);
+  const [circCourseId, setCircCourseId] = useState('all');
+  const [circBranchId, setCircBranchId] = useState('all');
+  const [circSemesterId, setCircSemesterId] = useState('all');
+  const [circBatchId, setCircBatchId] = useState('all');
+
+  const handlePublishCircular = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!circTitle.trim() || !circMessage.trim()) {
+      setToast('Circular title and message are required.');
+      return;
+    }
+    if (circRoles.length === 0) {
+      setToast('Select at least one target role.');
+      return;
+    }
+    const circular: NotificationItem = {
+      id: uid('notif'),
+      type: circType,
+      title: circTitle.trim(),
+      message: circMessage.trim(),
+      createdBy: currentUser?.name ?? 'Admin',
+      createdAt: new Date().toISOString(),
+      readBy: [],
+      targetRoles: circRoles,
+      ...(circCourseId !== 'all' ? { targetCourseId: circCourseId } : {}),
+      ...(circBranchId !== 'all' ? { targetBranchId: circBranchId } : {}),
+      ...(circSemesterId !== 'all' ? { targetSemesterId: circSemesterId } : {}),
+      ...(circBatchId !== 'all' ? { targetBatchId: circBatchId } : {}),
+    };
+    updateState((prev) => ({
+      ...prev,
+      notifications: [circular, ...prev.notifications],
+      auditLogs: [
+        {
+          id: uid('aud'),
+          timestamp: new Date().toISOString(),
+          actor: currentUser?.name ?? 'Admin',
+          role: 'admin',
+          action: 'PUBLISH_CIRCULAR',
+          module: 'Notifications',
+          details: `"${circular.title}" → roles [${circRoles.join(', ')}]` +
+            (circCourseId !== 'all' || circBranchId !== 'all' || circSemesterId !== 'all' || circBatchId !== 'all'
+              ? ' with academic scope'
+              : ' (institution-wide)'),
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    setCircTitle('');
+    setCircMessage('');
+    setCircType('General');
+    setCircRoles(['student']);
+    setCircCourseId('all');
+    setCircBranchId('all');
+    setCircSemesterId('all');
+    setCircBatchId('all');
+    setToast(`Circular published to ${circRoles.join(', ')}${circCourseId !== 'all' || circBranchId !== 'all' || circSemesterId !== 'all' || circBatchId !== 'all' ? ' (scoped audience)' : ''}.`);
+  };
 
   // Attendance shortages computed across active students
   const shortageList = state.students
@@ -210,6 +283,32 @@ export default function AdminDashboardPage() {
   const pendingCorrections = state.attendanceCorrections.filter((c) => c.status === 'Pending');
   const pendingRequests = state.studentRequests.filter((r) => r.status === 'Pending');
   const pendingTtRequests = (state.timetableChangeRequests ?? []).filter((r) => r.status === 'Pending');
+
+  // PRD §5 report lookups
+  const deptName = (id: string) => state.departments.find((d) => d.id === id)?.name ?? id;
+  const courseName = (id: string) => state.courses.find((c) => c.id === id)?.name ?? id;
+  const branchLabel = (id: string) => {
+    const b = state.branches.find((x) => x.id === id);
+    return b ? `${b.code} — ${b.name}` : id;
+  };
+  const semesterLabel = (id: string) => state.semesters.find((s) => s.id === id)?.label ?? id;
+  const batchLabel = (id: string) => state.batches.find((b) => b.id === id)?.name ?? id;
+  const subjectLabel = (id: string) => {
+    const s = state.subjects.find((x) => x.id === id);
+    return s ? `${s.code} — ${s.name}` : id;
+  };
+  const facultyName = (id: string) => state.faculty.find((f) => f.id === id)?.name ?? id;
+  const studentRoll = (id: string) => state.students.find((s) => s.id === id)?.rollNumber ?? id;
+  const studentName = (id: string) => state.students.find((s) => s.id === id)?.name ?? id;
+  const examLabel = (id: string) => state.examinations.find((e) => e.id === id)?.name ?? id;
+  const roomLabel = (id: string) => {
+    const r = state.examRooms.find((x) => x.id === id);
+    return r ? `${r.building} ${r.roomNumber}` : id;
+  };
+  const slotLabel = (id: string) => {
+    const s = state.timetableSlots.find((x) => x.id === id);
+    return s ? `${s.date} · ${s.shift}` : id;
+  };
 
   const navItems: NavItem[] = [
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
@@ -854,6 +953,86 @@ export default function AdminDashboardPage() {
               onViewAll={() => setTab('settings')}
             />
           </div>
+
+          <Card title="Publish Circular / Notice (PRD §4)" subtitle="Target by role and narrow the student audience by course, branch, semester, or batch" topAccent="coral">
+          <form onSubmit={handlePublishCircular} className="grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
+            <div className="lg:col-span-2 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block font-semibold text-slate-600 mb-1">Title</label>
+                  <input value={circTitle} onChange={(e) => setCircTitle(e.target.value)} placeholder="Mid-Semester Examination Timetable Released" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Type</label>
+                  <select value={circType} onChange={(e) => setCircType(e.target.value as NotificationItem['type'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <option>General</option>
+                    <option>Exam</option>
+                    <option>Fee</option>
+                    <option>Attendance</option>
+                    <option>Document</option>
+                    <option>Certificate</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Message</label>
+                <textarea rows={3} value={circMessage} onChange={(e) => setCircMessage(e.target.value)} placeholder="Circular body displayed in every recipient's notification bell…" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Target Roles</label>
+                <div className="flex flex-wrap gap-3">
+                  {(['student', 'faculty', 'exam', 'accounts', 'admin'] as Role[]).map((r) => (
+                    <label key={r} className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={circRoles.includes(r)}
+                        onChange={(e) =>
+                          setCircRoles((prev) => (e.target.checked ? [...prev, r] : prev.filter((x) => x !== r)))
+                        }
+                      />
+                      {r}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <p className="font-semibold text-slate-700">Student Audience Scope</p>
+              <p className="text-[11px] text-slate-500">Staff roles always see every circular; scope filters only narrow student recipients.</p>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Course</label>
+                <select value={circCourseId} onChange={(e) => setCircCourseId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  <option value="all">All Courses</option>
+                  {state.courses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Branch</label>
+                <select value={circBranchId} onChange={(e) => setCircBranchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  <option value="all">All Branches</option>
+                  {state.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Semester</label>
+                <select value={circSemesterId} onChange={(e) => setCircSemesterId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  <option value="all">All Semesters</option>
+                  {state.semesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Batch</label>
+                <select value={circBatchId} onChange={(e) => setCircBatchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  <option value="all">All Batches</option>
+                  {state.batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </select>
+              </div>
+              <button type="submit" className="w-full rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
+                Publish Circular
+              </button>
+            </div>
+          </form>
+        </Card>
         </div>
       )}
 
@@ -2569,6 +2748,195 @@ export default function AdminDashboardPage() {
               </tbody>
             </TableWrap>
           </Card>
+
+          <Card title="PRD §5 Report Downloads" subtitle="Faculty · Course · Branch · Batch · Semester · Class Timetable · Exam Rooms · Seating Allocations" topAccent="amber">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  downloadCsv(
+                    'report_faculty_workload.csv',
+                    ['Faculty Code', 'Name', 'Department', 'Designation', 'Status', 'Active Allocations', 'Subjects'],
+                    state.faculty.map((f) => {
+                      const allocs = state.facultyAllocations.filter((a) => a.facultyId === f.id && a.status === 'Active');
+                      return [
+                        f.facultyCode,
+                        f.name,
+                        deptName(f.departmentId),
+                        f.designation,
+                        f.status,
+                        allocs.length,
+                        Array.from(new Set(allocs.map((a) => subjectLabel(a.subjectId)))).join('; '),
+                      ];
+                    })
+                  );
+                  setToast('Faculty workload report downloaded.');
+                }}
+                className="rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-[#0061F2] hover:shadow-sm"
+              >
+                <p className="font-semibold text-slate-800">Faculty Workload</p>
+                <p className="mt-1 text-[11px] text-slate-500">{state.faculty.length} faculty · allocations & subjects</p>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  downloadCsv(
+                    'report_courses.csv',
+                    ['Code', 'Name', 'Department', 'Branches', 'Enrolled Students'],
+                    state.courses.map((c) => [
+                      c.code,
+                      c.name,
+                      deptName(c.departmentId),
+                      state.branches.filter((b) => b.courseId === c.id).length,
+                      state.students.filter((s) => s.courseId === c.id).length,
+                    ])
+                  );
+                  setToast('Course report downloaded.');
+                }}
+                className="rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-[#0061F2] hover:shadow-sm"
+              >
+                <p className="font-semibold text-slate-800">Courses</p>
+                <p className="mt-1 text-[11px] text-slate-500">{state.courses.length} courses · branch & enrolment counts</p>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  downloadCsv(
+                    'report_branches.csv',
+                    ['Code', 'Name', 'Course', 'Department', 'Enrolled Students'],
+                    state.branches.map((b) => [
+                      b.code,
+                      b.name,
+                      courseName(b.courseId),
+                      deptName(b.departmentId),
+                      state.students.filter((s) => s.branchId === b.id).length,
+                    ])
+                  );
+                  setToast('Branch report downloaded.');
+                }}
+                className="rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-[#0061F2] hover:shadow-sm"
+              >
+                <p className="font-semibold text-slate-800">Branches</p>
+                <p className="mt-1 text-[11px] text-slate-500">{state.branches.length} branches · enrolment counts</p>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  downloadCsv(
+                    'report_batches.csv',
+                    ['Batch', 'Branch', 'Semester', 'Academic Year', 'Enrolled Students'],
+                    [...state.batches]
+                      .sort((a, b) => a.name.localeCompare(b.name))
+                      .map((b) => [
+                        b.name,
+                        branchLabel(b.branchId),
+                        semesterLabel(b.semesterId),
+                        state.academicYears.find((a) => a.id === b.academicYearId)?.label ?? b.academicYearId,
+                        state.students.filter((s) => s.batchId === b.id).length,
+                      ])
+                  );
+                  setToast('Batch report downloaded.');
+                }}
+                className="rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-[#0061F2] hover:shadow-sm"
+              >
+                <p className="font-semibold text-slate-800">Batches</p>
+                <p className="mt-1 text-[11px] text-slate-500">{state.batches.length} batches · branch & semester mapping</p>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  downloadCsv(
+                    'report_semesters.csv',
+                    ['Number', 'Label', 'Batches'],
+                    [...state.semesters]
+                      .sort((a, b) => a.number - b.number)
+                      .map((s) => [s.number, s.label, state.batches.filter((b) => b.semesterId === s.id).length])
+                  );
+                  setToast('Semester report downloaded.');
+                }}
+                className="rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-[#0061F2] hover:shadow-sm"
+              >
+                <p className="font-semibold text-slate-800">Semesters</p>
+                <p className="mt-1 text-[11px] text-slate-500">{state.semesters.length} semesters · batch counts</p>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  downloadCsv(
+                    'report_class_timetable.csv',
+                    ['Version Status', 'Batch', 'Semester', 'Day', 'Periods', 'Time', 'Subject', 'Faculty', 'Room', 'Class Type'],
+                    state.classTimetableEntries.map((e) => {
+                      const version = state.classTimetableVersions.find((v) => v.id === e.versionId);
+                      return [
+                        version?.status ?? '',
+                        batchLabel(e.batchId),
+                        version ? semesterLabel(version.semesterId) : '',
+                        e.dayOfWeek,
+                        e.periodNumbers.join('-'),
+                        `${e.startTime} - ${e.endTime}`,
+                        subjectLabel(e.subjectId),
+                        facultyName(e.facultyId),
+                        e.roomLabel,
+                        e.classType,
+                      ];
+                    })
+                  );
+                  setToast('Class timetable report downloaded.');
+                }}
+                className="rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-[#0061F2] hover:shadow-sm"
+              >
+                <p className="font-semibold text-slate-800">Class Timetable</p>
+                <p className="mt-1 text-[11px] text-slate-500">{state.classTimetableEntries.length} scheduled entries</p>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  downloadCsv(
+                    'report_exam_rooms.csv',
+                    ['Room', 'Building', 'Floor', 'Rows', 'Columns', 'Capacity', 'Accessible', 'Status'],
+                    state.examRooms.map((r) => [
+                      r.roomNumber,
+                      r.building,
+                      r.floor ?? '',
+                      r.rowsCount ?? '',
+                      r.columnsCount ?? '',
+                      r.capacity,
+                      r.accessible ? 'Yes' : 'No',
+                      r.status,
+                    ])
+                  );
+                  setToast('Exam room report downloaded.');
+                }}
+                className="rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-[#0061F2] hover:shadow-sm"
+              >
+                <p className="font-semibold text-slate-800">Exam Rooms</p>
+                <p className="mt-1 text-[11px] text-slate-500">{state.examRooms.length} rooms · capacity & status</p>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  downloadCsv(
+                    'report_seating_allocations.csv',
+                    ['Exam', 'Date & Shift', 'Room', 'Seat', 'Roll No', 'Student', 'Approved'],
+                    state.seatingAllocations.map((a) => [
+                      examLabel(a.examId),
+                      slotLabel(a.slotId),
+                      roomLabel(a.roomId),
+                      a.seatNumber,
+                      studentRoll(a.studentId),
+                      studentName(a.studentId),
+                      a.approved ? 'Yes' : 'No',
+                    ])
+                  );
+                  setToast('Seating allocation report downloaded.');
+                }}
+                className="rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-[#0061F2] hover:shadow-sm"
+              >
+                <p className="font-semibold text-slate-800">Seating Allocations</p>
+                <p className="mt-1 text-[11px] text-slate-500">{state.seatingAllocations.length} seat assignments</p>
+              </button>
+            </div>
+          </Card>
         </div>
       )}
 
@@ -2655,6 +3023,17 @@ export default function AdminDashboardPage() {
                     return;
                   }
                   const computed = computeAttendancePct(3, 4, rounding);
+                  let gradeBands: GradeBand[];
+                  try {
+                    const parsed = JSON.parse(bandsText) as GradeBand[];
+                    if (!Array.isArray(parsed) || parsed.length === 0 || parsed.some((b) => typeof b.minPct !== 'number' || !b.grade)) {
+                      throw new Error('shape');
+                    }
+                    gradeBands = parsed;
+                  } catch {
+                    setToast('Grade bands must be a JSON array of { minPct, grade, passed } objects.');
+                    return;
+                  }
                   updateState((prev) => ({
                     ...prev,
                     settings: {
@@ -2669,9 +3048,12 @@ export default function AdminDashboardPage() {
                       autoLockEnabled: autoLockOn,
                       autoLockAfterHours: Number(autoLockHrs) || 72,
                       attendanceStatusConfigs: statusConfigs,
+                      examFeeAmount: Number(examFeeAmt) || 0,
+                      condonationFeeAmount: Number(condFeeAmt) || 0,
+                      gradeBands,
                     },
                   }));
-                  setToast(`Global policy saved (e.g. 3/4 rounds to ${computed}%, Correction window ${editWinHours}h).`);
+                  setToast(`Global policy saved (e.g. 3/4 rounds to ${computed}%, Exam fee ₹${Number(examFeeAmt) || 0}, top band ${gradeBands[0]?.grade ?? '—'}).`);
                 }}
                 className="space-y-3 text-xs"
               >
@@ -2748,6 +3130,29 @@ export default function AdminDashboardPage() {
                     ))}
                   </div>
                 </div>
+                <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+                  <p className="font-semibold text-slate-700">Examination Fees &amp; Grade Bands (PRD §8)</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Exam Fee (₹)</label>
+                      <input type="number" min={0} disabled={!isSuperAdmin} value={examFeeAmt} onChange={(e) => setExamFeeAmt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Condonation Fee (₹)</label>
+                      <input type="number" min={0} disabled={!isSuperAdmin} value={condFeeAmt} onChange={(e) => setCondFeeAmt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Grade Bands (JSON — minPct / grade / passed)</label>
+                    <textarea
+                      rows={6}
+                      disabled={!isSuperAdmin}
+                      value={bandsText}
+                      onChange={(e) => setBandsText(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-[11px]"
+                    />
+                  </div>
+                </div>
                 <label className="flex items-center gap-2 text-slate-700">
                   <input type="checkbox" disabled={!isSuperAdmin} checked={directCorr} onChange={(e) => setDirectCorr(e.target.checked)} />
                   Allow Faculty Direct Attendance Correction without Admin approval
@@ -2791,7 +3196,8 @@ export default function AdminDashboardPage() {
                 <div><span className="text-slate-500">Roll No:</span> <strong className="font-mono">{stu.rollNumber}</strong></div>
                 <div><span className="text-slate-500">Email:</span> <strong>{stu.institutionalEmail}</strong></div>
                 <div><span className="text-slate-500">Current Status:</span> <Badge>{stu.status}</Badge></div>
-                <div><span className="text-slate-500">Guardian:</span> <strong>{stu.guardianName ?? stu.emergencyContact}</strong></div>
+                <div><span className="text-slate-500">Guardian:</span> <strong>{stu.guardianName ?? stu.emergencyContactName}</strong></div>
+                <div><span className="text-slate-500">Emergency:</span> <strong>{stu.emergencyContactName} ({stu.emergencyContactRelation}) · {stu.emergencyContactNumber}</strong></div>
                 <div><span className="text-slate-500">Certificates / Docs:</span> <strong>{certs.length} certs · {docs.length} docs</strong></div>
               </div>
 

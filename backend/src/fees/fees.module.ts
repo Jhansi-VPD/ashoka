@@ -26,6 +26,7 @@ import { createHmac } from 'crypto';
 import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, Min } from 'class-validator';
 import { AuthUser, CurrentUser, Public, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
+import { buildPdfDocument, formatPaise } from '../common/pdf.util';
 import { StorageService } from '../common/storage.module';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -208,6 +209,7 @@ export class FeesController {
       });
     }
 
+    const receiptsToRender: { receiptNumber: string; studentId: string; feeName: string; category: string; amountPaise: number; documentUri: string | null }[] = [];
     const updated = await this.prisma.$transaction(async (tx) => {
       const updatedTx = await tx.paymentTransaction.update({
         where: { id: txRecord.id },
@@ -225,7 +227,7 @@ export class FeesController {
           data: { paidPaise: fee.assignedPaise, outstandingPaise: 0, status: FeeDueStatus.PAID },
         });
         const receiptNumber = `RCP-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 89999)}`;
-        await tx.receipt.create({
+        const createdReceipt = await tx.receipt.create({
           data: {
             receiptNumber,
             transactionId: txRecord.id,
@@ -236,6 +238,7 @@ export class FeesController {
             documentUri: this.storage.buildPrivateUri('receipts', txRecord.studentId, `${receiptNumber}.pdf`),
           },
         });
+        receiptsToRender.push(createdReceipt);
         if (fee.category === FeeCategory.EXAMINATION_FEE) {
           await tx.examRegistration.updateMany({
             where: { studentId: txRecord.studentId, feePaid: false },
@@ -266,6 +269,10 @@ export class FeesController {
       return updatedTx;
     });
 
+    for (const receipt of receiptsToRender) {
+      await this.renderReceiptArtifact(receipt);
+    }
+
     return updated;
   }
 
@@ -288,6 +295,7 @@ export class FeesController {
     });
     if (!txRecord) throw new NotFoundException('Transaction not found');
 
+    const reconciledReceipts: { receiptNumber: string; studentId: string; feeName: string; category: string; amountPaise: number; documentUri: string | null }[] = [];
     const resolved = await this.prisma.$transaction(async (tx) => {
       const updatedTx = await tx.paymentTransaction.update({
         where: { id: txId },
@@ -301,7 +309,7 @@ export class FeesController {
         });
         if (!txRecord.receipt) {
           const receiptNumber = `RCP-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 89999)}`;
-          await tx.receipt.create({
+          const createdReceipt = await tx.receipt.create({
             data: {
               receiptNumber,
               transactionId: txRecord.id,
@@ -312,10 +320,15 @@ export class FeesController {
               documentUri: this.storage.buildPrivateUri('receipts', txRecord.studentId, `${receiptNumber}.pdf`),
             },
           });
+          reconciledReceipts.push(createdReceipt);
         }
       }
       return updatedTx;
     });
+
+    for (const receipt of reconciledReceipts) {
+      await this.renderReceiptArtifact(receipt);
+    }
 
     await this.audit.log({
       actorId: user.id,
@@ -327,6 +340,43 @@ export class FeesController {
       details: `${txRecord.gatewayTxId} -> ${dto.resolution}: ${dto.reason}`,
     });
     return resolved;
+  }
+
+  private async renderReceiptArtifact(receipt: {
+    receiptNumber: string;
+    studentId: string;
+    feeName: string;
+    category: string;
+    amountPaise: number;
+    documentUri: string | null;
+  }) {
+    if (!receipt.documentUri) return;
+    const stu = await this.prisma.student.findUnique({
+      where: { id: receipt.studentId },
+      include: { course: true, branch: true },
+    });
+    const pdf = buildPdfDocument({
+      title: 'Fee Payment Receipt',
+      subtitle: `${receipt.feeName} (${receipt.category})`,
+      metaRows: [
+        { label: 'Receipt Number', value: receipt.receiptNumber },
+        { label: 'Roll Number', value: stu?.rollNumber ?? '-' },
+        { label: 'Student Name', value: stu?.name ?? '-' },
+        { label: 'Course / Branch', value: `${stu?.course?.name ?? '-'} / ${stu?.branch?.name ?? '-'}` },
+        { label: 'Amount Paid', value: formatPaise(receipt.amountPaise) },
+        { label: 'Issued On', value: new Date().toISOString().slice(0, 10) },
+      ],
+      sections: [
+        {
+          heading: 'Payment Verification',
+          paragraphs: [
+            `Fee collected under category ${receipt.category}. This receipt was issued after the Accounts office verified the payment gateway confirmation server-side.`,
+          ],
+        },
+      ],
+      footerNote: 'Computer-generated receipt. Retain this document for fee clearance and examination eligibility verification.',
+    });
+    await this.storage.putObject(receipt.documentUri, pdf);
   }
 
   @Roles(UserRole.ACCOUNTS, UserRole.STUDENT, UserRole.SUPER_ADMIN)

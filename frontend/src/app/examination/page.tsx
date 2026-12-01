@@ -102,7 +102,7 @@ export default function ExaminationDashboardPage() {
   const [newExamSem, setNewExamSem] = useState('sem-3');
   const [newExamRegEnd, setNewExamRegEnd] = useState('2026-12-10');
   const [newExamStart, setNewExamStart] = useState('2026-12-18');
-  const [newExamFee, setNewExamFee] = useState(2500);
+  const [newExamFee, setNewExamFee] = useState<number | ''>('');
 
   // Notification form
   const [notifTitle, setNotifTitle] = useState('');
@@ -183,8 +183,8 @@ export default function ExaminationDashboardPage() {
       shifts: ['Morning (09:30 - 12:30)', 'Afternoon (14:00 - 17:00)'],
       minAttendancePct: newExamType === 'Supplementary' ? 0 : state.settings.minAttendancePct,
       condonationAllowed: newExamType === 'Regular',
-      condonationFeeAmount: 1500,
-      examFeeAmount: Number(newExamFee) || 0,
+      condonationFeeAmount: state.settings.condonationFeeAmount ?? 1500,
+      examFeeAmount: Number(newExamFee) || (state.settings.examFeeAmount ?? 0),
       status: 'Registration Open',
     };
     updateState((prev) => ({ ...prev, examinations: [created, ...prev.examinations] }));
@@ -873,7 +873,7 @@ export default function ExaminationDashboardPage() {
         ? 'WH'
         : markResultCase === 'Exempted'
         ? 'EX'
-        : computeGrade(val, max).grade;
+        : computeGrade(val, max, state.settings.gradeBands).grade;
 
     updateState((prev) => {
       if (existing) {
@@ -890,7 +890,7 @@ export default function ExaminationDashboardPage() {
         ...prev,
         marksRecords: [
           {
-            ...createMarksEntry(exam.id, markStudentId, markSubjectId, val, max, 'Draft'),
+            ...createMarksEntry(exam.id, markStudentId, markSubjectId, val, max, 'Draft', undefined, state.settings.gradeBands),
             grade,
             resultCase: markResultCase,
             memoVersion: 1,
@@ -941,7 +941,7 @@ export default function ExaminationDashboardPage() {
         );
         importedCount++;
         next.unshift({
-          ...createMarksEntry(exam.id, row.studentId!, row.subjectId!, row.marks, row.maxMarks ?? 100, 'Submitted', batchId),
+          ...createMarksEntry(exam.id, row.studentId!, row.subjectId!, row.marks, row.maxMarks ?? 100, 'Submitted', batchId, state.settings.gradeBands),
           resultCase: 'Present',
           memoVersion: 1,
         });
@@ -968,7 +968,7 @@ export default function ExaminationDashboardPage() {
       return;
     }
     const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-    const { grade } = computeGrade(val, mark.maxMarks);
+    const { grade } = computeGrade(val, mark.maxMarks, state.settings.gradeBands);
     const nextMemoVer = (mark.memoVersion ?? 1) + 1;
     const sub = state.subjects.find((s) => s.id === mark.subjectId);
 
@@ -1317,7 +1317,13 @@ export default function ExaminationDashboardPage() {
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Exam Fee (₹)</label>
-                    <input type="number" value={newExamFee} onChange={(e) => setNewExamFee(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2 py-2 text-xs" />
+                    <input
+                      type="number"
+                      placeholder={`Default ${state.settings.examFeeAmount ?? 2500}`}
+                      value={newExamFee}
+                      onChange={(e) => setNewExamFee(e.target.value === '' ? '' : Number(e.target.value))}
+                      className="w-full rounded-lg border border-slate-300 px-2 py-2 text-xs"
+                    />
                   </div>
                 </div>
                 <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">

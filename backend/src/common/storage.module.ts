@@ -5,6 +5,7 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 export class StorageService {
   private client: SupabaseClient | null = null;
   private bucket: string;
+  private localObjects = new Map<string, Buffer>();
 
   constructor() {
     const url = process.env.SUPABASE_URL;
@@ -26,6 +27,23 @@ export class StorageService {
       return `private-ref://${this.bucket}/${storagePath}`;
     }
     return data.signedUrl;
+  }
+
+  async putObject(storagePath: string, body: Buffer, contentType = 'application/pdf'): Promise<void> {
+    if (!this.client) {
+      this.localObjects.set(storagePath, body);
+      return;
+    }
+    const { error } = await this.client.storage
+      .from(this.bucket)
+      .upload(storagePath, body, { contentType, upsert: true });
+    if (error) {
+      throw new Error(`Storage upload failed for ${storagePath}: ${error.message}`);
+    }
+  }
+
+  async getLocalObject(storagePath: string): Promise<Buffer | null> {
+    return this.localObjects.get(storagePath) ?? null;
   }
 
   buildPrivateUri(folder: string, ownerId: string, fileName: string): string {

@@ -2,6 +2,7 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { Request } from 'express';
 import { ExtractJwt, Strategy } from 'passport-jwt';
+import { JWT_SECRET } from './auth.constants';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthUser } from './decorators';
 
@@ -18,7 +19,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     super({
       jwtFromRequest: cookieOrBearerExtractor,
       ignoreExpiration: false,
-      secretOrKey: process.env.JWT_SECRET || 'ashoka_cms_dev_jwt_secret_change_in_production_2026',
+      secretOrKey: JWT_SECRET,
     });
   }
 

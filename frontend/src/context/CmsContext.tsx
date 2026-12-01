@@ -19,6 +19,7 @@ import {
   CmsState,
   EligibilityRecord,
   ExamStatus,
+  GradeBand,
   MarksRecord,
   Role,
   Student,
@@ -810,7 +811,9 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
           institutionalEmail: email,
           personalEmail: email,
           mobile: row.mobile.trim(),
-          emergencyContact: row.guardianMobile?.trim() || 'Pending Update',
+          emergencyContactName: row.guardianName?.trim() || 'Pending Update',
+          emergencyContactRelation: 'Guardian',
+          emergencyContactNumber: row.guardianMobile?.trim() || 'Pending Update',
           address: row.address?.trim() || 'Campus Hostel',
           guardianName: row.guardianName?.trim(),
           guardianMobile: row.guardianMobile?.trim(),
@@ -969,9 +972,10 @@ export function createMarksEntry(
   marksObtained: number,
   maxMarks: number,
   status: MarksRecord['status'] = 'Draft',
-  importBatchId?: string
+  importBatchId?: string,
+  gradeBands?: GradeBand[]
 ): MarksRecord {
-  const { grade } = computeGrade(marksObtained, maxMarks);
+  const { grade } = computeGrade(marksObtained, maxMarks, gradeBands);
   return {
     id: uid('mrk'),
     examId,

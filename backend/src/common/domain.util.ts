@@ -25,16 +25,32 @@ export function computeWeightedOverallAttendance(
   };
 }
 
-export function computeGrade(marksObtained: number, maxMarks: number): { grade: string; passed: boolean } {
+export interface GradeBand {
+  minPct: number;
+  grade: string;
+  passed: boolean;
+}
+
+export const DEFAULT_GRADE_BANDS: GradeBand[] = [
+  { minPct: 90, grade: 'O', passed: true },
+  { minPct: 80, grade: 'A+', passed: true },
+  { minPct: 70, grade: 'A', passed: true },
+  { minPct: 60, grade: 'B+', passed: true },
+  { minPct: 50, grade: 'B', passed: true },
+  { minPct: 40, grade: 'C', passed: true },
+  { minPct: 0, grade: 'F', passed: false },
+];
+
+export function computeGrade(
+  marksObtained: number,
+  maxMarks: number,
+  bands?: GradeBand[]
+): { grade: string; passed: boolean } {
   if (maxMarks <= 0) return { grade: 'F', passed: false };
   const pct = (marksObtained / maxMarks) * 100;
-  if (pct >= 90) return { grade: 'O', passed: true };
-  if (pct >= 80) return { grade: 'A+', passed: true };
-  if (pct >= 70) return { grade: 'A', passed: true };
-  if (pct >= 60) return { grade: 'B+', passed: true };
-  if (pct >= 50) return { grade: 'B', passed: true };
-  if (pct >= 40) return { grade: 'C', passed: true };
-  return { grade: 'F', passed: false };
+  const table = bands && bands.length > 0 ? [...bands].sort((a, b) => b.minPct - a.minPct) : DEFAULT_GRADE_BANDS;
+  const band = table.find((b) => pct >= b.minPct);
+  return { grade: band?.grade ?? 'F', passed: band?.passed ?? false };
 }
 
 export function toCsv(headers: string[], rows: (string | number | boolean | null | undefined)[][]): string {

@@ -161,6 +161,7 @@ model User {
   faculty               Faculty?
   auditLogs             AuditLog[]
   notificationReadState NotificationReadState[]
+  refreshTokens         RefreshToken[]
 }
 
 model Department {
@@ -311,7 +312,9 @@ model Student {
   institutionalEmail    String        @unique
   personalEmail         String?
   mobile                String
-  emergencyContact      String
+  emergencyContactName     String?
+  emergencyContactRelation String?
+  emergencyContactNumber   String?
   address               String
   guardianName          String?
   guardianRelation      String?
@@ -1105,6 +1108,10 @@ model Notification {
   type            NotificationType @default(GENERAL)
   targetRoles     UserRole[]
   targetStudentId String?          @db.Uuid
+  targetCourseId  String?          @db.Uuid
+  targetBranchId  String?          @db.Uuid
+  targetSemesterId String?         @db.Uuid
+  targetBatchId   String?          @db.Uuid
   createdBy       String
   createdAt       DateTime         @default(now()) @db.Timestamptz(6)
 
@@ -1120,6 +1127,19 @@ model NotificationReadState {
   user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([notificationId, userId])
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String    @unique
+  expiresAt DateTime  @db.Timestamptz(6)
+  revokedAt DateTime? @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model AuditLog {

@@ -163,7 +163,9 @@ CREATE TABLE "Student" (
     "institutionalEmail" TEXT NOT NULL,
     "personalEmail" TEXT,
     "mobile" TEXT NOT NULL,
-    "emergencyContact" TEXT NOT NULL,
+    "emergencyContactName" TEXT,
+    "emergencyContactRelation" TEXT,
+    "emergencyContactNumber" TEXT,
     "address" TEXT NOT NULL,
     "guardianName" TEXT,
     "guardianRelation" TEXT,
@@ -883,6 +885,10 @@ CREATE TABLE "Notification" (
     "type" "NotificationType" NOT NULL DEFAULT 'GENERAL',
     "targetRoles" "UserRole"[],
     "targetStudentId" UUID,
+    "targetCourseId" UUID,
+    "targetBranchId" UUID,
+    "targetSemesterId" UUID,
+    "targetBatchId" UUID,
     "createdBy" TEXT NOT NULL,
     "createdAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -897,6 +903,18 @@ CREATE TABLE "NotificationReadState" (
     "readAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "NotificationReadState_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "RefreshToken" (
+    "id" UUID NOT NULL,
+    "userId" UUID NOT NULL,
+    "tokenHash" TEXT NOT NULL,
+    "expiresAt" TIMESTAMPTZ(6) NOT NULL,
+    "revokedAt" TIMESTAMPTZ(6),
+    "createdAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "RefreshToken_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
@@ -1512,7 +1530,58 @@ ALTER TABLE "ClassTimetableEntry" ADD CONSTRAINT "ClassTimetableEntry_roomId_fke
 -- AddForeignKey
 ALTER TABLE "TimetableChangeRequest" ADD CONSTRAINT "TimetableChangeRequest_entryId_fkey" FOREIGN KEY ("entryId") REFERENCES "ClassTimetableEntry"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
+-- AddForeignKey
+ALTER TABLE "RefreshToken" ADD CONSTRAINT "RefreshToken_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+CREATE INDEX "RefreshToken_userId_idx" ON "RefreshToken"("userId");
+
 
 -- PRD §3.1.7: condonation requests reference the exam (and optional subject) under review
 ALTER TABLE "StudentRequest" ADD COLUMN IF NOT EXISTS "examId" UUID;
 ALTER TABLE "StudentRequest" ADD COLUMN IF NOT EXISTS "subjectId" UUID;
+
+-- PRD §4: circulars can be scoped to course / branch / semester / batch audiences
+ALTER TABLE "Notification" ADD COLUMN IF NOT EXISTS "targetCourseId" UUID;
+ALTER TABLE "Notification" ADD COLUMN IF NOT EXISTS "targetBranchId" UUID;
+ALTER TABLE "Notification" ADD COLUMN IF NOT EXISTS "targetSemesterId" UUID;
+ALTER TABLE "Notification" ADD COLUMN IF NOT EXISTS "targetBatchId" UUID;
+
+-- PRD §2.1: structured emergency contact (name + relationship + number)
+ALTER TABLE "Student" ADD COLUMN IF NOT EXISTS "emergencyContactName" TEXT;
+ALTER TABLE "Student" ADD COLUMN IF NOT EXISTS "emergencyContactRelation" TEXT;
+ALTER TABLE "Student" ADD COLUMN IF NOT EXISTS "emergencyContactNumber" TEXT;
+UPDATE "Student" SET
+  "emergencyContactNumber" = regexp_replace("emergencyContact", '\s*\([^)]*\)\s*$', ''),
+  "emergencyContactRelation" = substring("emergencyContact" from '\(([^)]*)\)'),
+  "emergencyContactName" = 'Pending Update'
+WHERE "emergencyContact" IS NOT NULL AND "emergencyContactNumber" IS NULL;
+ALTER TABLE "Student" DROP COLUMN IF EXISTS "emergencyContact";
+
+-- PRD §6: rotating refresh sessions (idempotent re-run for provisioned databases)
+CREATE TABLE IF NOT EXISTS "RefreshToken" (
+  "id" UUID NOT NULL DEFAULT gen_random_uuid(),
+  "userId" UUID NOT NULL,
+  "tokenHash" TEXT NOT NULL,
+  "expiresAt" TIMESTAMPTZ(6) NOT NULL,
+  "revokedAt" TIMESTAMPTZ(6),
+  "createdAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT "RefreshToken_pkey" PRIMARY KEY ("id")
+);
+ALTER TABLE "RefreshToken" ADD COLUMN IF NOT EXISTS "userId" UUID;
+ALTER TABLE "RefreshToken" ADD COLUMN IF NOT EXISTS "tokenHash" TEXT;
+ALTER TABLE "RefreshToken" ADD COLUMN IF NOT EXISTS "expiresAt" TIMESTAMPTZ(6);
+ALTER TABLE "RefreshToken" ADD COLUMN IF NOT EXISTS "revokedAt" TIMESTAMPTZ(6);
+ALTER TABLE "RefreshToken" ADD COLUMN IF NOT EXISTS "createdAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'RefreshToken_pkey') THEN
+    ALTER TABLE "RefreshToken" ADD CONSTRAINT "RefreshToken_pkey" PRIMARY KEY ("id");
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'RefreshToken_tokenHash_key') THEN
+    ALTER TABLE "RefreshToken" ADD CONSTRAINT "RefreshToken_tokenHash_key" UNIQUE ("tokenHash");
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'RefreshToken_userId_fkey') THEN
+    ALTER TABLE "RefreshToken" ADD CONSTRAINT "RefreshToken_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS "RefreshToken_userId_idx" ON "RefreshToken"("userId");
+
