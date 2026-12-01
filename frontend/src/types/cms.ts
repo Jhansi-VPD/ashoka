@@ -6,6 +6,8 @@ export interface UserAccount {
   email: string;
   password: string;
   name: string;
+  gender?: 'Male' | 'Female' | string;
+  avatarUrl?: string;
   role: Role;
   adminLevel?: AdminLevel;
   refId: string;

@@ -4,14 +4,16 @@ import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Bell,
+  ChevronDown,
   GraduationCap,
   LogOut,
   Menu,
   Search,
-  Sparkles,
+  User as UserIcon,
   X,
 } from 'lucide-react';
 import { roleDashboardPath, useCms } from '@/context/CmsContext';
+import { getUserAvatarPath } from '@/lib/cmsUtils';
 import { Role } from '@/types/cms';
 
 export interface NavItem {
@@ -47,6 +49,7 @@ export function DashboardShell({
   const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [navSearch, setNavSearch] = useState('');
 
   useEffect(() => {
@@ -75,6 +78,9 @@ export function DashboardShell({
   });
   const unreadCount = myNotifs.filter((n) => !n.readBy.includes(currentUser.id)).length;
   const activeNav = navItems.find((i) => i.id === activeTab);
+  const linkedStudent = role === 'student' ? state.students.find((s) => s.id === currentUser.refId) : undefined;
+  const avatarSrc = getUserAvatarPath(currentUser, linkedStudent?.gender);
+  const hasProfileTab = navItems.some((item) => item.id === 'profile');
 
   const filteredNav = navSearch.trim()
     ? navItems.filter((n) => n.label.toLowerCase().includes(navSearch.toLowerCase()))
@@ -165,14 +171,22 @@ export function DashboardShell({
         </nav>
 
         <div className="border-t border-white/10 p-3 space-y-2">
-          <div className="rounded-lg bg-white/5 px-3 py-2.5 border border-white/10">
-            <p className="text-xs font-semibold text-white truncate">{currentUser.name}</p>
-            <p className="text-[11px] text-slate-400 truncate">{currentUser.email}</p>
-            {currentUser.adminLevel && (
-              <span className="mt-1.5 inline-block rounded bg-[#0061F2]/30 border border-blue-400/30 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-blue-200">
-                {currentUser.adminLevel === 'super_admin' ? 'Super Admin' : 'College Admin'}
-              </span>
-            )}
+          <div className="flex items-center gap-2.5 rounded-lg bg-white/5 px-3 py-2.5 border border-white/10">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={avatarSrc}
+              alt={currentUser.name}
+              className="h-9 w-9 shrink-0 rounded-full border border-white/20 bg-white/10 object-cover"
+            />
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-white truncate">{currentUser.name}</p>
+              <p className="text-[11px] text-slate-400 truncate">{currentUser.email}</p>
+              {currentUser.adminLevel && (
+                <span className="mt-1 inline-block rounded bg-[#0061F2]/30 border border-blue-400/30 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-blue-200">
+                  {currentUser.adminLevel === 'super_admin' ? 'Super Admin' : 'College Admin'}
+                </span>
+              )}
+            </div>
           </div>
           <button
             type="button"
@@ -257,7 +271,10 @@ export function DashboardShell({
             <div className="relative">
               <button
                 type="button"
-                onClick={() => setNotifOpen((v) => !v)}
+                onClick={() => {
+                  setNotifOpen((v) => !v);
+                  setProfileOpen(false);
+                }}
                 className="relative rounded-lg border border-slate-200 bg-slate-50 p-2 text-slate-600 hover:bg-slate-100"
                 aria-label="Notifications"
               >
@@ -313,9 +330,85 @@ export function DashboardShell({
               )}
             </div>
 
-            <div className="hidden lg:flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5">
-              <Sparkles className="h-3.5 w-3.5 text-[#0061F2]" />
-              <span className="text-xs font-semibold text-slate-800">{currentUser.name}</span>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileOpen((v) => !v);
+                  setNotifOpen(false);
+                }}
+                aria-label="User Profile"
+                className="flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 pl-1.5 pr-2.5 py-1 hover:bg-slate-100 transition-colors"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={avatarSrc}
+                  alt={currentUser.name}
+                  className="h-7 w-7 rounded-full border border-slate-200 bg-blue-50 object-cover"
+                />
+                <div className="hidden sm:block text-left leading-tight">
+                  <p className="text-xs font-semibold text-slate-800">{currentUser.name}</p>
+                  <p className="text-[10px] text-slate-500">{ROLE_LABELS[role]}</p>
+                </div>
+                <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+              </button>
+
+              {profileOpen && (
+                <div className="absolute right-0 mt-2 w-72 rounded-xl border border-slate-200 bg-white shadow-lg p-4 z-30">
+                  <div className="flex items-center gap-3 pb-3 border-b border-slate-100">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={avatarSrc}
+                      alt={currentUser.name}
+                      className="h-12 w-12 shrink-0 rounded-full border border-slate-200 bg-blue-50 object-cover"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-slate-900 truncate">{currentUser.name}</p>
+                      <p className="text-xs text-slate-500 truncate">{currentUser.email}</p>
+                      <span className="mt-1 inline-block rounded bg-blue-50 border border-blue-200 px-2 py-0.5 text-[10px] font-semibold text-[#0061F2]">
+                        {ROLE_LABELS[role]}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="py-2.5 space-y-1 text-xs text-slate-600">
+                    <div className="flex justify-between">
+                      <span>Profile Ref ID</span>
+                      <span className="font-mono font-semibold text-slate-800">{currentUser.refId}</span>
+                    </div>
+                    {currentUser.adminLevel && (
+                      <div className="flex justify-between">
+                        <span>Admin Tier</span>
+                        <span className="font-semibold text-slate-800">
+                          {currentUser.adminLevel === 'super_admin' ? 'Super Admin' : 'College Admin'}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="pt-2 border-t border-slate-100 flex items-center gap-2">
+                    {hasProfileTab && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectTab('profile');
+                          setProfileOpen(false);
+                        }}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
+                      >
+                        <UserIcon className="h-3.5 w-3.5" />
+                        My Profile
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      Sign Out
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </header>

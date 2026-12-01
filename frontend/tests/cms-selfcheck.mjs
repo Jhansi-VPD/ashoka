@@ -9,6 +9,7 @@ import {
   detectClassTimetableConflicts,
   evaluateDualEligibility,
   formatRollNumberFromConfig,
+  getUserAvatarPath,
   normalizeAttendanceStatusLabel,
   validateStudentRegistrationFields,
 } from '../src/lib/cmsUtils.ts';
@@ -114,5 +115,8 @@ assert.deepEqual(
 );
 assert.equal(normalizeAttendanceStatusLabel('od'), 'On Duty');
 assert.equal(normalizeAttendanceStatusLabel('ml'), 'Medical Leave');
+assert.equal(getUserAvatarPath({ name: 'Dr. Priya Nair', gender: 'Female' }), '/avatars/female.svg');
+assert.equal(getUserAvatarPath({ name: 'Vikram Desai', gender: 'Male' }), '/avatars/male.svg');
+assert.equal(getUserAvatarPath({ name: 'Meera Kulkarni' }), '/avatars/female.svg');
 
 console.log('CMS self-check assertions passed: attendance rounding, grading, dual eligibility, roll config, student validation, and 5 roles verified.');

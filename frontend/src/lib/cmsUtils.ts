@@ -369,3 +369,35 @@ export async function parseAttendanceSpreadsheetFile(
   const dataRows = rows[0]?.some((c) => c.toLowerCase().includes('roll')) ? rows.slice(1) : rows;
   return dataRows.map((c) => ({ rollNumber: c[0] ?? '', status: c[1] ?? '' }));
 }
+
+const FEMALE_FIRST_NAMES = new Set([
+  'priya',
+  'meera',
+  'ananya',
+  'diya',
+  'sneha',
+  'neha',
+  'riya',
+  'kavya',
+  'pooja',
+  'shreya',
+  'aditi',
+  'nisha',
+  'divya',
+  'aishwarya',
+  'lakshmi',
+  'anjali',
+]);
+
+export function getUserAvatarPath(
+  user?: { name?: string; gender?: string; avatarUrl?: string } | null,
+  fallbackGender?: string
+): string {
+  if (user?.avatarUrl) return user.avatarUrl;
+  const g = (user?.gender || fallbackGender || '').trim().toLowerCase();
+  if (g === 'female' || g === 'f') return '/avatars/female.svg';
+  if (g === 'male' || g === 'm') return '/avatars/male.svg';
+  const cleaned = (user?.name ?? '').trim().toLowerCase().replace(/^(dr\.|prof\.|mr\.|ms\.|mrs\.)\s+/i, '');
+  const firstWord = cleaned.split(/\s+/)[0] ?? '';
+  return FEMALE_FIRST_NAMES.has(firstWord) ? '/avatars/female.svg' : '/avatars/male.svg';
+}
