@@ -77,16 +77,27 @@ export function DashboardShell({
     );
   }
 
-  const linkedStudent = role === 'student' ? state.students.find((s) => s.id === currentUser.refId) : undefined;
-  // PRD §4: circulars may be scoped to course/branch/semester/batch audiences.
+  const linkedStudent =
+    role === 'student'
+      ? state.students.find(
+          (s) =>
+            s.id === currentUser.refId ||
+            s.institutionalEmail.toLowerCase() === currentUser.email.toLowerCase(),
+        )
+      : undefined;
+  // PRD §4: circulars may be scoped to course/branch/semester/batch audiences or created before admission.
   const myNotifs = state.notifications.filter((n) => {
     if (!n.targetRoles.includes(role)) return false;
-    if (role === 'student' && n.targetStudentId && n.targetStudentId !== currentUser.refId) return false;
-    if (role === 'student' && linkedStudent) {
-      if (n.targetCourseId && n.targetCourseId !== linkedStudent.courseId) return false;
-      if (n.targetBranchId && n.targetBranchId !== linkedStudent.branchId) return false;
-      if (n.targetSemesterId && n.targetSemesterId !== linkedStudent.semesterId) return false;
-      if (n.targetBatchId && n.targetBatchId !== linkedStudent.batchId) return false;
+    if (role === 'student') {
+      const resolvedStudentId = linkedStudent?.id ?? currentUser.refId;
+      if (n.targetStudentId && n.targetStudentId !== resolvedStudentId) return false;
+      if (linkedStudent) {
+        if (linkedStudent.admissionDate && n.createdAt.slice(0, 10) < linkedStudent.admissionDate) return false;
+        if (n.targetCourseId && n.targetCourseId !== linkedStudent.courseId) return false;
+        if (n.targetBranchId && n.targetBranchId !== linkedStudent.branchId) return false;
+        if (n.targetSemesterId && n.targetSemesterId !== linkedStudent.semesterId) return false;
+        if (n.targetBatchId && n.targetBatchId !== linkedStudent.batchId) return false;
+      }
     }
     return true;
   });
@@ -159,22 +170,27 @@ export function DashboardShell({
                 onClick={() => {
                   onSelectTab(item.id);
                   setSidebarOpen(false);
+                  if (typeof window !== 'undefined' && window.scrollY > 0) {
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }
                 }}
-                className={`flex items-center justify-between gap-2.5 pl-4 pr-3 py-2 text-left text-xs sm:text-[13px] transition-colors ${
-                  active
-                    ? 'w-full sidebar-tab-active font-semibold'
-                    : 'w-[calc(100%-0.75rem)] mr-3 rounded-full font-medium text-slate-300 hover:bg-white/10 hover:text-white'
+                className={`group sidebar-tab flex items-center justify-between gap-2.5 pl-4 pr-6 py-2 text-left text-xs sm:text-[13px] font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 focus-visible:ring-inset ${
+                  active ? 'sidebar-tab-active' : ''
                 }`}
               >
                 <span className="flex items-center gap-2.5 min-w-0">
-                  <span className={`shrink-0 ${active ? 'text-[#0061F2]' : 'text-slate-400'}`}>
+                  <span
+                    className={`shrink-0 transition-colors duration-200 ${
+                      active ? 'text-[#0061F2]' : 'text-slate-400 group-hover:text-white'
+                    }`}
+                  >
                     {item.icon}
                   </span>
                   <span className="truncate">{item.label}</span>
                 </span>
                 {item.badge !== undefined && Number(item.badge) > 0 && (
                   <span
-                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold transition-colors duration-200 ${
                       active ? 'bg-[#0061F2] text-white' : 'bg-[#FFA800] text-slate-950'
                     }`}
                   >

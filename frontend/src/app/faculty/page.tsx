@@ -68,7 +68,11 @@ export default function FacultyDashboardPage() {
     return () => window.clearTimeout(id);
   }, []);
 
-  const faculty = state.faculty.find((f) => f.id === currentUser?.refId) ?? state.faculty[0];
+  const faculty = state.faculty.find(
+    (f) =>
+      f.id === currentUser?.refId ||
+      (currentUser?.email ? f.institutionalEmail.toLowerCase() === currentUser.email.toLowerCase() : false),
+  );
   const myAllocations = state.facultyAllocations.filter(
     (a) => a.facultyId === faculty?.id && a.status === 'Active'
   );
@@ -91,7 +95,7 @@ export default function FacultyDashboardPage() {
   const [corrSessionId, setCorrSessionId] = useState(
     state.attendanceSessions.find((s) => s.facultyId === faculty?.id)?.id ?? ''
   );
-  const [corrStudentId, setCorrStudentId] = useState('stu-1');
+  const [corrStudentId, setCorrStudentId] = useState('');
   const [corrNewStatus, setCorrNewStatus] = useState<Exclude<AttendanceRecordStatus, 'Unmarked'>>('Present');
 
   // Semester 8 Major Project & Internship supervision state
@@ -158,7 +162,16 @@ export default function FacultyDashboardPage() {
     [state.students, regBatchId, regSubjectId]
   );
 
-  if (!faculty) return null;
+  if (!faculty) {
+    return (
+      <DashboardShell role="faculty" navItems={[]} activeTab={tab} onSelectTab={setTab}>
+        <EmptyState
+          title="No faculty profile linked"
+          description="Your login is not linked to an active faculty record. Please sign out and contact Admin."
+        />
+      </DashboardShell>
+    );
+  }
 
   const mySessions = state.attendanceSessions.filter((s) => s.facultyId === faculty.id);
   const myCorrections = state.attendanceCorrections.filter(

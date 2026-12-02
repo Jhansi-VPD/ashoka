@@ -191,6 +191,74 @@ interface CmsContextValue {
 
 const CmsContext = createContext<CmsContextValue | null>(null);
 
+function mergeById<T extends { id: string }>(initial: T[], persisted?: T[]): T[] {
+  const saved = persisted ?? [];
+  return [...initial.filter((item) => !saved.some((p) => p.id === item.id)), ...saved];
+}
+
+function mergeParsedCmsState(parsed: Partial<CmsState>): CmsState {
+  const loadedUsers = [
+    ...INITIAL_CMS_STATE.users.filter((u) => !(parsed.users ?? []).some((pu) => pu.id === u.id)),
+    ...(parsed.users ?? []).filter((u) => u.id !== 'usr-college-admin'),
+  ];
+  const mergedSemesters = mergeById(INITIAL_CMS_STATE.semesters, parsed.semesters).sort(
+    (a, b) => a.number - b.number,
+  );
+  return {
+    ...INITIAL_CMS_STATE,
+    ...parsed,
+    users: loadedUsers,
+    departments: mergeById(INITIAL_CMS_STATE.departments, parsed.departments),
+    courses: mergeById(INITIAL_CMS_STATE.courses, parsed.courses),
+    branches: mergeById(INITIAL_CMS_STATE.branches, parsed.branches),
+    semesters: mergedSemesters,
+    batches: mergeById(INITIAL_CMS_STATE.batches, parsed.batches),
+    subjects: mergeById(INITIAL_CMS_STATE.subjects, parsed.subjects),
+    faculty: mergeById(INITIAL_CMS_STATE.faculty, parsed.faculty),
+    students: mergeById(INITIAL_CMS_STATE.students, parsed.students),
+    rollNumberConfigs: parsed.rollNumberConfigs ?? INITIAL_CMS_STATE.rollNumberConfigs,
+    studentImportBatches: parsed.studentImportBatches ?? INITIAL_CMS_STATE.studentImportBatches,
+    timetablePeriods: parsed.timetablePeriods ?? INITIAL_CMS_STATE.timetablePeriods,
+    classTimetableVersions: parsed.classTimetableVersions ?? INITIAL_CMS_STATE.classTimetableVersions,
+    classTimetableEntries: parsed.classTimetableEntries ?? INITIAL_CMS_STATE.classTimetableEntries,
+    timetableChangeRequests: parsed.timetableChangeRequests ?? INITIAL_CMS_STATE.timetableChangeRequests,
+    examDayAttendance: parsed.examDayAttendance ?? INITIAL_CMS_STATE.examDayAttendance,
+    internalAssessmentComponents: mergeById(
+      INITIAL_CMS_STATE.internalAssessmentComponents,
+      parsed.internalAssessmentComponents,
+    ),
+    internalAssessmentEntries: parsed.internalAssessmentEntries ?? INITIAL_CMS_STATE.internalAssessmentEntries,
+    internalAssessmentResults: parsed.internalAssessmentResults ?? INITIAL_CMS_STATE.internalAssessmentResults,
+    assignments: parsed.assignments ?? INITIAL_CMS_STATE.assignments,
+    assignmentRecipients: parsed.assignmentRecipients ?? INITIAL_CMS_STATE.assignmentRecipients,
+    assignmentSubmissions: parsed.assignmentSubmissions ?? INITIAL_CMS_STATE.assignmentSubmissions,
+    assignmentExtensions: parsed.assignmentExtensions ?? INITIAL_CMS_STATE.assignmentExtensions,
+    assignmentEvaluations: parsed.assignmentEvaluations ?? INITIAL_CMS_STATE.assignmentEvaluations,
+    curriculumStructures: parsed.curriculumStructures ?? INITIAL_CMS_STATE.curriculumStructures,
+    curriculumSemesters: parsed.curriculumSemesters ?? INITIAL_CMS_STATE.curriculumSemesters,
+    curriculumSubjects: parsed.curriculumSubjects ?? INITIAL_CMS_STATE.curriculumSubjects,
+    electiveGroups: parsed.electiveGroups ?? INITIAL_CMS_STATE.electiveGroups,
+    electiveOptions: parsed.electiveOptions ?? INITIAL_CMS_STATE.electiveOptions,
+    studentElectiveSelections: parsed.studentElectiveSelections ?? INITIAL_CMS_STATE.studentElectiveSelections,
+    electiveChangeRequests: parsed.electiveChangeRequests ?? INITIAL_CMS_STATE.electiveChangeRequests,
+    majorProjects: parsed.majorProjects ?? INITIAL_CMS_STATE.majorProjects,
+    projectSupervisors: parsed.projectSupervisors ?? INITIAL_CMS_STATE.projectSupervisors,
+    projectMilestones: parsed.projectMilestones ?? INITIAL_CMS_STATE.projectMilestones,
+    projectSubmissions: parsed.projectSubmissions ?? INITIAL_CMS_STATE.projectSubmissions,
+    projectReviews: parsed.projectReviews ?? INITIAL_CMS_STATE.projectReviews,
+    internshipRecords: parsed.internshipRecords ?? INITIAL_CMS_STATE.internshipRecords,
+    internshipSupervisors: parsed.internshipSupervisors ?? INITIAL_CMS_STATE.internshipSupervisors,
+    internshipSubmissions: parsed.internshipSubmissions ?? INITIAL_CMS_STATE.internshipSubmissions,
+    internshipEvaluations: parsed.internshipEvaluations ?? INITIAL_CMS_STATE.internshipEvaluations,
+    notifications: (parsed.notifications ?? INITIAL_CMS_STATE.notifications).map((n) =>
+      n.id === 'notif-1' && !n.targetSemesterId ? { ...n, targetSemesterId: 'sem-3' } : n,
+    ),
+    notificationDeliveries: parsed.notificationDeliveries ?? INITIAL_CMS_STATE.notificationDeliveries,
+    revaluationRequests: parsed.revaluationRequests ?? INITIAL_CMS_STATE.revaluationRequests,
+    settings: { ...INITIAL_CMS_STATE.settings, ...(parsed.settings ?? {}) },
+  };
+}
+
 export function CmsProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<CmsState>(INITIAL_CMS_STATE);
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
@@ -203,104 +271,9 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         const rawState = localStorage.getItem(STATE_KEY);
         if (rawState) {
           const parsed = JSON.parse(rawState) as Partial<CmsState>;
-          loadedUsers = [
-            ...INITIAL_CMS_STATE.users.filter((u) => !(parsed.users ?? []).some((pu) => pu.id === u.id)),
-            ...(parsed.users ?? []).filter((u) => u.id !== 'usr-college-admin'),
-          ];
-          const mergedSemesters = [
-            ...INITIAL_CMS_STATE.semesters.filter(
-              (s) => !(parsed.semesters ?? []).some((ps) => ps.id === s.id)
-            ),
-            ...(parsed.semesters ?? []),
-          ].sort((a, b) => a.number - b.number);
-          const mergedDepartments = [
-            ...INITIAL_CMS_STATE.departments.filter(
-              (d) => !(parsed.departments ?? []).some((pd) => pd.id === d.id)
-            ),
-            ...(parsed.departments ?? []),
-          ];
-          const mergedCourses = [
-            ...INITIAL_CMS_STATE.courses.filter(
-              (c) => !(parsed.courses ?? []).some((pc) => pc.id === c.id)
-            ),
-            ...(parsed.courses ?? []),
-          ];
-          const mergedBranches = [
-            ...INITIAL_CMS_STATE.branches.filter(
-              (b) => !(parsed.branches ?? []).some((pb) => pb.id === b.id)
-            ),
-            ...(parsed.branches ?? []),
-          ];
-          const mergedBatches = [
-            ...INITIAL_CMS_STATE.batches.filter(
-              (b) => !(parsed.batches ?? []).some((pb) => pb.id === b.id)
-            ),
-            ...(parsed.batches ?? []),
-          ];
-          const mergedSubjects = [
-            ...INITIAL_CMS_STATE.subjects.filter(
-              (s) => !(parsed.subjects ?? []).some((ps) => ps.id === s.id)
-            ),
-            ...(parsed.subjects ?? []),
-          ];
-          const mergedStudents = [
-            ...INITIAL_CMS_STATE.students.filter(
-              (s) => !(parsed.students ?? []).some((ps) => ps.id === s.id)
-            ),
-            ...(parsed.students ?? []),
-          ];
-          const mergedIaComponents = [
-            ...INITIAL_CMS_STATE.internalAssessmentComponents.filter(
-              (c) => !(parsed.internalAssessmentComponents ?? []).some((pc) => pc.id === c.id)
-            ),
-            ...(parsed.internalAssessmentComponents ?? []),
-          ];
-          setState({
-            ...INITIAL_CMS_STATE,
-            ...parsed,
-            users: loadedUsers,
-            departments: mergedDepartments,
-            courses: mergedCourses,
-            branches: mergedBranches,
-            semesters: mergedSemesters,
-            batches: mergedBatches,
-            subjects: mergedSubjects,
-            students: mergedStudents,
-            rollNumberConfigs: parsed.rollNumberConfigs ?? INITIAL_CMS_STATE.rollNumberConfigs,
-            studentImportBatches: parsed.studentImportBatches ?? INITIAL_CMS_STATE.studentImportBatches,
-            timetablePeriods: parsed.timetablePeriods ?? INITIAL_CMS_STATE.timetablePeriods,
-            classTimetableVersions: parsed.classTimetableVersions ?? INITIAL_CMS_STATE.classTimetableVersions,
-            classTimetableEntries: parsed.classTimetableEntries ?? INITIAL_CMS_STATE.classTimetableEntries,
-            timetableChangeRequests: parsed.timetableChangeRequests ?? INITIAL_CMS_STATE.timetableChangeRequests,
-            examDayAttendance: parsed.examDayAttendance ?? INITIAL_CMS_STATE.examDayAttendance,
-            internalAssessmentComponents: mergedIaComponents,
-            internalAssessmentEntries: parsed.internalAssessmentEntries ?? INITIAL_CMS_STATE.internalAssessmentEntries,
-            internalAssessmentResults: parsed.internalAssessmentResults ?? INITIAL_CMS_STATE.internalAssessmentResults,
-            assignments: parsed.assignments ?? INITIAL_CMS_STATE.assignments,
-            assignmentRecipients: parsed.assignmentRecipients ?? INITIAL_CMS_STATE.assignmentRecipients,
-            assignmentSubmissions: parsed.assignmentSubmissions ?? INITIAL_CMS_STATE.assignmentSubmissions,
-            assignmentExtensions: parsed.assignmentExtensions ?? INITIAL_CMS_STATE.assignmentExtensions,
-            assignmentEvaluations: parsed.assignmentEvaluations ?? INITIAL_CMS_STATE.assignmentEvaluations,
-            curriculumStructures: parsed.curriculumStructures ?? INITIAL_CMS_STATE.curriculumStructures,
-            curriculumSemesters: parsed.curriculumSemesters ?? INITIAL_CMS_STATE.curriculumSemesters,
-            curriculumSubjects: parsed.curriculumSubjects ?? INITIAL_CMS_STATE.curriculumSubjects,
-            electiveGroups: parsed.electiveGroups ?? INITIAL_CMS_STATE.electiveGroups,
-            electiveOptions: parsed.electiveOptions ?? INITIAL_CMS_STATE.electiveOptions,
-            studentElectiveSelections: parsed.studentElectiveSelections ?? INITIAL_CMS_STATE.studentElectiveSelections,
-            electiveChangeRequests: parsed.electiveChangeRequests ?? INITIAL_CMS_STATE.electiveChangeRequests,
-            majorProjects: parsed.majorProjects ?? INITIAL_CMS_STATE.majorProjects,
-            projectSupervisors: parsed.projectSupervisors ?? INITIAL_CMS_STATE.projectSupervisors,
-            projectMilestones: parsed.projectMilestones ?? INITIAL_CMS_STATE.projectMilestones,
-            projectSubmissions: parsed.projectSubmissions ?? INITIAL_CMS_STATE.projectSubmissions,
-            projectReviews: parsed.projectReviews ?? INITIAL_CMS_STATE.projectReviews,
-            internshipRecords: parsed.internshipRecords ?? INITIAL_CMS_STATE.internshipRecords,
-            internshipSupervisors: parsed.internshipSupervisors ?? INITIAL_CMS_STATE.internshipSupervisors,
-            internshipSubmissions: parsed.internshipSubmissions ?? INITIAL_CMS_STATE.internshipSubmissions,
-            internshipEvaluations: parsed.internshipEvaluations ?? INITIAL_CMS_STATE.internshipEvaluations,
-            notificationDeliveries: parsed.notificationDeliveries ?? INITIAL_CMS_STATE.notificationDeliveries,
-            revaluationRequests: parsed.revaluationRequests ?? INITIAL_CMS_STATE.revaluationRequests,
-            settings: { ...INITIAL_CMS_STATE.settings, ...(parsed.settings ?? {}) },
-          });
+          const merged = mergeParsedCmsState(parsed);
+          loadedUsers = merged.users;
+          setState(merged);
         }
         // Always purge legacy persistent user sessions so fresh opens require sign-in.
         try {
@@ -324,7 +297,20 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         setHydrated(true);
       }
     }, 0);
-    return () => window.clearTimeout(id);
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key !== STATE_KEY || !e.newValue) return;
+      try {
+        const parsed = JSON.parse(e.newValue) as Partial<CmsState>;
+        setState(mergeParsedCmsState(parsed));
+      } catch {
+        // Ignore malformed external updates
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.clearTimeout(id);
+      window.removeEventListener('storage', handleStorage);
+    };
   }, []);
 
   const updateState = (updater: (prev: CmsState) => CmsState) => {
@@ -340,8 +326,18 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
   };
 
   const login = (email: string, password: string) => {
+    let effectiveState = state;
+    try {
+      const rawState = localStorage.getItem(STATE_KEY);
+      if (rawState) {
+        effectiveState = mergeParsedCmsState(JSON.parse(rawState) as Partial<CmsState>);
+        setState(effectiveState);
+      }
+    } catch {
+      // Fall back to in-memory state
+    }
     const cleanEmail = email.trim().toLowerCase();
-    const user = state.users.find((u) => u.email.toLowerCase() === cleanEmail);
+    const user = effectiveState.users.find((u) => u.email.toLowerCase() === cleanEmail);
     if (!user) {
       return { ok: false, error: 'No account found with that institutional email.' };
     }
@@ -351,7 +347,22 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     if (user.password !== password) {
       return { ok: false, error: 'Incorrect password. Please check your role credentials.' };
     }
-    const sessionUser: UserAccount = { ...user, password: '' };
+    const linkedStu =
+      user.role === 'student'
+        ? effectiveState.students.find((s) => s.id === user.refId) ??
+          effectiveState.students.find((s) => s.institutionalEmail.toLowerCase() === cleanEmail)
+        : undefined;
+    const linkedFac =
+      user.role === 'faculty'
+        ? effectiveState.faculty.find((f) => f.id === user.refId) ??
+          effectiveState.faculty.find((f) => f.institutionalEmail.toLowerCase() === cleanEmail)
+        : undefined;
+    const sessionUser: UserAccount = {
+      ...user,
+      ...(linkedStu ? { refId: linkedStu.id, name: linkedStu.name } : {}),
+      ...(linkedFac ? { refId: linkedFac.id, name: linkedFac.name } : {}),
+      password: '',
+    };
     setCurrentUser(sessionUser);
     try {
       sessionStorage.setItem(USER_KEY, JSON.stringify(sessionUser));
@@ -1197,16 +1208,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
           status: 'Active',
           aadhaarMasked: 'XXXX-XXXX-0000',
           enrolledSubjectIds: row.subjectIds && row.subjectIds.length > 0 ? row.subjectIds : coreSubIds,
-          profileHistory: [
-            {
-              id: uid('ph'),
-              field: 'Registration',
-              previousValue: 'None',
-              newValue: `${roll} (${ay.label} · ${br.code})`,
-              modifiedBy: currentUser?.name ?? 'Admin',
-              modifiedAt: ts,
-            },
-          ],
+          profileHistory: [],
           statusHistory: [],
         };
 
@@ -1216,19 +1218,23 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         nextStudents.unshift(newStu);
         created.push(newStu);
 
-        if (!nextUsers.some((u) => u.email.toLowerCase() === email)) {
-          nextUsers.push({
-            id: uid('usr'),
-            email,
-            password: DEFAULT_INITIAL_PASSWORD,
-            mustResetPassword: true,
-            name: newStu.name,
-            gender: newStu.gender,
-            role: 'student',
-            refId: stuId,
-            active: true,
-            permissions: ['student.self.view', 'student.self.edit_contact', 'exam.register', 'fee.pay'],
-          });
+        const existingUserIdx = nextUsers.findIndex((u) => u.email.toLowerCase() === email);
+        const provisionedUser: UserAccount = {
+          id: existingUserIdx >= 0 ? nextUsers[existingUserIdx].id : uid('usr'),
+          email,
+          password: DEFAULT_INITIAL_PASSWORD,
+          mustResetPassword: true,
+          name: newStu.name,
+          gender: newStu.gender,
+          role: 'student',
+          refId: stuId,
+          active: true,
+          permissions: ['student.self.view', 'student.self.edit_contact', 'exam.register', 'fee.pay'],
+        };
+        if (existingUserIdx >= 0) {
+          nextUsers[existingUserIdx] = provisionedUser;
+        } else {
+          nextUsers.push(provisionedUser);
         }
       });
 

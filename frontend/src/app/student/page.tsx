@@ -77,7 +77,11 @@ export default function StudentDashboardPage() {
     return () => window.clearTimeout(id);
   }, []);
 
-  const student = state.students.find((s) => s.id === currentUser?.refId) ?? state.students[0];
+  const student =
+    state.students.find((s) => s.id === currentUser?.refId) ??
+    (currentUser?.email
+      ? state.students.find((s) => s.institutionalEmail.toLowerCase() === currentUser.email.toLowerCase())
+      : undefined);
 
   // Profile editing state
   const [mobile, setMobile] = useState(student?.mobile ?? '');
@@ -86,6 +90,19 @@ export default function StudentDashboardPage() {
   const [emergencyContactRelation, setEmergencyContactRelation] = useState(student?.emergencyContactRelation ?? '');
   const [emergencyContactNumber, setEmergencyContactNumber] = useState(student?.emergencyContactNumber ?? '');
   const [address, setAddress] = useState(student?.address ?? '');
+
+  useEffect(() => {
+    if (!student) return;
+    const id = window.setTimeout(() => {
+      setMobile(student.mobile ?? '');
+      setPersonalEmail(student.personalEmail ?? '');
+      setEmergencyContactName(student.emergencyContactName ?? '');
+      setEmergencyContactRelation(student.emergencyContactRelation ?? '');
+      setEmergencyContactNumber(student.emergencyContactNumber ?? '');
+      setAddress(student.address ?? '');
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [student]);
 
   // Elective change request state
   const [reqNewElective, setReqNewElective] = useState('sub-cloud');
@@ -148,7 +165,16 @@ export default function StudentDashboardPage() {
   const [receiptModal, setReceiptModal] = useState<Receipt | null>(null);
   const [certPreview, setCertPreview] = useState<string | null>(null);
 
-  if (!student) return null;
+  if (!student) {
+    return (
+      <DashboardShell role="student" navItems={[]} activeTab={tab} onSelectTab={setTab}>
+        <EmptyState
+          title="No student profile linked"
+          description="Your login is not linked to an active student record. Please sign out and contact Admin."
+        />
+      </DashboardShell>
+    );
+  }
 
   const department = state.departments.find((d) => d.id === student.departmentId);
   const course = state.courses.find((c) => c.id === student.courseId);
@@ -1022,32 +1048,35 @@ export default function StudentDashboardPage() {
           </Card>
 
           <Card title="Profile Modification Audit History" topAccent="cyan">
-            {student.profileHistory.length === 0 ? (
-              <EmptyState title="No modifications yet" description="Changes to your personal contact details are recorded here." />
-            ) : (
-              <TableWrap>
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                  <tr>
-                    <th className="px-4 py-2.5">Field</th>
-                    <th className="px-4 py-2.5">Previous Value</th>
-                    <th className="px-4 py-2.5">New Value</th>
-                    <th className="px-4 py-2.5">Modified By</th>
-                    <th className="px-4 py-2.5">Timestamp</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {student.profileHistory.map((h) => (
-                    <tr key={h.id}>
-                      <td className="px-4 py-2.5 font-medium">{h.field}</td>
-                      <td className="px-4 py-2.5 text-slate-500">{h.previousValue}</td>
-                      <td className="px-4 py-2.5 text-slate-900 font-medium">{h.newValue}</td>
-                      <td className="px-4 py-2.5">{h.modifiedBy}</td>
-                      <td className="px-4 py-2.5 text-slate-500">{h.modifiedAt}</td>
+            {(() => {
+              const modifiedRows = student.profileHistory.filter((h) => h.field !== 'Registration');
+              return modifiedRows.length === 0 ? (
+                <EmptyState title="No modifications yet" description="Changes to your personal contact details are recorded here." />
+              ) : (
+                <TableWrap>
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5">Field</th>
+                      <th className="px-4 py-2.5">Previous Value</th>
+                      <th className="px-4 py-2.5">New Value</th>
+                      <th className="px-4 py-2.5">Modified By</th>
+                      <th className="px-4 py-2.5">Timestamp</th>
                     </tr>
-                  ))}
-                </tbody>
-              </TableWrap>
-            )}
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {modifiedRows.map((h) => (
+                      <tr key={h.id}>
+                        <td className="px-4 py-2.5 font-medium">{h.field}</td>
+                        <td className="px-4 py-2.5 text-slate-500">{h.previousValue}</td>
+                        <td className="px-4 py-2.5 text-slate-900 font-medium">{h.newValue}</td>
+                        <td className="px-4 py-2.5">{h.modifiedBy}</td>
+                        <td className="px-4 py-2.5 text-slate-500">{h.modifiedAt}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </TableWrap>
+              );
+            })()}
           </Card>
         </div>
       )}
