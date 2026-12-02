@@ -14,7 +14,11 @@ import {
   X,
 } from 'lucide-react';
 import { roleDashboardPath, useCms } from '@/context/CmsContext';
-import { DEFAULT_INITIAL_PASSWORD, getUserAvatarPath } from '@/lib/cmsUtils';
+import {
+  DEFAULT_INITIAL_PASSWORD,
+  getUserAvatarPath,
+  isNotificationVisibleToUser,
+} from '@/lib/cmsUtils';
 import { Role } from '@/types/cms';
 
 export interface NavItem {
@@ -85,22 +89,25 @@ export function DashboardShell({
             s.institutionalEmail.toLowerCase() === currentUser.email.toLowerCase(),
         )
       : undefined;
-  // PRD §4: circulars may be scoped to course/branch/semester/batch audiences or created before admission.
-  const myNotifs = state.notifications.filter((n) => {
-    if (!n.targetRoles.includes(role)) return false;
-    if (role === 'student') {
-      const resolvedStudentId = linkedStudent?.id ?? currentUser.refId;
-      if (n.targetStudentId && n.targetStudentId !== resolvedStudentId) return false;
-      if (linkedStudent) {
-        if (linkedStudent.admissionDate && n.createdAt.slice(0, 10) < linkedStudent.admissionDate) return false;
-        if (n.targetCourseId && n.targetCourseId !== linkedStudent.courseId) return false;
-        if (n.targetBranchId && n.targetBranchId !== linkedStudent.branchId) return false;
-        if (n.targetSemesterId && n.targetSemesterId !== linkedStudent.semesterId) return false;
-        if (n.targetBatchId && n.targetBatchId !== linkedStudent.batchId) return false;
-      }
-    }
-    return true;
-  });
+  const linkedFaculty =
+    role === 'faculty'
+      ? state.faculty.find(
+          (f) =>
+            f.id === currentUser.refId ||
+            f.institutionalEmail.toLowerCase() === currentUser.email.toLowerCase(),
+        )
+      : undefined;
+  // PRD §4: circulars are scoped to respective students/faculty (semester, branch, course, admission date).
+  const myNotifs = state.notifications.filter((n) =>
+    isNotificationVisibleToUser(n, {
+      role,
+      currentUserRefId: currentUser.refId,
+      student: linkedStudent,
+      faculty: linkedFaculty,
+      facultyAllocations: state.facultyAllocations,
+      branches: state.branches,
+    }),
+  );
   const unreadCount = myNotifs.filter((n) => !n.readBy.includes(currentUser.id)).length;
   const activeNav = navItems.find((i) => i.id === activeTab);
   const avatarSrc = getUserAvatarPath(currentUser, linkedStudent?.gender);

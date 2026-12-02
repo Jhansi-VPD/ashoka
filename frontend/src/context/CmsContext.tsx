@@ -14,6 +14,7 @@ import {
   evaluateDualEligibility,
   formatRollNumberFromConfig,
   getStudentOutstandingFee,
+  isNotificationVisibleToUser,
   uid,
   validateElectiveSelectionClient,
   validateStudentRegistrationFields,
@@ -23,6 +24,7 @@ import {
   CmsState,
   CurriculumSemesterType,
   EligibilityRecord,
+  ExamRegistration,
   ExamStatus,
   GradeBand,
   MarksRecord,
@@ -33,6 +35,7 @@ import {
   RevaluationType,
   Role,
   Student,
+  StudentFeeRecord,
   StudentImportBatch,
   StudentImportErrorItem,
   UserAccount,
@@ -74,7 +77,7 @@ interface CmsContextValue {
     }>;
   };
   processPayment: (feeRecordId: string, outcome: 'Successful' | 'Pending' | 'Failed') => string;
-  createRazorpayOrder: (feeRecordId: string) => { ok: boolean; message?: string; order?: PaymentOrder };
+  createRazorpayOrder: (feeRecordId: string, feeOverride?: StudentFeeRecord) => { ok: boolean; message?: string; order?: PaymentOrder };
   simulateQrScan: (
     orderId: string
   ) => {
@@ -599,6 +602,24 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
+  const confirmExamRegistrationsForFee = (
+    registrations: ExamRegistration[],
+    fee: StudentFeeRecord | undefined,
+    txId: string,
+  ): ExamRegistration[] => {
+    if (!fee || fee.category !== 'Examination Fee') return registrations;
+    return registrations.map((r) => {
+      if (r.studentId !== fee.studentId || r.feePaid) return r;
+      const matchesSpecific =
+        (r.feeRecordId && r.feeRecordId === fee.id) ||
+        (fee.examId && r.examId === fee.examId);
+      const isLegacyUnlinked = !r.feeRecordId && !fee.examId;
+      return matchesSpecific || isLegacyUnlinked
+        ? { ...r, feePaid: true, feeRecordId: r.feeRecordId ?? fee.id, transactionId: txId, status: 'Confirmed' as const }
+        : r;
+    });
+  };
+
   const processPayment = (feeRecordId: string, outcome: 'Successful' | 'Pending' | 'Failed') => {
     const fee = state.studentFeeRecords.find((f) => f.id === feeRecordId);
     if (!fee) return 'Fee record not found.';
@@ -654,12 +675,8 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
 
       // Sync verified payment status to Examination registrations & Condonation if applicable
       const nextRegistrations =
-        outcome === 'Successful' && fee.category === 'Examination Fee'
-          ? prev.examRegistrations.map((r) =>
-              r.studentId === fee.studentId && !r.feePaid
-                ? { ...r, feePaid: true, transactionId: txId, status: 'Confirmed' as const }
-                : r
-            )
+        outcome === 'Successful'
+          ? confirmExamRegistrationsForFee(prev.examRegistrations, fee, txId)
           : prev.examRegistrations;
 
       const nextEligibility =
@@ -724,8 +741,11 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       : `Payment Failed (${gwId}). No amount deducted; please retry.`;
   };
 
-  const createRazorpayOrder = (feeRecordId: string): { ok: boolean; message?: string; order?: PaymentOrder } => {
-    const fee = state.studentFeeRecords.find((f) => f.id === feeRecordId);
+  const createRazorpayOrder = (
+    feeRecordId: string,
+    feeOverride?: StudentFeeRecord,
+  ): { ok: boolean; message?: string; order?: PaymentOrder } => {
+    const fee = feeOverride ?? state.studentFeeRecords.find((f) => f.id === feeRecordId);
     if (!fee) return { ok: false, message: 'Fee record not found.' };
     if (fee.outstandingAmount <= 0) return { ok: false, message: 'Fee already cleared.' };
     const ts = nowStr();
@@ -863,14 +883,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         paymentOrders: (prev.paymentOrders ?? []).map((o) =>
           o.orderId === orderId ? { ...o, status: 'Paid' as const, paidAt: ts, paymentId, signature } : o
         ),
-        examRegistrations:
-          fee.category === 'Examination Fee'
-            ? prev.examRegistrations.map((r) =>
-                r.studentId === fee.studentId && !r.feePaid
-                  ? { ...r, feePaid: true, transactionId: order.transactionId, status: 'Confirmed' as const }
-                  : r
-              )
-            : prev.examRegistrations,
+        examRegistrations: confirmExamRegistrationsForFee(prev.examRegistrations, fee, order.transactionId),
         eligibilityRecords: syncStudentEligibilityWithFees(
           prev.eligibilityRecords,
           nextFeeRecords,
@@ -930,14 +943,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         tx.studentId,
         fee?.category === 'Condonation Fee'
       );
-      const nextRegistrations =
-        fee?.category === 'Examination Fee'
-          ? prev.examRegistrations.map((r) =>
-              r.studentId === tx.studentId && !r.feePaid
-                ? { ...r, feePaid: true, transactionId: tx.id, status: 'Confirmed' as const }
-                : r
-            )
-          : prev.examRegistrations;
+      const nextRegistrations = confirmExamRegistrationsForFee(prev.examRegistrations, fee, tx.id);
 
       return {
         ...prev,
@@ -1468,13 +1474,15 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     );
     for (const u of recipients) {
       const stu = u.role === 'student' ? state.students.find((s) => s.id === u.refId) : undefined;
-      const inScope =
-        u.role !== 'student' ||
-        !stu ||
-        ((!notification.targetCourseId || stu.courseId === notification.targetCourseId) &&
-          (!notification.targetBranchId || stu.branchId === notification.targetBranchId) &&
-          (!notification.targetSemesterId || stu.semesterId === notification.targetSemesterId) &&
-          (!notification.targetBatchId || stu.batchId === notification.targetBatchId));
+      const fac = u.role === 'faculty' ? state.faculty.find((f) => f.id === u.refId) : undefined;
+      const inScope = isNotificationVisibleToUser(notification, {
+        role: u.role,
+        currentUserRefId: u.refId,
+        student: stu,
+        faculty: fac,
+        facultyAllocations: state.facultyAllocations,
+        branches: state.branches,
+      });
       if (!inScope) continue;
       const push = (channel: NotificationDelivery['channel'], recipient: string, status: 'Delivered' | 'Skipped', error?: string) =>
         rows.push({

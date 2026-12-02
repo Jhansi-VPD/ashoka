@@ -15,8 +15,10 @@ import {
   detectClassTimetableConflicts,
   detectExamScheduleClashes,
   evaluateDualEligibility,
+  findExamFeeRecord,
   formatRollNumberFromConfig,
   getUserAvatarPath,
+  isNotificationVisibleToUser,
   normalizeAttendanceStatusLabel,
   packExamSchedule,
   validateAssignmentFile,
@@ -226,5 +228,90 @@ assert.equal(
   }).ok,
   false
 );
+
+// Verify notification scoping for respective students & faculty + per-exam fee resolution
+const examCircular = {
+  id: 'notif-exam-test',
+  title: 'Sem 3 Mid-Term',
+  message: 'Open',
+  type: 'Exam',
+  targetRoles: ['student', 'faculty', 'exam'],
+  targetCourseId: 'crs-btech',
+  targetBranchId: 'br-cse',
+  targetSemesterId: 'sem-3',
+  createdBy: 'Exam Controller',
+  createdAt: '2026-12-02 10:00',
+  readBy: [],
+};
+assert.equal(
+  isNotificationVisibleToUser(examCircular, {
+    role: 'student',
+    student: { id: 'stu-new', courseId: 'crs-btech', branchId: 'br-cse', semesterId: 'sem-3', batchId: 'bat-cse-a', admissionDate: '2026-12-02' },
+  }),
+  true
+);
+assert.equal(
+  isNotificationVisibleToUser(examCircular, {
+    role: 'student',
+    student: { id: 'stu-sem5', courseId: 'crs-btech', branchId: 'br-cse', semesterId: 'sem-5', batchId: 'bat-cse-5a' },
+  }),
+  false
+);
+assert.equal(
+  isNotificationVisibleToUser(examCircular, {
+    role: 'faculty',
+    faculty: { id: 'fac-1', departmentId: 'dept-cse' },
+    facultyAllocations: [{ facultyId: 'fac-1', semesterId: 'sem-3', branchId: 'br-cse', status: 'Active' }],
+    branches: INITIAL_CMS_STATE.branches,
+  }),
+  true
+);
+assert.equal(
+  isNotificationVisibleToUser(examCircular, {
+    role: 'faculty',
+    faculty: { id: 'fac-ece', departmentId: 'dept-ece' },
+    facultyAllocations: [],
+    branches: INITIAL_CMS_STATE.branches,
+  }),
+  false
+);
+const matchedNewFee = findExamFeeRecord(
+  [
+    {
+      id: 'sfr-old',
+      studentId: 'stu-1',
+      feeStructureId: 'fs-exam3',
+      feeName: 'Semester 3 End-Sem Exam Fee',
+      category: 'Examination Fee',
+      academicYearId: 'ay-26',
+      semesterId: 'sem-3',
+      assignedAmount: 2500,
+      paidAmount: 2500,
+      outstandingAmount: 0,
+      dueDate: '2026-12-05',
+      status: 'Paid',
+      createdAt: '2026-11-15',
+    },
+    {
+      id: 'sfr-mid',
+      studentId: 'stu-1',
+      feeStructureId: 'fs-exam-sem-3',
+      feeName: 'Sem 3 Mid-Term Fee',
+      category: 'Examination Fee',
+      academicYearId: 'ay-26',
+      semesterId: 'sem-3',
+      examId: 'exam-mid',
+      assignedAmount: 1500,
+      paidAmount: 0,
+      outstandingAmount: 1500,
+      dueDate: '2026-12-10',
+      status: 'Unpaid',
+      createdAt: '2026-12-02',
+    },
+  ],
+  'stu-1',
+  { id: 'exam-mid', name: 'Sem 3 Mid-Term' }
+);
+assert.equal(matchedNewFee?.id, 'sfr-mid');
 
 console.log('CMS self-check assertions passed: attendance rounding, grading, dual eligibility, roll config, student validation, schedule packing/clashes, curriculum Sem 1-8, and 5 roles verified.');

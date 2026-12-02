@@ -38,15 +38,17 @@ import {
   ASSIGNMENT_ALLOWED_FORMATS,
   checkAssignmentSubmissionWindow,
   computeWeightedOverallAttendance,
+  findExamFeeRecord,
   formatCurrency,
   isEligibilityPassingStatus,
+  isNotificationVisibleToUser,
   pseudoQrCells,
   randomDigits,
   toUpiUri,
   uid,
   validateAssignmentFile,
 } from '@/lib/cmsUtils';
-import { Examination, HallTicket, PaymentOrder, Receipt, RevaluationType } from '@/types/cms';
+import { Examination, HallTicket, PaymentOrder, Receipt, RevaluationType, StudentFeeRecord } from '@/types/cms';
 
 export default function StudentDashboardPage() {
   const {
@@ -234,15 +236,12 @@ export default function StudentDashboardPage() {
   }).length;
 
   const myCerts = state.certificates.filter((c) => c.studentId === student.id);
-  const myNotifs = state.notifications.filter(
-    (n) =>
-      n.targetRoles.includes('student') &&
-      (!n.targetStudentId || n.targetStudentId === student.id) &&
-      (!n.targetCourseId || n.targetCourseId === student.courseId) &&
-      (!n.targetBranchId || n.targetBranchId === student.branchId) &&
-      (!n.targetSemesterId || n.targetSemesterId === student.semesterId) &&
-      (!n.targetBatchId || n.targetBatchId === student.batchId) &&
-      (!student.admissionDate || n.createdAt.slice(0, 10) >= student.admissionDate)
+  const myNotifs = state.notifications.filter((n) =>
+    isNotificationVisibleToUser(n, {
+      role: 'student',
+      currentUserRefId: currentUser?.refId,
+      student,
+    }),
   );
   const unreadNotifs = myNotifs.filter((n) => !n.readBy.includes(currentUser?.id ?? '')).length;
 
@@ -390,14 +389,14 @@ export default function StudentDashboardPage() {
     setToast('Elective change request submitted for Admin review.');
   };
 
-  const handleExamRegister = (exam: Examination) => {
+  const handleExamRegister = (exam: Examination, openCheckoutAfter = false) => {
     const existing = state.examRegistrations.find((r) => r.examId === exam.id && r.studentId === student.id);
     if (existing) {
       setToast('You have already submitted a registration for this examination.');
       return;
     }
     const defaultSubs =
-      exam.type === 'Regular'
+      exam.type === 'Regular' && enrolledSubjects.length > 0
         ? enrolledSubjects.map((s) => s.id)
         : exam.subjectIds;
     const chosen = selectedExamSubjects[exam.id] ?? defaultSubs;
@@ -406,74 +405,78 @@ export default function StudentDashboardPage() {
       return;
     }
 
-    // Check if Exam fee is already paid in Accounts
-    const examFee = state.studentFeeRecords.find(
-      (f) => f.studentId === student.id && f.category === 'Examination Fee'
-    );
+    const examFee = findExamFeeRecord(state.studentFeeRecords, student.id, exam);
     const feePaid = examFee ? examFee.status === 'Paid' : exam.examFeeAmount === 0;
     const ts = new Date().toISOString().slice(0, 10);
     const appNo = `APP-2026-${randomDigits(3100, 9900)}`;
 
-    updateState((prev) => {
-      const needFeeCreation = !examFee && exam.examFeeAmount > 0;
-      const newFee = needFeeCreation
-        ? [
-            {
-              id: uid('sfr'),
-              studentId: student.id,
-              feeStructureId: 'fs-exam3',
-              feeName: `${exam.name} Fee`,
-              category: 'Examination Fee' as const,
-              academicYearId: exam.academicYearId,
-              semesterId: exam.semesterId,
-              assignedAmount: exam.examFeeAmount,
-              paidAmount: 0,
-              outstandingAmount: exam.examFeeAmount,
-              dueDate: exam.regEnd,
-              status: 'Unpaid' as const,
-              createdAt: ts,
-            },
-          ]
-        : [];
-      return {
-        ...prev,
-        studentFeeRecords: [...prev.studentFeeRecords, ...newFee],
-        examRegistrations: [
-          {
-            id: uid('ereg'),
-            examId: exam.id,
+    const createdFeeRecord: StudentFeeRecord | undefined =
+      !examFee && exam.examFeeAmount > 0
+        ? {
+            id: uid('sfr'),
             studentId: student.id,
-            applicationNo: appNo,
-            subjectIds: chosen,
-            feePaid,
-            registeredAt: ts,
-            status: feePaid ? 'Confirmed' : 'Pending Payment',
-          },
-          ...prev.examRegistrations,
-        ],
-        notifications: [
-          {
-            id: uid('notif'),
-            title: `Exam Registration ${feePaid ? 'Confirmed' : 'Pending Payment'}`,
-            message: `Application ${appNo} submitted for ${exam.name}. ${
-              feePaid ? 'Fee verified.' : 'Complete Examination Fee payment in Fees & Payments.'
-            }`,
-            type: 'Exam',
-            targetRoles: ['student', 'exam'],
-            targetStudentId: student.id,
-            createdBy: 'Examination Service',
+            feeStructureId: `fs-exam-${exam.semesterId}`,
+            feeName: `${exam.name} Fee`,
+            category: 'Examination Fee',
+            academicYearId: exam.academicYearId,
+            semesterId: exam.semesterId,
+            examId: exam.id,
+            assignedAmount: exam.examFeeAmount,
+            paidAmount: 0,
+            outstandingAmount: exam.examFeeAmount,
+            dueDate: exam.regEnd,
+            status: 'Unpaid',
             createdAt: ts,
-            readBy: [],
-          },
-          ...prev.notifications,
-        ],
-      };
-    });
+          }
+        : undefined;
+    const targetFee = createdFeeRecord ?? examFee;
+
+    updateState((prev) => ({
+      ...prev,
+      studentFeeRecords: createdFeeRecord
+        ? [...prev.studentFeeRecords, createdFeeRecord]
+        : prev.studentFeeRecords,
+      examRegistrations: [
+        {
+          id: uid('ereg'),
+          examId: exam.id,
+          studentId: student.id,
+          applicationNo: appNo,
+          subjectIds: chosen,
+          feePaid,
+          feeRecordId: targetFee?.id,
+          registeredAt: ts,
+          status: feePaid ? 'Confirmed' : 'Pending Payment',
+        },
+        ...prev.examRegistrations,
+      ],
+      notifications: [
+        {
+          id: uid('notif'),
+          title: `Exam Registration ${feePaid ? 'Confirmed' : 'Pending Payment'}`,
+          message: `Application ${appNo} submitted for ${exam.name}. ${
+            feePaid ? 'Fee verified.' : `Complete Examination Fee (${formatCurrency(exam.examFeeAmount)}) in Fees & Payments.`
+          }`,
+          type: 'Exam',
+          targetRoles: ['student', 'exam'],
+          targetStudentId: student.id,
+          createdBy: 'Examination Service',
+          createdAt: ts,
+          readBy: [],
+        },
+        ...prev.notifications,
+      ],
+    }));
+
+    if (openCheckoutAfter && targetFee && !feePaid) {
+      openRzpCheckout(targetFee.id, targetFee);
+      return;
+    }
 
     setToast(
       feePaid
         ? `Registration ${appNo} confirmed! Note: Eligibility is evaluated separately.`
-        : `Registration ${appNo} created as Pending Payment. Please pay fee in Fees & Payments.`
+        : `Registration ${appNo} created as Pending Payment. Pay fee (${formatCurrency(exam.examFeeAmount)}) to confirm.`,
     );
   };
 
@@ -591,8 +594,8 @@ export default function StudentDashboardPage() {
     setRzpStage('qr');
   };
 
-  const openRzpCheckout = (feeRecordId: string) => {
-    const res = createRazorpayOrder(feeRecordId);
+  const openRzpCheckout = (feeRecordId: string, feeOverride?: StudentFeeRecord) => {
+    const res = createRazorpayOrder(feeRecordId, feeOverride);
     if (!res.ok || !res.order) {
       setToast(res.message ?? 'Unable to start payment.');
       return;
@@ -1680,24 +1683,52 @@ export default function StudentDashboardPage() {
           <div className="space-y-4">
             {applicableExams.map((exam) => {
               const reg = state.examRegistrations.find((r) => r.examId === exam.id && r.studentId === student.id);
+              const myExamFee = findExamFeeRecord(state.studentFeeRecords, student.id, exam);
+              const myExamFeePaid = myExamFee ? myExamFee.status === 'Paid' : exam.examFeeAmount === 0;
               const liveEligibility = evaluateStudentExamEligibility(exam.id, student.id);
               const eligList = state.eligibilityRecords.filter((e) => e.examId === exam.id && e.studentId === student.id);
               const ticket = state.hallTickets.find(
                 (t) => t.examId === exam.id && t.studentId === student.id && t.status === 'Published'
               );
               const publishedSlots = state.timetableSlots.filter((t) => t.examId === exam.id && t.approved);
-              const defaultSubs = exam.type === 'Regular' ? enrolledSubjects.map((s) => s.id) : exam.subjectIds;
+              const defaultSubs =
+                exam.type === 'Regular' && enrolledSubjects.length > 0
+                  ? enrolledSubjects.map((s) => s.id)
+                  : exam.subjectIds;
               const currentSelection = selectedExamSubjects[exam.id] ?? defaultSubs;
+              const examBranchName = state.branches.find((b) => b.id === exam.branchId)?.code ?? exam.branchId;
+              const examSemLabel = state.semesters.find((s) => s.id === exam.semesterId)?.label ?? exam.semesterId;
 
               return (
                 <Card
                   key={exam.id}
                   title={exam.name}
                   topAccent="blue"
-                  subtitle={`${exam.type} Exam · Window: ${exam.regStart} to ${exam.regEnd} · Exam Dates: ${exam.examStart} to ${exam.examEnd}`}
+                  subtitle={`${exam.type} Exam · ${examBranchName} · ${examSemLabel} · Fee: ${formatCurrency(exam.examFeeAmount)}`}
                   action={<Badge>{exam.status}</Badge>}
                 >
                   <div className="space-y-4">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-lg border border-slate-200 bg-slate-50/70 px-4 py-2.5 text-xs">
+                      <div>
+                        <p className="text-[11px] text-slate-500">Registration Window</p>
+                        <p className="font-semibold text-slate-800">{exam.regStart} → {exam.regEnd}</p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-slate-500">Exam Dates</p>
+                        <p className="font-semibold text-slate-800">{exam.examStart} → {exam.examEnd}</p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-slate-500">Examination Fee</p>
+                        <p className="font-semibold text-[#0052CC]">
+                          {exam.examFeeAmount > 0 ? formatCurrency(exam.examFeeAmount) : 'No Fee (₹0)'}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-slate-500">Min Attendance / Shifts</p>
+                        <p className="font-semibold text-slate-800">{exam.minAttendancePct}% · {exam.shifts.length} Shift(s)</p>
+                      </div>
+                    </div>
+
                     {/* Live Dual-Condition Eligibility Check (Stage 1 / Stage 2 / Stage 3) */}
                     <div
                       className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 text-xs ${
@@ -1766,13 +1797,34 @@ export default function StudentDashboardPage() {
                             );
                           })}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleExamRegister(exam)}
-                          className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]"
-                        >
-                          Submit Exam Registration
-                        </button>
+                        <div className="flex flex-wrap gap-2">
+                          {exam.examFeeAmount > 0 && !myExamFeePaid ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleExamRegister(exam, true)}
+                                className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]"
+                              >
+                                Register & Pay Fee ({formatCurrency(exam.examFeeAmount)})
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleExamRegister(exam, false)}
+                                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                              >
+                                Register Only (Pay Later)
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleExamRegister(exam, false)}
+                              className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]"
+                            >
+                              Submit Exam Registration
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )}
 
@@ -1783,11 +1835,23 @@ export default function StudentDashboardPage() {
                             Application: <span className="font-mono">{reg.applicationNo}</span>
                           </p>
                           <p className="text-slate-600">
-                            Subjects: {reg.subjectIds.length} · Fee Status: {reg.feePaid ? 'Verified Paid' : 'Payment Required (visit Fees & Payments)'}
+                            Subjects: {reg.subjectIds.length} · Fee Status:{' '}
+                            {reg.feePaid
+                              ? 'Verified Paid'
+                              : `Payment Required (${formatCurrency(myExamFee?.outstandingAmount ?? exam.examFeeAmount)})`}
                           </p>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <Badge>{reg.status}</Badge>
+                          {!reg.feePaid && myExamFee && myExamFee.outstandingAmount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => openRzpCheckout(myExamFee.id)}
+                              className="rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
+                            >
+                              Pay Exam Fee ({formatCurrency(myExamFee.outstandingAmount)})
+                            </button>
+                          )}
                           {ticket && (
                             <button
                               type="button"

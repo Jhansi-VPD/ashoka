@@ -34,6 +34,7 @@ import { useCms } from '@/context/CmsContext';
 import {
   ASSIGNMENT_ALLOWED_FORMATS,
   downloadCsv,
+  isNotificationVisibleToUser,
   normalizeAttendanceStatusLabel,
   parseAttendanceSpreadsheetFile,
   uid,
@@ -181,7 +182,15 @@ export default function FacultyDashboardPage() {
     const req = state.documentRequests.find((r) => r.id === sub.requestId);
     return req && (!req.subjectId || mySubjectIds.includes(req.subjectId)) && sub.status === 'Submitted';
   });
-  const myNotifs = state.notifications.filter((n) => n.targetRoles.includes('faculty'));
+  const myNotifs = state.notifications.filter((n) =>
+    isNotificationVisibleToUser(n, {
+      role: 'faculty',
+      currentUserRefId: currentUser?.refId,
+      faculty,
+      facultyAllocations: state.facultyAllocations,
+      branches: state.branches,
+    }),
+  );
   const unreadCount = myNotifs.filter((n) => !n.readBy.includes(currentUser?.id ?? '')).length;
 
   const mySupervisedProjects = (state.majorProjects ?? []).filter((p) =>

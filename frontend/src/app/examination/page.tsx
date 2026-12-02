@@ -56,6 +56,7 @@ import {
   ExamStatus,
   HallTicket,
   MarksRecord,
+  NotificationItem,
   ResultCase,
   SeatingPolicy,
   Student,
@@ -106,6 +107,7 @@ export default function ExaminationDashboardPage() {
   // New exam form
   const [newExamName, setNewExamName] = useState('');
   const [newExamType, setNewExamType] = useState<Examination['type']>('Regular');
+  const [newExamBranchId, setNewExamBranchId] = useState(state.branches[0]?.id ?? 'br-cse');
   const [newExamSem, setNewExamSem] = useState('sem-3');
   const [newExamRegEnd, setNewExamRegEnd] = useState('2026-12-10');
   const [newExamStart, setNewExamStart] = useState('2026-12-18');
@@ -114,6 +116,9 @@ export default function ExaminationDashboardPage() {
   // Notification form
   const [notifTitle, setNotifTitle] = useState('');
   const [notifMsg, setNotifMsg] = useState('');
+  const [notifBranchId, setNotifBranchId] = useState('all');
+  const [notifSemId, setNotifSemId] = useState('all');
+  const [notifIncludeFaculty, setNotifIncludeFaculty] = useState(true);
 
   // Individual marks form
   const [markStudentId, setMarkStudentId] = useState('stu-3');
@@ -180,51 +185,116 @@ export default function ExaminationDashboardPage() {
     { id: 'reports', label: 'Exam Reports', icon: <BarChart3 className="h-4 w-4" /> },
   ];
 
+  const buildExamAnnouncementNotification = (targetExam: Examination, heading = 'Registration Open'): NotificationItem => {
+    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const semLabel = state.semesters.find((s) => s.id === targetExam.semesterId)?.label ?? targetExam.semesterId;
+    const branchObj = state.branches.find((b) => b.id === targetExam.branchId);
+    const branchLabel = branchObj?.name ?? targetExam.branchId;
+    return {
+      id: uid('notif'),
+      title: `${targetExam.name} — ${heading}`,
+      message: `${targetExam.type} Examination (${branchLabel} · ${semLabel}) · Exam Dates: ${targetExam.examStart} to ${targetExam.examEnd} · Registration closes ${targetExam.regEnd} · Exam Fee: ${formatCurrency(targetExam.examFeeAmount)}.`,
+      type: 'Exam',
+      targetRoles: ['student', 'faculty', 'exam'],
+      targetExamId: targetExam.id,
+      targetCourseId: targetExam.courseId,
+      targetBranchId: targetExam.branchId,
+      targetSemesterId: targetExam.semesterId,
+      createdBy: currentUser?.name ?? 'Examination Cell',
+      createdAt: ts,
+      readBy: [],
+    };
+  };
+
   const handleCreateExam = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newExamName.trim()) {
       setToast('Enter an examination name.');
       return;
     }
-    const semSubs = state.subjects.filter((s) => s.semesterId === newExamSem).map((s) => s.id);
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const branchObj = state.branches.find((b) => b.id === newExamBranchId) ?? state.branches[0];
+    const resolvedBranchId = branchObj?.id ?? 'br-cse';
+    const resolvedCourseId = branchObj?.courseId ?? 'crs-btech';
+    const branchSubs = state.subjects.filter(
+      (s) => s.semesterId === newExamSem && s.branchId === resolvedBranchId,
+    );
+    const semSubs = (
+      branchSubs.length > 0 ? branchSubs : state.subjects.filter((s) => s.semesterId === newExamSem)
+    ).map((s) => s.id);
+    const parsedStart = new Date(`${newExamStart}T00:00:00Z`);
+    const computedEnd = Number.isNaN(parsedStart.getTime())
+      ? '2026-12-29'
+      : new Date(parsedStart.getTime() + 8 * 86400000).toISOString().slice(0, 10);
     const created: Examination = {
       id: uid('exam'),
       name: newExamName.trim(),
       type: newExamType,
-      academicYearId: 'ay-26',
+      academicYearId: state.academicYears.find((y) => y.isCurrent)?.id ?? 'ay-26',
       semesterId: newExamSem,
-      courseId: 'crs-btech',
-      branchId: 'br-cse',
+      courseId: resolvedCourseId,
+      branchId: resolvedBranchId,
       subjectIds: semSubs,
-      regStart: '2026-11-30',
+      regStart: todayIso <= newExamRegEnd ? todayIso : newExamRegEnd,
       regEnd: newExamRegEnd,
       examStart: newExamStart,
-      examEnd: '2026-12-29',
+      examEnd: computedEnd >= newExamStart ? computedEnd : newExamStart,
       shifts: ['Morning (09:30 - 12:30)', 'Afternoon (14:00 - 17:00)'],
       minAttendancePct: newExamType === 'Supplementary' ? 0 : state.settings.minAttendancePct,
       condonationAllowed: newExamType === 'Regular',
       condonationFeeAmount: state.settings.condonationFeeAmount ?? 1500,
-      examFeeAmount: Number(newExamFee) || (state.settings.examFeeAmount ?? 0),
+      examFeeAmount: newExamFee === '' ? (state.settings.examFeeAmount ?? 2500) : Math.max(0, Number(newExamFee)),
       status: 'Registration Open',
     };
-    updateState((prev) => ({ ...prev, examinations: [created, ...prev.examinations] }));
+    const announcement = buildExamAnnouncementNotification(created, 'Registration Open');
+    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    updateState((prev) => ({
+      ...prev,
+      examinations: [created, ...prev.examinations],
+      notifications: [announcement, ...prev.notifications],
+      auditLogs: [
+        {
+          id: uid('aud'),
+          actor: currentUser?.name ?? 'Exam Controller',
+          role: currentUser?.role ?? 'exam',
+          action: 'CREATE_EXAM_AND_NOTIFY',
+          module: 'Examinations',
+          details: `Published "${created.name}" (${branchObj?.code ?? resolvedBranchId}, Fee ₹${created.examFeeAmount}) and notified students & faculty`,
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
     setSelectedExamId(created.id);
     setNewExamName('');
-    setToast(`Created & opened "${created.name}".`);
+    setNewExamFee('');
+    setToast(`Created & opened "${created.name}" and notified respective students & faculty.`);
   };
 
   const handleSetExamStatus = (status: ExamStatus) => {
+    const shouldNotifyOpen =
+      status === 'Registration Open' &&
+      exam.status !== 'Registration Open' &&
+      !state.notifications.some((n) => n.targetExamId === exam.id);
     updateState((prev) => ({
       ...prev,
       examinations: prev.examinations.map((e) => (e.id === exam.id ? { ...e, status } : e)),
+      notifications: shouldNotifyOpen
+        ? [buildExamAnnouncementNotification({ ...exam, status }, 'Registration Open'), ...prev.notifications]
+        : prev.notifications,
     }));
-    setToast(`Examination status updated to ${status}.`);
+    setToast(
+      shouldNotifyOpen
+        ? `Examination opened for registration and respective students & faculty notified.`
+        : `Examination status updated to ${status}.`,
+    );
   };
 
   const handlePublishExamNotification = (e: React.FormEvent) => {
     e.preventDefault();
     if (!notifTitle.trim() || !notifMsg.trim()) return;
     const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const targetBranch = notifBranchId === 'all' ? undefined : state.branches.find((b) => b.id === notifBranchId);
     updateState((prev) => ({
       ...prev,
       notifications: [
@@ -233,7 +303,10 @@ export default function ExaminationDashboardPage() {
           title: notifTitle.trim(),
           message: notifMsg.trim(),
           type: 'Exam',
-          targetRoles: ['student', 'exam'],
+          targetRoles: notifIncludeFaculty ? ['student', 'faculty', 'exam'] : ['student', 'exam'],
+          targetCourseId: targetBranch?.courseId,
+          targetBranchId: targetBranch?.id,
+          targetSemesterId: notifSemId === 'all' ? undefined : notifSemId,
           createdBy: currentUser?.name ?? 'Exam Admin',
           createdAt: ts,
           readBy: [],
@@ -243,7 +316,11 @@ export default function ExaminationDashboardPage() {
     }));
     setNotifTitle('');
     setNotifMsg('');
-    setToast('Examination notification published to Student Dashboard.');
+    setToast(
+      notifIncludeFaculty
+        ? 'Examination notification published to respective Students & Faculty.'
+        : 'Examination notification published to Student Dashboard.',
+    );
   };
 
   const handleApproveCondonation = (eligId: string) => {
@@ -1310,13 +1387,19 @@ export default function ExaminationDashboardPage() {
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Examination Name</label>
                   <input value={newExamName} onChange={(e) => setNewExamName(e.target.value)} placeholder="e.g. B.Tech CSE Sem 3 Mid-Term" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Type</label>
                     <select value={newExamType} onChange={(e) => setNewExamType(e.target.value as Examination['type'])} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
                       <option value="Regular">Regular</option>
                       <option value="Supplementary">Supplementary</option>
                       <option value="Internal">Internal</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Branch</label>
+                    <select value={newExamBranchId} onChange={(e) => setNewExamBranchId(e.target.value)} aria-label="Branch" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+                      {state.branches.map((b) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}
                     </select>
                   </div>
                   <div>
@@ -1388,8 +1471,22 @@ export default function ExaminationDashboardPage() {
               <form onSubmit={handlePublishExamNotification} className="space-y-3">
                 <input value={notifTitle} onChange={(e) => setNotifTitle(e.target.value)} placeholder="Notification title" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                 <textarea rows={3} value={notifMsg} onChange={(e) => setNotifMsg(e.target.value)} placeholder="Circular details, dates, rules..." className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                <div className="grid grid-cols-2 gap-3">
+                  <select value={notifBranchId} onChange={(e) => setNotifBranchId(e.target.value)} aria-label="Target Branch" className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                    <option value="all">All Branches</option>
+                    {state.branches.map((b) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}
+                  </select>
+                  <select value={notifSemId} onChange={(e) => setNotifSemId(e.target.value)} aria-label="Target Semester" className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                    <option value="all">All Semesters</option>
+                    {state.semesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                  </select>
+                </div>
+                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input type="checkbox" checked={notifIncludeFaculty} onChange={(e) => setNotifIncludeFaculty(e.target.checked)} />
+                  Also notify respective Faculty
+                </label>
                 <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
-                  Publish to Student Dashboard
+                  Publish Circular
                 </button>
               </form>
             </Card>
