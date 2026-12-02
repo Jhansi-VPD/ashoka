@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ashoka CMS Backend — Running</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="bg-grid" aria-hidden="true"></div>
+    <div class="orb orb-1" aria-hidden="true"></div>
+    <div class="orb orb-2" aria-hidden="true"></div>
+
+    <main class="status-shell">
+      <section class="status-card" aria-labelledby="service-title">
+        <div class="card-accent" aria-hidden="true"></div>
+
+        <header class="card-header">
+          <div class="brand">
+            <div class="brand-mark" aria-hidden="true">AC</div>
+            <div>
+              <p class="eyebrow">Ashoka Institute of Technology &amp; Management</p>
+              <h1 id="service-title">Ashoka CMS Backend</h1>
+            </div>
+          </div>
+
+          <div class="status-badge">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span>Backend is Running</span>
+          </div>
+        </header>
+
+        <p class="subtitle">
+          Centralized NestJS, Prisma, and Supabase PostgreSQL API server is online and ready to accept client requests.
+        </p>
+
+        <div class="actions">
+          <a class="btn btn-primary" href="/api/docs">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+            </svg>
+            <span>Open Swagger Docs</span>
+          </a>
+
+          <a class="btn btn-secondary" href="/api/v1/health">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+            </svg>
+            <span>Backend Health Check</span>
+          </a>
+        </div>
+
+        <div class="info-grid">
+          <div class="info-tile">
+            <span class="tile-label">API Base Route</span>
+            <code class="tile-value">/api/v1</code>
+          </div>
+          <div class="info-tile">
+            <span class="tile-label">Swagger Explorer</span>
+            <code class="tile-value">/api/docs</code>
+          </div>
+          <div class="info-tile">
+            <span class="tile-label">Database Probe</span>
+            <span class="tile-value tile-status" id="db-status">Check /api/v1/health</span>
+          </div>
+        </div>
+
+        <footer class="card-footer">
+          <div class="tech-pills">
+            <span class="pill">NestJS</span>
+            <span class="pill">Prisma ORM</span>
+            <span class="pill">PostgreSQL</span>
+            <span class="pill">OpenAPI 3.0</span>
+          </div>
+          <span class="timestamp" id="last-checked">Live Status Portal</span>
+        </footer>
+      </section>
+    </main>
+
+    <script>
+      fetch('/api/v1/health')
+        .then((res) => res.json())
+        .then((data) => {
+          const dbEl = document.getElementById('db-status');
+          const tsEl = document.getElementById('last-checked');
+          if (dbEl && data?.database) {
+            dbEl.textContent = data.database === 'connected' ? 'Connected' : data.database;
+            dbEl.classList.add(data.database === 'connected' ? 'is-ok' : 'is-warn');
+          }
+          if (tsEl && data?.timestamp) {
+            tsEl.textContent = 'Checked: ' + new Date(data.timestamp).toLocaleTimeString();
+          }
+        })
+        .catch(() => {});
+    </script>
+  </body>
+</html>

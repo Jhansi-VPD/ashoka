@@ -49,7 +49,17 @@ const PERIODS = [
 ];
 
 export default function FacultyDashboardPage() {
-  const { state, currentUser, updateState, markNotificationRead, publishAssignmentEvaluation } = useCms();
+  const {
+    state,
+    currentUser,
+    updateState,
+    markNotificationRead,
+    publishAssignmentEvaluation,
+    addProjectMilestone,
+    addProjectReview,
+    evaluateMajorProject,
+    evaluateInternshipRecord,
+  } = useCms();
   const [tab, setTab] = useState('overview');
   const [toast, setToast] = useState<string | null>(null);
   const [renderNow, setRenderNow] = useState(0);
@@ -83,6 +93,13 @@ export default function FacultyDashboardPage() {
   );
   const [corrStudentId, setCorrStudentId] = useState('stu-1');
   const [corrNewStatus, setCorrNewStatus] = useState<Exclude<AttendanceRecordStatus, 'Unmarked'>>('Present');
+
+  // Semester 8 Major Project & Internship supervision state
+  const [milestoneTitleByProj, setMilestoneTitleByProj] = useState<Record<string, string>>({});
+  const [reviewFeedbackByProj, setReviewFeedbackByProj] = useState<Record<string, string>>({});
+  const [reviewPctByProj, setReviewPctByProj] = useState<Record<string, number>>({});
+  const [projEvalMarks, setProjEvalMarks] = useState<Record<string, number>>({});
+  const [internEvalMap, setInternEvalMap] = useState<Record<string, { sup: number; viva: number; rep: number }>>({});
   const [corrReason, setCorrReason] = useState('');
 
   // Document request creation state
@@ -154,11 +171,20 @@ export default function FacultyDashboardPage() {
   const myNotifs = state.notifications.filter((n) => n.targetRoles.includes('faculty'));
   const unreadCount = myNotifs.filter((n) => !n.readBy.includes(currentUser?.id ?? '')).length;
 
+  const mySupervisedProjects = (state.majorProjects ?? []).filter((p) =>
+    (state.projectSupervisors ?? []).some((ps) => ps.majorProjectId === p.id && ps.facultyId === faculty.id && ps.isActive)
+  );
+  const mySupervisedInternships = (state.internshipRecords ?? []).filter((r) =>
+    (state.internshipSupervisors ?? []).some((isup) => isup.internshipRecordId === r.id && isup.facultyId === faculty.id && isup.isActive)
+  );
+  const myElectiveOptions = (state.electiveOptions ?? []).filter((o) => o.facultyId === faculty.id && o.isActive);
+
   const navItems: NavItem[] = [
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
     { id: 'schedule', label: 'My Teaching Schedule', icon: <Calendar className="h-4 w-4" /> },
     { id: 'assignments', label: 'Assignments & Grading', icon: <FileText className="h-4 w-4" />, badge: (state.assignments ?? []).filter((a) => a.facultyId === faculty.id).length },
     { id: 'subjects', label: 'My Subjects', icon: <BookOpen className="h-4 w-4" /> },
+    { id: 'sem8', label: 'Projects & Internships', icon: <CheckSquare className="h-4 w-4" />, badge: mySupervisedProjects.length + mySupervisedInternships.length },
     { id: 'classes', label: 'My Classes & Batches', icon: <Users className="h-4 w-4" /> },
     { id: 'register', label: 'Attendance Register', icon: <ClipboardCheck className="h-4 w-4" /> },
     { id: 'history', label: 'Attendance History', icon: <History className="h-4 w-4" /> },
@@ -901,6 +927,223 @@ export default function FacultyDashboardPage() {
                 </Card>
               );
             })}
+          </div>
+
+          {myElectiveOptions.length > 0 && (
+            <Card title="Assigned Elective Subjects (Semesters 5–7)" subtitle="Elective group offerings and current student enrolment counts" topAccent="amber">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                {myElectiveOptions.map((opt) => {
+                  const sub = state.subjects.find((s) => s.id === opt.subjectId);
+                  const grp = (state.electiveGroups ?? []).find((g) => g.id === opt.electiveGroupId);
+                  const sem = state.semesters.find((s) => s.id === grp?.semesterId);
+                  const count = (state.studentElectiveSelections ?? []).filter(
+                    (sel) => sel.electiveOptionId === opt.id && sel.status !== 'Changed'
+                  ).length;
+                  return (
+                    <div key={opt.id} className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex items-center justify-between">
+                      <div>
+                        <p className="font-semibold text-slate-900">{sub?.code} — {sub?.name}</p>
+                        <p className="text-[11px] text-slate-500">{sem?.label} · {grp?.name}</p>
+                      </div>
+                      <Badge tone="purple">{count}{opt.maxCapacity ? `/${opt.maxCapacity}` : ''} enrolled</Badge>
+                    </div>
+                  );
+                })}
+              </div>
+            </Card>
+          )}
+        </div>
+      )}
+
+      {/* SEMESTER 8: MAJOR PROJECTS & INTERNSHIPS */}
+      {tab === 'sem8' && (
+        <div className="space-y-6">
+          <SectionHeader
+            title="Semester 8 — Major Project & Internship Supervision"
+            description="Manage project milestones, progress reviews, deliverables, and finalized Internal Assessment marks."
+          />
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <Card title={`Supervised Major Projects (${mySupervisedProjects.length})`} topAccent="blue">
+              {mySupervisedProjects.length === 0 ? (
+                <EmptyState title="No assigned Major Projects" description="Admin assigns Semester 8 Major Project supervision under Academic Configuration." />
+              ) : (
+                <div className="space-y-4 text-xs">
+                  {mySupervisedProjects.map((proj) => {
+                    const stu = state.students.find((s) => s.id === proj.studentId);
+                    const milestones = (state.projectMilestones ?? []).filter((m) => m.majorProjectId === proj.id);
+                    const reviews = (state.projectReviews ?? []).filter((r) => r.majorProjectId === proj.id);
+                    const subs = (state.projectSubmissions ?? []).filter((s) => s.majorProjectId === proj.id);
+                    const marksVal = projEvalMarks[proj.id] ?? proj.marksAwarded ?? 85;
+                    return (
+                      <div key={proj.id} className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="font-bold text-slate-900">{proj.title}</p>
+                            <p className="text-slate-600">{stu?.rollNumber} — {stu?.name} · Domain: {proj.domain ?? 'General'}</p>
+                          </div>
+                          <Badge tone={proj.status === 'Evaluated' ? 'green' : 'blue'}>{proj.status}</Badge>
+                        </div>
+
+                        <div className="space-y-1">
+                          <p className="font-semibold text-slate-700">Milestones ({milestones.length}) &amp; Submissions ({subs.length})</p>
+                          {milestones.map((m) => (
+                            <p key={m.id} className="text-[11px] text-slate-600">• {m.sortOrder}. {m.title} ({m.status})</p>
+                          ))}
+                          {subs.map((s) => (
+                            <p key={s.id} className="text-[11px] text-blue-700">• [{s.submissionType}] <span className="font-mono">{s.fileName}</span></p>
+                          ))}
+                          <div className="flex gap-2 pt-1">
+                            <input
+                              value={milestoneTitleByProj[proj.id] ?? ''}
+                              onChange={(e) => setMilestoneTitleByProj((p) => ({ ...p, [proj.id]: e.target.value }))}
+                              placeholder="New milestone title..."
+                              className="flex-1 rounded border border-slate-300 bg-white px-2.5 py-1"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const title = (milestoneTitleByProj[proj.id] ?? '').trim();
+                                if (!title) return;
+                                addProjectMilestone(proj.id, { title });
+                                setMilestoneTitleByProj((p) => ({ ...p, [proj.id]: '' }));
+                                setToast('Milestone added.');
+                              }}
+                              className="rounded border border-slate-300 bg-white px-2.5 py-1 font-semibold hover:bg-slate-100"
+                            >
+                              Add Milestone
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5 border-t border-slate-200 pt-2">
+                          <p className="font-semibold text-slate-700">Record Progress Review ({reviews.length} logged)</p>
+                          <div className="flex flex-wrap gap-2">
+                            <input
+                              value={reviewFeedbackByProj[proj.id] ?? ''}
+                              onChange={(e) => setReviewFeedbackByProj((p) => ({ ...p, [proj.id]: e.target.value }))}
+                              placeholder="Review feedback..."
+                              className="flex-1 rounded border border-slate-300 bg-white px-2.5 py-1"
+                            />
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              value={reviewPctByProj[proj.id] ?? 60}
+                              onChange={(e) => setReviewPctByProj((p) => ({ ...p, [proj.id]: Number(e.target.value) }))}
+                              className="w-16 rounded border border-slate-300 bg-white px-2 py-1"
+                              title="Progress %"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const fb = (reviewFeedbackByProj[proj.id] ?? '').trim();
+                                if (!fb) return;
+                                addProjectReview(proj.id, {
+                                  facultyId: faculty.id,
+                                  reviewDate: new Date().toISOString().slice(0, 10),
+                                  feedback: fb,
+                                  progressPct: reviewPctByProj[proj.id] ?? 60,
+                                  status: 'Satisfactory',
+                                });
+                                setReviewFeedbackByProj((p) => ({ ...p, [proj.id]: '' }));
+                                setToast('Progress review saved.');
+                              }}
+                              className="rounded bg-[#0061F2] px-3 py-1 font-semibold text-white"
+                            >
+                              Save Review
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2">
+                          <span className="font-semibold text-slate-800">Final Evaluation Marks (/ {proj.maxMarks}):</span>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="number"
+                              min={0}
+                              max={proj.maxMarks}
+                              value={marksVal}
+                              onChange={(e) => setProjEvalMarks((p) => ({ ...p, [proj.id]: Number(e.target.value) }))}
+                              className="w-20 rounded border border-slate-300 bg-white px-2 py-1"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setToast(evaluateMajorProject(proj.id, { marksAwarded: marksVal, maxMarks: proj.maxMarks }).message)}
+                              className="rounded bg-emerald-600 px-3 py-1 font-semibold text-white"
+                            >
+                              Finalize &amp; Sync IA
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </Card>
+
+            <Card title={`Supervised Internships (${mySupervisedInternships.length})`} topAccent="amber">
+              {mySupervisedInternships.length === 0 ? (
+                <EmptyState title="No assigned Internships" description="Verified Semester 8 internships assigned to you appear here." />
+              ) : (
+                <div className="space-y-4 text-xs">
+                  {mySupervisedInternships.map((rec) => {
+                    const stu = state.students.find((s) => s.id === rec.studentId);
+                    const docs = (state.internshipSubmissions ?? []).filter((d) => d.internshipRecordId === rec.id);
+                    const vals = internEvalMap[rec.id] ?? { sup: 35, viva: 25, rep: 25 };
+                    return (
+                      <div key={rec.id} className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="font-bold text-slate-900">{rec.organizationName} — {rec.roleTitle}</p>
+                            <p className="text-slate-600">{stu?.rollNumber} ({stu?.name}) · {rec.durationWeeks} weeks</p>
+                          </div>
+                          <Badge tone={rec.status === 'Evaluated' ? 'green' : 'amber'}>{rec.status}</Badge>
+                        </div>
+                        <div className="space-y-1">
+                          <p className="font-semibold text-slate-700">Uploaded Documents ({docs.length})</p>
+                          {docs.map((d) => (
+                            <p key={d.id} className="text-[11px] text-blue-700">• [{d.documentType}] <span className="font-mono">{d.fileName}</span></p>
+                          ))}
+                        </div>
+                        <div className="grid grid-cols-4 gap-2 border-t border-slate-200 pt-2 items-end">
+                          <div>
+                            <label className="block text-[10px] text-slate-500">Supervisor (40)</label>
+                            <input type="number" min={0} max={40} value={vals.sup} onChange={(e) => setInternEvalMap((p) => ({ ...p, [rec.id]: { ...vals, sup: Number(e.target.value) } }))} className="w-full rounded border border-slate-300 bg-white px-2 py-1" />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-500">Viva (30)</label>
+                            <input type="number" min={0} max={30} value={vals.viva} onChange={(e) => setInternEvalMap((p) => ({ ...p, [rec.id]: { ...vals, viva: Number(e.target.value) } }))} className="w-full rounded border border-slate-300 bg-white px-2 py-1" />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-500">Report (30)</label>
+                            <input type="number" min={0} max={30} value={vals.rep} onChange={(e) => setInternEvalMap((p) => ({ ...p, [rec.id]: { ...vals, rep: Number(e.target.value) } }))} className="w-full rounded border border-slate-300 bg-white px-2 py-1" />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setToast(
+                                evaluateInternshipRecord(rec.id, {
+                                  supervisorMarks: vals.sup,
+                                  vivaMarks: vals.viva,
+                                  reportMarks: vals.rep,
+                                  maxMarks: rec.maxMarks,
+                                  finalized: true,
+                                }).message
+                              )
+                            }
+                            className="rounded bg-emerald-600 px-2.5 py-1.5 font-semibold text-white"
+                          >
+                            Finalize
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </Card>
           </div>
         </div>
       )}

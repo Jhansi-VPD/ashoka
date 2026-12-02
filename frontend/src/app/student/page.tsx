@@ -13,6 +13,7 @@ import {
   FileText,
   History,
   LayoutDashboard,
+  ShieldCheck,
   Ticket,
   Upload,
   User,
@@ -45,7 +46,7 @@ import {
   uid,
   validateAssignmentFile,
 } from '@/lib/cmsUtils';
-import { Examination, HallTicket, PaymentOrder, Receipt } from '@/types/cms';
+import { Examination, HallTicket, PaymentOrder, Receipt, RevaluationType } from '@/types/cms';
 
 export default function StudentDashboardPage() {
   const {
@@ -59,6 +60,13 @@ export default function StudentDashboardPage() {
     createRazorpayOrder,
     simulateQrScan,
     verifyRazorpayPayment,
+    requestRevaluation,
+    submitStudentElectiveSelection,
+    submitElectiveChangeRequest,
+    submitMajorProject,
+    submitProjectDeliverable,
+    submitInternshipRecord,
+    submitInternshipDocument,
   } = useCms();
 
   const [tab, setTab] = useState('overview');
@@ -112,6 +120,28 @@ export default function StudentDashboardPage() {
   };
   useEffect(() => () => clearRzpTimers(), []);
 
+  // Elective selection & Semester 8 Major Project / Internship UI state
+  const [selectedOptByGroup, setSelectedOptByGroup] = useState<Record<string, string[]>>({});
+  const [projTitle, setProjTitle] = useState('');
+  const [projDesc, setProjDesc] = useState('');
+  const [projDomain, setProjDomain] = useState('');
+  const [projFileName, setProjFileName] = useState('');
+  const [projSubType, setProjSubType] = useState<'PROPOSAL' | 'PROGRESS' | 'DELIVERABLE' | 'FINAL_REPORT'>('DELIVERABLE');
+  const [internOrg, setInternOrg] = useState('');
+  const [internRole, setInternRole] = useState('');
+  const [internLoc, setInternLoc] = useState('');
+  const [internStart, setInternStart] = useState('2026-12-01');
+  const [internEnd, setInternEnd] = useState('2027-03-31');
+  const [internWeeks, setInternWeeks] = useState(16);
+  const [internMentor, setInternMentor] = useState('');
+  const [internContact, setInternContact] = useState('');
+  const [internFileName, setInternFileName] = useState('');
+  const [internDocType, setInternDocType] = useState<'OFFER_LETTER' | 'PROGRESS_LOG' | 'COMPLETION_CERTIFICATE' | 'FINAL_REPORT'>('FINAL_REPORT');
+
+  // Revaluation / recount request modal state
+  const [revalTarget, setRevalTarget] = useState<{ examId: string; subjectId: string; type: RevaluationType; label: string } | null>(null);
+  const [revalReason, setRevalReason] = useState('');
+
   // Printable preview modals
   const [ticketModal, setTicketModal] = useState<{ exam: Examination; ticket: HallTicket } | null>(null);
   const [memoExam, setMemoExam] = useState<Examination | null>(null);
@@ -120,13 +150,26 @@ export default function StudentDashboardPage() {
 
   if (!student) return null;
 
+  const department = state.departments.find((d) => d.id === student.departmentId);
   const course = state.courses.find((c) => c.id === student.courseId);
   const branch = state.branches.find((b) => b.id === student.branchId);
   const batch = state.batches.find((b) => b.id === student.batchId);
   const semester = state.semesters.find((s) => s.id === student.semesterId);
   const academicYear = state.academicYears.find((y) => y.id === student.academicYearId);
+  const curriculumSem = (state.curriculumSemesters ?? []).find((cs) => cs.semesterId === student.semesterId);
+  const semNumber = semester?.number ?? 3;
+  const semMode: 'REGULAR' | 'ELECTIVE' | 'FINAL_YEAR' =
+    curriculumSem?.structureType ?? (semNumber >= 8 ? 'FINAL_YEAR' : semNumber >= 5 && semNumber <= 7 ? 'ELECTIVE' : 'REGULAR');
+  const myElectiveGroups = (state.electiveGroups ?? []).filter(
+    (g) => g.isActive && g.academicYearId === student.academicYearId && g.courseId === student.courseId && g.branchId === student.branchId && g.semesterId === student.semesterId
+  );
+  const mySem8Project = (state.majorProjects ?? []).find((p) => p.studentId === student.id && p.semesterId === student.semesterId);
+  const mySem8Internship = (state.internshipRecords ?? []).find((r) => r.studentId === student.id && r.semesterId === student.semesterId);
 
   const enrolledSubjects = state.subjects.filter((s) => student.enrolledSubjectIds.includes(s.id));
+  const electiveSubjects = enrolledSubjects.filter((s) => s.isElective);
+  const coreSubjects = enrolledSubjects.filter((s) => !s.isElective);
+  const totalEnrolledCredits = enrolledSubjects.reduce((sum, sub) => sum + sub.credits, 0);
   const attendanceStats = enrolledSubjects.map((sub) => ({
     subject: sub,
     ...getStudentSubjectAttendance(student.id, sub.id),
@@ -140,20 +183,24 @@ export default function StudentDashboardPage() {
             Math.round((attendanceStats.reduce((a, b) => a + b.pct, 0) / attendanceStats.length) * 10) / 10,
         }
       : computeWeightedOverallAttendance(attendanceStats, state.settings.roundingMethod);
-  const overallAttPct = overallAtt.percentage;
+  const overallAttPct = overallAtt.conducted > 0 ? overallAtt.percentage : 0;
+  const hasAttendanceData = overallAtt.conducted > 0;
 
   const myFees = state.studentFeeRecords.filter((f) => f.studentId === student.id);
   const totalDue = myFees.reduce((a, f) => a + f.outstandingAmount, 0);
   const myReceipts = state.receipts.filter((r) => r.studentId === student.id);
 
+  const hasBacklogMarks = state.marksRecords.some((m) => m.studentId === student.id && m.grade === 'F' && m.status === 'Published');
   const applicableExams = state.examinations.filter(
     (e) =>
       e.status !== 'Draft' &&
-      (e.branchId === student.branchId || e.type === 'Supplementary')
+      ((e.branchId === student.branchId && e.semesterId === student.semesterId) || (e.type === 'Supplementary' && hasBacklogMarks))
   );
 
   const myDocRequests = state.documentRequests.filter(
-    (r) => !r.targetBatchId || r.targetBatchId === student.batchId
+    (r) =>
+      (!r.targetBatchId || r.targetBatchId === student.batchId) &&
+      (!student.admissionDate || !r.createdAt || r.createdAt.slice(0, 10) >= student.admissionDate)
   );
   const pendingDocsCount = myDocRequests.filter((r) => {
     const sub = state.documentSubmissions.find((s) => s.requestId === r.id && s.studentId === student.id);
@@ -168,7 +215,8 @@ export default function StudentDashboardPage() {
       (!n.targetCourseId || n.targetCourseId === student.courseId) &&
       (!n.targetBranchId || n.targetBranchId === student.branchId) &&
       (!n.targetSemesterId || n.targetSemesterId === student.semesterId) &&
-      (!n.targetBatchId || n.targetBatchId === student.batchId)
+      (!n.targetBatchId || n.targetBatchId === student.batchId) &&
+      (!student.admissionDate || n.createdAt.slice(0, 10) >= student.admissionDate)
   );
   const unreadNotifs = myNotifs.filter((n) => !n.readBy.includes(currentUser?.id ?? '')).length;
 
@@ -304,6 +352,14 @@ export default function StudentDashboardPage() {
         ...prev.studentRequests,
       ],
     }));
+    if (reqNewElective && currentElective) {
+      submitElectiveChangeRequest({
+        studentId: student.id,
+        currentSubjectId: currentElective.id,
+        requestedSubjectId: reqNewElective,
+        reason: reqReason.trim(),
+      });
+    }
     setReqReason('');
     setToast('Elective change request submitted for Admin review.');
   };
@@ -571,18 +627,18 @@ export default function StudentDashboardPage() {
             <StatCard
               tag="Attendance"
               label="Overall Attendance"
-              value={`${overallAttPct}%`}
-              subtext={`Min required: ${state.settings.minAttendancePct}%`}
+              value={hasAttendanceData ? `${overallAttPct}%` : '0%'}
+              subtext={hasAttendanceData ? `Min required: ${state.settings.minAttendancePct}%` : 'No sessions conducted yet'}
               progress={overallAttPct}
               icon={<ClipboardCheck className="h-5 w-5" />}
-              accent={overallAttPct >= state.settings.minAttendancePct ? 'blue' : 'coral'}
+              accent={!hasAttendanceData ? 'cyan' : overallAttPct >= state.settings.minAttendancePct ? 'blue' : 'coral'}
               onClick={() => setTab('attendance')}
             />
             <StatCard
               tag="Fees & Dues"
               label="Outstanding Balance"
               value={formatCurrency(totalDue)}
-              subtext={totalDue > 0 ? 'Click to pay online' : 'All dues cleared'}
+              subtext={myFees.length === 0 ? 'No fees assigned yet' : totalDue > 0 ? 'Click to pay online' : 'All dues cleared'}
               progress={
                 myFees.reduce((a, f) => a + f.assignedAmount, 0) > 0
                   ? Math.round(
@@ -590,7 +646,7 @@ export default function StudentDashboardPage() {
                         myFees.reduce((a, f) => a + f.assignedAmount, 0)) *
                         100
                     )
-                  : 100
+                  : 0
               }
               icon={<CreditCard className="h-5 w-5" />}
               accent={totalDue > 0 ? 'amber' : 'green'}
@@ -604,7 +660,7 @@ export default function StudentDashboardPage() {
               progress={
                 myDocRequests.length > 0
                   ? Math.round(((myDocRequests.length - pendingDocsCount) / myDocRequests.length) * 100)
-                  : 100
+                  : 0
               }
               icon={<Upload className="h-5 w-5" />}
               accent="coral"
@@ -618,7 +674,7 @@ export default function StudentDashboardPage() {
               progress={
                 myNotifs.length > 0
                   ? Math.round(((myNotifs.length - unreadNotifs) / myNotifs.length) * 100)
-                  : 100
+                  : 0
               }
               icon={<Bell className="h-5 w-5" />}
               accent="cyan"
@@ -653,7 +709,8 @@ export default function StudentDashboardPage() {
             >
               <div className="space-y-3.5">
                 {attendanceStats.map(({ subject, attended, conducted, pct }) => {
-                  const short = pct < state.settings.minAttendancePct;
+                  const displayPct = conducted > 0 ? pct : 0;
+                  const short = conducted > 0 && displayPct < state.settings.minAttendancePct;
                   return (
                     <button
                       key={subject.id}
@@ -665,14 +722,14 @@ export default function StudentDashboardPage() {
                         <span className="font-semibold text-slate-800 truncate pr-2">
                           {subject.code} — {subject.name}
                         </span>
-                        <span className={`font-bold shrink-0 ${short ? 'text-[#F64E60]' : 'text-emerald-700'}`}>
-                          {pct}% ({attended}/{conducted})
+                        <span className={`font-bold shrink-0 ${conducted === 0 ? 'text-slate-500' : short ? 'text-[#F64E60]' : 'text-emerald-700'}`}>
+                          {displayPct}% ({attended}/{conducted})
                         </span>
                       </div>
                       <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
                         <div
                           className={`h-full rounded-full ${short ? 'bg-[#F64E60]' : 'bg-[#0061F2]'}`}
-                          style={{ width: `${Math.min(100, pct)}%` }}
+                          style={{ width: `${Math.min(100, displayPct)}%` }}
                         />
                       </div>
                     </button>
@@ -723,6 +780,65 @@ export default function StudentDashboardPage() {
               onViewAll={() => setTab('circulars')}
             />
           </div>
+
+          <Card
+            title="Linked Student Account & Record Summary"
+            subtitle="Institutional registration, protected Aadhaar, emergency contact, and active enrolments"
+            topAccent="blue"
+            action={
+              <button
+                type="button"
+                onClick={() => setTab('profile')}
+                className="text-xs font-semibold text-[#0061F2] hover:underline"
+              >
+                Open Full Profile
+              </button>
+            }
+          >
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4 text-xs">
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-1.5">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Account &amp; Identity</p>
+                <p className="font-semibold text-slate-900">{student.name}</p>
+                <p className="text-slate-600">Roll: <span className="font-mono font-semibold text-slate-900">{student.rollNumber}</span></p>
+                <p className="text-slate-600">Reg No: <span className="font-mono font-semibold text-slate-900">{student.registrationNumber}</span></p>
+                <p className="text-slate-600 truncate">{student.institutionalEmail}</p>
+              </div>
+
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-1.5">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Contact &amp; Secure Aadhaar</p>
+                <p className="text-slate-700">Mobile: <span className="font-mono font-medium text-slate-900">{student.mobile}</span></p>
+                <p className="text-slate-700">
+                  Aadhaar: <span className="font-mono font-medium text-slate-900">{student.aadhaarMasked}</span>
+                </p>
+                <p className="inline-flex items-center gap-1 rounded bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                  <ShieldCheck className="h-3 w-3" />
+                  Encrypted &amp; Access-Controlled
+                </p>
+              </div>
+
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-1.5">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Academic Enrolment</p>
+                <p className="font-semibold text-slate-900">{course?.name} — {branch?.name}</p>
+                <p className="text-slate-600">{academicYear?.label ?? '2026-2027'} · {semester?.label}</p>
+                <p className="text-slate-600">Batch: <span className="font-medium text-slate-900">{batch?.name}</span></p>
+                <p className="text-slate-600">{department?.name ?? 'Department'}</p>
+              </div>
+
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-1.5">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Emergency &amp; Electives</p>
+                <p className="font-semibold text-slate-900">{student.emergencyContactName} ({student.emergencyContactRelation})</p>
+                <p className="font-mono text-slate-700">{student.emergencyContactNumber}</p>
+                <p className="text-slate-600 pt-1">
+                  Electives:{' '}
+                  <span className="font-semibold text-slate-900">
+                    {electiveSubjects.length > 0
+                      ? electiveSubjects.map((s) => `${s.code} (${s.name})`).join(', ')
+                      : 'No electives selected'}
+                  </span>
+                </p>
+              </div>
+            </div>
+          </Card>
         </div>
       )}
 
@@ -730,18 +846,63 @@ export default function StudentDashboardPage() {
       {tab === 'profile' && (
         <div className="space-y-6">
           <SectionHeader
-            title="My Profile"
-            description="Personal contact details can be updated immediately (audited). Institutional fields are Admin-controlled."
+            title="My Profile & Linked Student Record"
+            description="Individual account linked to institutional registration details. Personal contact & emergency fields are editable (audited); institutional & Aadhaar records follow role-based access controls."
           />
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-            <Card title="Department-Controlled Identity (Read-Only)" topAccent="blue" className="lg:col-span-1">
-              <dl className="space-y-3 text-xs">
+            <Card title="Linked Account & Institutional Record (Read-Only)" topAccent="blue" className="lg:col-span-1">
+              <dl className="space-y-2.5 text-xs">
+                <div className="flex items-center justify-between rounded-lg border border-blue-100 bg-blue-50/70 px-3 py-2">
+                  <div>
+                    <dt className="text-[10px] font-bold uppercase tracking-wide text-[#0052CC]">Linked Account</dt>
+                    <dd className="font-mono font-semibold text-slate-900 mt-0.5">{currentUser?.email ?? student.institutionalEmail}</dd>
+                  </div>
+                  <Badge tone={currentUser?.active !== false ? 'green' : 'red'}>
+                    {currentUser?.active !== false ? 'Linked · Active' : 'Inactive'}
+                  </Badge>
+                </div>
                 <div><dt className="text-slate-500">Full Name</dt><dd className="font-semibold text-slate-900 mt-0.5">{student.name}</dd></div>
-                <div><dt className="text-slate-500">Roll Number</dt><dd className="font-mono font-semibold text-slate-900 mt-0.5">{student.rollNumber}</dd></div>
-                <div><dt className="text-slate-500">Registration Number</dt><dd className="font-mono font-semibold text-slate-900 mt-0.5">{student.registrationNumber}</dd></div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div><dt className="text-slate-500">Roll Number</dt><dd className="font-mono font-semibold text-slate-900 mt-0.5">{student.rollNumber}</dd></div>
+                  <div><dt className="text-slate-500">Registration No.</dt><dd className="font-mono font-semibold text-slate-900 mt-0.5">{student.registrationNumber}</dd></div>
+                </div>
                 <div><dt className="text-slate-500">Institutional Email</dt><dd className="font-medium text-slate-900 mt-0.5">{student.institutionalEmail}</dd></div>
-                <div><dt className="text-slate-500">Course & Branch</dt><dd className="font-medium text-slate-900 mt-0.5">{course?.name} — {branch?.name}</dd></div>
-                <div><dt className="text-slate-500">Aadhaar (Masked)</dt><dd className="font-mono text-slate-700 mt-0.5">{student.aadhaarMasked}</dd></div>
+                <div>
+                  <dt className="text-slate-500">Aadhaar Number (Secured &amp; Masked)</dt>
+                  <dd className="mt-0.5 flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-semibold text-slate-900">{student.aadhaarMasked || 'Not provided'}</span>
+                    <span className="inline-flex items-center gap-1 rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                      <ShieldCheck className="h-3 w-3" /> Encrypted Storage
+                    </span>
+                  </dd>
+                </div>
+                <div><dt className="text-slate-500">Department</dt><dd className="font-medium text-slate-900 mt-0.5">{department?.name ?? '—'}</dd></div>
+                <div><dt className="text-slate-500">Course &amp; Branch</dt><dd className="font-medium text-slate-900 mt-0.5">{course?.name} — {branch?.name}</dd></div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div><dt className="text-slate-500">Academic Year</dt><dd className="font-medium text-slate-900 mt-0.5">{academicYear?.label ?? '—'}</dd></div>
+                  <div><dt className="text-slate-500">Semester</dt><dd className="font-medium text-slate-900 mt-0.5">{semester?.label ?? '—'}</dd></div>
+                  <div><dt className="text-slate-500">Batch</dt><dd className="font-medium text-slate-900 mt-0.5">{batch?.name ?? '—'}</dd></div>
+                </div>
+                {(student.admissionNumber || student.admissionCategory || student.admissionDate) && (
+                  <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100">
+                    {student.admissionNumber && (
+                      <div><dt className="text-slate-500">Admission No.</dt><dd className="font-mono text-slate-900 mt-0.5">{student.admissionNumber}</dd></div>
+                    )}
+                    {student.admissionCategory && (
+                      <div><dt className="text-slate-500">Entry Type</dt><dd className="text-slate-900 mt-0.5">{student.admissionCategory}</dd></div>
+                    )}
+                    {student.admissionDate && (
+                      <div><dt className="text-slate-500">Admission Date</dt><dd className="text-slate-900 mt-0.5">{student.admissionDate}</dd></div>
+                    )}
+                  </div>
+                )}
+                {(student.dateOfBirth || student.gender || student.nationality) && (
+                  <div className="grid grid-cols-3 gap-2">
+                    {student.dateOfBirth && <div><dt className="text-slate-500">DOB</dt><dd className="text-slate-900 mt-0.5">{student.dateOfBirth}</dd></div>}
+                    {student.gender && <div><dt className="text-slate-500">Gender</dt><dd className="text-slate-900 mt-0.5">{student.gender}</dd></div>}
+                    {student.nationality && <div><dt className="text-slate-500">Nationality</dt><dd className="text-slate-900 mt-0.5">{student.nationality}</dd></div>}
+                  </div>
+                )}
                 <div><dt className="text-slate-500">Lifecycle Status</dt><dd className="mt-1"><Badge>{student.status}</Badge></dd></div>
               </dl>
             </Card>
@@ -810,6 +971,55 @@ export default function StudentDashboardPage() {
               </form>
             </Card>
           </div>
+
+          <Card
+            title="Elective Subject Selections & Academic Enrolment"
+            subtitle={`${enrolledSubjects.length} total subject(s) (${coreSubjects.length} Core · ${electiveSubjects.length} Elective) · ${totalEnrolledCredits} total credits`}
+            topAccent="blue"
+            action={
+              <button
+                type="button"
+                onClick={() => setTab('academic')}
+                className="text-xs font-semibold text-[#0061F2] hover:underline"
+              >
+                Request Elective Change
+              </button>
+            }
+          >
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 text-xs">
+              <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3.5 space-y-2">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Selected Electives</p>
+                {electiveSubjects.length === 0 ? (
+                  <p className="text-slate-500">No elective subjects currently selected.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {electiveSubjects.map((sub) => (
+                      <div key={sub.id} className="flex items-center justify-between rounded bg-white border border-slate-200 px-3 py-2">
+                        <span>
+                          <strong className="font-mono text-slate-900">{sub.code}</strong> — {sub.name}
+                        </span>
+                        <Badge tone="purple">{sub.credits} Cr</Badge>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3.5 space-y-2">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Core Enrolments ({semester?.label ?? 'Current Semester'})</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {coreSubjects.map((sub) => (
+                    <span
+                      key={sub.id}
+                      className="rounded-md bg-white border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-800"
+                    >
+                      <span className="font-mono font-semibold text-[#0052CC]">{sub.code}</span> · {sub.name} ({sub.credits} Cr)
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </Card>
 
           <Card title="Profile Modification Audit History" topAccent="cyan">
             {student.profileHistory.length === 0 ? (
@@ -884,8 +1094,286 @@ export default function StudentDashboardPage() {
             </TableWrap>
           </Card>
 
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <Card title="Request Elective Change" topAccent="amber" subtitle="Requires Admin approval; old elective attendance stays preserved">
+          <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div>
+              <p className="font-bold text-[#14233C]">
+                Curriculum Structure ({semester?.label}):{' '}
+                {semMode === 'FINAL_YEAR'
+                  ? 'Semester 8 — Major Project + Internship'
+                  : semMode === 'ELECTIVE'
+                    ? 'Semesters 5–7 — Core + Elective Selection'
+                    : 'Semesters 1–4 — Regular Core Subjects'}
+              </p>
+              <p className="text-slate-600 mt-0.5">
+                {semMode === 'FINAL_YEAR'
+                  ? 'Final-year structure replaces regular elective subjects with Major Project supervision and Industrial Internship evaluation.'
+                  : semMode === 'ELECTIVE'
+                    ? 'Select available electives per group within configured limits, capacities, and selection deadlines.'
+                    : 'Core curriculum semester. Elective selection is introduced from Semester 5; Major Project & Internship in Semester 8.'}
+              </p>
+            </div>
+            <Badge tone={semMode === 'FINAL_YEAR' ? 'purple' : semMode === 'ELECTIVE' ? 'blue' : 'slate'}>
+              {semMode === 'FINAL_YEAR' ? 'Final Year (Sem 8)' : semMode === 'ELECTIVE' ? 'Elective Sem (5–7)' : 'Regular Sem (1–4)'}
+            </Badge>
+          </div>
+
+          {semMode === 'ELECTIVE' && (
+            <Card title="Elective Subject Selection (Semesters 5–7)" subtitle="Select subjects in each group; Admin confirmation finalizes your subject enrolments." topAccent="blue">
+              {myElectiveGroups.length === 0 ? (
+                <EmptyState title="No elective groups configured yet" description="Admin will publish elective groups for your branch and semester under Academic Configuration." />
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                  {myElectiveGroups.map((grp) => {
+                    const opts = (state.electiveOptions ?? []).filter((o) => o.electiveGroupId === grp.id && o.isActive);
+                    const mySels = (state.studentElectiveSelections ?? []).filter(
+                      (s) => s.studentId === student.id && s.electiveGroupId === grp.id && s.status !== 'Changed'
+                    );
+                    const activePick = selectedOptByGroup[grp.id] ?? mySels.map((s) => s.electiveOptionId);
+                    return (
+                      <div key={grp.id} className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="font-bold text-slate-900">{grp.name}</p>
+                            <p className="text-[11px] text-slate-500">
+                              Pick {grp.minSelections}–{grp.maxSelections} · Window: {grp.selectionStartDate ?? 'Open'} → {grp.selectionEndDate ?? 'Open'}
+                            </p>
+                          </div>
+                          {mySels[0] && <Badge tone={mySels[0].status === 'Confirmed' ? 'green' : 'amber'}>{mySels[0].status}</Badge>}
+                        </div>
+                        <div className="space-y-1.5">
+                          {opts.map((opt) => {
+                            const sub = state.subjects.find((s) => s.id === opt.subjectId);
+                            const fac = state.faculty.find((f) => f.id === opt.facultyId);
+                            const count = (state.studentElectiveSelections ?? []).filter(
+                              (s) => s.electiveOptionId === opt.id && s.status !== 'Changed'
+                            ).length;
+                            const checked = activePick.includes(opt.id);
+                            return (
+                              <label key={opt.id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 cursor-pointer hover:border-[#0061F2]">
+                                <span className="flex items-center gap-2 min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(e) => {
+                                      setSelectedOptByGroup((prev) => {
+                                        const cur = prev[grp.id] ?? mySels.map((s) => s.electiveOptionId);
+                                        if (e.target.checked) {
+                                          return { ...prev, [grp.id]: grp.maxSelections === 1 ? [opt.id] : [...cur, opt.id] };
+                                        }
+                                        return { ...prev, [grp.id]: cur.filter((id) => id !== opt.id) };
+                                      });
+                                    }}
+                                  />
+                                  <span className="truncate">
+                                    <strong className="font-mono text-slate-900">{sub?.code}</strong> — {sub?.name}
+                                    {fac ? <span className="text-slate-500"> · {fac.name}</span> : ''}
+                                  </span>
+                                </span>
+                                <Badge tone={opt.maxCapacity && count >= opt.maxCapacity ? 'red' : 'slate'}>
+                                  {count}{opt.maxCapacity ? `/${opt.maxCapacity} seats` : ' enrolled'}
+                                </Badge>
+                              </label>
+                            );
+                          })}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = submitStudentElectiveSelection({
+                              studentId: student.id,
+                              electiveGroupId: grp.id,
+                              optionIds: activePick,
+                            });
+                            setToast(res.message);
+                          }}
+                          className="rounded-lg bg-[#0061F2] px-3.5 py-1.5 font-semibold text-white hover:bg-[#0052CC]"
+                        >
+                          Submit Group Selection
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </Card>
+          )}
+
+          {semMode === 'FINAL_YEAR' && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <Card
+                title="Semester 8 — Major Project"
+                subtitle="Proposal, supervisor progress reviews, deliverable uploads & Internal Assessment marks"
+                topAccent="blue"
+                action={mySem8Project ? <Badge tone={mySem8Project.status === 'Evaluated' ? 'green' : 'blue'}>{mySem8Project.status}</Badge> : undefined}
+              >
+                <div className="space-y-4 text-xs">
+                  {mySem8Project ? (
+                    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-1.5">
+                      <p className="font-bold text-slate-900">{mySem8Project.title}</p>
+                      <p className="text-slate-600">{mySem8Project.description}</p>
+                      <p className="text-slate-700">
+                        Supervisor:{' '}
+                        <strong>
+                          {(() => {
+                            const sup = (state.projectSupervisors ?? []).find((ps) => ps.majorProjectId === mySem8Project.id && ps.isActive);
+                            return state.faculty.find((f) => f.id === sup?.facultyId)?.name ?? 'Pending Admin Assignment';
+                          })()}
+                        </strong>
+                        {mySem8Project.marksAwarded !== undefined && (
+                          <> · Marks: <strong className="text-emerald-700">{mySem8Project.marksAwarded}/{mySem8Project.maxMarks}</strong></>
+                        )}
+                      </p>
+                      {(state.projectReviews ?? []).filter((r) => r.majorProjectId === mySem8Project.id).slice(0, 2).map((rev) => (
+                        <div key={rev.id} className="rounded bg-white border border-slate-200 px-2.5 py-1.5 text-[11px]">
+                          <strong>{rev.reviewDate} ({rev.progressPct}% · {rev.status})</strong>: {rev.feedback}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!projTitle.trim() || !projDesc.trim()) return;
+                        const res = submitMajorProject({ studentId: student.id, title: projTitle, description: projDesc, domain: projDomain });
+                        setToast(res.message);
+                      }}
+                      className="space-y-2"
+                    >
+                      <input value={projTitle} onChange={(e) => setProjTitle(e.target.value)} placeholder="Major Project Title" className="w-full rounded-lg border border-slate-300 px-3 py-2" required />
+                      <input value={projDomain} onChange={(e) => setProjDomain(e.target.value)} placeholder="Domain (e.g. Cloud / AI)" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                      <textarea rows={2} value={projDesc} onChange={(e) => setProjDesc(e.target.value)} placeholder="Project synopsis & objectives..." className="w-full rounded-lg border border-slate-300 px-3 py-2" required />
+                      <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white">Submit Project Proposal</button>
+                    </form>
+                  )}
+
+                  {mySem8Project && (
+                    <div className="space-y-2 border-t border-slate-100 pt-3">
+                      <p className="font-semibold text-slate-800">Upload Deliverable / Final Report</p>
+                      <div className="flex flex-wrap gap-2">
+                        <select value={projSubType} onChange={(e) => setProjSubType(e.target.value as 'PROPOSAL' | 'PROGRESS' | 'DELIVERABLE' | 'FINAL_REPORT')} className="rounded border border-slate-300 bg-white px-2 py-1.5">
+                          <option value="PROGRESS">Progress Update</option>
+                          <option value="DELIVERABLE">Deliverable</option>
+                          <option value="FINAL_REPORT">Final Project Report</option>
+                        </select>
+                        <input value={projFileName} onChange={(e) => setProjFileName(e.target.value)} placeholder="e.g. final_project_report.pdf" className="flex-1 rounded border border-slate-300 px-2.5 py-1.5" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!projFileName.trim()) return;
+                            submitProjectDeliverable(mySem8Project.id, { submissionType: projSubType, fileName: projFileName });
+                            setProjFileName('');
+                            setToast('Project deliverable uploaded.');
+                          }}
+                          className="rounded bg-[#0061F2] px-3 py-1.5 font-semibold text-white"
+                        >
+                          Upload
+                        </button>
+                      </div>
+                      <div className="space-y-1">
+                        {(state.projectSubmissions ?? []).filter((s) => s.majorProjectId === mySem8Project.id).map((s) => (
+                          <p key={s.id} className="text-[11px] text-slate-600">• [{s.submissionType}] <span className="font-mono">{s.fileName}</span> ({s.submittedAt})</p>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </Card>
+
+              <Card
+                title="Semester 8 — Internship Management"
+                subtitle="Organization placement details, supervisor verification, certificates & final evaluation"
+                topAccent="amber"
+                action={mySem8Internship ? <Badge tone={mySem8Internship.status === 'Evaluated' || mySem8Internship.status === 'Approved' ? 'green' : 'amber'}>{mySem8Internship.status}</Badge> : undefined}
+              >
+                <div className="space-y-4 text-xs">
+                  {mySem8Internship ? (
+                    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-1.5">
+                      <p className="font-bold text-slate-900">{mySem8Internship.organizationName} — {mySem8Internship.roleTitle}</p>
+                      <p className="text-slate-600">{mySem8Internship.location ?? 'Remote'} · {mySem8Internship.startDate} to {mySem8Internship.endDate} ({mySem8Internship.durationWeeks} weeks)</p>
+                      <p className="text-slate-700">
+                        Coordinator:{' '}
+                        <strong>
+                          {(() => {
+                            const sup = (state.internshipSupervisors ?? []).find((isup) => isup.internshipRecordId === mySem8Internship.id && isup.isActive);
+                            return state.faculty.find((f) => f.id === sup?.facultyId)?.name ?? 'Pending Assignment';
+                          })()}
+                        </strong>
+                        {mySem8Internship.marksAwarded !== undefined && (
+                          <> · Evaluation: <strong className="text-emerald-700">{mySem8Internship.marksAwarded}/{mySem8Internship.maxMarks}</strong></>
+                        )}
+                      </p>
+                    </div>
+                  ) : (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!internOrg.trim() || !internRole.trim()) return;
+                        const res = submitInternshipRecord({
+                          studentId: student.id,
+                          organizationName: internOrg,
+                          roleTitle: internRole,
+                          location: internLoc,
+                          startDate: internStart,
+                          endDate: internEnd,
+                          durationWeeks: Number(internWeeks) || 8,
+                          externalMentorName: internMentor,
+                          externalMentorContact: internContact,
+                        });
+                        setToast(res.message);
+                      }}
+                      className="grid grid-cols-2 gap-2"
+                    >
+                      <input value={internOrg} onChange={(e) => setInternOrg(e.target.value)} placeholder="Organization Name" className="rounded border border-slate-300 px-2.5 py-1.5" required />
+                      <input value={internRole} onChange={(e) => setInternRole(e.target.value)} placeholder="Internship Role" className="rounded border border-slate-300 px-2.5 py-1.5" required />
+                      <input value={internLoc} onChange={(e) => setInternLoc(e.target.value)} placeholder="Location" className="rounded border border-slate-300 px-2.5 py-1.5" />
+                      <input type="number" min={1} value={internWeeks} onChange={(e) => setInternWeeks(Number(e.target.value))} placeholder="Duration (weeks)" className="rounded border border-slate-300 px-2.5 py-1.5" />
+                      <input type="date" value={internStart} onChange={(e) => setInternStart(e.target.value)} className="rounded border border-slate-300 px-2.5 py-1.5" />
+                      <input type="date" value={internEnd} onChange={(e) => setInternEnd(e.target.value)} className="rounded border border-slate-300 px-2.5 py-1.5" />
+                      <input value={internMentor} onChange={(e) => setInternMentor(e.target.value)} placeholder="External Mentor Name" className="rounded border border-slate-300 px-2.5 py-1.5" />
+                      <input value={internContact} onChange={(e) => setInternContact(e.target.value)} placeholder="Mentor Email / Mobile" className="rounded border border-slate-300 px-2.5 py-1.5" />
+                      <button type="submit" className="col-span-2 rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white">Submit Internship Details</button>
+                    </form>
+                  )}
+
+                  {mySem8Internship && (
+                    <div className="space-y-2 border-t border-slate-100 pt-3">
+                      <p className="font-semibold text-slate-800">Upload Offer Letter / Completion Certificate / Report</p>
+                      <div className="flex flex-wrap gap-2">
+                        <select value={internDocType} onChange={(e) => setInternDocType(e.target.value as 'OFFER_LETTER' | 'PROGRESS_LOG' | 'COMPLETION_CERTIFICATE' | 'FINAL_REPORT')} className="rounded border border-slate-300 bg-white px-2 py-1.5">
+                          <option value="OFFER_LETTER">Offer Letter</option>
+                          <option value="PROGRESS_LOG">Progress Log</option>
+                          <option value="COMPLETION_CERTIFICATE">Completion Certificate</option>
+                          <option value="FINAL_REPORT">Internship Report</option>
+                        </select>
+                        <input value={internFileName} onChange={(e) => setInternFileName(e.target.value)} placeholder="e.g. completion_certificate.pdf" className="flex-1 rounded border border-slate-300 px-2.5 py-1.5" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!internFileName.trim()) return;
+                            submitInternshipDocument(mySem8Internship.id, { documentType: internDocType, fileName: internFileName });
+                            setInternFileName('');
+                            setToast('Internship document uploaded.');
+                          }}
+                          className="rounded bg-[#0061F2] px-3 py-1.5 font-semibold text-white"
+                        >
+                          Upload
+                        </button>
+                      </div>
+                      <div className="space-y-1">
+                        {(state.internshipSubmissions ?? []).filter((s) => s.internshipRecordId === mySem8Internship.id).map((s) => (
+                          <p key={s.id} className="text-[11px] text-slate-600">• [{s.documentType}] <span className="font-mono">{s.fileName}</span> ({s.submittedAt})</p>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </Card>
+            </div>
+          )}
+
+          {semMode !== 'FINAL_YEAR' && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <Card title="Request Elective Change" topAccent="amber" subtitle={semMode === 'ELECTIVE' ? 'Requires Admin approval; historical attendance preserved' : 'Available in Elective semesters (Semesters 5–7)'}>
               <form onSubmit={handleElectiveRequest} className="space-y-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Target Replacement Elective</label>
@@ -944,6 +1432,7 @@ export default function StudentDashboardPage() {
               )}
             </Card>
           </div>
+          )}
         </div>
       )}
 
@@ -1049,9 +1538,9 @@ export default function StudentDashboardPage() {
       {tab === 'attendance' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <StatCard tag="Overall" label="Attendance Average" value={`${overallAttPct}%`} subtext={`Threshold: ${state.settings.minAttendancePct}%`} progress={overallAttPct} accent={overallAttPct >= state.settings.minAttendancePct ? 'blue' : 'coral'} icon={<ClipboardCheck className="h-5 w-5" />} />
+            <StatCard tag="Overall" label="Attendance Average" value={hasAttendanceData ? `${overallAttPct}%` : '0%'} subtext={hasAttendanceData ? `Threshold: ${state.settings.minAttendancePct}%` : 'No sessions conducted yet'} progress={overallAttPct} accent={!hasAttendanceData ? 'cyan' : overallAttPct >= state.settings.minAttendancePct ? 'blue' : 'coral'} icon={<ClipboardCheck className="h-5 w-5" />} />
             <StatCard tag="Sessions" label="Classes Attended" value={`${attendanceStats.reduce((a, b) => a + b.attended, 0)} / ${attendanceStats.reduce((a, b) => a + b.conducted, 0)}`} subtext="Across enrolled subjects" accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
-            <StatCard tag="Shortages" label="Subjects Below Threshold" value={attendanceStats.filter((x) => x.pct < state.settings.minAttendancePct).length} subtext="Requires attention or condonation" accent={attendanceStats.some((x) => x.pct < state.settings.minAttendancePct) ? 'coral' : 'cyan'} icon={<Bell className="h-5 w-5" />} />
+            <StatCard tag="Shortages" label="Subjects Below Threshold" value={attendanceStats.filter((x) => x.conducted > 0 && x.pct < state.settings.minAttendancePct).length} subtext="Requires attention or condonation" accent={attendanceStats.some((x) => x.conducted > 0 && x.pct < state.settings.minAttendancePct) ? 'coral' : 'cyan'} icon={<Bell className="h-5 w-5" />} />
           </div>
           <SectionHeader
             title="Subject-Wise Attendance (Read-Only)"
@@ -1076,15 +1565,22 @@ export default function StudentDashboardPage() {
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
                 {attendanceStats.map(({ subject, attended, conducted, pct }) => {
-                  const ok = pct >= state.settings.minAttendancePct;
+                  const displayPct = conducted > 0 ? pct : 0;
+                  const ok = conducted > 0 && displayPct >= state.settings.minAttendancePct;
                   return (
                     <tr key={subject.id}>
                       <td className="px-4 py-2.5 font-medium">{subject.code} — {subject.name}</td>
                       <td className="px-4 py-2.5 text-right">{conducted}</td>
                       <td className="px-4 py-2.5 text-right">{attended}</td>
                       <td className="px-4 py-2.5 text-right">{conducted - attended}</td>
-                      <td className="px-4 py-2.5 text-right font-semibold">{pct}%</td>
-                      <td className="px-4 py-2.5"><Badge tone={ok ? 'green' : 'red'}>{ok ? 'Sufficient' : 'Shortage'}</Badge></td>
+                      <td className="px-4 py-2.5 text-right font-semibold">{displayPct}%</td>
+                      <td className="px-4 py-2.5">
+                        {conducted === 0 ? (
+                          <Badge tone="slate">No Sessions</Badge>
+                        ) : (
+                          <Badge tone={ok ? 'green' : 'red'}>{ok ? 'Sufficient' : 'Shortage'}</Badge>
+                        )}
+                      </td>
                     </tr>
                   );
                 })}
@@ -1093,40 +1589,48 @@ export default function StudentDashboardPage() {
           </Card>
 
           <Card title="Recent Class Sessions" topAccent="cyan">
-            <TableWrap>
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                <tr>
-                  <th className="px-4 py-2.5">Date</th>
-                  <th className="px-4 py-2.5">Period</th>
-                  <th className="px-4 py-2.5">Subject</th>
-                  <th className="px-4 py-2.5">Marked Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {state.attendanceSessions
-                  .filter((s) => (s.status === 'Submitted' || s.status === 'Locked') && s.records[student.id])
-                  .map((s) => {
-                    const sub = state.subjects.find((sb) => sb.id === s.subjectId);
-                    const st = s.records[student.id];
-                    const tone =
-                      st === 'Present' || st === 'On Duty'
-                        ? 'green'
-                        : st === 'Late'
-                        ? 'amber'
-                        : st === 'Medical Leave'
-                        ? 'blue'
-                        : 'red';
-                    return (
-                      <tr key={s.id}>
-                        <td className="px-4 py-2.5">{s.date}</td>
-                        <td className="px-4 py-2.5 text-slate-600">{s.period}</td>
-                        <td className="px-4 py-2.5 font-medium">{sub?.code} — {sub?.name}</td>
-                        <td className="px-4 py-2.5"><Badge tone={tone}>{st}</Badge></td>
-                      </tr>
-                    );
-                  })}
-              </tbody>
-            </TableWrap>
+            {(() => {
+              const mySessions = state.attendanceSessions.filter(
+                (s) => (s.status === 'Submitted' || s.status === 'Locked') && s.records[student.id]
+              );
+              if (mySessions.length === 0) {
+                return <EmptyState title="No attendance records yet" description="Class attendance marked for you by subject faculty will appear here." />;
+              }
+              return (
+                <TableWrap>
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5">Date</th>
+                      <th className="px-4 py-2.5">Period</th>
+                      <th className="px-4 py-2.5">Subject</th>
+                      <th className="px-4 py-2.5">Marked Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {mySessions.map((s) => {
+                      const sub = state.subjects.find((sb) => sb.id === s.subjectId);
+                      const st = s.records[student.id];
+                      const tone =
+                        st === 'Present' || st === 'On Duty'
+                          ? 'green'
+                          : st === 'Late'
+                          ? 'amber'
+                          : st === 'Medical Leave'
+                          ? 'blue'
+                          : 'red';
+                      return (
+                        <tr key={s.id}>
+                          <td className="px-4 py-2.5">{s.date}</td>
+                          <td className="px-4 py-2.5 text-slate-600">{s.period}</td>
+                          <td className="px-4 py-2.5 font-medium">{sub?.code} — {sub?.name}</td>
+                          <td className="px-4 py-2.5"><Badge tone={tone}>{st}</Badge></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </TableWrap>
+              );
+            })()}
           </Card>
         </div>
       )}
@@ -1422,66 +1926,147 @@ export default function StudentDashboardPage() {
                   .map((m) => m.examId)
               )
             );
-            if (publishedExamIds.length === 0) {
-              return (
-                <EmptyState
-                  title="No officially released results yet"
-                  description="Draft, submitted, and unapproved marks remain hidden until Examination Branch publishes official results."
-                />
-              );
-            }
+            const myRevals = (state.revaluationRequests ?? []).filter((r) => r.studentId === student.id);
+            const windowDays = state.settings.revaluationWindowDays ?? 7;
             return (
               <div className="space-y-4">
-                {publishedExamIds.map((eid) => {
-                  const exam = state.examinations.find((e) => e.id === eid);
-                  if (!exam) return null;
-                  const rows = state.marksRecords.filter(
-                    (m) => m.examId === eid && m.studentId === student.id && m.status === 'Published'
-                  );
-                  const memoVer = Math.max(1, ...rows.map((r) => r.memoVersion ?? 1));
-                  return (
-                    <Card
-                      key={eid}
-                      title={exam.name}
-                      topAccent="green"
-                      subtitle={`Released · ${rows.length} subjects · Marks Memo v${memoVer}`}
-                      action={
-                        <button
-                          type="button"
-                          onClick={() => setMemoExam(exam)}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
-                        >
-                          <FileText className="h-3.5 w-3.5" /> View Marks Memo
-                        </button>
-                      }
-                    >
-                      <TableWrap>
-                        <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                          <tr>
-                            <th className="px-4 py-2">Subject</th>
-                            <th className="px-4 py-2 text-right">Marks</th>
-                            <th className="px-4 py-2 text-center">Grade</th>
-                            <th className="px-4 py-2 text-center">Status</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 text-xs">
-                          {rows.map((m) => {
-                            const sub = state.subjects.find((s) => s.id === m.subjectId);
-                            const pass = m.grade !== 'F';
-                            return (
-                              <tr key={m.id}>
-                                <td className="px-4 py-2 font-medium">{sub?.code} — {sub?.name}</td>
-                                <td className="px-4 py-2 text-right">{m.marksObtained} / {m.maxMarks}</td>
-                                <td className="px-4 py-2 text-center font-semibold">{m.grade}</td>
-                                <td className="px-4 py-2 text-center"><Badge tone={pass ? 'green' : 'red'}>{pass ? 'Pass' : 'Fail'}</Badge></td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </TableWrap>
-                    </Card>
-                  );
-                })}
+                {myRevals.length > 0 && (
+                  <Card title="My Revaluation / Recount Requests" topAccent="cyan">
+                    <TableWrap>
+                      <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                        <tr>
+                          <th className="px-4 py-2">Exam</th>
+                          <th className="px-4 py-2">Subject</th>
+                          <th className="px-4 py-2 text-center">Type</th>
+                          <th className="px-4 py-2 text-center">Original</th>
+                          <th className="px-4 py-2 text-center">Revised</th>
+                          <th className="px-4 py-2 text-center">Fee</th>
+                          <th className="px-4 py-2 text-center">Status</th>
+                          <th className="px-4 py-2">Remarks</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-xs">
+                        {myRevals.map((r) => {
+                          const sub = state.subjects.find((s) => s.id === r.subjectId);
+                          const exam = state.examinations.find((e) => e.id === r.examId);
+                          const feeRec = state.studentFeeRecords.find((f) => f.id === r.feeRecordId);
+                          const tone =
+                            r.status === 'Completed' ? 'green' : r.status === 'Rejected' ? 'red' : r.status === 'Approved' ? 'blue' : 'amber';
+                          return (
+                            <tr key={r.id}>
+                              <td className="px-4 py-2">{exam?.name ?? '-'}</td>
+                              <td className="px-4 py-2 font-medium">{sub ? `${sub.code} — ${sub.name}` : '-'}</td>
+                              <td className="px-4 py-2 text-center">{r.type === 'RECOUNT' ? 'Recount' : 'Revaluation'}</td>
+                              <td className="px-4 py-2 text-center">{r.originalMarks}</td>
+                              <td className="px-4 py-2 text-center">{r.revisedMarks ?? '—'}{r.revisedGrade ? ` (${r.revisedGrade})` : ''}</td>
+                              <td className="px-4 py-2 text-center">
+                                {r.feePaid ? <Badge tone="green">Paid</Badge> : feeRec ? <Badge tone="amber">₹{r.feeAmount} due</Badge> : `₹${r.feeAmount}`}
+                              </td>
+                              <td className="px-4 py-2 text-center"><Badge tone={tone}>{r.status}</Badge></td>
+                              <td className="px-4 py-2 text-slate-500">{r.reviewRemarks ?? r.reason ?? '—'}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </TableWrap>
+                    <p className="px-4 py-2 text-[11px] text-slate-500">
+                      Unpaid fees appear under the Fees tab — pay them via the Razorpay checkout to forward your request to the Exam Cell.
+                    </p>
+                  </Card>
+                )}
+                {publishedExamIds.length === 0 ? (
+                  <EmptyState
+                    title="No officially released results yet"
+                    description="Draft, submitted, and unapproved marks remain hidden until Examination Branch publishes official results."
+                  />
+                ) : (
+                  publishedExamIds.map((eid) => {
+                    const exam = state.examinations.find((e) => e.id === eid);
+                    if (!exam) return null;
+                    const rows = state.marksRecords.filter(
+                      (m) => m.examId === eid && m.studentId === student.id && m.status === 'Published'
+                    );
+                    const memoVer = Math.max(1, ...rows.map((r) => r.memoVersion ?? 1));
+                    return (
+                      <Card
+                        key={eid}
+                        title={exam.name}
+                        topAccent="green"
+                        subtitle={`Released · ${rows.length} subjects · Marks Memo v${memoVer}`}
+                        action={
+                          <button
+                            type="button"
+                            onClick={() => setMemoExam(exam)}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
+                          >
+                            <FileText className="h-3.5 w-3.5" /> View Marks Memo
+                          </button>
+                        }
+                      >
+                        <TableWrap>
+                          <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                            <tr>
+                              <th className="px-4 py-2">Subject</th>
+                              <th className="px-4 py-2 text-right">Marks</th>
+                              <th className="px-4 py-2 text-center">Grade</th>
+                              <th className="px-4 py-2 text-center">Status</th>
+                              <th className="px-4 py-2 text-center">Revaluation</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 text-xs">
+                            {rows.map((m) => {
+                              const sub = state.subjects.find((s) => s.id === m.subjectId);
+                              const pass = m.grade !== 'F';
+                              const revalReq = myRevals.find((r) => r.subjectId === m.subjectId && r.type === 'REVALUATION');
+                              const recountReq = myRevals.find((r) => r.subjectId === m.subjectId && r.type === 'RECOUNT');
+                              const reqBtn = (type: RevaluationType, existing?: (typeof myRevals)[number]) =>
+                                existing ? (
+                                  <Badge tone={existing.status === 'Completed' ? 'green' : existing.status === 'Rejected' ? 'red' : 'blue'}>
+                                    {existing.status}
+                                  </Badge>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRevalTarget({
+                                        examId: eid,
+                                        subjectId: m.subjectId,
+                                        type,
+                                        label: `${sub?.code ?? ''} — ${sub?.name ?? ''}`,
+                                      });
+                                      setRevalReason('');
+                                    }}
+                                    className="rounded-md border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+                                  >
+                                    Request
+                                  </button>
+                                );
+                              return (
+                                <tr key={m.id}>
+                                  <td className="px-4 py-2 font-medium">{sub?.code} — {sub?.name}</td>
+                                  <td className="px-4 py-2 text-right">{m.marksObtained} / {m.maxMarks}</td>
+                                  <td className="px-4 py-2 text-center font-semibold">{m.grade}</td>
+                                  <td className="px-4 py-2 text-center"><Badge tone={pass ? 'green' : 'red'}>{pass ? 'Pass' : 'Fail'}</Badge></td>
+                                  <td className="px-4 py-2 text-center">
+                                    <div className="flex items-center justify-center gap-1.5">
+                                      <span className="text-[10px] text-slate-400">Reval:</span>
+                                      {reqBtn('REVALUATION', revalReq)}
+                                      <span className="text-[10px] text-slate-400">Recount:</span>
+                                      {reqBtn('RECOUNT', recountReq)}
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </TableWrap>
+                      </Card>
+                    );
+                  })
+                )}
+                <p className="text-[11px] text-slate-500">
+                  Revaluation / recount window: {windowDays} day(s) after result publication. A ₹{state.settings.revaluationFeeAmount ?? 1500} fee is raised per request and payable online.
+                </p>
               </div>
             );
           })()}
@@ -1759,42 +2344,46 @@ export default function StudentDashboardPage() {
         <div className="space-y-6">
           <SectionHeader title="Document Submissions" description="Upload academic or departmental documents requested by Faculty or Admin." />
           <div className="space-y-4">
-            {myDocRequests.map((req) => {
-              const sub = state.documentSubmissions.find((s) => s.requestId === req.id && s.studentId === student.id);
-              return (
-                <Card
-                  key={req.id}
-                  title={req.title}
-                  topAccent="coral"
-                  subtitle={`${req.category} · Due: ${req.deadline} · Formats: ${req.allowedFormats} (Max ${req.maxSizeMb} MB)`}
-                  action={<Badge>{sub ? sub.status : 'Pending'}</Badge>}
-                >
-                  <p className="text-xs text-slate-600 mb-3">{req.description}</p>
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    {sub ? (
-                      <div className="text-xs text-slate-600">
-                        Uploaded: <strong className="font-mono">{sub.fileName}</strong> ({sub.submittedAt})
-                        {sub.remarks && <p className="text-rose-600 mt-0.5">Remarks: {sub.remarks}</p>}
-                      </div>
-                    ) : (
-                      <span className="text-xs text-slate-500">No file submitted yet.</span>
-                    )}
-                    {(!sub || (sub.status === 'Rejected' && sub.allowResubmit)) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setUploadReqId(req.id);
-                          setUploadFileName('');
-                        }}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
-                      >
-                        <Upload className="h-3.5 w-3.5" /> {sub ? 'Resubmit File' : 'Upload Document'}
-                      </button>
-                    )}
-                  </div>
-                </Card>
-              );
-            })}
+            {myDocRequests.length === 0 ? (
+              <EmptyState title="No document requests yet" description="Academic or compliance document requests for your batch will appear here." />
+            ) : (
+              myDocRequests.map((req) => {
+                const sub = state.documentSubmissions.find((s) => s.requestId === req.id && s.studentId === student.id);
+                return (
+                  <Card
+                    key={req.id}
+                    title={req.title}
+                    topAccent="coral"
+                    subtitle={`${req.category} · Due: ${req.deadline} · Formats: ${req.allowedFormats} (Max ${req.maxSizeMb} MB)`}
+                    action={<Badge>{sub ? sub.status : 'Pending'}</Badge>}
+                  >
+                    <p className="text-xs text-slate-600 mb-3">{req.description}</p>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      {sub ? (
+                        <div className="text-xs text-slate-600">
+                          Uploaded: <strong className="font-mono">{sub.fileName}</strong> ({sub.submittedAt})
+                          {sub.remarks && <p className="text-rose-600 mt-0.5">Remarks: {sub.remarks}</p>}
+                        </div>
+                      ) : (
+                        <span className="text-xs text-slate-500">No file submitted yet.</span>
+                      )}
+                      {(!sub || (sub.status === 'Rejected' && sub.allowResubmit)) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUploadReqId(req.id);
+                            setUploadFileName('');
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
+                        >
+                          <Upload className="h-3.5 w-3.5" /> {sub ? 'Resubmit File' : 'Upload Document'}
+                        </button>
+                      )}
+                    </div>
+                  </Card>
+                );
+              })
+            )}
           </div>
         </div>
       )}
@@ -1837,34 +2426,38 @@ export default function StudentDashboardPage() {
         <div className="space-y-6">
           <SectionHeader title="Circulars & Notifications" description="Official examination, fee, attendance, and academic alerts." />
           <div className="space-y-3">
-            {myNotifs.map((n) => {
-              const unread = !n.readBy.includes(currentUser?.id ?? '');
-              return (
-                <div
-                  key={n.id}
-                  className={`rounded-xl border p-4 bg-white shadow-xs ${unread ? 'border-l-4 border-l-[#0061F2] border-blue-200 bg-blue-50/20' : 'border-slate-200'}`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold text-slate-900">{n.title}</span>
-                      <Badge tone="blue">{n.type}</Badge>
-                      {unread && <Badge tone="amber">Unread</Badge>}
+            {myNotifs.length === 0 ? (
+              <EmptyState title="No notifications yet" description="New academic, fee, and examination circulars will appear here." />
+            ) : (
+              myNotifs.map((n) => {
+                const unread = !n.readBy.includes(currentUser?.id ?? '');
+                return (
+                  <div
+                    key={n.id}
+                    className={`rounded-xl border p-4 bg-white shadow-xs ${unread ? 'border-l-4 border-l-[#0061F2] border-blue-200 bg-blue-50/20' : 'border-slate-200'}`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-semibold text-slate-900">{n.title}</span>
+                        <Badge tone="blue">{n.type}</Badge>
+                        {unread && <Badge tone="amber">Unread</Badge>}
+                      </div>
+                      <span className="text-xs text-slate-400">{n.createdAt} · {n.createdBy}</span>
                     </div>
-                    <span className="text-xs text-slate-400">{n.createdAt} · {n.createdBy}</span>
+                    <p className="mt-2 text-xs text-slate-600">{n.message}</p>
+                    {unread && (
+                      <button
+                        type="button"
+                        onClick={() => markNotificationRead(n.id)}
+                        className="mt-2 text-xs font-semibold text-[#0061F2] hover:underline"
+                      >
+                        Mark as read
+                      </button>
+                    )}
                   </div>
-                  <p className="mt-2 text-xs text-slate-600">{n.message}</p>
-                  {unread && (
-                    <button
-                      type="button"
-                      onClick={() => markNotificationRead(n.id)}
-                      className="mt-2 text-xs font-semibold text-[#0061F2] hover:underline"
-                    >
-                      Mark as read
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
       )}
@@ -2187,6 +2780,55 @@ export default function StudentDashboardPage() {
 
       <Modal open={!!memoExam} onClose={() => setMemoExam(null)} title="Official Marks Memo" maxWidth="max-w-2xl">
         {memoExam && <MarksMemoView state={state} student={student} exam={memoExam} />}
+      </Modal>
+
+      <Modal
+        open={!!revalTarget}
+        onClose={() => setRevalTarget(null)}
+        title={revalTarget ? `${revalTarget.type === 'RECOUNT' ? 'Recount' : 'Revaluation'} Request — ${revalTarget.label}` : 'Revaluation Request'}
+        maxWidth="max-w-md"
+      >
+        {revalTarget && (
+          <form
+            className="space-y-3 text-xs"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const res = requestRevaluation({
+                examId: revalTarget.examId,
+                subjectId: revalTarget.subjectId,
+                type: revalTarget.type,
+                reason: revalReason.trim() || undefined,
+              });
+              setToast(res.message);
+              if (res.ok) {
+                setRevalTarget(null);
+                setRevalReason('');
+              }
+            }}
+          >
+            <p className="text-slate-500">
+              A fee of ₹{state.settings.revaluationFeeAmount ?? 1500} will be raised under Fees — pay it online to forward this request to the Exam Cell. Window closes {state.settings.revaluationWindowDays ?? 7} day(s) after publication.
+            </p>
+            <label className="block">
+              <span className="font-semibold text-slate-600">Reason (optional)</span>
+              <textarea
+                value={revalReason}
+                onChange={(e) => setRevalReason(e.target.value)}
+                rows={3}
+                placeholder="e.g. Suspected totaling error on the answer sheet"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs outline-none focus:border-[#0061F2]"
+              />
+            </label>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setRevalTarget(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold text-slate-600 hover:bg-slate-50">
+                Cancel
+              </button>
+              <button type="submit" className="rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC]">
+                Submit Request
+              </button>
+            </div>
+          </form>
+        )}
       </Modal>
 
       <Modal open={!!receiptModal} onClose={() => setReceiptModal(null)} title="Official Fee Receipt" maxWidth="max-w-xl">

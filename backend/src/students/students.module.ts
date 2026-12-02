@@ -832,7 +832,11 @@ export class StudentsController {
   async getSensitiveContacts(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     const stu = await this.prisma.student.findUnique({ where: { id } });
     if (!stu) throw new NotFoundException('Student not found');
-    if (user.role !== UserRole.SUPER_ADMIN && !user.permissions.includes('student.sensitive.read')) {
+    if (
+      user.role !== UserRole.SUPER_ADMIN &&
+      user.role !== UserRole.COLLEGE_ADMIN &&
+      !user.permissions.includes('student.sensitive.read')
+    ) {
       throw new ForbiddenException('Restricted sensitive field access');
     }
     let aadhaarPlain: string | null = null;

@@ -2016,3 +2016,90 @@ ALTER TABLE "AssignmentExtension" ADD CONSTRAINT "AssignmentExtension_assignment
 -- AddForeignKey
 ALTER TABLE "AssignmentExtension" ADD CONSTRAINT "AssignmentExtension_studentId_fkey" FOREIGN KEY ("studentId") REFERENCES "Student"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
+
+-- ============================================================
+-- Idempotent delta block (safe to re-run on existing databases;
+-- no-ops on fresh installs where the sections above already applied)
+-- ============================================================
+
+-- FeeCategory: revaluation fee value
+ALTER TYPE "FeeCategory" ADD VALUE IF NOT EXISTS 'REVALUATION_FEE';
+
+-- RevaluationType enum (guarded)
+DO $$ BEGIN
+    CREATE TYPE "RevaluationType" AS ENUM ('REVALUATION', 'RECOUNT');
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+-- User: push token for push-channel dispatch bookkeeping
+ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "pushToken" TEXT;
+
+-- PaymentOrder: Razorpay refund tracking columns
+ALTER TABLE "PaymentOrder" ADD COLUMN IF NOT EXISTS "refundId" TEXT;
+ALTER TABLE "PaymentOrder" ADD COLUMN IF NOT EXISTS "refundAmountPaise" INTEGER;
+ALTER TABLE "PaymentOrder" ADD COLUMN IF NOT EXISTS "refundedAt" TIMESTAMPTZ(6);
+ALTER TABLE "PaymentOrder" ADD COLUMN IF NOT EXISTS "refundNote" TEXT;
+
+-- RevaluationRequest table (guarded)
+CREATE TABLE IF NOT EXISTS "RevaluationRequest" (
+    "id" UUID NOT NULL,
+    "studentId" UUID NOT NULL,
+    "examId" UUID NOT NULL,
+    "subjectId" UUID NOT NULL,
+    "marksRecordId" UUID,
+    "type" "RevaluationType" NOT NULL DEFAULT 'REVALUATION',
+    "status" TEXT NOT NULL DEFAULT 'Pending',
+    "originalMarks" INTEGER NOT NULL,
+    "revisedMarks" INTEGER,
+    "revisedGrade" TEXT,
+    "feeAmountPaise" INTEGER NOT NULL DEFAULT 0,
+    "feePaid" BOOLEAN NOT NULL DEFAULT false,
+    "feeRecordId" UUID,
+    "reason" TEXT,
+    "reviewRemarks" TEXT,
+    "reviewedBy" TEXT,
+    "requestedAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "completedAt" TIMESTAMPTZ(6),
+
+    CONSTRAINT "RevaluationRequest_pkey" PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "RevaluationRequest_studentId_examId_subjectId_type_key" ON "RevaluationRequest"("studentId", "examId", "subjectId", "type");
+
+-- NotificationDelivery table (guarded)
+CREATE TABLE IF NOT EXISTS "NotificationDelivery" (
+    "id" UUID NOT NULL,
+    "notificationId" UUID NOT NULL,
+    "channel" TEXT NOT NULL,
+    "recipient" TEXT NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'Queued',
+    "providerMessageId" TEXT,
+    "error" TEXT,
+    "sentAt" TIMESTAMPTZ(6),
+    "createdAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "NotificationDelivery_pkey" PRIMARY KEY ("id")
+);
+
+CREATE INDEX IF NOT EXISTS "NotificationDelivery_notificationId_idx" ON "NotificationDelivery"("notificationId");
+
+-- Foreign keys (guarded by constraint name)
+DO $$ BEGIN
+    ALTER TABLE "RevaluationRequest" ADD CONSTRAINT "RevaluationRequest_studentId_fkey" FOREIGN KEY ("studentId") REFERENCES "Student"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+    ALTER TABLE "RevaluationRequest" ADD CONSTRAINT "RevaluationRequest_examId_fkey" FOREIGN KEY ("examId") REFERENCES "Examination"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+    ALTER TABLE "RevaluationRequest" ADD CONSTRAINT "RevaluationRequest_subjectId_fkey" FOREIGN KEY ("subjectId") REFERENCES "Subject"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+    ALTER TABLE "RevaluationRequest" ADD CONSTRAINT "RevaluationRequest_marksRecordId_fkey" FOREIGN KEY ("marksRecordId") REFERENCES "MarksRecord"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+    ALTER TABLE "RevaluationRequest" ADD CONSTRAINT "RevaluationRequest_feeRecordId_fkey" FOREIGN KEY ("feeRecordId") REFERENCES "StudentFeeRecord"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+    ALTER TABLE "NotificationDelivery" ADD CONSTRAINT "NotificationDelivery_notificationId_fkey" FOREIGN KEY ("notificationId") REFERENCES "Notification"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;

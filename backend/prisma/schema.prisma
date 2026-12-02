@@ -175,6 +175,36 @@ enum AssignmentEvaluationStatus {
   PUBLISHED
 }
 
+enum CurriculumSemesterType {
+  REGULAR
+  ELECTIVE
+  FINAL_YEAR
+}
+
+enum CurriculumComponentCategory {
+  CORE
+  ELECTIVE
+  MAJOR_PROJECT
+  INTERNSHIP
+}
+
+enum ElectiveSelectionStatus {
+  DRAFT
+  SUBMITTED
+  CONFIRMED
+  CHANGED
+}
+
+enum ProjectInternshipStatus {
+  CONFIGURED
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  IN_PROGRESS
+  FINAL_SUBMITTED
+  EVALUATED
+}
+
 model User {
   id                String   @id @default(uuid()) @db.Uuid
   email             String   @unique
@@ -224,8 +254,12 @@ model AcademicYear {
   examinations       Examination[]
   classTimetables    ClassTimetableVersion[]
   attendanceSessions AttendanceSession[]
-  assignments        Assignment[]
-  iaComponents       InternalAssessmentComponent[]
+  assignments         Assignment[]
+  iaComponents        InternalAssessmentComponent[]
+  curriculumStructures CurriculumStructure[]
+  electiveGroups      ElectiveGroup[]
+  majorProjects       MajorProject[]
+  internshipRecords   InternshipRecord[]
 }
 
 model Course {
@@ -241,8 +275,10 @@ model Course {
   rollNumberConfigs  RollNumberConfig[]
   facultyAllocations FacultyAllocation[]
   feeStructures      FeeStructure[]
-  examinations       Examination[]
-  classTimetables    ClassTimetableVersion[]
+  examinations        Examination[]
+  classTimetables     ClassTimetableVersion[]
+  curriculumStructures CurriculumStructure[]
+  electiveGroups      ElectiveGroup[]
 }
 
 model Branch {
@@ -261,8 +297,10 @@ model Branch {
   rollNumberConfigs  RollNumberConfig[]
   facultyAllocations FacultyAllocation[]
   feeStructures      FeeStructure[]
-  examinations       Examination[]
-  classTimetables    ClassTimetableVersion[]
+  examinations        Examination[]
+  classTimetables     ClassTimetableVersion[]
+  curriculumStructures CurriculumStructure[]
+  electiveGroups      ElectiveGroup[]
 }
 
 model Semester {
@@ -284,8 +322,13 @@ model Semester {
   assignments        Assignment[]
   iaComponents       InternalAssessmentComponent[]
   iaRules            InternalAssessmentRule[]
-  iaEntries          InternalAssessmentEntry[]
-  iaResults          InternalAssessmentResult[]
+  iaEntries               InternalAssessmentEntry[]
+  iaResults               InternalAssessmentResult[]
+  curriculumSemesters     CurriculumSemester[]
+  electiveGroups          ElectiveGroup[]
+  electiveChangeRequests  ElectiveChangeRequest[]
+  majorProjects           MajorProject[]
+  internshipRecords       InternshipRecord[]
 }
 
 model Batch {
@@ -338,8 +381,13 @@ model Subject {
   assignments           Assignment[]
   iaComponents          InternalAssessmentComponent[]
   iaRules               InternalAssessmentRule[]
-  iaEntries             InternalAssessmentEntry[]
-  iaResults             InternalAssessmentResult[]
+  iaEntries                InternalAssessmentEntry[]
+  iaResults                InternalAssessmentResult[]
+  curriculumSubjects             CurriculumSubject[]
+  electiveOptions                ElectiveOption[]
+  studentElectiveSelections      StudentElectiveSelection[]
+  electiveChangeCurrent          ElectiveChangeRequest[] @relation("ElectiveChangeCurrentSubject")
+  electiveChangeRequested        ElectiveChangeRequest[] @relation("ElectiveChangeRequestedSubject")
 }
 
 model Student {
@@ -415,9 +463,13 @@ model Student {
   assignmentRecipients  AssignmentRecipient[]
   assignmentSubmissions AssignmentSubmission[]
   assignmentEvaluations AssignmentEvaluation[]
-  assignmentExtensions  AssignmentExtension[]
-  iaEntries             InternalAssessmentEntry[]
-  iaResults             InternalAssessmentResult[]
+  assignmentExtensions     AssignmentExtension[]
+  iaEntries                InternalAssessmentEntry[]
+  iaResults                InternalAssessmentResult[]
+  electiveSelections       StudentElectiveSelection[]
+  electiveChangeRequests   ElectiveChangeRequest[]
+  majorProjects            MajorProject[]
+  internshipRecords        InternshipRecord[]
 }
 
 model StudentProfileHistory {
@@ -505,6 +557,9 @@ model AcademicEnrolment {
 
   semesterEnrolments StudentSemesterEnrolment[]
   subjectEnrolments  StudentSubjectEnrolment[]
+  electiveSelections StudentElectiveSelection[]
+  majorProjects      MajorProject[]
+  internshipRecords  InternshipRecord[]
 
   @@unique([studentId, academicYearId])
 }
@@ -521,6 +576,7 @@ model StudentSemesterEnrolment {
   student             Student           @relation(fields: [studentId], references: [id])
   semester            Semester          @relation(fields: [semesterId], references: [id])
   batch               Batch             @relation(fields: [batchId], references: [id])
+  electiveSelections  StudentElectiveSelection[]
 
   @@unique([academicEnrolmentId, semesterId])
 }
@@ -553,10 +609,14 @@ model Faculty {
   user               User?      @relation(fields: [userId], references: [id])
   department         Department @relation(fields: [departmentId], references: [id])
 
-  allocations        FacultyAllocation[]
-  attendanceSessions AttendanceSession[]
-  timetableEntries   ClassTimetableEntry[]
-  assignments        Assignment[]
+  allocations            FacultyAllocation[]
+  attendanceSessions     AttendanceSession[]
+  timetableEntries       ClassTimetableEntry[]
+  assignments            Assignment[]
+  electiveOptions        ElectiveOption[]
+  projectSupervisions    ProjectSupervisorAssignment[]
+  projectReviews         ProjectReview[]
+  internshipSupervisions InternshipSupervisorAssignment[]
 }
 
 model FacultyAllocation {
@@ -1385,9 +1445,11 @@ model InternalAssessmentComponent {
   semester       Semester      @relation(fields: [semesterId], references: [id])
   academicYear   AcademicYear? @relation(fields: [academicYearId], references: [id])
 
-  entries     InternalAssessmentEntry[]
-  assignments Assignment[]
-  evaluations AssignmentEvaluation[]
+  entries           InternalAssessmentEntry[]
+  assignments       Assignment[]
+  evaluations       AssignmentEvaluation[]
+  majorProjects     MajorProject[]
+  internshipRecords InternshipRecord[]
 
   @@unique([subjectId, semesterId, name])
 }
@@ -1623,4 +1685,332 @@ model AssignmentExtension {
   status           String     @default("APPROVED")
   assignment       Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
   student          Student    @relation(fields: [studentId], references: [id])
+}
+
+// ==========================================
+// REVISED ACADEMIC CURRICULUM & ELECTIVES (SEM 1-4 / 5-7 / 8)
+// ==========================================
+
+model CurriculumStructure {
+  id             String       @id @default(uuid()) @db.Uuid
+  academicYearId String       @db.Uuid
+  courseId       String       @db.Uuid
+  branchId       String?      @db.Uuid
+  regulationName String       @default("R26")
+  name           String
+  isActive       Boolean      @default(true)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(6)
+  academicYear   AcademicYear @relation(fields: [academicYearId], references: [id])
+  course         Course       @relation(fields: [courseId], references: [id])
+  branch         Branch?      @relation(fields: [branchId], references: [id])
+
+  semesters CurriculumSemester[]
+
+  @@unique([academicYearId, courseId, branchId, regulationName])
+  @@map("curriculum_structures")
+}
+
+model CurriculumSemester {
+  id                    String                 @id @default(uuid()) @db.Uuid
+  curriculumStructureId String                 @db.Uuid
+  semesterId            String                 @db.Uuid
+  semesterNumber        Int
+  structureType         CurriculumSemesterType @default(REGULAR)
+  hasCoreSubjects       Boolean                @default(true)
+  hasElectives          Boolean                @default(false)
+  hasMajorProject       Boolean                @default(false)
+  hasInternship         Boolean                @default(false)
+  minElectives          Int                    @default(0)
+  maxElectives          Int                    @default(0)
+  selectionStartDate    String?
+  selectionEndDate      String?
+  changeDeadlineDate    String?
+  notes                 String?
+  curriculumStructure   CurriculumStructure    @relation(fields: [curriculumStructureId], references: [id], onDelete: Cascade)
+  semester              Semester               @relation(fields: [semesterId], references: [id])
+
+  subjects       CurriculumSubject[]
+  electiveGroups ElectiveGroup[]
+
+  @@unique([curriculumStructureId, semesterId])
+  @@map("curriculum_semesters")
+}
+
+model CurriculumSubject {
+  id                   String                      @id @default(uuid()) @db.Uuid
+  curriculumSemesterId String                      @db.Uuid
+  subjectId            String                      @db.Uuid
+  category             CurriculumComponentCategory @default(CORE)
+  electiveGroupId      String?                     @db.Uuid
+  credits              Int                         @default(3)
+  isMandatory          Boolean                     @default(true)
+  curriculumSemester   CurriculumSemester        @relation(fields: [curriculumSemesterId], references: [id], onDelete: Cascade)
+  subject              Subject                     @relation(fields: [subjectId], references: [id])
+  electiveGroup        ElectiveGroup?              @relation(fields: [electiveGroupId], references: [id])
+
+  @@unique([curriculumSemesterId, subjectId])
+  @@map("curriculum_subjects")
+}
+
+model ElectiveGroup {
+  id                   String             @id @default(uuid()) @db.Uuid
+  curriculumSemesterId String             @db.Uuid
+  academicYearId       String             @db.Uuid
+  courseId             String             @db.Uuid
+  branchId             String             @db.Uuid
+  semesterId           String             @db.Uuid
+  name                 String
+  minSelections        Int                @default(1)
+  maxSelections        Int                @default(1)
+  selectionStartDate   String?
+  selectionEndDate     String?
+  changeDeadlineDate   String?
+  isActive             Boolean            @default(true)
+  curriculumSemester   CurriculumSemester @relation(fields: [curriculumSemesterId], references: [id], onDelete: Cascade)
+  academicYear         AcademicYear       @relation(fields: [academicYearId], references: [id])
+  course               Course             @relation(fields: [courseId], references: [id])
+  branch               Branch             @relation(fields: [branchId], references: [id])
+  semester             Semester           @relation(fields: [semesterId], references: [id])
+
+  options            ElectiveOption[]
+  curriculumSubjects CurriculumSubject[]
+  selections         StudentElectiveSelection[]
+  changeRequests     ElectiveChangeRequest[]
+
+  @@map("elective_groups")
+}
+
+model ElectiveOption {
+  id                     String        @id @default(uuid()) @db.Uuid
+  electiveGroupId        String        @db.Uuid
+  subjectId              String        @db.Uuid
+  facultyId              String?       @db.Uuid
+  maxCapacity            Int?
+  prerequisiteSubjectIds String[]      @default([])
+  isActive               Boolean       @default(true)
+  electiveGroup          ElectiveGroup @relation(fields: [electiveGroupId], references: [id], onDelete: Cascade)
+  subject                Subject       @relation(fields: [subjectId], references: [id])
+  faculty                Faculty?      @relation(fields: [facultyId], references: [id])
+
+  selections StudentElectiveSelection[]
+
+  @@unique([electiveGroupId, subjectId])
+  @@map("elective_options")
+}
+
+model StudentElectiveSelection {
+  id                  String                   @id @default(uuid()) @db.Uuid
+  studentId           String                   @db.Uuid
+  academicEnrolmentId String                   @db.Uuid
+  semesterEnrolmentId String                   @db.Uuid
+  electiveGroupId     String                   @db.Uuid
+  electiveOptionId    String                   @db.Uuid
+  subjectId           String                   @db.Uuid
+  status              ElectiveSelectionStatus  @default(SUBMITTED)
+  selectedAt          DateTime                 @default(now()) @db.Timestamptz(6)
+  confirmedBy         String?
+  confirmedAt         DateTime?                @db.Timestamptz(6)
+  student             Student                  @relation(fields: [studentId], references: [id])
+  academicEnrolment   AcademicEnrolment        @relation(fields: [academicEnrolmentId], references: [id], onDelete: Cascade)
+  semesterEnrolment   StudentSemesterEnrolment @relation(fields: [semesterEnrolmentId], references: [id], onDelete: Cascade)
+  electiveGroup       ElectiveGroup            @relation(fields: [electiveGroupId], references: [id], onDelete: Cascade)
+  electiveOption      ElectiveOption           @relation(fields: [electiveOptionId], references: [id], onDelete: Cascade)
+  subject             Subject                  @relation(fields: [subjectId], references: [id])
+
+  @@unique([studentId, electiveGroupId, subjectId])
+  @@map("student_elective_selections")
+}
+
+model ElectiveChangeRequest {
+  id                 String         @id @default(uuid()) @db.Uuid
+  studentId          String         @db.Uuid
+  semesterId         String         @db.Uuid
+  electiveGroupId    String?        @db.Uuid
+  currentSubjectId   String         @db.Uuid
+  requestedSubjectId String         @db.Uuid
+  reason             String
+  status             ApprovalStatus @default(PENDING)
+  reviewedBy         String?
+  reviewedAt         DateTime?      @db.Timestamptz(6)
+  remarks            String?
+  submittedAt        DateTime       @default(now()) @db.Timestamptz(6)
+  student            Student        @relation(fields: [studentId], references: [id])
+  semester           Semester       @relation(fields: [semesterId], references: [id])
+  electiveGroup      ElectiveGroup? @relation(fields: [electiveGroupId], references: [id])
+  currentSubject     Subject        @relation("ElectiveChangeCurrentSubject", fields: [currentSubjectId], references: [id])
+  requestedSubject   Subject        @relation("ElectiveChangeRequestedSubject", fields: [requestedSubjectId], references: [id])
+
+  @@map("elective_change_requests")
+}
+
+// ==========================================
+// SEMESTER 8 — MAJOR PROJECT & INTERNSHIP MANAGEMENT
+// ==========================================
+
+model MajorProject {
+  id                            String                       @id @default(uuid()) @db.Uuid
+  studentId                     String                       @db.Uuid
+  academicEnrolmentId           String                       @db.Uuid
+  academicYearId                String                       @db.Uuid
+  semesterId                    String                       @db.Uuid
+  internalAssessmentComponentId String?                      @db.Uuid
+  title                         String
+  description                   String
+  domain                        String?
+  status                        ProjectInternshipStatus      @default(SUBMITTED)
+  maxMarks                      Int                          @default(100)
+  marksAwarded                  Float?
+  remarks                       String?
+  submittedAt                   DateTime                     @default(now()) @db.Timestamptz(6)
+  evaluatedAt                   DateTime?                    @db.Timestamptz(6)
+  student                       Student                      @relation(fields: [studentId], references: [id])
+  academicEnrolment             AcademicEnrolment            @relation(fields: [academicEnrolmentId], references: [id], onDelete: Cascade)
+  academicYear                  AcademicYear                 @relation(fields: [academicYearId], references: [id])
+  semester                      Semester                     @relation(fields: [semesterId], references: [id])
+  internalComponent             InternalAssessmentComponent? @relation(fields: [internalAssessmentComponentId], references: [id])
+
+  supervisors ProjectSupervisorAssignment[]
+  milestones  ProjectMilestone[]
+  submissions ProjectSubmission[]
+  reviews     ProjectReview[]
+
+  @@unique([studentId, semesterId])
+  @@map("major_projects")
+}
+
+model ProjectSupervisorAssignment {
+  id             String       @id @default(uuid()) @db.Uuid
+  majorProjectId String       @db.Uuid
+  facultyId      String       @db.Uuid
+  assignedBy     String
+  assignedAt     DateTime     @default(now()) @db.Timestamptz(6)
+  isActive       Boolean      @default(true)
+  majorProject   MajorProject @relation(fields: [majorProjectId], references: [id], onDelete: Cascade)
+  faculty        Faculty      @relation(fields: [facultyId], references: [id])
+
+  @@unique([majorProjectId, facultyId])
+  @@map("project_supervisor_assignments")
+}
+
+model ProjectMilestone {
+  id             String       @id @default(uuid()) @db.Uuid
+  majorProjectId String       @db.Uuid
+  title          String
+  description    String?
+  dueDate        String?
+  status         String       @default("PENDING")
+  sortOrder      Int          @default(1)
+  majorProject   MajorProject @relation(fields: [majorProjectId], references: [id], onDelete: Cascade)
+
+  reviews ProjectReview[]
+
+  @@map("project_milestones")
+}
+
+model ProjectSubmission {
+  id             String       @id @default(uuid()) @db.Uuid
+  majorProjectId String       @db.Uuid
+  submissionType String       @default("DELIVERABLE")
+  fileName       String
+  storageKey     String?
+  notes          String?
+  submittedAt    DateTime     @default(now()) @db.Timestamptz(6)
+  majorProject   MajorProject @relation(fields: [majorProjectId], references: [id], onDelete: Cascade)
+
+  @@map("project_submissions")
+}
+
+model ProjectReview {
+  id             String            @id @default(uuid()) @db.Uuid
+  majorProjectId String            @db.Uuid
+  facultyId      String            @db.Uuid
+  milestoneId    String?           @db.Uuid
+  reviewDate     String
+  feedback       String
+  progressPct    Int               @default(0)
+  status         String            @default("SATISFACTORY")
+  majorProject   MajorProject      @relation(fields: [majorProjectId], references: [id], onDelete: Cascade)
+  faculty        Faculty           @relation(fields: [facultyId], references: [id])
+  milestone      ProjectMilestone? @relation(fields: [milestoneId], references: [id])
+
+  @@map("project_reviews")
+}
+
+model InternshipRecord {
+  id                            String                       @id @default(uuid()) @db.Uuid
+  studentId                     String                       @db.Uuid
+  academicEnrolmentId           String                       @db.Uuid
+  academicYearId                String                       @db.Uuid
+  semesterId                    String                       @db.Uuid
+  internalAssessmentComponentId String?                      @db.Uuid
+  organizationName              String
+  roleTitle                     String
+  location                      String?
+  startDate                     String
+  endDate                       String
+  durationWeeks                 Int                          @default(8)
+  externalMentorName            String?
+  externalMentorContact         String?
+  status                        ProjectInternshipStatus      @default(SUBMITTED)
+  verifiedBy                    String?
+  verifiedAt                    DateTime?                    @db.Timestamptz(6)
+  maxMarks                      Int                          @default(100)
+  marksAwarded                  Float?
+  student                       Student                      @relation(fields: [studentId], references: [id])
+  academicEnrolment             AcademicEnrolment            @relation(fields: [academicEnrolmentId], references: [id], onDelete: Cascade)
+  academicYear                  AcademicYear                 @relation(fields: [academicYearId], references: [id])
+  semester                      Semester                     @relation(fields: [semesterId], references: [id])
+  internalComponent             InternalAssessmentComponent? @relation(fields: [internalAssessmentComponentId], references: [id])
+
+  supervisors InternshipSupervisorAssignment[]
+  submissions InternshipSubmission[]
+  evaluations InternshipEvaluation[]
+
+  @@unique([studentId, semesterId])
+  @@map("internship_records")
+}
+
+model InternshipSupervisorAssignment {
+  id                 String           @id @default(uuid()) @db.Uuid
+  internshipRecordId String           @db.Uuid
+  facultyId          String           @db.Uuid
+  assignedBy         String
+  assignedAt         DateTime         @default(now()) @db.Timestamptz(6)
+  isActive           Boolean          @default(true)
+  internshipRecord   InternshipRecord @relation(fields: [internshipRecordId], references: [id], onDelete: Cascade)
+  faculty            Faculty          @relation(fields: [facultyId], references: [id])
+
+  @@unique([internshipRecordId, facultyId])
+  @@map("internship_supervisor_assignments")
+}
+
+model InternshipSubmission {
+  id                 String           @id @default(uuid()) @db.Uuid
+  internshipRecordId String           @db.Uuid
+  documentType       String           @default("FINAL_REPORT")
+  fileName           String
+  storageKey         String?
+  notes              String?
+  submittedAt        DateTime         @default(now()) @db.Timestamptz(6)
+  internshipRecord   InternshipRecord @relation(fields: [internshipRecordId], references: [id], onDelete: Cascade)
+
+  @@map("internship_submissions")
+}
+
+model InternshipEvaluation {
+  id                 String           @id @default(uuid()) @db.Uuid
+  internshipRecordId String           @db.Uuid
+  evaluatorName      String
+  supervisorMarks    Float            @default(0)
+  vivaMarks          Float            @default(0)
+  reportMarks        Float            @default(0)
+  totalMarks         Float
+  maxMarks           Int              @default(100)
+  feedback           String?
+  finalized          Boolean          @default(false)
+  evaluatedAt        DateTime         @default(now()) @db.Timestamptz(6)
+  internshipRecord   InternshipRecord @relation(fields: [internshipRecordId], references: [id], onDelete: Cascade)
+
+  @@map("internship_evaluations")
 }

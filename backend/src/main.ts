@@ -3,11 +3,33 @@ import { NestFactory } from '@nestjs/core';
 import { type NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import * as cookieParser from 'cookie-parser';
+import type { Request, Response } from 'express';
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { AppModule } from './app.module';
+
+function resolvePublicDir(): string | undefined {
+  return [
+    join(__dirname, '..', 'public'),
+    join(__dirname, '..', '..', 'public'),
+    join(process.cwd(), 'public'),
+    join(process.cwd(), 'backend', 'public'),
+  ]
+    .map((dir) => resolve(dir))
+    .find((dir) => existsSync(join(dir, 'index.html')));
+}
 
 async function bootstrap() {
   // rawBody is required for Razorpay webhook HMAC verification over the exact bytes sent by the gateway
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
+  const publicDir = resolvePublicDir();
+  if (publicDir) {
+    app.useStaticAssets(publicDir);
+    const expressApp = app.getHttpAdapter().getInstance();
+    expressApp.get('/api/v1', (_req: Request, res: Response) => {
+      res.sendFile(join(publicDir, 'index.html'));
+    });
+  }
   app.setGlobalPrefix('api/v1');
   app.use(cookieParser());
   app.enableCors({

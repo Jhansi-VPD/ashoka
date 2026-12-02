@@ -101,7 +101,7 @@ export function DashboardShell({
 
   const handleLogout = () => {
     logout();
-    router.push('/');
+    router.replace('/');
   };
 
   return (
@@ -114,16 +114,16 @@ export function DashboardShell({
         />
       )}
 
-      {/* Dark Navy Sidebar (EduAdmin Style) */}
+      {/* Dark Navy Sidebar with Curved Active Tab */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-64 shrink-0 flex flex-col bg-[#14233C] text-slate-300 transition-transform duration-200 lg:static lg:translate-x-0 no-print ${
+        className={`fixed inset-y-0 left-0 z-40 w-64 shrink-0 flex flex-col bg-[#14233C] text-slate-300 transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:self-start lg:translate-x-0 no-print ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="flex h-16 items-center justify-between border-b border-white/10 px-4">
+        <div className="flex h-14 items-center justify-between border-b border-white/10 px-4 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#0061F2] text-white shadow-sm">
-              <GraduationCap className="h-5 w-5" />
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#0061F2] text-white shadow-sm">
+              <GraduationCap className="h-4 w-4" />
             </div>
             <div className="min-w-0">
               <p className="text-sm font-bold text-white tracking-tight truncate">Ashoka CMS</p>
@@ -140,13 +140,16 @@ export function DashboardShell({
           </button>
         </div>
 
-        <div className="px-4 pt-4 pb-1">
+        <div className="px-4 pt-3 pb-0.5 shrink-0">
           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
             Dashboard & Modules
           </p>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-2 space-y-1">
+        <nav
+          className="min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar pl-3 pr-0 pt-5 pb-5 space-y-2.5"
+          style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+        >
           {navItems.map((item) => {
             const active = item.id === activeTab;
             return (
@@ -157,14 +160,14 @@ export function DashboardShell({
                   onSelectTab(item.id);
                   setSidebarOpen(false);
                 }}
-                className={`w-full flex items-center justify-between gap-2.5 rounded-lg px-3 py-2.5 text-left text-xs sm:text-[13px] font-medium transition-colors ${
+                className={`flex items-center justify-between gap-2.5 pl-4 pr-3 py-2 text-left text-xs sm:text-[13px] transition-colors ${
                   active
-                    ? 'bg-[#0061F2] text-white shadow-xs'
-                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                    ? 'w-full sidebar-tab-active font-semibold'
+                    : 'w-[calc(100%-0.75rem)] mr-3 rounded-full font-medium text-slate-300 hover:bg-white/10 hover:text-white'
                 }`}
               >
                 <span className="flex items-center gap-2.5 min-w-0">
-                  <span className={`shrink-0 ${active ? 'text-white' : 'text-slate-400'}`}>
+                  <span className={`shrink-0 ${active ? 'text-[#0061F2]' : 'text-slate-400'}`}>
                     {item.icon}
                   </span>
                   <span className="truncate">{item.label}</span>
@@ -172,7 +175,7 @@ export function DashboardShell({
                 {item.badge !== undefined && Number(item.badge) > 0 && (
                   <span
                     className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                      active ? 'bg-white text-[#0061F2]' : 'bg-[#FFA800] text-slate-950'
+                      active ? 'bg-[#0061F2] text-white' : 'bg-[#FFA800] text-slate-950'
                     }`}
                   >
                     {item.badge}
@@ -183,32 +186,30 @@ export function DashboardShell({
           })}
         </nav>
 
-        <div className="border-t border-white/10 p-3 space-y-2">
-          <div className="flex items-center gap-2.5 rounded-lg bg-white/5 px-3 py-2.5 border border-white/10">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={avatarSrc}
-              alt={currentUser.name}
-              className="h-9 w-9 shrink-0 rounded-full border border-white/20 bg-white/10 object-cover"
-            />
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-white truncate">{currentUser.name}</p>
-              <p className="text-[11px] text-slate-400 truncate">{currentUser.email}</p>
-              {currentUser.adminLevel && (
-                <span className="mt-1 inline-block rounded bg-[#0061F2]/30 border border-blue-400/30 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-blue-200">
-                  {currentUser.adminLevel === 'super_admin' ? 'Super Admin' : 'College Admin'}
-                </span>
-              )}
+        <div className="mt-1 mx-3 border-t border-white/10 pt-2.5 pb-3 shrink-0">
+          <div className="flex items-center justify-between gap-2 rounded-lg bg-white/5 px-2.5 py-2 border border-white/10">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={avatarSrc}
+                alt={currentUser.name}
+                className="h-8 w-8 shrink-0 rounded-full border border-white/20 bg-white/10 object-cover"
+              />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-white truncate">{currentUser.name}</p>
+                <p className="text-[11px] text-slate-400 truncate">{currentUser.email}</p>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="Sign Out"
+              aria-label="Sign Out"
+              className="shrink-0 rounded-md border border-white/15 bg-white/5 p-1.5 text-slate-200 hover:bg-white/15 hover:text-white transition-colors"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="w-full flex items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10 hover:text-white transition-colors"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            Sign Out
-          </button>
         </div>
       </aside>
 
@@ -388,14 +389,6 @@ export function DashboardShell({
                       <span>Profile Ref ID</span>
                       <span className="font-mono font-semibold text-slate-800">{currentUser.refId}</span>
                     </div>
-                    {currentUser.adminLevel && (
-                      <div className="flex justify-between">
-                        <span>Admin Tier</span>
-                        <span className="font-semibold text-slate-800">
-                          {currentUser.adminLevel === 'super_admin' ? 'Super Admin' : 'College Admin'}
-                        </span>
-                      </div>
-                    )}
                   </div>
                   <div className="pt-2 border-t border-slate-100 space-y-2">
                     <button
@@ -495,6 +488,17 @@ export function DashboardShell({
                 </div>
               )}
             </div>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="Sign Out"
+              aria-label="Sign Out"
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 inline-flex items-center gap-1.5 transition-colors"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">Sign Out</span>
+            </button>
           </div>
         </header>
 

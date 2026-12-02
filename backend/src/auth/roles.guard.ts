@@ -26,7 +26,11 @@ export class RolesGuard implements CanActivate {
       throw new ForbiddenException(`Role ${user.role} is not permitted for this operation`);
     }
 
-    if (requiredPerms?.length && user.role !== UserRole.SUPER_ADMIN) {
+    if (
+      requiredPerms?.length &&
+      user.role !== UserRole.SUPER_ADMIN &&
+      user.role !== UserRole.COLLEGE_ADMIN
+    ) {
       const hasAll = requiredPerms.every((p) => user.permissions.includes(p));
       if (!hasAll) {
         throw new ForbiddenException('Missing required granular permission');

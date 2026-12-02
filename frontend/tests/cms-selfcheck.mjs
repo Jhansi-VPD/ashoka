@@ -11,6 +11,7 @@ import {
   computeWeightedSessionTotals,
   DEFAULT_ATTENDANCE_STATUS_CONFIGS,
   DEFAULT_INITIAL_PASSWORD,
+  defaultCurriculumSemesterType,
   detectClassTimetableConflicts,
   detectExamScheduleClashes,
   evaluateDualEligibility,
@@ -19,6 +20,7 @@ import {
   normalizeAttendanceStatusLabel,
   packExamSchedule,
   validateAssignmentFile,
+  validateElectiveSelectionClient,
   validateStudentRegistrationFields,
 } from '../src/lib/cmsUtils.ts';
 import { INITIAL_CMS_STATE } from '../src/data/seed.ts';
@@ -185,4 +187,44 @@ assert.equal(
 assert.equal(computeEffectiveSeatingCapacity([{ capacity: 30 }, { capacity: 25 }], 1), 55);
 assert.equal(computeEffectiveSeatingCapacity([{ capacity: 30 }, { capacity: 25 }], 2), 28);
 
-console.log('CMS self-check assertions passed: attendance rounding, grading, dual eligibility, roll config, student validation, schedule packing/clashes, and 5 roles verified.');
+assert.equal(defaultCurriculumSemesterType(4), 'REGULAR');
+assert.equal(defaultCurriculumSemesterType(5), 'ELECTIVE');
+assert.equal(defaultCurriculumSemesterType(8), 'FINAL_YEAR');
+assert.equal(INITIAL_CMS_STATE.semesters.length, 8);
+assert.equal(
+  validateElectiveSelectionClient({
+    studentSemesterId: 'sem-5',
+    studentCourseId: 'crs-btech',
+    studentBranchId: 'br-cse',
+    curriculumAllowsElectives: true,
+    group: {
+      semesterId: 'sem-5',
+      courseId: 'crs-btech',
+      branchId: 'br-cse',
+      minSelections: 1,
+      maxSelections: 1,
+      selectionStartDate: '2026-11-01',
+      selectionEndDate: '2026-12-31',
+    },
+    selectedOptionIds: ['eopt-1'],
+    options: [{ id: 'eopt-1', subjectId: 'sub-sem5-cloud', maxCapacity: 10, currentCount: 2, prerequisiteSubjectIds: [] }],
+    completedSubjectIds: [],
+    todayIso: '2026-12-02',
+  }).ok,
+  true
+);
+assert.equal(
+  validateElectiveSelectionClient({
+    studentSemesterId: 'sem-3',
+    studentCourseId: 'crs-btech',
+    studentBranchId: 'br-cse',
+    curriculumAllowsElectives: false,
+    group: { semesterId: 'sem-3', courseId: 'crs-btech', branchId: 'br-cse', minSelections: 1, maxSelections: 1 },
+    selectedOptionIds: ['eopt-1'],
+    options: [{ id: 'eopt-1', subjectId: 'sub-sem5-cloud', currentCount: 0, prerequisiteSubjectIds: [] }],
+    completedSubjectIds: [],
+  }).ok,
+  false
+);
+
+console.log('CMS self-check assertions passed: attendance rounding, grading, dual eligibility, roll config, student validation, schedule packing/clashes, curriculum Sem 1-8, and 5 roles verified.');

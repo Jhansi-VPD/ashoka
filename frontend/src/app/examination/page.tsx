@@ -80,6 +80,8 @@ export default function ExaminationDashboardPage() {
     evaluateStudentExamEligibility,
     syncInternalComponentEntry,
     markNotificationRead,
+    reviewRevaluation,
+    completeRevaluation,
   } = useCms();
   const [tab, setTab] = useState('overview');
   const [toast, setToast] = useState<string | null>(null);
@@ -89,6 +91,10 @@ export default function ExaminationDashboardPage() {
   const [seatingSlotScope, setSeatingSlotScope] = useState<string>('ALL');
   const [gridViewSlotId, setGridViewSlotId] = useState<string>('');
   const [gridViewRoomId, setGridViewRoomId] = useState<string>('');
+
+  // Revaluation review state
+  const [revalCompleteId, setRevalCompleteId] = useState<string | null>(null);
+  const [revalMarksInput, setRevalMarksInput] = useState('');
 
   // Exam-day operations state
   const [examDaySlotId, setExamDaySlotId] = useState('');
@@ -169,6 +175,7 @@ export default function ExaminationDashboardPage() {
     { id: 'internal', label: 'Internal Assessment', icon: <ClipboardList className="h-4 w-4" /> },
     { id: 'marks', label: 'Marks Management', icon: <FileSpreadsheet className="h-4 w-4" /> },
     { id: 'results', label: 'Results & Approval', icon: <Award className="h-4 w-4" /> },
+    { id: 'revaluation', label: 'Revaluation & Recount', icon: <RefreshCw className="h-4 w-4" />, badge: (state.revaluationRequests ?? []).filter((r) => r.status === 'Pending' || r.status === 'Paid' || r.status === 'Approved').length || undefined },
     { id: 'supplementary', label: 'Supplementary', icon: <RefreshCw className="h-4 w-4" /> },
     { id: 'reports', label: 'Exam Reports', icon: <BarChart3 className="h-4 w-4" /> },
   ];
@@ -2304,6 +2311,110 @@ export default function ExaminationDashboardPage() {
         </div>
       )}
 
+      {/* REVALUATION & RECOUNT */}
+      {tab === 'revaluation' && (
+        <div className="space-y-6">
+          <SectionHeader
+            title="Revaluation & Recount Requests"
+            description="Student requests flow: Submitted → Fee Paid → Exam Cell Review → Marks Revision & Memo Regeneration."
+          />
+          <Card
+            title="All Revaluation / Recount Requests"
+            topAccent="amber"
+            subtitle={`${(state.revaluationRequests ?? []).length} request(s) · Fee approval requires verified payment`}
+          >
+            {(state.revaluationRequests ?? []).length === 0 ? (
+              <EmptyState title="No revaluation requests yet" description="Student-submitted requests (with fee records) will appear here." />
+            ) : (
+              <TableWrap>
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2.5">Student</th>
+                    <th className="px-4 py-2.5">Exam</th>
+                    <th className="px-4 py-2.5">Subject</th>
+                    <th className="px-4 py-2.5 text-center">Type</th>
+                    <th className="px-4 py-2.5 text-center">Original</th>
+                    <th className="px-4 py-2.5 text-center">Fee</th>
+                    <th className="px-4 py-2.5 text-center">Status</th>
+                    <th className="px-4 py-2.5">Reason / Remarks</th>
+                    <th className="px-4 py-2.5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {(state.revaluationRequests ?? []).map((r) => {
+                    const st = state.students.find((s) => s.id === r.studentId);
+                    const exam = state.examinations.find((e) => e.id === r.examId);
+                    const sub = state.subjects.find((s) => s.id === r.subjectId);
+                    const tone = r.status === 'Completed' ? 'green' : r.status === 'Rejected' ? 'red' : r.status === 'Approved' ? 'blue' : 'amber';
+                    return (
+                      <tr key={r.id}>
+                        <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
+                        <td className="px-4 py-2.5">{exam?.name ?? '-'}</td>
+                        <td className="px-4 py-2.5">{sub?.code ?? '-'}</td>
+                        <td className="px-4 py-2.5 text-center">{r.type === 'RECOUNT' ? 'Recount' : 'Revaluation'}</td>
+                        <td className="px-4 py-2.5 text-center">
+                          {r.originalMarks}
+                          {r.revisedMarks !== undefined ? ` → ${r.revisedMarks} (${r.revisedGrade ?? ''})` : ''}
+                        </td>
+                        <td className="px-4 py-2.5 text-center">
+                          {r.feePaid ? <Badge tone="green">Paid</Badge> : <Badge tone="amber">Unpaid</Badge>}
+                        </td>
+                        <td className="px-4 py-2.5 text-center"><Badge tone={tone}>{r.status}</Badge></td>
+                        <td className="px-4 py-2.5 text-slate-500">{r.reviewRemarks ?? r.reason ?? '—'}</td>
+                        <td className="px-4 py-2.5 text-right">
+                          <div className="flex flex-wrap justify-end gap-1.5">
+                            {(r.status === 'Pending' || r.status === 'Paid') && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const res = reviewRevaluation(r.id, 'Approved');
+                                    setToast(res.message);
+                                  }}
+                                  className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+                                >
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const res = reviewRevaluation(r.id, 'Rejected', 'Rejected by Exam Cell');
+                                    setToast(res.message);
+                                  }}
+                                  className="rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                                >
+                                  Reject
+                                </button>
+                              </>
+                            )}
+                            {r.status === 'Approved' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRevalCompleteId(r.id);
+                                  setRevalMarksInput(String(r.originalMarks));
+                                }}
+                                className="rounded-md bg-[#0061F2] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#0052CC]"
+                              >
+                                Complete Revision
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </TableWrap>
+            )}
+          </Card>
+          <p className="text-[11px] text-slate-500">
+            Completing a revision updates the published marks record (original marks preserved), recomputes the grade from institutional
+            bands, increments the Marks Memo version, and notifies the student.
+          </p>
+        </div>
+      )}
+
       {/* SUPPLEMENTARY */}
       {tab === 'supplementary' && (
         <div className="space-y-6">
@@ -2652,6 +2763,57 @@ export default function ExaminationDashboardPage() {
             </div>
           </form>
         )}
+      </Modal>
+      <Modal
+        open={!!revalCompleteId}
+        onClose={() => setRevalCompleteId(null)}
+        title="Complete Revaluation / Recount Revision"
+        maxWidth="max-w-md"
+      >
+        {(() => {
+          const req = (state.revaluationRequests ?? []).find((r) => r.id === revalCompleteId);
+          const mark = req?.marksRecordId ? state.marksRecords.find((m) => m.id === req.marksRecordId) : undefined;
+          if (!req || !mark) return <p className="text-xs text-slate-500">Linked marks record not found.</p>;
+          return (
+            <form
+              className="space-y-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const res = completeRevaluation(req.id, Number(revalMarksInput));
+                setToast(res.message);
+                if (res.ok) {
+                  setRevalCompleteId(null);
+                  setRevalMarksInput('');
+                }
+              }}
+            >
+              <p className="text-xs text-slate-600">
+                Preserves original marks (<strong>{mark.originalMarks ?? mark.marksObtained}</strong>), recomputes the grade from
+                institutional bands, increments the Marks Memo version, and notifies the student.
+              </p>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Revised Marks (Max {mark.maxMarks})</label>
+                <input
+                  type="number"
+                  required
+                  min={0}
+                  max={mark.maxMarks}
+                  value={revalMarksInput}
+                  onChange={(e) => setRevalMarksInput(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setRevalCompleteId(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold">
+                  Cancel
+                </button>
+                <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]">
+                  Apply Revision & Bump Memo
+                </button>
+              </div>
+            </form>
+          );
+        })()}
       </Modal>
     </DashboardShell>
   );

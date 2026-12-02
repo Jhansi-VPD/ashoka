@@ -47,10 +47,30 @@ async function main() {
     update: {},
     create: { code: 'CSE', name: 'Computer Science & Engineering' },
   });
-  await prisma.department.upsert({
+  const deptEce = await prisma.department.upsert({
     where: { code: 'ECE' },
     update: {},
     create: { code: 'ECE', name: 'Electronics & Communication' },
+  });
+  const deptCai = await prisma.department.upsert({
+    where: { code: 'CAI' },
+    update: {},
+    create: { code: 'CAI', name: 'Computer Science & Artificial Intelligence' },
+  });
+  const deptCivil = await prisma.department.upsert({
+    where: { code: 'CIVIL' },
+    update: {},
+    create: { code: 'CIVIL', name: 'Civil Engineering' },
+  });
+  const deptMech = await prisma.department.upsert({
+    where: { code: 'MECH' },
+    update: {},
+    create: { code: 'MECH', name: 'Mechanical Engineering' },
+  });
+  const deptEee = await prisma.department.upsert({
+    where: { code: 'EEE' },
+    update: {},
+    create: { code: 'EEE', name: 'Electrical & Electronics Engineering' },
   });
 
   const ay25 = await prisma.academicYear.upsert({
@@ -74,6 +94,31 @@ async function main() {
     where: { code: 'CSE' },
     update: {},
     create: { code: 'CSE', name: 'Computer Science', courseId: courseBtech.id, departmentId: deptCse.id },
+  });
+  await prisma.branch.upsert({
+    where: { code: 'ECE' },
+    update: {},
+    create: { code: 'ECE', name: 'Electronics & Communication', courseId: courseBtech.id, departmentId: deptEce.id },
+  });
+  await prisma.branch.upsert({
+    where: { code: 'CAI' },
+    update: {},
+    create: { code: 'CAI', name: 'Computer Science & Artificial Intelligence', courseId: courseBtech.id, departmentId: deptCai.id },
+  });
+  await prisma.branch.upsert({
+    where: { code: 'CIVIL' },
+    update: {},
+    create: { code: 'CIVIL', name: 'Civil Engineering', courseId: courseBtech.id, departmentId: deptCivil.id },
+  });
+  await prisma.branch.upsert({
+    where: { code: 'MECH' },
+    update: {},
+    create: { code: 'MECH', name: 'Mechanical Engineering', courseId: courseBtech.id, departmentId: deptMech.id },
+  });
+  await prisma.branch.upsert({
+    where: { code: 'EEE' },
+    update: {},
+    create: { code: 'EEE', name: 'Electrical & Electronics Engineering', courseId: courseBtech.id, departmentId: deptEee.id },
   });
 
   const sem2 = await prisma.semester.upsert({
@@ -126,7 +171,7 @@ async function main() {
     create: { code: 'CS305E', name: 'Cloud Architecture (Elective)', credits: 3, branchId: branchCse.id, semesterId: sem3.id, isElective: true },
   });
 
-  // 3. Users (all 5 roles + College Admin permission tier)
+  // 3. Users (5 PRD roles)
   const usersSeed = [
     {
       email: 'student@ashoka.edu',
@@ -162,13 +207,6 @@ async function main() {
       name: 'Vikram Desai',
       role: UserRole.SUPER_ADMIN,
       permissions: ['student.view', 'student.create', 'faculty.manage', 'faculty.allocate', 'academic.configure', 'attendance.monitor', 'attendance.approve', 'request.approve', 'fee.oversight', 'user.manage', 'system.manage'],
-    },
-    {
-      email: 'collegeadmin@ashoka.edu',
-      pass: 'College@123',
-      name: 'Ananya Rao',
-      role: UserRole.COLLEGE_ADMIN,
-      permissions: ['student.view', 'student.create', 'faculty.manage', 'faculty.allocate', 'academic.configure', 'attendance.monitor', 'attendance.approve', 'request.approve', 'fee.oversight'],
     },
   ];
 

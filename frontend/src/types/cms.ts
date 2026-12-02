@@ -1,5 +1,4 @@
 export type Role = 'student' | 'faculty' | 'exam' | 'accounts' | 'admin';
-export type AdminLevel = 'super_admin' | 'college_admin';
 
 export interface UserAccount {
   id: string;
@@ -10,10 +9,10 @@ export interface UserAccount {
   gender?: 'Male' | 'Female' | string;
   avatarUrl?: string;
   role: Role;
-  adminLevel?: AdminLevel;
   refId: string;
   active: boolean;
   permissions: string[];
+  pushToken?: string;
 }
 
 export interface Department {
@@ -313,7 +312,7 @@ export interface StudentRequest {
 export interface FeeStructure {
   id: string;
   name: string;
-  category: 'Semester Fee' | 'Examination Fee' | 'Condonation Fee';
+  category: 'Semester Fee' | 'Examination Fee' | 'Condonation Fee' | 'Revaluation Fee';
   academicYearId: string;
   courseId: string;
   branchId: string;
@@ -330,7 +329,7 @@ export interface StudentFeeRecord {
   studentId: string;
   feeStructureId: string;
   feeName: string;
-  category: 'Semester Fee' | 'Examination Fee' | 'Condonation Fee';
+  category: 'Semester Fee' | 'Examination Fee' | 'Condonation Fee' | 'Revaluation Fee';
   academicYearId: string;
   semesterId: string;
   assignedAmount: number;
@@ -386,10 +385,14 @@ export interface PaymentOrder {
   amount: number;
   currency: 'INR';
   mode: 'dummy' | 'live';
-  status: 'Created' | 'Scanned' | 'Paid' | 'Failed';
+  status: 'Created' | 'Scanned' | 'Paid' | 'Failed' | 'Refunded';
   createdAt: string;
   paidAt?: string;
   feeName: string;
+  refundId?: string;
+  refundAmount?: number;
+  refundedAt?: string;
+  refundNote?: string;
 }
 
 export type ExamStatus =
@@ -560,6 +563,50 @@ export interface NotificationItem {
   readBy: string[];
 }
 
+export type NotificationChannel = 'IN_APP' | 'EMAIL' | 'SMS' | 'PUSH';
+
+export interface NotificationChannelsConfig {
+  IN_APP: boolean;
+  EMAIL: boolean;
+  SMS: boolean;
+  PUSH: boolean;
+}
+
+export interface NotificationDelivery {
+  id: string;
+  notificationId: string;
+  channel: NotificationChannel;
+  recipient: string;
+  status: 'Queued' | 'Delivered' | 'Skipped' | 'Failed';
+  providerMessageId?: string;
+  error?: string;
+  sentAt?: string;
+  createdAt: string;
+}
+
+export type RevaluationType = 'REVALUATION' | 'RECOUNT';
+
+export interface RevaluationRequest {
+  id: string;
+  studentId: string;
+  examId: string;
+  subjectId: string;
+  marksRecordId?: string;
+  type: RevaluationType;
+  status: 'Pending' | 'Paid' | 'Approved' | 'Rejected' | 'Completed';
+  originalMarks: number;
+  revisedMarks?: number;
+  revisedGrade?: string;
+  feeAmount: number;
+  feePaid: boolean;
+  feeRecordId?: string;
+  reason?: string;
+  reviewRemarks?: string;
+  reviewedBy?: string;
+  requestedAt: string;
+  completedAt?: string;
+}
+
 export interface AuditLog {
   id: string;
   actor: string;
@@ -592,6 +639,9 @@ export interface InstitutionSettings {
   resultApprovalRequired: boolean;
   examFeeAmount?: number;
   condonationFeeAmount?: number;
+  revaluationFeeAmount?: number;
+  revaluationWindowDays?: number;
+  notificationChannels?: NotificationChannelsConfig;
   gradeBands?: GradeBand[];
 }
 
@@ -653,7 +703,7 @@ export interface InternalAssessmentComponent {
   subjectId: string;
   semesterId: string;
   name: string;
-  componentType: 'ASSIGNMENT' | 'TEST' | 'PRACTICAL' | 'OTHER';
+  componentType: 'ASSIGNMENT' | 'TEST' | 'PRACTICAL' | 'PROJECT' | 'INTERNSHIP' | 'OTHER';
   maxMarks: number;
   weightagePct: number;
   createdBy: string;
@@ -769,6 +819,218 @@ export interface AssignmentEvaluation {
   history?: Array<{ previousMarks?: number; updatedMarks: number; changedBy: string; reason: string; changedAt: string }>;
 }
 
+export type CurriculumSemesterType = 'REGULAR' | 'ELECTIVE' | 'FINAL_YEAR';
+export type CurriculumComponentCategory = 'CORE' | 'ELECTIVE' | 'MAJOR_PROJECT' | 'INTERNSHIP';
+export type ProjectInternshipStatus =
+  | 'Configured'
+  | 'Submitted'
+  | 'Under Review'
+  | 'Approved'
+  | 'In Progress'
+  | 'Final Submitted'
+  | 'Evaluated';
+
+export interface CurriculumStructure {
+  id: string;
+  academicYearId: string;
+  courseId: string;
+  branchId?: string;
+  regulationName: string;
+  name: string;
+  isActive: boolean;
+}
+
+export interface CurriculumSemester {
+  id: string;
+  curriculumStructureId: string;
+  semesterId: string;
+  semesterNumber: number;
+  structureType: CurriculumSemesterType;
+  hasCoreSubjects: boolean;
+  hasElectives: boolean;
+  hasMajorProject: boolean;
+  hasInternship: boolean;
+  minElectives: number;
+  maxElectives: number;
+  selectionStartDate?: string;
+  selectionEndDate?: string;
+  changeDeadlineDate?: string;
+  notes?: string;
+}
+
+export interface CurriculumSubject {
+  id: string;
+  curriculumSemesterId: string;
+  subjectId: string;
+  category: CurriculumComponentCategory;
+  electiveGroupId?: string;
+  credits: number;
+  isMandatory: boolean;
+}
+
+export interface ElectiveGroup {
+  id: string;
+  curriculumSemesterId: string;
+  academicYearId: string;
+  courseId: string;
+  branchId: string;
+  semesterId: string;
+  name: string;
+  minSelections: number;
+  maxSelections: number;
+  selectionStartDate?: string;
+  selectionEndDate?: string;
+  changeDeadlineDate?: string;
+  isActive: boolean;
+}
+
+export interface ElectiveOption {
+  id: string;
+  electiveGroupId: string;
+  subjectId: string;
+  facultyId?: string;
+  maxCapacity?: number;
+  prerequisiteSubjectIds: string[];
+  isActive: boolean;
+}
+
+export interface StudentElectiveSelection {
+  id: string;
+  studentId: string;
+  semesterId: string;
+  electiveGroupId: string;
+  electiveOptionId: string;
+  subjectId: string;
+  status: 'Draft' | 'Submitted' | 'Confirmed' | 'Changed';
+  selectedAt: string;
+  confirmedBy?: string;
+  confirmedAt?: string;
+}
+
+export interface ElectiveChangeRequest {
+  id: string;
+  studentId: string;
+  semesterId: string;
+  electiveGroupId?: string;
+  currentSubjectId: string;
+  requestedSubjectId: string;
+  reason: string;
+  status: 'Pending' | 'Approved' | 'Rejected';
+  reviewedBy?: string;
+  reviewedAt?: string;
+  remarks?: string;
+  submittedAt: string;
+}
+
+export interface MajorProject {
+  id: string;
+  studentId: string;
+  academicYearId: string;
+  semesterId: string;
+  internalAssessmentComponentId?: string;
+  title: string;
+  description: string;
+  domain?: string;
+  status: ProjectInternshipStatus;
+  maxMarks: number;
+  marksAwarded?: number;
+  remarks?: string;
+  submittedAt: string;
+  evaluatedAt?: string;
+}
+
+export interface ProjectSupervisorAssignment {
+  id: string;
+  majorProjectId: string;
+  facultyId: string;
+  assignedBy: string;
+  assignedAt: string;
+  isActive: boolean;
+}
+
+export interface ProjectMilestone {
+  id: string;
+  majorProjectId: string;
+  title: string;
+  description?: string;
+  dueDate?: string;
+  status: 'Pending' | 'Completed';
+  sortOrder: number;
+}
+
+export interface ProjectSubmission {
+  id: string;
+  majorProjectId: string;
+  submissionType: 'PROPOSAL' | 'PROGRESS' | 'DELIVERABLE' | 'FINAL_REPORT';
+  fileName: string;
+  notes?: string;
+  submittedAt: string;
+}
+
+export interface ProjectReview {
+  id: string;
+  majorProjectId: string;
+  facultyId: string;
+  milestoneId?: string;
+  reviewDate: string;
+  feedback: string;
+  progressPct: number;
+  status: 'Satisfactory' | 'Needs Revision' | 'Approved';
+}
+
+export interface InternshipRecord {
+  id: string;
+  studentId: string;
+  academicYearId: string;
+  semesterId: string;
+  internalAssessmentComponentId?: string;
+  organizationName: string;
+  roleTitle: string;
+  location?: string;
+  startDate: string;
+  endDate: string;
+  durationWeeks: number;
+  externalMentorName?: string;
+  externalMentorContact?: string;
+  status: ProjectInternshipStatus;
+  verifiedBy?: string;
+  verifiedAt?: string;
+  maxMarks: number;
+  marksAwarded?: number;
+}
+
+export interface InternshipSupervisorAssignment {
+  id: string;
+  internshipRecordId: string;
+  facultyId: string;
+  assignedBy: string;
+  assignedAt: string;
+  isActive: boolean;
+}
+
+export interface InternshipSubmission {
+  id: string;
+  internshipRecordId: string;
+  documentType: 'OFFER_LETTER' | 'PROGRESS_LOG' | 'COMPLETION_CERTIFICATE' | 'FINAL_REPORT';
+  fileName: string;
+  notes?: string;
+  submittedAt: string;
+}
+
+export interface InternshipEvaluation {
+  id: string;
+  internshipRecordId: string;
+  evaluatorName: string;
+  supervisorMarks: number;
+  vivaMarks: number;
+  reportMarks: number;
+  totalMarks: number;
+  maxMarks: number;
+  feedback?: string;
+  finalized: boolean;
+  evaluatedAt: string;
+}
+
 export interface CmsState {
   users: UserAccount[];
   departments: Department[];
@@ -815,7 +1077,25 @@ export interface CmsState {
   assignmentSubmissions: AssignmentSubmission[];
   assignmentExtensions: AssignmentExtension[];
   assignmentEvaluations: AssignmentEvaluation[];
+  curriculumStructures?: CurriculumStructure[];
+  curriculumSemesters?: CurriculumSemester[];
+  curriculumSubjects?: CurriculumSubject[];
+  electiveGroups?: ElectiveGroup[];
+  electiveOptions?: ElectiveOption[];
+  studentElectiveSelections?: StudentElectiveSelection[];
+  electiveChangeRequests?: ElectiveChangeRequest[];
+  majorProjects?: MajorProject[];
+  projectSupervisors?: ProjectSupervisorAssignment[];
+  projectMilestones?: ProjectMilestone[];
+  projectSubmissions?: ProjectSubmission[];
+  projectReviews?: ProjectReview[];
+  internshipRecords?: InternshipRecord[];
+  internshipSupervisors?: InternshipSupervisorAssignment[];
+  internshipSubmissions?: InternshipSubmission[];
+  internshipEvaluations?: InternshipEvaluation[];
   notifications: NotificationItem[];
+  notificationDeliveries?: NotificationDelivery[];
+  revaluationRequests?: RevaluationRequest[];
   auditLogs: AuditLog[];
   settings: InstitutionSettings;
 }

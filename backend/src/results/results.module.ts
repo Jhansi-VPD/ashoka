@@ -20,6 +20,7 @@ import { computeGrade } from '../common/domain.util';
 import { buildPdfDocument } from '../common/pdf.util';
 import { getGradeBands, getRevaluationFeePaise, getRevaluationWindowDays } from '../common/settings.util';
 import { StorageService } from '../common/storage.module';
+import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
 
 class EnterMarkDto {
@@ -70,7 +71,8 @@ export class ResultsController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
-    private readonly storage: StorageService
+    private readonly storage: StorageService,
+    private readonly dispatcher: NotificationDispatchService
   ) {}
 
   @Roles(UserRole.EXAMINATION)
@@ -172,7 +174,7 @@ export class ResultsController {
     return this.prisma.marksRecord.updateMany({ where: { examId, status: MarksWorkflowStatus.SUBMITTED }, data: { status: MarksWorkflowStatus.REVIEWED } });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Post('examinations/:id/results/approve')
   async approveBatch(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
     const res = await this.prisma.marksRecord.updateMany({ where: { examId }, data: { status: MarksWorkflowStatus.APPROVED } });
@@ -188,7 +190,7 @@ export class ResultsController {
     return res;
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Post('examinations/:id/results/publish')
   async publishResults(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
     const marks = await this.prisma.marksRecord.findMany({ where: { examId } });
@@ -196,6 +198,7 @@ export class ResultsController {
 
     const studentIds = Array.from(new Set(marks.map((m) => m.studentId)));
     const memos: { studentId: string; memoNumber: string; documentUri: string }[] = [];
+    let publishNotificationId: string | null = null;
     await this.prisma.$transaction(async (tx) => {
       await tx.marksRecord.updateMany({ where: { examId }, data: { status: MarksWorkflowStatus.PUBLISHED } });
       await tx.examination.update({ where: { id: examId }, data: { status: ExamStatus.RESULTS_PUBLISHED } });
@@ -224,7 +227,7 @@ export class ResultsController {
         }
       }
 
-      await tx.notification.create({
+      const publishNotification = await tx.notification.create({
         data: {
           title: 'Official Results & Marks Memos Released',
           message: 'Your semester examination results and official Marks Memo are now available.',
@@ -233,10 +236,14 @@ export class ResultsController {
           createdBy: user.name,
         },
       });
+      publishNotificationId = publishNotification.id;
     });
 
     for (const memo of memos) {
       await this.renderMemoArtifact(examId, memo.studentId, memo.memoNumber, memo.documentUri);
+    }
+    if (publishNotificationId) {
+      await this.dispatcher.dispatch(publishNotificationId);
     }
 
     await this.audit.log({
@@ -251,7 +258,7 @@ export class ResultsController {
     return { publishedStudents: studentIds.length };
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Post('examinations/:id/results/correct-published')
   async correctPublishedResult(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Body() dto: CorrectPublishedDto) {
     const existing = await this.prisma.marksRecord.findUnique({
@@ -355,7 +362,7 @@ export class ResultsController {
     await this.storage.putObject(documentUri, pdf);
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Get('examinations/:id/results')
   getExamResults(@Param('id') examId: string) {
     return this.prisma.marksRecord.findMany({
@@ -498,7 +505,7 @@ export class ResultsController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Get('results/revaluation')
   listRevaluations(@Query('examId') examId?: string, @Query('status') status?: string, @Query('type') type?: string) {
     return this.prisma.revaluationRequest.findMany({
@@ -512,7 +519,7 @@ export class ResultsController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Post('results/revaluation/:id/review')
   async reviewRevaluation(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: RevaluationReviewDto) {
     const req = await this.prisma.revaluationRequest.findUnique({ where: { id } });
@@ -527,7 +534,7 @@ export class ResultsController {
       where: { id },
       data: { status: dto.decision, reviewRemarks: dto.remarks, reviewedBy: user.name },
     });
-    await this.prisma.notification.create({
+    const reviewNotification = await this.prisma.notification.create({
       data: {
         title: `Revaluation Request ${dto.decision}`,
         message: `Your ${req.type === 'RECOUNT' ? 'recount' : 'revaluation'} request was ${dto.decision.toLowerCase()}${dto.remarks ? `: ${dto.remarks}` : ''}.`,
@@ -537,6 +544,7 @@ export class ResultsController {
         createdBy: user.name,
       },
     });
+    await this.dispatcher.dispatch(reviewNotification.id);
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
@@ -549,7 +557,7 @@ export class ResultsController {
     return updated;
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Post('results/revaluation/:id/complete')
   async completeRevaluation(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: RevaluationCompleteDto) {
     const req = await this.prisma.revaluationRequest.findUnique({ where: { id }, include: { subject: true, examination: true } });
@@ -565,6 +573,7 @@ export class ResultsController {
     const bands = await getGradeBands(this.prisma);
     const { grade } = computeGrade(dto.revisedMarks, marks.maxMarks, bands);
     const typeLabel = req.type === 'RECOUNT' ? 'Recount' : 'Revaluation';
+    let completeNotificationId: string | null = null;
 
     await this.prisma.$transaction(async (tx) => {
       await tx.marksRecord.update({
@@ -588,7 +597,7 @@ export class ResultsController {
         where: { id },
         data: { revisedMarks: dto.revisedMarks, revisedGrade: grade, status: 'Completed', completedAt: new Date() },
       });
-      await tx.notification.create({
+      const completeNotification = await tx.notification.create({
         data: {
           title: `Result Revised After ${typeLabel}`,
           message: `Your ${req.subject.code} marks were revised from ${marks.marksObtained} to ${dto.revisedMarks} (grade ${grade}). An updated Marks Memo is available.`,
@@ -598,6 +607,7 @@ export class ResultsController {
           createdBy: user.name,
         },
       });
+      completeNotificationId = completeNotification.id;
     });
 
     await this.audit.log({
@@ -616,9 +626,12 @@ export class ResultsController {
     if (memo?.documentUri) {
       await this.renderMemoArtifact(req.examId, req.studentId, memo.memoNumber, memo.documentUri);
     }
+    if (completeNotificationId) {
+      await this.dispatcher.dispatch(completeNotificationId);
+    }
     return this.prisma.revaluationRequest.findUnique({ where: { id }, include: { subject: true, examination: true, feeRecord: true } });
   }
 }
 
-@Module({ controllers: [ResultsController] })
+@Module({ imports: [NotificationsModule], controllers: [ResultsController] })
 export class ResultsModule {}

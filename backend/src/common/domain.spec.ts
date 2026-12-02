@@ -9,6 +9,7 @@ import {
   computeWeightedOverallAttendance,
   computeWeightedSessionTotals,
   DEFAULT_ATTENDANCE_WEIGHTS,
+  defaultCurriculumSemesterType,
   detectClassTimetableConflicts,
   detectExamScheduleClashes,
   evaluateSubmissionWindow,
@@ -17,6 +18,7 @@ import {
   packExamSchedule,
   toCsv,
   validateAssignmentFileUpload,
+  validateElectiveSelectionRules,
   validateStudentRowInput,
 } from './domain.util';
 
@@ -165,5 +167,41 @@ describe('CMS Domain & Security Utilities', () => {
     const rooms = [{ capacity: 30 }, { capacity: 25 }];
     expect(computeEffectiveSeatingCapacity(rooms, 1)).toBe(55);
     expect(computeEffectiveSeatingCapacity(rooms, 2)).toBe(28);
+  });
+
+  it('enforces Sem 1-4 Regular, Sem 5-7 Elective, Sem 8 Final Year & elective validation rules', () => {
+    expect(defaultCurriculumSemesterType(1)).toBe('REGULAR');
+    expect(defaultCurriculumSemesterType(4)).toBe('REGULAR');
+    expect(defaultCurriculumSemesterType(5)).toBe('ELECTIVE');
+    expect(defaultCurriculumSemesterType(7)).toBe('ELECTIVE');
+    expect(defaultCurriculumSemesterType(8)).toBe('FINAL_YEAR');
+
+    const baseInput = {
+      studentSemesterId: 'sem-5',
+      studentCourseId: 'crs-btech',
+      studentBranchId: 'br-cse',
+      curriculumAllowsElectives: true,
+      group: {
+        semesterId: 'sem-5',
+        courseId: 'crs-btech',
+        branchId: 'br-cse',
+        minSelections: 1,
+        maxSelections: 1,
+        selectionStartDate: '2026-12-01',
+        selectionEndDate: '2026-12-15',
+      },
+      selectedOptionIds: ['opt-cloud'],
+      options: [
+        { id: 'opt-cloud', subjectId: 'sub-cloud', maxCapacity: 2, currentCount: 1, prerequisiteSubjectIds: ['sub-cn'] },
+        { id: 'opt-ai', subjectId: 'sub-ai', maxCapacity: 1, currentCount: 1, prerequisiteSubjectIds: [] },
+      ],
+      completedSubjectIds: ['sub-cn'],
+      todayIso: '2026-12-05',
+    };
+    expect(validateElectiveSelectionRules(baseInput)).toEqual({ ok: true });
+    expect(validateElectiveSelectionRules({ ...baseInput, curriculumAllowsElectives: false }).ok).toBe(false);
+    expect(validateElectiveSelectionRules({ ...baseInput, completedSubjectIds: [] }).ok).toBe(false);
+    expect(validateElectiveSelectionRules({ ...baseInput, selectedOptionIds: ['opt-ai'] }).ok).toBe(false);
+    expect(validateElectiveSelectionRules({ ...baseInput, todayIso: '2026-12-20' }).ok).toBe(false);
   });
 });

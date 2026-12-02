@@ -57,7 +57,7 @@ export class AdminController {
     };
   }
 
-  @Roles(UserRole.SUPER_ADMIN)
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Get('users')
   listUsers() {
     return this.prisma.user.findMany({
@@ -66,7 +66,7 @@ export class AdminController {
     });
   }
 
-  @Roles(UserRole.SUPER_ADMIN)
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Post('users')
   async createUser(@CurrentUser() user: AuthUser, @Body() dto: CreateUserDto) {
     const passwordHash = await bcrypt.hash(dto.password, 10);
@@ -92,7 +92,7 @@ export class AdminController {
     return created;
   }
 
-  @Roles(UserRole.SUPER_ADMIN)
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Patch('users/:id')
   async updateUser(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateUserDto) {
     const updated = await this.prisma.user.update({
@@ -118,7 +118,7 @@ export class AdminController {
     return this.prisma.institutionSetting.findMany({ orderBy: { key: 'asc' } });
   }
 
-  @Roles(UserRole.SUPER_ADMIN)
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Put('settings/:key')
   async updateSetting(@CurrentUser() user: AuthUser, @Param('key') key: string, @Body('value') value: unknown) {
     const saved = await this.prisma.institutionSetting.upsert({
@@ -148,7 +148,7 @@ export class AdminController {
     });
   }
 
-  @Roles(UserRole.SUPER_ADMIN)
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Get('system-health')
   async systemHealth() {
     let db = 'ok';

@@ -9,21 +9,28 @@ import {
   computeWeightedSessionTotals,
   DEFAULT_ATTENDANCE_STATUS_CONFIGS,
   DEFAULT_INITIAL_PASSWORD,
+  defaultCurriculumSemesterType,
   dummyRazorpaySignature,
   evaluateDualEligibility,
   formatRollNumberFromConfig,
   getStudentOutstandingFee,
   uid,
+  validateElectiveSelectionClient,
   validateStudentRegistrationFields,
 } from '@/lib/cmsUtils';
 import {
   AttendanceSession,
   CmsState,
+  CurriculumSemesterType,
   EligibilityRecord,
   ExamStatus,
   GradeBand,
   MarksRecord,
+  NotificationChannelsConfig,
+  NotificationDelivery,
   PaymentOrder,
+  RevaluationRequest,
+  RevaluationType,
   Role,
   Student,
   StudentImportBatch,
@@ -76,6 +83,11 @@ interface CmsContextValue {
     payment?: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string; upiRef: string };
   };
   verifyRazorpayPayment: (orderId: string, paymentId: string, signature: string) => { ok: boolean; message: string; receiptNumber?: string };
+  refundPayment: (orderId: string, amount?: number, reason?: string) => { ok: boolean; message: string };
+  requestRevaluation: (input: { examId: string; subjectId: string; type: RevaluationType; reason?: string }) => { ok: boolean; message: string };
+  reviewRevaluation: (id: string, decision: 'Approved' | 'Rejected', remarks?: string) => { ok: boolean; message: string };
+  completeRevaluation: (id: string, revisedMarks: number) => { ok: boolean; message: string };
+  dispatchNotification: (notificationId: string) => { ok: boolean; message: string; delivered: number; skipped: number };
   reconcileTransaction: (txId: string, note?: string) => string;
   runEligibilityForExam: (examId: string) => number;
   publishAssignmentEvaluation: (evaluationId: string, actorName?: string) => { ok: boolean; message: string };
@@ -115,6 +127,66 @@ interface CmsContextValue {
     }>,
     bulkMeta?: { fileName: string; totalRows: number; preErrors?: StudentImportErrorItem[] }
   ) => { ok: boolean; created: Student[]; errors: StudentImportErrorItem[]; batch?: StudentImportBatch; message: string };
+  createCurriculumStructure: (input: { academicYearId: string; courseId: string; branchId?: string; regulationName: string; name: string }) => { ok: boolean; message: string };
+  updateCurriculumSemester: (id: string, patch: Partial<{
+    structureType: CurriculumSemesterType;
+    hasCoreSubjects: boolean;
+    hasElectives: boolean;
+    hasMajorProject: boolean;
+    hasInternship: boolean;
+    minElectives: number;
+    maxElectives: number;
+    selectionStartDate: string;
+    selectionEndDate: string;
+    changeDeadlineDate: string;
+    notes: string;
+  }>) => void;
+  createElectiveGroup: (input: {
+    curriculumSemesterId: string;
+    name: string;
+    minSelections: number;
+    maxSelections: number;
+    selectionStartDate?: string;
+    selectionEndDate?: string;
+    changeDeadlineDate?: string;
+  }) => { ok: boolean; message: string };
+  addElectiveOption: (input: {
+    electiveGroupId: string;
+    subjectId: string;
+    facultyId?: string;
+    maxCapacity?: number;
+    prerequisiteSubjectIds?: string[];
+  }) => { ok: boolean; message: string };
+  submitStudentElectiveSelection: (input: { studentId: string; electiveGroupId: string; optionIds: string[] }) => { ok: boolean; message: string };
+  confirmElectiveSelections: (electiveGroupId?: string) => { ok: boolean; count: number; message: string };
+  submitElectiveChangeRequest: (input: {
+    studentId: string;
+    electiveGroupId?: string;
+    currentSubjectId: string;
+    requestedSubjectId: string;
+    reason: string;
+  }) => { ok: boolean; message: string };
+  reviewElectiveChangeRequest: (requestId: string, approve: boolean, remarks?: string) => { ok: boolean; message: string };
+  submitMajorProject: (input: { studentId: string; title: string; description: string; domain?: string }) => { ok: boolean; message: string };
+  assignProjectSupervisor: (majorProjectId: string, facultyId: string) => { ok: boolean; message: string };
+  addProjectMilestone: (majorProjectId: string, input: { title: string; description?: string; dueDate?: string }) => void;
+  submitProjectDeliverable: (majorProjectId: string, input: { submissionType: 'PROPOSAL' | 'PROGRESS' | 'DELIVERABLE' | 'FINAL_REPORT'; fileName: string; notes?: string }) => void;
+  addProjectReview: (majorProjectId: string, input: { facultyId: string; milestoneId?: string; reviewDate: string; feedback: string; progressPct: number; status: 'Satisfactory' | 'Needs Revision' | 'Approved' }) => void;
+  evaluateMajorProject: (majorProjectId: string, input: { marksAwarded: number; maxMarks: number; remarks?: string; componentId?: string }) => { ok: boolean; message: string };
+  submitInternshipRecord: (input: {
+    studentId: string;
+    organizationName: string;
+    roleTitle: string;
+    location?: string;
+    startDate: string;
+    endDate: string;
+    durationWeeks: number;
+    externalMentorName?: string;
+    externalMentorContact?: string;
+  }) => { ok: boolean; message: string };
+  verifyInternshipRecord: (internshipId: string, verified: boolean, facultyId?: string) => { ok: boolean; message: string };
+  submitInternshipDocument: (internshipId: string, input: { documentType: 'OFFER_LETTER' | 'PROGRESS_LOG' | 'COMPLETION_CERTIFICATE' | 'FINAL_REPORT'; fileName: string; notes?: string }) => void;
+  evaluateInternshipRecord: (internshipId: string, input: { supervisorMarks: number; vivaMarks: number; reportMarks: number; maxMarks: number; feedback?: string; finalized: boolean; componentId?: string }) => { ok: boolean; message: string };
 }
 
 const CmsContext = createContext<CmsContextValue | null>(null);
@@ -127,15 +199,38 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const id = window.setTimeout(() => {
       try {
+        let loadedUsers = INITIAL_CMS_STATE.users;
         const rawState = localStorage.getItem(STATE_KEY);
         if (rawState) {
           const parsed = JSON.parse(rawState) as Partial<CmsState>;
+          loadedUsers = [
+            ...INITIAL_CMS_STATE.users.filter((u) => !(parsed.users ?? []).some((pu) => pu.id === u.id)),
+            ...(parsed.users ?? []).filter((u) => u.id !== 'usr-college-admin'),
+          ];
           const mergedSemesters = [
             ...INITIAL_CMS_STATE.semesters.filter(
               (s) => !(parsed.semesters ?? []).some((ps) => ps.id === s.id)
             ),
             ...(parsed.semesters ?? []),
           ].sort((a, b) => a.number - b.number);
+          const mergedDepartments = [
+            ...INITIAL_CMS_STATE.departments.filter(
+              (d) => !(parsed.departments ?? []).some((pd) => pd.id === d.id)
+            ),
+            ...(parsed.departments ?? []),
+          ];
+          const mergedCourses = [
+            ...INITIAL_CMS_STATE.courses.filter(
+              (c) => !(parsed.courses ?? []).some((pc) => pc.id === c.id)
+            ),
+            ...(parsed.courses ?? []),
+          ];
+          const mergedBranches = [
+            ...INITIAL_CMS_STATE.branches.filter(
+              (b) => !(parsed.branches ?? []).some((pb) => pb.id === b.id)
+            ),
+            ...(parsed.branches ?? []),
+          ];
           const mergedBatches = [
             ...INITIAL_CMS_STATE.batches.filter(
               (b) => !(parsed.batches ?? []).some((pb) => pb.id === b.id)
@@ -148,12 +243,29 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
             ),
             ...(parsed.subjects ?? []),
           ];
+          const mergedStudents = [
+            ...INITIAL_CMS_STATE.students.filter(
+              (s) => !(parsed.students ?? []).some((ps) => ps.id === s.id)
+            ),
+            ...(parsed.students ?? []),
+          ];
+          const mergedIaComponents = [
+            ...INITIAL_CMS_STATE.internalAssessmentComponents.filter(
+              (c) => !(parsed.internalAssessmentComponents ?? []).some((pc) => pc.id === c.id)
+            ),
+            ...(parsed.internalAssessmentComponents ?? []),
+          ];
           setState({
             ...INITIAL_CMS_STATE,
             ...parsed,
+            users: loadedUsers,
+            departments: mergedDepartments,
+            courses: mergedCourses,
+            branches: mergedBranches,
             semesters: mergedSemesters,
             batches: mergedBatches,
             subjects: mergedSubjects,
+            students: mergedStudents,
             rollNumberConfigs: parsed.rollNumberConfigs ?? INITIAL_CMS_STATE.rollNumberConfigs,
             studentImportBatches: parsed.studentImportBatches ?? INITIAL_CMS_STATE.studentImportBatches,
             timetablePeriods: parsed.timetablePeriods ?? INITIAL_CMS_STATE.timetablePeriods,
@@ -161,7 +273,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
             classTimetableEntries: parsed.classTimetableEntries ?? INITIAL_CMS_STATE.classTimetableEntries,
             timetableChangeRequests: parsed.timetableChangeRequests ?? INITIAL_CMS_STATE.timetableChangeRequests,
             examDayAttendance: parsed.examDayAttendance ?? INITIAL_CMS_STATE.examDayAttendance,
-            internalAssessmentComponents: parsed.internalAssessmentComponents ?? INITIAL_CMS_STATE.internalAssessmentComponents,
+            internalAssessmentComponents: mergedIaComponents,
             internalAssessmentEntries: parsed.internalAssessmentEntries ?? INITIAL_CMS_STATE.internalAssessmentEntries,
             internalAssessmentResults: parsed.internalAssessmentResults ?? INITIAL_CMS_STATE.internalAssessmentResults,
             assignments: parsed.assignments ?? INITIAL_CMS_STATE.assignments,
@@ -169,12 +281,42 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
             assignmentSubmissions: parsed.assignmentSubmissions ?? INITIAL_CMS_STATE.assignmentSubmissions,
             assignmentExtensions: parsed.assignmentExtensions ?? INITIAL_CMS_STATE.assignmentExtensions,
             assignmentEvaluations: parsed.assignmentEvaluations ?? INITIAL_CMS_STATE.assignmentEvaluations,
+            curriculumStructures: parsed.curriculumStructures ?? INITIAL_CMS_STATE.curriculumStructures,
+            curriculumSemesters: parsed.curriculumSemesters ?? INITIAL_CMS_STATE.curriculumSemesters,
+            curriculumSubjects: parsed.curriculumSubjects ?? INITIAL_CMS_STATE.curriculumSubjects,
+            electiveGroups: parsed.electiveGroups ?? INITIAL_CMS_STATE.electiveGroups,
+            electiveOptions: parsed.electiveOptions ?? INITIAL_CMS_STATE.electiveOptions,
+            studentElectiveSelections: parsed.studentElectiveSelections ?? INITIAL_CMS_STATE.studentElectiveSelections,
+            electiveChangeRequests: parsed.electiveChangeRequests ?? INITIAL_CMS_STATE.electiveChangeRequests,
+            majorProjects: parsed.majorProjects ?? INITIAL_CMS_STATE.majorProjects,
+            projectSupervisors: parsed.projectSupervisors ?? INITIAL_CMS_STATE.projectSupervisors,
+            projectMilestones: parsed.projectMilestones ?? INITIAL_CMS_STATE.projectMilestones,
+            projectSubmissions: parsed.projectSubmissions ?? INITIAL_CMS_STATE.projectSubmissions,
+            projectReviews: parsed.projectReviews ?? INITIAL_CMS_STATE.projectReviews,
+            internshipRecords: parsed.internshipRecords ?? INITIAL_CMS_STATE.internshipRecords,
+            internshipSupervisors: parsed.internshipSupervisors ?? INITIAL_CMS_STATE.internshipSupervisors,
+            internshipSubmissions: parsed.internshipSubmissions ?? INITIAL_CMS_STATE.internshipSubmissions,
+            internshipEvaluations: parsed.internshipEvaluations ?? INITIAL_CMS_STATE.internshipEvaluations,
+            notificationDeliveries: parsed.notificationDeliveries ?? INITIAL_CMS_STATE.notificationDeliveries,
+            revaluationRequests: parsed.revaluationRequests ?? INITIAL_CMS_STATE.revaluationRequests,
             settings: { ...INITIAL_CMS_STATE.settings, ...(parsed.settings ?? {}) },
           });
         }
-        const rawUser = localStorage.getItem(USER_KEY);
+        // Always purge legacy persistent user sessions so fresh opens require sign-in.
+        try {
+          localStorage.removeItem(USER_KEY);
+        } catch {
+          // Ignore
+        }
+        const rawUser = sessionStorage.getItem(USER_KEY);
         if (rawUser) {
-          setCurrentUser(JSON.parse(rawUser));
+          const parsedUser = JSON.parse(rawUser) as UserAccount;
+          const activeAccount = loadedUsers.find((u) => u.id === parsedUser.id && u.active);
+          if (activeAccount) {
+            setCurrentUser({ ...activeAccount, password: '' });
+          } else {
+            sessionStorage.removeItem(USER_KEY);
+          }
         }
       } catch {
         // Fallback to initial seed on storage parse failure
@@ -209,18 +351,20 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     if (user.password !== password) {
       return { ok: false, error: 'Incorrect password. Please check your role credentials.' };
     }
-    setCurrentUser(user);
+    const sessionUser: UserAccount = { ...user, password: '' };
+    setCurrentUser(sessionUser);
     try {
-      localStorage.setItem(USER_KEY, JSON.stringify(user));
+      sessionStorage.setItem(USER_KEY, JSON.stringify(sessionUser));
     } catch {
       // Ignore
     }
-    return { ok: true, user };
+    return { ok: true, user: sessionUser };
   };
 
   const logout = () => {
     setCurrentUser(null);
     try {
+      sessionStorage.removeItem(USER_KEY);
       localStorage.removeItem(USER_KEY);
     } catch {
       // Ignore
@@ -260,9 +404,10 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         ...prev.auditLogs,
       ],
     }));
-    setCurrentUser(updatedUser);
+    const sessionUser: UserAccount = { ...updatedUser, password: '' };
+    setCurrentUser(sessionUser);
     try {
-      localStorage.setItem(USER_KEY, JSON.stringify(updatedUser));
+      sessionStorage.setItem(USER_KEY, JSON.stringify(sessionUser));
     } catch {
       // Ignore
     }
@@ -523,6 +668,12 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         receipts: nextReceipts,
         examRegistrations: nextRegistrations,
         eligibilityRecords: nextEligibility,
+        revaluationRequests:
+          outcome === 'Successful'
+            ? (prev.revaluationRequests ?? []).map((r) =>
+                r.feeRecordId === fee.id && r.status === 'Pending' ? { ...r, feePaid: true, status: 'Paid' as const } : r
+              )
+            : (prev.revaluationRequests ?? []),
         notifications: [
           {
             id: uid('notif'),
@@ -714,6 +865,9 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
           nextFeeRecords,
           fee.studentId,
           fee.category === 'Condonation Fee'
+        ),
+        revaluationRequests: (prev.revaluationRequests ?? []).map((r) =>
+          r.feeRecordId === fee.id && r.status === 'Pending' ? { ...r, feePaid: true, status: 'Paid' as const } : r
         ),
         notifications: [
           {
@@ -1286,6 +1440,985 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     };
   };
 
+  const DEFAULT_CHANNELS: NotificationChannelsConfig = { IN_APP: true, EMAIL: false, SMS: false, PUSH: false };
+
+  // In-portal deployment: IN_APP deliveries are recorded as Delivered; EMAIL/SMS/PUSH
+  // rows record Skipped (no external provider integrations).
+  const dispatchNotification = (
+    notificationId: string
+  ): { ok: boolean; message: string; delivered: number; skipped: number } => {
+    const notification = state.notifications.find((n) => n.id === notificationId);
+    if (!notification) return { ok: false, message: 'Notification not found.', delivered: 0, skipped: 0 };
+    const existing = (state.notificationDeliveries ?? []).filter((d) => d.notificationId === notificationId);
+    if (existing.length > 0) {
+      const delivered = existing.filter((d) => d.status === 'Delivered').length;
+      return { ok: true, message: `Dispatch already recorded (${delivered} delivered).`, delivered, skipped: existing.length - delivered };
+    }
+    const channels = state.settings.notificationChannels ?? DEFAULT_CHANNELS;
+    const ts = nowStr();
+    const rows: NotificationDelivery[] = [];
+    const recipients = state.users.filter(
+      (u) => u.active && notification.targetRoles.includes(u.role)
+    );
+    for (const u of recipients) {
+      const stu = u.role === 'student' ? state.students.find((s) => s.id === u.refId) : undefined;
+      const inScope =
+        u.role !== 'student' ||
+        !stu ||
+        ((!notification.targetCourseId || stu.courseId === notification.targetCourseId) &&
+          (!notification.targetBranchId || stu.branchId === notification.targetBranchId) &&
+          (!notification.targetSemesterId || stu.semesterId === notification.targetSemesterId) &&
+          (!notification.targetBatchId || stu.batchId === notification.targetBatchId));
+      if (!inScope) continue;
+      const push = (channel: NotificationDelivery['channel'], recipient: string, status: 'Delivered' | 'Skipped', error?: string) =>
+        rows.push({
+          id: uid('dlv'),
+          notificationId,
+          channel,
+          recipient,
+          status,
+          error,
+          sentAt: status === 'Delivered' ? ts : undefined,
+          createdAt: ts,
+        });
+      push('IN_APP', u.email, channels.IN_APP ? 'Delivered' : 'Skipped', channels.IN_APP ? undefined : 'IN_APP channel disabled in settings');
+      push(
+        'EMAIL',
+        u.email,
+        'Skipped',
+        channels.EMAIL ? 'External email provider not integrated (in-portal deployment)' : 'EMAIL channel disabled in settings'
+      );
+      push(
+        'SMS',
+        stu?.mobile ?? 'unavailable',
+        'Skipped',
+        !stu?.mobile
+          ? 'No mobile number on student record'
+          : channels.SMS
+            ? 'External SMS provider not integrated (in-portal deployment)'
+            : 'SMS channel disabled in settings'
+      );
+      push(
+        'PUSH',
+        u.pushToken ?? 'unavailable',
+        'Skipped',
+        !u.pushToken
+          ? 'No push token registered for user'
+          : channels.PUSH
+            ? 'External push provider not integrated (in-portal deployment)'
+            : 'PUSH channel disabled in settings'
+      );
+    }
+    const delivered = rows.filter((r) => r.status === 'Delivered').length;
+    updateState((prev) => ({
+      ...prev,
+      notificationDeliveries: [...rows, ...(prev.notificationDeliveries ?? [])],
+      auditLogs: [
+        {
+          id: uid('aud'),
+          actor: currentUser?.name ?? 'System',
+          role: currentUser?.role ?? 'system',
+          action: 'NOTIFICATION_DISPATCHED',
+          module: 'Notifications',
+          details: `"${notification.title}": ${recipients.length} recipient(s), ${delivered} IN_APP delivered, ${rows.length - delivered} skipped`,
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    return { ok: true, message: `Dispatch recorded: ${delivered} delivered, ${rows.length - delivered} skipped.`, delivered, skipped: rows.length - delivered };
+  };
+
+  const requestRevaluation = (input: { examId: string; subjectId: string; type: RevaluationType; reason?: string }) => {
+    const studentId = currentUser?.role === 'student' ? currentUser.refId : undefined;
+    if (!studentId) return { ok: false, message: 'Student profile not linked.' };
+    const marks = state.marksRecords.find(
+      (m) => m.examId === input.examId && m.studentId === studentId && m.subjectId === input.subjectId
+    );
+    if (!marks || marks.status !== 'Published') {
+      return { ok: false, message: 'No published marks record found for this exam/subject.' };
+    }
+    const exam = state.examinations.find((e) => e.id === input.examId);
+    if (!exam) return { ok: false, message: 'Examination not found.' };
+    const requests = state.revaluationRequests ?? [];
+    if (requests.some((r) => r.studentId === studentId && r.examId === input.examId && r.subjectId === input.subjectId && r.type === input.type)) {
+      return { ok: false, message: `A ${input.type === 'RECOUNT' ? 'recount' : 'revaluation'} request already exists for this subject.` };
+    }
+    const feeAmount = state.settings.revaluationFeeAmount ?? 1500;
+    const ts = nowStr();
+    const typeLabel = input.type === 'RECOUNT' ? 'Recount' : 'Revaluation';
+    const subject = state.subjects.find((s) => s.id === input.subjectId);
+    const feeRecordId = uid('sfr');
+    const structureId = uid('fs');
+    const newRequest: RevaluationRequest = {
+      id: uid('rev'),
+      studentId,
+      examId: input.examId,
+      subjectId: input.subjectId,
+      marksRecordId: marks.id,
+      type: input.type,
+      status: 'Pending',
+      originalMarks: marks.marksObtained,
+      feeAmount,
+      feePaid: false,
+      feeRecordId,
+      reason: input.reason,
+      requestedAt: ts,
+    };
+    updateState((prev) => {
+      const structures = [...prev.feeStructures];
+      const existingFs = structures.find((f) => f.category === 'Revaluation Fee' && f.semesterId === exam.semesterId);
+      const fsId = existingFs?.id ?? structureId;
+      if (!existingFs) {
+        structures.unshift({
+          id: structureId,
+          name: `Revaluation Fee — ${exam.name}`,
+          category: 'Revaluation Fee',
+          academicYearId: exam.academicYearId,
+          courseId: exam.courseId,
+          branchId: exam.branchId,
+          semesterId: exam.semesterId,
+          amount: feeAmount,
+          dueDate: exam.examEnd,
+          description: 'Revaluation / recount fee',
+          version: `v${structures.length + 1}.0`,
+          status: 'Active',
+        });
+      }
+      return {
+        ...prev,
+        feeStructures: structures,
+        studentFeeRecords: [
+          {
+            id: feeRecordId,
+            studentId,
+            feeStructureId: fsId,
+            feeName: `${typeLabel} Fee — ${subject?.code ?? subject?.name ?? input.subjectId}`,
+            category: 'Revaluation Fee',
+            academicYearId: exam.academicYearId,
+            semesterId: exam.semesterId,
+            assignedAmount: feeAmount,
+            paidAmount: 0,
+            outstandingAmount: feeAmount,
+            dueDate: exam.examEnd,
+            status: 'Unpaid',
+            createdAt: ts,
+          },
+          ...prev.studentFeeRecords,
+        ],
+        revaluationRequests: [newRequest, ...(prev.revaluationRequests ?? [])],
+        auditLogs: [
+          {
+            id: uid('aud'),
+            actor: currentUser?.name ?? 'Student',
+            role: currentUser?.role ?? 'student',
+            action: 'REVALUATION_REQUESTED',
+            module: 'Results',
+            details: `${typeLabel} for exam ${exam.name}, subject ${subject?.code ?? input.subjectId}; original marks ${marks.marksObtained}; fee ₹${feeAmount}`,
+            timestamp: ts,
+          },
+          ...prev.auditLogs,
+        ],
+      };
+    });
+    return { ok: true, message: `${typeLabel} request submitted. Pay the fee under Fees to move it to Exam Cell review.` };
+  };
+
+  const reviewRevaluation = (id: string, decision: 'Approved' | 'Rejected', remarks?: string) => {
+    const req = (state.revaluationRequests ?? []).find((r) => r.id === id);
+    if (!req) return { ok: false, message: 'Revaluation request not found.' };
+    if (req.status === 'Completed' || req.status === 'Rejected') {
+      return { ok: false, message: `Request already ${req.status.toLowerCase()}.` };
+    }
+    if (decision === 'Approved' && !req.feePaid) {
+      return { ok: false, message: 'Revaluation fee must be paid before approval.' };
+    }
+    const ts = nowStr();
+    const actor = currentUser?.name ?? 'Exam Cell';
+    updateState((prev) => ({
+      ...prev,
+      revaluationRequests: (prev.revaluationRequests ?? []).map((r) =>
+        r.id === id ? { ...r, status: decision, reviewRemarks: remarks, reviewedBy: actor } : r
+      ),
+      notifications: [
+        {
+          id: uid('notif'),
+          title: `Revaluation Request ${decision}`,
+          message: `Your ${req.type === 'RECOUNT' ? 'recount' : 'revaluation'} request was ${decision.toLowerCase()}${remarks ? `: ${remarks}` : ''}.`,
+          type: 'Exam',
+          targetRoles: ['student'],
+          targetStudentId: req.studentId,
+          createdBy: actor,
+          createdAt: ts,
+          readBy: [],
+        },
+        ...prev.notifications,
+      ],
+      auditLogs: [
+        {
+          id: uid('aud'),
+          actor,
+          role: currentUser?.role ?? 'exam',
+          action: 'REVALUATION_REVIEWED',
+          module: 'Results',
+          details: `Request ${id} -> ${decision}${remarks ? ` — ${remarks}` : ''}`,
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    return { ok: true, message: `Request ${decision.toLowerCase()}.` };
+  };
+
+  const completeRevaluation = (id: string, revisedMarks: number) => {
+    const req = (state.revaluationRequests ?? []).find((r) => r.id === id);
+    if (!req) return { ok: false, message: 'Revaluation request not found.' };
+    if (req.status !== 'Approved') {
+      return { ok: false, message: `Only approved requests can be completed (current: ${req.status}).` };
+    }
+    const marks = req.marksRecordId ? state.marksRecords.find((m) => m.id === req.marksRecordId) : undefined;
+    if (!marks) return { ok: false, message: 'Linked marks record not found.' };
+    if (revisedMarks < 0 || revisedMarks > marks.maxMarks) {
+      return { ok: false, message: `Marks must be between 0 and ${marks.maxMarks}.` };
+    }
+    const { grade } = computeGrade(revisedMarks, marks.maxMarks, state.settings.gradeBands);
+    const ts = nowStr();
+    const actor = currentUser?.name ?? 'Exam Cell';
+    const typeLabel = req.type === 'RECOUNT' ? 'Recount' : 'Revaluation';
+    updateState((prev) => ({
+      ...prev,
+      marksRecords: prev.marksRecords.map((m) =>
+        m.id === marks.id
+          ? {
+              ...m,
+              originalMarks: m.originalMarks ?? m.marksObtained,
+              marksObtained: revisedMarks,
+              grade,
+              correctionReason: `${typeLabel} revised from ${m.marksObtained} to ${revisedMarks}`,
+              memoVersion: (m.memoVersion ?? 1) + 1,
+            }
+          : m
+      ),
+      revaluationRequests: (prev.revaluationRequests ?? []).map((r) =>
+        r.id === id ? { ...r, revisedMarks, revisedGrade: grade, status: 'Completed', completedAt: ts } : r
+      ),
+      notifications: [
+        {
+          id: uid('notif'),
+          title: `Result Revised After ${typeLabel}`,
+          message: `Your marks were revised from ${marks.marksObtained} to ${revisedMarks} (grade ${grade}). An updated Marks Memo is available.`,
+          type: 'Exam',
+          targetRoles: ['student'],
+          targetStudentId: req.studentId,
+          createdBy: actor,
+          createdAt: ts,
+          readBy: [],
+        },
+        ...prev.notifications,
+      ],
+      auditLogs: [
+        {
+          id: uid('aud'),
+          actor,
+          role: currentUser?.role ?? 'exam',
+          action: 'REVALUATION_COMPLETED',
+          module: 'Results',
+          details: `${typeLabel}: ${marks.marksObtained} -> ${revisedMarks} (grade ${grade})`,
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    return { ok: true, message: `Marks revised to ${revisedMarks} (grade ${grade}).` };
+  };
+
+  const refundPayment = (orderId: string, amount?: number, reason?: string) => {
+    const order = (state.paymentOrders ?? []).find((o) => o.orderId === orderId);
+    if (!order) return { ok: false, message: 'Payment order not found.' };
+    if (order.status !== 'Paid') {
+      return { ok: false, message: `Only paid orders can be refunded (current: ${order.status}).` };
+    }
+    const fee = state.studentFeeRecords.find((f) => f.id === order.studentFeeRecordId);
+    if (!fee) return { ok: false, message: 'Fee record not found.' };
+    const already = order.refundAmount ?? 0;
+    const refundAmount = Math.min(amount ?? order.amount, order.amount - already);
+    if (refundAmount <= 0) return { ok: false, message: 'Order is already fully refunded.' };
+    const ts = nowStr();
+    const actor = currentUser?.name ?? 'Accounts';
+    const refundId = `rfnd_dummy_${Math.random().toString(36).slice(2, 12)}${Math.random().toString(36).slice(2, 6)}`;
+    const paidAfter = Math.max(0, fee.paidAmount - refundAmount);
+    const outstandingAfter = fee.assignedAmount - paidAfter;
+    const feeStatus: 'Unpaid' | 'Partial' | 'Paid' = outstandingAfter <= 0 ? 'Paid' : paidAfter > 0 ? 'Partial' : 'Unpaid';
+    updateState((prev) => ({
+      ...prev,
+      paymentOrders: (prev.paymentOrders ?? []).map((o) =>
+        o.orderId === orderId
+          ? { ...o, status: 'Refunded' as const, refundId, refundAmount: already + refundAmount, refundedAt: ts, refundNote: reason }
+          : o
+      ),
+      studentFeeRecords: prev.studentFeeRecords.map((f) =>
+        f.id === fee.id ? { ...f, paidAmount: paidAfter, outstandingAmount: outstandingAfter, status: feeStatus } : f
+      ),
+      notifications: [
+        {
+          id: uid('notif'),
+          title: 'Payment Refunded',
+          message: `Refund ${refundId} of ₹${refundAmount} was issued for ${fee.feeName}.`,
+          type: 'Fee',
+          targetRoles: ['student', 'accounts'],
+          targetStudentId: order.studentId,
+          createdBy: actor,
+          createdAt: ts,
+          readBy: [],
+        },
+        ...prev.notifications,
+      ],
+      auditLogs: [
+        {
+          id: uid('aud'),
+          actor,
+          role: currentUser?.role ?? 'accounts',
+          action: 'REFUND_ISSUED',
+          module: 'Accounts',
+          details: `${refundId} (₹${refundAmount}) for ${orderId}: ${reason ?? 'no reason given'}`,
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    return { ok: true, message: `Refund ${refundId} issued (₹${refundAmount}).` };
+  };
+
+  // ---- CURRICULUM, ELECTIVE (SEM 5-7) & SEMESTER 8 (PROJECT + INTERNSHIP) ACTIONS ----
+
+  const createCurriculumStructure: CmsContextValue['createCurriculumStructure'] = (input) => {
+    const structureId = uid('curr');
+    const csemRows = state.semesters
+      .slice()
+      .sort((a, b) => a.number - b.number)
+      .map((sem) => {
+        const structureType = defaultCurriculumSemesterType(sem.number);
+        return {
+          id: uid('csem'),
+          curriculumStructureId: structureId,
+          semesterId: sem.id,
+          semesterNumber: sem.number,
+          structureType,
+          hasCoreSubjects: structureType !== 'FINAL_YEAR',
+          hasElectives: structureType === 'ELECTIVE',
+          hasMajorProject: structureType === 'FINAL_YEAR',
+          hasInternship: structureType === 'FINAL_YEAR',
+          minElectives: structureType === 'ELECTIVE' ? 1 : 0,
+          maxElectives: structureType === 'ELECTIVE' ? 2 : 0,
+        };
+      });
+    updateState((prev) => ({
+      ...prev,
+      curriculumStructures: [
+        ...(prev.curriculumStructures ?? []),
+        { id: structureId, ...input, isActive: true },
+      ],
+      curriculumSemesters: [...(prev.curriculumSemesters ?? []), ...csemRows],
+    }));
+    addAudit('CREATE_CURRICULUM', 'Curriculum', `Created ${input.name} (${input.regulationName})`);
+    return { ok: true, message: `Curriculum "${input.name}" initialized for Semesters 1–8.` };
+  };
+
+  const updateCurriculumSemester: CmsContextValue['updateCurriculumSemester'] = (id, patch) => {
+    updateState((prev) => ({
+      ...prev,
+      curriculumSemesters: (prev.curriculumSemesters ?? []).map((cs) => (cs.id === id ? { ...cs, ...patch } : cs)),
+    }));
+    addAudit('UPDATE_CURRICULUM_SEMESTER', 'Curriculum', `Updated curriculum semester ${id}`);
+  };
+
+  const createElectiveGroup: CmsContextValue['createElectiveGroup'] = (input) => {
+    const cs = (state.curriculumSemesters ?? []).find((c) => c.id === input.curriculumSemesterId);
+    const struct = (state.curriculumStructures ?? []).find((st) => st.id === cs?.curriculumStructureId);
+    if (!cs || !struct) return { ok: false, message: 'Curriculum semester not found.' };
+    if (!cs.hasElectives || cs.structureType !== 'ELECTIVE') {
+      return { ok: false, message: `Semester ${cs.semesterNumber} is ${cs.structureType}; electives are only enabled for Semesters 5–7.` };
+    }
+    if (!struct.branchId) return { ok: false, message: 'Select a branch on the curriculum structure first.' };
+    if (input.maxSelections < input.minSelections) {
+      return { ok: false, message: 'Max selections must be greater than or equal to min selections.' };
+    }
+    const id = uid('egrp');
+    updateState((prev) => ({
+      ...prev,
+      electiveGroups: [
+        ...(prev.electiveGroups ?? []),
+        {
+          id,
+          curriculumSemesterId: cs.id,
+          academicYearId: struct.academicYearId,
+          courseId: struct.courseId,
+          branchId: struct.branchId!,
+          semesterId: cs.semesterId,
+          name: input.name.trim(),
+          minSelections: input.minSelections,
+          maxSelections: input.maxSelections,
+          selectionStartDate: input.selectionStartDate ?? cs.selectionStartDate,
+          selectionEndDate: input.selectionEndDate ?? cs.selectionEndDate,
+          changeDeadlineDate: input.changeDeadlineDate ?? cs.changeDeadlineDate,
+          isActive: true,
+        },
+      ],
+    }));
+    addAudit('CREATE_ELECTIVE_GROUP', 'Electives', `Created ${input.name} on Semester ${cs.semesterNumber}`);
+    return { ok: true, message: `Elective group "${input.name}" created.` };
+  };
+
+  const addElectiveOption: CmsContextValue['addElectiveOption'] = (input) => {
+    const existing = (state.electiveOptions ?? []).some(
+      (o) => o.electiveGroupId === input.electiveGroupId && o.subjectId === input.subjectId
+    );
+    if (existing) return { ok: false, message: 'Subject is already mapped to this elective group.' };
+    updateState((prev) => ({
+      ...prev,
+      electiveOptions: [
+        ...(prev.electiveOptions ?? []),
+        {
+          id: uid('eopt'),
+          electiveGroupId: input.electiveGroupId,
+          subjectId: input.subjectId,
+          facultyId: input.facultyId || undefined,
+          maxCapacity: input.maxCapacity,
+          prerequisiteSubjectIds: input.prerequisiteSubjectIds ?? [],
+          isActive: true,
+        },
+      ],
+    }));
+    addAudit('ADD_ELECTIVE_OPTION', 'Electives', `Mapped subject ${input.subjectId} to group ${input.electiveGroupId}`);
+    return { ok: true, message: 'Elective option added to group.' };
+  };
+
+  const submitStudentElectiveSelection: CmsContextValue['submitStudentElectiveSelection'] = ({
+    studentId,
+    electiveGroupId,
+    optionIds,
+  }) => {
+    const stu = state.students.find((s) => s.id === studentId);
+    const group = (state.electiveGroups ?? []).find((g) => g.id === electiveGroupId);
+    const curSem = (state.curriculumSemesters ?? []).find((cs) => cs.id === group?.curriculumSemesterId);
+    if (!stu || !group) return { ok: false, message: 'Student or elective group not found.' };
+    const options = (state.electiveOptions ?? []).filter((o) => o.electiveGroupId === group.id && o.isActive);
+    const selections = state.studentElectiveSelections ?? [];
+    const check = validateElectiveSelectionClient({
+      studentSemesterId: stu.semesterId,
+      studentCourseId: stu.courseId,
+      studentBranchId: stu.branchId,
+      curriculumAllowsElectives: Boolean(curSem?.hasElectives && curSem.structureType === 'ELECTIVE'),
+      group,
+      selectedOptionIds: optionIds,
+      options: options.map((o) => ({
+        id: o.id,
+        subjectId: o.subjectId,
+        maxCapacity: o.maxCapacity,
+        currentCount: selections.filter((s) => s.electiveOptionId === o.id && s.status !== 'Changed').length,
+        prerequisiteSubjectIds: o.prerequisiteSubjectIds,
+        alreadySelectedByStudent: selections.some(
+          (s) => s.studentId === stu.id && s.electiveOptionId === o.id && s.status !== 'Changed'
+        ),
+      })),
+      completedSubjectIds: stu.enrolledSubjectIds,
+    });
+    if (!check.ok) return { ok: false, message: check.reason ?? 'Validation failed.' };
+
+    const ts = nowStr();
+    const chosen = Array.from(new Set(optionIds))
+      .map((optId) => options.find((o) => o.id === optId)!)
+      .map((opt) => ({
+        id: uid('esel'),
+        studentId: stu.id,
+        semesterId: stu.semesterId,
+        electiveGroupId: group.id,
+        electiveOptionId: opt.id,
+        subjectId: opt.subjectId,
+        status: 'Submitted' as const,
+        selectedAt: ts,
+      }));
+    updateState((prev) => ({
+      ...prev,
+      studentElectiveSelections: [
+        ...(prev.studentElectiveSelections ?? []).filter(
+          (s) => !(s.studentId === stu.id && s.electiveGroupId === group.id && (s.status === 'Submitted' || s.status === 'Draft'))
+        ),
+        ...chosen,
+      ],
+    }));
+    addAudit('SUBMIT_ELECTIVES', 'Electives', `${stu.rollNumber} submitted ${chosen.length} choice(s) for ${group.name}`);
+    return { ok: true, message: `Submitted ${chosen.length} elective selection(s) for Admin confirmation.` };
+  };
+
+  const confirmElectiveSelections: CmsContextValue['confirmElectiveSelections'] = (electiveGroupId) => {
+    const actor = currentUser?.name ?? 'Admin';
+    const ts = nowStr();
+    const pending = (state.studentElectiveSelections ?? []).filter(
+      (s) => s.status === 'Submitted' && (!electiveGroupId || s.electiveGroupId === electiveGroupId)
+    );
+    if (pending.length === 0) return { ok: false, count: 0, message: 'No pending submitted selections to confirm.' };
+
+    updateState((prev) => ({
+      ...prev,
+      studentElectiveSelections: (prev.studentElectiveSelections ?? []).map((s) =>
+        s.status === 'Submitted' && (!electiveGroupId || s.electiveGroupId === electiveGroupId)
+          ? { ...s, status: 'Confirmed', confirmedBy: actor, confirmedAt: ts }
+          : s
+      ),
+      students: prev.students.map((stu) => {
+        const addedIds = pending.filter((p) => p.studentId === stu.id).map((p) => p.subjectId);
+        if (addedIds.length === 0) return stu;
+        return {
+          ...stu,
+          enrolledSubjectIds: Array.from(new Set([...stu.enrolledSubjectIds, ...addedIds])),
+        };
+      }),
+    }));
+    addAudit('CONFIRM_ELECTIVES', 'Electives', `Confirmed ${pending.length} elective selection(s) and updated enrolments`);
+    return { ok: true, count: pending.length, message: `Confirmed ${pending.length} selection(s) & created enrolments.` };
+  };
+
+  const submitElectiveChangeRequest: CmsContextValue['submitElectiveChangeRequest'] = (input) => {
+    const stu = state.students.find((s) => s.id === input.studentId);
+    if (!stu) return { ok: false, message: 'Student not found.' };
+    if (input.currentSubjectId === input.requestedSubjectId) {
+      return { ok: false, message: 'Requested elective must differ from current elective.' };
+    }
+    const group = input.electiveGroupId
+      ? (state.electiveGroups ?? []).find((g) => g.id === input.electiveGroupId)
+      : undefined;
+    const today = new Date().toISOString().slice(0, 10);
+    if (group?.changeDeadlineDate && today > group.changeDeadlineDate) {
+      return { ok: false, message: `Elective change deadline (${group.changeDeadlineDate}) has passed.` };
+    }
+    const ts = nowStr();
+    updateState((prev) => ({
+      ...prev,
+      electiveChangeRequests: [
+        {
+          id: uid('ecr'),
+          studentId: stu.id,
+          semesterId: stu.semesterId,
+          electiveGroupId: input.electiveGroupId,
+          currentSubjectId: input.currentSubjectId,
+          requestedSubjectId: input.requestedSubjectId,
+          reason: input.reason.trim(),
+          status: 'Pending',
+          submittedAt: ts,
+        },
+        ...(prev.electiveChangeRequests ?? []),
+      ],
+    }));
+    addAudit('REQUEST_ELECTIVE_CHANGE', 'Electives', `${stu.rollNumber} requested elective swap`);
+    return { ok: true, message: 'Elective change request submitted for Admin approval.' };
+  };
+
+  const reviewElectiveChangeRequest: CmsContextValue['reviewElectiveChangeRequest'] = (requestId, approve, remarks) => {
+    const req = (state.electiveChangeRequests ?? []).find((r) => r.id === requestId);
+    if (!req) return { ok: false, message: 'Elective change request not found.' };
+    if (req.status !== 'Pending') return { ok: false, message: 'Request already processed.' };
+    const actor = currentUser?.name ?? 'Admin';
+    const ts = nowStr();
+    updateState((prev) => ({
+      ...prev,
+      electiveChangeRequests: (prev.electiveChangeRequests ?? []).map((r) =>
+        r.id === requestId
+          ? {
+              ...r,
+              status: approve ? 'Approved' : 'Rejected',
+              reviewedBy: actor,
+              reviewedAt: ts,
+              remarks: remarks?.trim() || (approve ? 'Approved; historical records preserved.' : 'Rejected'),
+            }
+          : r
+      ),
+      students: approve
+        ? prev.students.map((stu) =>
+            stu.id === req.studentId
+              ? {
+                  ...stu,
+                  enrolledSubjectIds: Array.from(
+                    new Set([
+                      ...stu.enrolledSubjectIds.filter((id) => id !== req.currentSubjectId),
+                      req.requestedSubjectId,
+                    ])
+                  ),
+                  profileHistory: [
+                    {
+                      id: uid('ph'),
+                      field: 'Elective Enrolment',
+                      previousValue: prev.subjects.find((x) => x.id === req.currentSubjectId)?.code ?? req.currentSubjectId,
+                      newValue: prev.subjects.find((x) => x.id === req.requestedSubjectId)?.code ?? req.requestedSubjectId,
+                      modifiedBy: actor,
+                      modifiedAt: ts,
+                    },
+                    ...stu.profileHistory,
+                  ],
+                }
+              : stu
+          )
+        : prev.students,
+      studentElectiveSelections: approve
+        ? (prev.studentElectiveSelections ?? []).map((sel) =>
+            sel.studentId === req.studentId && sel.subjectId === req.currentSubjectId
+              ? { ...sel, status: 'Changed' }
+              : sel
+          )
+        : prev.studentElectiveSelections,
+    }));
+    addAudit(
+      approve ? 'APPROVE_ELECTIVE_CHANGE' : 'REJECT_ELECTIVE_CHANGE',
+      'Electives',
+      `${req.studentId}: ${req.currentSubjectId} -> ${req.requestedSubjectId}`
+    );
+    return { ok: true, message: approve ? 'Elective change approved & enrolment updated.' : 'Elective change request rejected.' };
+  };
+
+  const submitMajorProject: CmsContextValue['submitMajorProject'] = (input) => {
+    const stu = state.students.find((s) => s.id === input.studentId);
+    const sem = state.semesters.find((s) => s.id === stu?.semesterId);
+    if (!stu || !sem) return { ok: false, message: 'Student not found.' };
+    if (sem.number !== 8) {
+      return { ok: false, message: 'Major Project is configured exclusively for Semester 8.' };
+    }
+    const existing = (state.majorProjects ?? []).find((p) => p.studentId === stu.id && p.semesterId === stu.semesterId);
+    const id = existing?.id ?? uid('mproj');
+    const ts = nowStr();
+    const defaultComp = state.internalAssessmentComponents.find(
+      (c) => c.semesterId === stu.semesterId && c.componentType === 'PROJECT'
+    );
+    updateState((prev) => ({
+      ...prev,
+      majorProjects: existing
+        ? (prev.majorProjects ?? []).map((p) =>
+            p.id === id
+              ? { ...p, title: input.title.trim(), description: input.description.trim(), domain: input.domain?.trim(), status: 'Submitted' }
+              : p
+          )
+        : [
+            {
+              id,
+              studentId: stu.id,
+              academicYearId: stu.academicYearId,
+              semesterId: stu.semesterId,
+              internalAssessmentComponentId: defaultComp?.id,
+              title: input.title.trim(),
+              description: input.description.trim(),
+              domain: input.domain?.trim(),
+              status: 'Submitted',
+              maxMarks: defaultComp?.maxMarks ?? 100,
+              submittedAt: ts,
+            },
+            ...(prev.majorProjects ?? []),
+          ],
+    }));
+    addAudit('SUBMIT_MAJOR_PROJECT', 'Semester8', `${stu.rollNumber} submitted Major Project proposal`);
+    return { ok: true, message: 'Major Project proposal submitted.' };
+  };
+
+  const assignProjectSupervisor: CmsContextValue['assignProjectSupervisor'] = (majorProjectId, facultyId) => {
+    const actor = currentUser?.name ?? 'Admin';
+    const ts = nowStr();
+    updateState((prev) => ({
+      ...prev,
+      projectSupervisors: [
+        ...(prev.projectSupervisors ?? []).map((s) =>
+          s.majorProjectId === majorProjectId ? { ...s, isActive: false } : s
+        ),
+        { id: uid('psup'), majorProjectId, facultyId, assignedBy: actor, assignedAt: ts, isActive: true },
+      ],
+      majorProjects: (prev.majorProjects ?? []).map((p) =>
+        p.id === majorProjectId && p.status === 'Submitted' ? { ...p, status: 'In Progress' } : p
+      ),
+    }));
+    addAudit('ASSIGN_PROJECT_SUPERVISOR', 'Semester8', `Assigned supervisor ${facultyId} to project ${majorProjectId}`);
+    return { ok: true, message: 'Project supervisor assigned.' };
+  };
+
+  const addProjectMilestone: CmsContextValue['addProjectMilestone'] = (majorProjectId, input) => {
+    const existingCount = (state.projectMilestones ?? []).filter((m) => m.majorProjectId === majorProjectId).length;
+    updateState((prev) => ({
+      ...prev,
+      projectMilestones: [
+        ...(prev.projectMilestones ?? []),
+        {
+          id: uid('pmil'),
+          majorProjectId,
+          title: input.title.trim(),
+          description: input.description?.trim(),
+          dueDate: input.dueDate,
+          status: 'Pending',
+          sortOrder: existingCount + 1,
+        },
+      ],
+    }));
+  };
+
+  const submitProjectDeliverable: CmsContextValue['submitProjectDeliverable'] = (majorProjectId, input) => {
+    const ts = nowStr();
+    updateState((prev) => ({
+      ...prev,
+      projectSubmissions: [
+        {
+          id: uid('psub'),
+          majorProjectId,
+          submissionType: input.submissionType,
+          fileName: input.fileName.trim(),
+          notes: input.notes?.trim(),
+          submittedAt: ts,
+        },
+        ...(prev.projectSubmissions ?? []),
+      ],
+      majorProjects:
+        input.submissionType === 'FINAL_REPORT'
+          ? (prev.majorProjects ?? []).map((p) => (p.id === majorProjectId ? { ...p, status: 'Final Submitted' } : p))
+          : prev.majorProjects,
+    }));
+    addAudit('SUBMIT_PROJECT_FILE', 'Semester8', `Uploaded ${input.submissionType}: ${input.fileName}`);
+  };
+
+  const addProjectReview: CmsContextValue['addProjectReview'] = (majorProjectId, input) => {
+    updateState((prev) => ({
+      ...prev,
+      projectReviews: [
+        {
+          id: uid('prev'),
+          majorProjectId,
+          facultyId: input.facultyId,
+          milestoneId: input.milestoneId,
+          reviewDate: input.reviewDate,
+          feedback: input.feedback.trim(),
+          progressPct: Math.min(100, Math.max(0, input.progressPct)),
+          status: input.status,
+        },
+        ...(prev.projectReviews ?? []),
+      ],
+      projectMilestones:
+        input.milestoneId && input.status === 'Approved'
+          ? (prev.projectMilestones ?? []).map((m) => (m.id === input.milestoneId ? { ...m, status: 'Completed' } : m))
+          : prev.projectMilestones,
+    }));
+    addAudit('ADD_PROJECT_REVIEW', 'Semester8', `Recorded project review (${input.progressPct}%)`);
+  };
+
+  const evaluateMajorProject: CmsContextValue['evaluateMajorProject'] = (majorProjectId, input) => {
+    const proj = (state.majorProjects ?? []).find((p) => p.id === majorProjectId);
+    if (!proj) return { ok: false, message: 'Major Project not found.' };
+    if (input.marksAwarded < 0 || input.marksAwarded > input.maxMarks) {
+      return { ok: false, message: `Marks must be between 0 and ${input.maxMarks}.` };
+    }
+    const actor = currentUser?.name ?? 'Faculty';
+    const ts = nowStr();
+    const compId =
+      input.componentId ??
+      proj.internalAssessmentComponentId ??
+      state.internalAssessmentComponents.find((c) => c.semesterId === proj.semesterId && c.componentType === 'PROJECT')?.id;
+    updateState((prev) => ({
+      ...prev,
+      majorProjects: (prev.majorProjects ?? []).map((p) =>
+        p.id === majorProjectId
+          ? {
+              ...p,
+              marksAwarded: input.marksAwarded,
+              maxMarks: input.maxMarks,
+              remarks: input.remarks?.trim(),
+              internalAssessmentComponentId: compId,
+              status: 'Evaluated',
+              evaluatedAt: ts,
+            }
+          : p
+      ),
+    }));
+    const comp = state.internalAssessmentComponents.find((c) => c.id === compId);
+    if (comp) {
+      syncInternalComponentEntry({
+        componentId: comp.id,
+        studentId: proj.studentId,
+        subjectId: comp.subjectId,
+        semesterId: proj.semesterId,
+        sourceAssignmentId: `proj-${proj.id}`,
+        maxMarks: input.maxMarks,
+        marksAwarded: input.marksAwarded,
+        remarks: `Major Project: ${proj.title}`,
+        actorName: actor,
+      });
+    }
+    addAudit('EVALUATE_MAJOR_PROJECT', 'Semester8', `Awarded ${input.marksAwarded}/${input.maxMarks} for ${proj.title}`);
+    return { ok: true, message: comp ? `Evaluated (${input.marksAwarded}/${input.maxMarks}) & synced to Internal Assessment.` : `Evaluated (${input.marksAwarded}/${input.maxMarks}).` };
+  };
+
+  const submitInternshipRecord: CmsContextValue['submitInternshipRecord'] = (input) => {
+    const stu = state.students.find((s) => s.id === input.studentId);
+    const sem = state.semesters.find((s) => s.id === stu?.semesterId);
+    if (!stu || !sem) return { ok: false, message: 'Student not found.' };
+    if (sem.number !== 8) return { ok: false, message: 'Internship module applies to Semester 8.' };
+    const existing = (state.internshipRecords ?? []).find((r) => r.studentId === stu.id && r.semesterId === stu.semesterId);
+    const id = existing?.id ?? uid('intern');
+    const defaultComp = state.internalAssessmentComponents.find(
+      (c) => c.semesterId === stu.semesterId && c.componentType === 'INTERNSHIP'
+    );
+    updateState((prev) => ({
+      ...prev,
+      internshipRecords: existing
+        ? (prev.internshipRecords ?? []).map((r) =>
+            r.id === id
+              ? {
+                  ...r,
+                  organizationName: input.organizationName.trim(),
+                  roleTitle: input.roleTitle.trim(),
+                  location: input.location?.trim(),
+                  startDate: input.startDate,
+                  endDate: input.endDate,
+                  durationWeeks: input.durationWeeks,
+                  externalMentorName: input.externalMentorName?.trim(),
+                  externalMentorContact: input.externalMentorContact?.trim(),
+                  status: 'Submitted',
+                }
+              : r
+          )
+        : [
+            {
+              id,
+              studentId: stu.id,
+              academicYearId: stu.academicYearId,
+              semesterId: stu.semesterId,
+              internalAssessmentComponentId: defaultComp?.id,
+              organizationName: input.organizationName.trim(),
+              roleTitle: input.roleTitle.trim(),
+              location: input.location?.trim(),
+              startDate: input.startDate,
+              endDate: input.endDate,
+              durationWeeks: input.durationWeeks,
+              externalMentorName: input.externalMentorName?.trim(),
+              externalMentorContact: input.externalMentorContact?.trim(),
+              status: 'Submitted',
+              maxMarks: defaultComp?.maxMarks ?? 100,
+            },
+            ...(prev.internshipRecords ?? []),
+          ],
+    }));
+    addAudit('SUBMIT_INTERNSHIP', 'Semester8', `${stu.rollNumber} submitted internship at ${input.organizationName}`);
+    return { ok: true, message: 'Internship details submitted for verification.' };
+  };
+
+  const verifyInternshipRecord: CmsContextValue['verifyInternshipRecord'] = (internshipId, verified, facultyId) => {
+    const actor = currentUser?.name ?? 'Admin';
+    const ts = nowStr();
+    updateState((prev) => ({
+      ...prev,
+      internshipRecords: (prev.internshipRecords ?? []).map((r) =>
+        r.id === internshipId
+          ? {
+              ...r,
+              status: verified ? 'Approved' : 'Under Review',
+              verifiedBy: verified ? actor : undefined,
+              verifiedAt: verified ? ts : undefined,
+            }
+          : r
+      ),
+      internshipSupervisors: facultyId
+        ? [
+            ...(prev.internshipSupervisors ?? []).map((s) =>
+              s.internshipRecordId === internshipId ? { ...s, isActive: false } : s
+            ),
+            { id: uid('isup'), internshipRecordId: internshipId, facultyId, assignedBy: actor, assignedAt: ts, isActive: true },
+          ]
+        : prev.internshipSupervisors,
+    }));
+    addAudit('VERIFY_INTERNSHIP', 'Semester8', `${verified ? 'Verified' : 'Marked Under Review'} internship ${internshipId}`);
+    return { ok: true, message: verified ? 'Internship verified & supervisor updated.' : 'Marked under review.' };
+  };
+
+  const submitInternshipDocument: CmsContextValue['submitInternshipDocument'] = (internshipId, input) => {
+    const ts = nowStr();
+    updateState((prev) => ({
+      ...prev,
+      internshipSubmissions: [
+        {
+          id: uid('isub'),
+          internshipRecordId: internshipId,
+          documentType: input.documentType,
+          fileName: input.fileName.trim(),
+          notes: input.notes?.trim(),
+          submittedAt: ts,
+        },
+        ...(prev.internshipSubmissions ?? []),
+      ],
+      internshipRecords:
+        input.documentType === 'FINAL_REPORT'
+          ? (prev.internshipRecords ?? []).map((r) => (r.id === internshipId ? { ...r, status: 'Final Submitted' } : r))
+          : prev.internshipRecords,
+    }));
+    addAudit('SUBMIT_INTERNSHIP_DOC', 'Semester8', `Uploaded ${input.documentType}: ${input.fileName}`);
+  };
+
+  const evaluateInternshipRecord: CmsContextValue['evaluateInternshipRecord'] = (internshipId, input) => {
+    const rec = (state.internshipRecords ?? []).find((r) => r.id === internshipId);
+    if (!rec) return { ok: false, message: 'Internship record not found.' };
+    const totalMarks = Math.round((input.supervisorMarks + input.vivaMarks + input.reportMarks) * 100) / 100;
+    if (totalMarks > input.maxMarks) {
+      return { ok: false, message: `Combined marks (${totalMarks}) exceed maxMarks (${input.maxMarks}).` };
+    }
+    const actor = currentUser?.name ?? 'Faculty';
+    const ts = nowStr();
+    const compId =
+      input.componentId ??
+      rec.internalAssessmentComponentId ??
+      state.internalAssessmentComponents.find((c) => c.semesterId === rec.semesterId && c.componentType === 'INTERNSHIP')?.id;
+    updateState((prev) => ({
+      ...prev,
+      internshipEvaluations: [
+        {
+          id: uid('iev'),
+          internshipRecordId: internshipId,
+          evaluatorName: actor,
+          supervisorMarks: input.supervisorMarks,
+          vivaMarks: input.vivaMarks,
+          reportMarks: input.reportMarks,
+          totalMarks,
+          maxMarks: input.maxMarks,
+          feedback: input.feedback?.trim(),
+          finalized: input.finalized,
+          evaluatedAt: ts,
+        },
+        ...(prev.internshipEvaluations ?? []),
+      ],
+      internshipRecords: (prev.internshipRecords ?? []).map((r) =>
+        r.id === internshipId
+          ? {
+              ...r,
+              marksAwarded: totalMarks,
+              maxMarks: input.maxMarks,
+              internalAssessmentComponentId: compId,
+              status: input.finalized ? 'Evaluated' : 'Under Review',
+            }
+          : r
+      ),
+    }));
+    const comp = state.internalAssessmentComponents.find((c) => c.id === compId);
+    if (comp && input.finalized) {
+      syncInternalComponentEntry({
+        componentId: comp.id,
+        studentId: rec.studentId,
+        subjectId: comp.subjectId,
+        semesterId: rec.semesterId,
+        sourceAssignmentId: `intern-${rec.id}`,
+        maxMarks: input.maxMarks,
+        marksAwarded: totalMarks,
+        remarks: `Internship: ${rec.organizationName}`,
+        actorName: actor,
+      });
+    }
+    addAudit('EVALUATE_INTERNSHIP', 'Semester8', `Awarded ${totalMarks}/${input.maxMarks} for ${rec.organizationName}`);
+    return {
+      ok: true,
+      message: comp && input.finalized
+        ? `Internship evaluated (${totalMarks}/${input.maxMarks}) & synced to Internal Assessment.`
+        : `Internship evaluation saved (${totalMarks}/${input.maxMarks}).`,
+    };
+  };
+
   return (
     <CmsContext.Provider
       value={{
@@ -1306,11 +2439,34 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         createRazorpayOrder,
         simulateQrScan,
         verifyRazorpayPayment,
+        refundPayment,
+        requestRevaluation,
+        reviewRevaluation,
+        completeRevaluation,
+        dispatchNotification,
         reconcileTransaction,
         runEligibilityForExam,
         publishAssignmentEvaluation,
         syncInternalComponentEntry,
         registerStudentsBatch,
+        createCurriculumStructure,
+        updateCurriculumSemester,
+        createElectiveGroup,
+        addElectiveOption,
+        submitStudentElectiveSelection,
+        confirmElectiveSelections,
+        submitElectiveChangeRequest,
+        reviewElectiveChangeRequest,
+        submitMajorProject,
+        assignProjectSupervisor,
+        addProjectMilestone,
+        submitProjectDeliverable,
+        addProjectReview,
+        evaluateMajorProject,
+        submitInternshipRecord,
+        verifyInternshipRecord,
+        submitInternshipDocument,
+        evaluateInternshipRecord,
       }}
     >
       {children}

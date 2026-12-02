@@ -32,6 +32,7 @@ import { AuthUser, CurrentUser, Public, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
 import { buildPdfDocument, formatPaise } from '../common/pdf.util';
 import { StorageService } from '../common/storage.module';
+import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
 
 class CreateFeeStructureDto {
@@ -87,7 +88,8 @@ export class FeesController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
-    private readonly storage: StorageService
+    private readonly storage: StorageService,
+    private readonly dispatcher: NotificationDispatchService
   ) {}
 
   @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
@@ -378,7 +380,7 @@ export class FeesController {
     });
     if (!txRecord) throw new NotFoundException('Gateway transaction not found');
 
-    const receiptsToRender: { receiptNumber: string; studentId: string; feeName: string; category: string; amountPaise: number; documentUri: string | null }[] = [];
+    const receiptsToRender: { receiptNumber: string; studentId: string; feeName: string; category: string; amountPaise: number; documentUri: string | null; notificationId: string }[] = [];
     await this.prisma.$transaction(async (tx) => {
       await tx.paymentTransaction.update({
         where: { id: txRecord.id },
@@ -393,6 +395,7 @@ export class FeesController {
 
     for (const receipt of receiptsToRender) {
       await this.renderReceiptArtifact(receipt);
+      await this.dispatcher.dispatch(receipt.notificationId);
     }
 
     await this.audit.log({
@@ -556,7 +559,7 @@ export class FeesController {
       if (!txRecord) throw new NotFoundException('Gateway transaction not found');
 
       const paymentId = entity.id ?? order.paymentId ?? `pay_webhook_${randomBytes(9).toString('hex')}`;
-      const receiptsToRender: { receiptNumber: string; studentId: string; feeName: string; category: string; amountPaise: number; documentUri: string | null }[] = [];
+      const receiptsToRender: { receiptNumber: string; studentId: string; feeName: string; category: string; amountPaise: number; documentUri: string | null; notificationId: string }[] = [];
       await this.prisma.$transaction(async (tx) => {
         await tx.paymentTransaction.update({
           where: { id: txRecord.id },
@@ -570,6 +573,7 @@ export class FeesController {
       });
       for (const receipt of receiptsToRender) {
         await this.renderReceiptArtifact(receipt);
+        await this.dispatcher.dispatch(receipt.notificationId);
       }
       await this.audit.log({
         actorName: 'Razorpay Webhook',
@@ -639,7 +643,7 @@ export class FeesController {
       });
     }
 
-    const receiptsToRender: { receiptNumber: string; studentId: string; feeName: string; category: string; amountPaise: number; documentUri: string | null }[] = [];
+    const receiptsToRender: { receiptNumber: string; studentId: string; feeName: string; category: string; amountPaise: number; documentUri: string | null; notificationId: string }[] = [];
     const updated = await this.prisma.$transaction(async (tx) => {
       const updatedTx = await tx.paymentTransaction.update({
         where: { id: txRecord.id },
@@ -658,6 +662,7 @@ export class FeesController {
 
     for (const receipt of receiptsToRender) {
       await this.renderReceiptArtifact(receipt);
+      await this.dispatcher.dispatch(receipt.notificationId);
     }
 
     return updated;
@@ -742,7 +747,7 @@ export class FeesController {
       amountPaise: number;
       studentFeeRecord: { id: string; feeName: string; category: FeeCategory; assignedPaise: number };
     }
-  ): Promise<{ receiptNumber: string; studentId: string; feeName: string; category: string; amountPaise: number; documentUri: string | null }> {
+  ): Promise<{ receiptNumber: string; studentId: string; feeName: string; category: string; amountPaise: number; documentUri: string | null; notificationId: string }> {
     const fee = txRecord.studentFeeRecord;
     await tx.studentFeeRecord.update({
       where: { id: fee.id },
@@ -782,7 +787,7 @@ export class FeesController {
         data: { feePaid: true, status: 'Paid' },
       });
     }
-    await tx.notification.create({
+    const notification = await tx.notification.create({
       data: {
         title: `Payment Verified — ${receiptNumber}`,
         message: `Verified payment for ${fee.feeName}.`,
@@ -792,7 +797,7 @@ export class FeesController {
         createdBy: 'Payment Verification',
       },
     });
-    return createdReceipt;
+    return { ...createdReceipt, notificationId: notification.id };
   }
 
   private async renderReceiptArtifact(receipt: {
@@ -866,5 +871,5 @@ export class FeesController {
   }
 }
 
-@Module({ controllers: [FeesController] })
+@Module({ imports: [NotificationsModule], controllers: [FeesController] })
 export class FeesModule {}

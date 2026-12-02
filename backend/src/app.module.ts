@@ -11,6 +11,7 @@ import { RolesGuard } from './auth/roles.guard';
 import { AuditModule } from './common/audit.module';
 import { GlobalExceptionFilter } from './common/http-exception.filter';
 import { StorageModule } from './common/storage.module';
+import { CurriculumModule } from './curriculum/curriculum.module';
 import { ExaminationsModule } from './examinations/examinations.module';
 import { FacultyModule } from './faculty/faculty.module';
 import { FeesModule } from './fees/fees.module';
@@ -43,6 +44,7 @@ import { TimetablesModule } from './timetables/timetables.module';
     AdminModule,
     TimetablesModule,
     AssignmentsModule,
+    CurriculumModule,
   ],
   controllers: [HealthController],
   providers: [

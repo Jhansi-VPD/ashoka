@@ -54,6 +54,7 @@ import {
   ClassTimetableEntry,
   GradeBand,
   InstitutionSettings,
+  NotificationChannelsConfig,
   NotificationItem,
   Role,
   Student,
@@ -68,11 +69,17 @@ export default function AdminDashboardPage() {
     getStudentSubjectAttendance,
     markNotificationRead,
     registerStudentsBatch,
+    dispatchNotification,
+    updateCurriculumSemester,
+    createElectiveGroup,
+    addElectiveOption,
+    confirmElectiveSelections,
+    reviewElectiveChangeRequest,
+    assignProjectSupervisor,
+    verifyInternshipRecord,
   } = useCms();
   const [tab, setTab] = useState('overview');
   const [toast, setToast] = useState<string | null>(null);
-
-  const isSuperAdmin = currentUser?.adminLevel === 'super_admin';
 
   // Student management sub-navigation & forms
   const [stuView, setStuView] = useState<'directory' | 'register' | 'bulk' | 'rollconfig' | 'enrolments' | 'certificates'>('directory');
@@ -151,10 +158,21 @@ export default function AdminDashboardPage() {
   const [newDeptCode, setNewDeptCode] = useState('');
   const [newDeptName, setNewDeptName] = useState('');
 
-  // Academic subject creation
+  // Academic subject & curriculum / elective / Sem 8 management
   const [newSubCode, setNewSubCode] = useState('');
   const [newSubName, setNewSubName] = useState('');
+  const [newSubSemId, setNewSubSemId] = useState('sem-5');
   const [newSubElective, setNewSubElective] = useState(false);
+  const [newGrpCurSemId, setNewGrpCurSemId] = useState('csem-5');
+  const [newGrpName, setNewGrpName] = useState('');
+  const [newGrpMin, setNewGrpMin] = useState(1);
+  const [newGrpMax, setNewGrpMax] = useState(1);
+  const [newOptGroupId, setNewOptGroupId] = useState(state.electiveGroups?.[0]?.id ?? 'egrp-sem5-1');
+  const [newOptSubId, setNewOptSubId] = useState('sub-sem5-cloud');
+  const [newOptFacId, setNewOptFacId] = useState(state.faculty[0]?.id ?? 'fac-1');
+  const [newOptCap, setNewOptCap] = useState(40);
+  const [projSupMap, setProjSupMap] = useState<Record<string, string>>({});
+  const [internSupMap, setInternSupMap] = useState<Record<string, string>>({});
 
   // Examination Room Master (Admin owns institutional rooms across the 5 roles)
   const [newRoomNum, setNewRoomNum] = useState('');
@@ -200,6 +218,11 @@ export default function AdminDashboardPage() {
   );
   const [examFeeAmt, setExamFeeAmt] = useState(state.settings.examFeeAmount ?? 2500);
   const [condFeeAmt, setCondFeeAmt] = useState(state.settings.condonationFeeAmount ?? 1500);
+  const [revalFeeAmt, setRevalFeeAmt] = useState(state.settings.revaluationFeeAmount ?? 1500);
+  const [revalWindowDays, setRevalWindowDays] = useState(state.settings.revaluationWindowDays ?? 7);
+  const [channelCfg, setChannelCfg] = useState<NotificationChannelsConfig>(
+    state.settings.notificationChannels ?? { IN_APP: true, EMAIL: false, SMS: false, PUSH: false }
+  );
   const [bandsText, setBandsText] = useState(
     JSON.stringify(state.settings.gradeBands ?? DEFAULT_GRADE_BANDS, null, 2)
   );
@@ -265,7 +288,8 @@ export default function AdminDashboardPage() {
     setCircBranchId('all');
     setCircSemesterId('all');
     setCircBatchId('all');
-    setToast(`Circular published to ${circRoles.join(', ')}${circCourseId !== 'all' || circBranchId !== 'all' || circSemesterId !== 'all' || circBatchId !== 'all' ? ' (scoped audience)' : ''}.`);
+    const delivery = dispatchNotification(circular.id);
+    setToast(`Circular published to ${circRoles.join(', ')}${circCourseId !== 'all' || circBranchId !== 'all' || circSemesterId !== 'all' || circBatchId !== 'all' ? ' (scoped audience)' : ''} — ${delivery.delivered} in-app delivery(ies) recorded, ${delivery.skipped} skipped (no external providers).`);
   };
 
   // Attendance shortages computed across active students
@@ -898,7 +922,7 @@ export default function AdminDashboardPage() {
 
           <WelcomeBanner
             name={currentUser?.name ?? 'Administrator'}
-            subtitle={`${isSuperAdmin ? 'Super Admin' : 'College Admin'} Control Center · ${state.settings.institutionName}`}
+            subtitle={`Admin Control Center · ${state.settings.institutionName}`}
             meta={`AY ${state.settings.academicYear} · Fee Collection Oversight: ${formatCurrency(totalCollectedFees)} / ${formatCurrency(totalAssignedFees)}`}
             ctaLabel="Review Pending Requests"
             onCtaClick={() => setTab('requests')}
@@ -944,7 +968,7 @@ export default function AdminDashboardPage() {
               <ActionTile tone="blue" icon={<GraduationCap className="h-5 w-5" />} title="Student Directory & Certs" subtitle="Register students & issue certificates" onClick={() => setTab('students')} />
               <ActionTile tone="amber" icon={<UserCheck className="h-5 w-5" />} title="Faculty Allocation" subtitle={`${state.facultyAllocations.length} active assignments`} onClick={() => setTab('allocations')} />
               <ActionTile tone="coral" icon={<BookOpen className="h-5 w-5" />} title="Academic Configuration" subtitle="Courses, branches, semesters & subjects" onClick={() => setTab('academic')} />
-              <ActionTile tone="cyan" icon={<Shield className="h-5 w-5" />} title="Users, Roles & Settings" subtitle={isSuperAdmin ? 'Full Super Admin access' : 'College Admin view'} onClick={() => setTab('users')} />
+              <ActionTile tone="cyan" icon={<Shield className="h-5 w-5" />} title="Users, Roles & Settings" subtitle="Manage accounts, roles & policies" onClick={() => setTab('users')} />
             </div>
 
             <NotificationTimeline
@@ -1033,6 +1057,62 @@ export default function AdminDashboardPage() {
               </button>
             </div>
           </form>
+
+          <div className="mt-5 border-t border-slate-200 pt-4">
+            <p className="mb-1 text-xs font-bold uppercase tracking-wide text-slate-500">Channel Delivery Ledger (§4 / §8)</p>
+            <p className="mb-2 text-[11px] text-slate-500">IN_APP rows record Delivered on dispatch; EMAIL/SMS/PUSH rows record Skipped with reasons until external providers are enabled in settings.</p>
+            {(() => {
+              const deliveries = state.notificationDeliveries ?? [];
+              const recent = state.notifications.slice(0, 8);
+              if (recent.length === 0) {
+                return <p className="text-xs text-slate-400">No notifications published yet — dispatch rows appear here after publishing a circular.</p>;
+              }
+              return (
+                <div className="space-y-2">
+                  {recent.map((n) => {
+                    const mine = deliveries.filter((d) => d.notificationId === n.id);
+                    const delivered = mine.filter((d) => d.status === 'Delivered').length;
+                    const skipped = mine.filter((d) => d.status === 'Skipped').length;
+                    const channelParts: string[] = [];
+                    for (const ch of ['IN_APP', 'EMAIL', 'SMS', 'PUSH'] as const) {
+                      const cd = mine.filter((d) => d.channel === ch);
+                      if (cd.length > 0) {
+                        channelParts.push(`${ch}: ${cd.filter((d) => d.status === 'Delivered').length} delivered / ${cd.filter((d) => d.status === 'Skipped').length} skipped`);
+                      }
+                    }
+                    return (
+                      <div key={n.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-semibold text-slate-700">{n.title}</p>
+                          <p className="text-[11px] text-slate-500">
+                            {mine.length === 0
+                              ? 'No dispatch recorded yet.'
+                              : `${mine.length} delivery row(s) — ${delivered} delivered, ${skipped} skipped${channelParts.length > 0 ? ` — ${channelParts.join(' · ')}` : ''}`}
+                          </p>
+                        </div>
+                        {mine.length === 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = dispatchNotification(n.id);
+                              setToast(res.message);
+                            }}
+                            className="rounded-lg bg-[#14233C] px-3 py-1.5 text-[11px] font-semibold text-white hover:opacity-90"
+                          >
+                            Record Dispatch
+                          </button>
+                        ) : (
+                          <Badge tone={delivered > 0 ? 'green' : 'amber'}>
+                            {delivered > 0 ? 'Dispatched' : 'All channels skipped'}
+                          </Badge>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+          </div>
         </Card>
         </div>
       )}
@@ -1678,12 +1758,88 @@ export default function AdminDashboardPage() {
       {/* ACADEMIC CONFIGURATION */}
       {tab === 'academic' && (
         <div className="space-y-6">
-          <SectionHeader title="Academic Configuration" description="Single master registry of academic years, courses, branches, semesters, batches, and subjects." />
-          <Card title="Add Subject or Elective" topAccent="blue">
+          <SectionHeader
+            title="Academic Configuration, Curriculum & Semesters 5–8"
+            description="Configurable semester rules: Semesters 1–4 Regular Core, Semesters 5–7 Core + Elective Groups, Semester 8 Major Project + Internship."
+          />
+
+          <Card
+            title="Semester Curriculum Structure (Sem 1–4 Regular · Sem 5–7 Electives · Sem 8 Project + Internship)"
+            subtitle={(state.curriculumStructures ?? [])[0]?.name ?? 'B.Tech CSE Curriculum'}
+            topAccent="blue"
+          >
+            <TableWrap>
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Semester</th>
+                  <th className="px-4 py-2.5">Structure Type</th>
+                  <th className="px-4 py-2.5">Components Enabled</th>
+                  <th className="px-4 py-2.5">Elective Limits</th>
+                  <th className="px-4 py-2.5">Selection Window / Change Deadline</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {(state.curriculumSemesters ?? [])
+                  .slice()
+                  .sort((a, b) => a.semesterNumber - b.semesterNumber)
+                  .map((cs) => (
+                    <tr key={cs.id}>
+                      <td className="px-4 py-2.5 font-semibold text-slate-900">Semester {cs.semesterNumber}</td>
+                      <td className="px-4 py-2.5">
+                        <select
+                          value={cs.structureType}
+                          onChange={(e) => {
+                            const nextType = e.target.value as 'REGULAR' | 'ELECTIVE' | 'FINAL_YEAR';
+                            updateCurriculumSemester(cs.id, {
+                              structureType: nextType,
+                              hasCoreSubjects: nextType !== 'FINAL_YEAR',
+                              hasElectives: nextType === 'ELECTIVE',
+                              hasMajorProject: nextType === 'FINAL_YEAR',
+                              hasInternship: nextType === 'FINAL_YEAR',
+                              minElectives: nextType === 'ELECTIVE' ? Math.max(1, cs.minElectives || 1) : 0,
+                              maxElectives: nextType === 'ELECTIVE' ? Math.max(1, cs.maxElectives || 2) : 0,
+                            });
+                            setToast(`Semester ${cs.semesterNumber} structure updated to ${nextType}.`);
+                          }}
+                          className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                        >
+                          <option value="REGULAR">Regular (Core Only)</option>
+                          <option value="ELECTIVE">Elective Semester (5–7)</option>
+                          <option value="FINAL_YEAR">Final Year (Project + Internship)</option>
+                        </select>
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <div className="flex flex-wrap gap-1">
+                          {cs.hasCoreSubjects && <Badge tone="slate">Core Subjects</Badge>}
+                          {cs.hasElectives && <Badge tone="purple">Elective Groups</Badge>}
+                          {cs.hasMajorProject && <Badge tone="blue">Major Project</Badge>}
+                          {cs.hasInternship && <Badge tone="green">Internship</Badge>}
+                        </div>
+                      </td>
+                      <td className="px-4 py-2.5">
+                        {cs.hasElectives ? `${cs.minElectives} – ${cs.maxElectives} electives` : '—'}
+                      </td>
+                      <td className="px-4 py-2.5 text-slate-600">
+                        {cs.hasElectives
+                          ? `${cs.selectionStartDate ?? 'Open'} → ${cs.selectionEndDate ?? 'Open'} (Change: ${cs.changeDeadlineDate ?? 'TBA'})`
+                          : cs.notes ?? '—'}
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </TableWrap>
+          </Card>
+
+          <Card title="Add Subject or Elective" subtitle="Electives are restricted to semesters configured for Elective structure (Semesters 5–7)." topAccent="blue">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!newSubCode.trim() || !newSubName.trim()) return;
+                const curSem = (state.curriculumSemesters ?? []).find((cs) => cs.semesterId === newSubSemId);
+                if (newSubElective && curSem && !curSem.hasElectives) {
+                  setToast(`Semester ${curSem.semesterNumber} is configured as ${curSem.structureType}. Electives are only permitted in Semesters 5–7.`);
+                  return;
+                }
                 updateState((prev) => ({
                   ...prev,
                   subjects: [
@@ -1694,7 +1850,7 @@ export default function AdminDashboardPage() {
                       name: newSubName.trim(),
                       credits: 3,
                       branchId: 'br-cse',
-                      semesterId: 'sem-3',
+                      semesterId: newSubSemId,
                       isElective: newSubElective,
                       maxMarks: 100,
                     },
@@ -1706,11 +1862,224 @@ export default function AdminDashboardPage() {
               }}
               className="flex flex-wrap items-center gap-3"
             >
-              <input value={newSubCode} onChange={(e) => setNewSubCode(e.target.value)} placeholder="Code (e.g. CS306)" className="rounded-lg border border-slate-300 px-3 py-2 text-xs w-36" />
+              <input value={newSubCode} onChange={(e) => setNewSubCode(e.target.value)} placeholder="Code (e.g. CS507E)" className="rounded-lg border border-slate-300 px-3 py-2 text-xs w-36" />
               <input value={newSubName} onChange={(e) => setNewSubName(e.target.value)} placeholder="Subject Name" className="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+              <select value={newSubSemId} onChange={(e) => setNewSubSemId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs">
+                {state.semesters.map((s) => (
+                  <option key={s.id} value={s.id}>{s.label}</option>
+                ))}
+              </select>
               <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={newSubElective} onChange={(e) => setNewSubElective(e.target.checked)} /> Elective</label>
               <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">Add Subject</button>
             </form>
+          </Card>
+
+          <Card
+            title="Elective Groups, Options & Selection Confirmation (Semesters 5–7)"
+            subtitle="Configure groups, capacities, and faculty allocations; confirm student selections to generate enrolments."
+            topAccent="amber"
+            action={
+              <button
+                type="button"
+                onClick={() => setToast(confirmElectiveSelections().message)}
+                className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+              >
+                Confirm All Pending Selections
+              </button>
+            }
+          >
+            <div className="space-y-4">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!newGrpName.trim()) return;
+                  const res = createElectiveGroup({
+                    curriculumSemesterId: newGrpCurSemId,
+                    name: newGrpName,
+                    minSelections: Number(newGrpMin) || 1,
+                    maxSelections: Number(newGrpMax) || 1,
+                  });
+                  setToast(res.message);
+                  if (res.ok) setNewGrpName('');
+                }}
+                className="grid grid-cols-1 sm:grid-cols-5 gap-2 text-xs"
+              >
+                <select value={newGrpCurSemId} onChange={(e) => setNewGrpCurSemId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  {(state.curriculumSemesters ?? [])
+                    .filter((cs) => cs.hasElectives)
+                    .map((cs) => (
+                      <option key={cs.id} value={cs.id}>Semester {cs.semesterNumber}</option>
+                    ))}
+                </select>
+                <input value={newGrpName} onChange={(e) => setNewGrpName(e.target.value)} placeholder="Group Name (e.g. Elective Group 3)" className="sm:col-span-2 rounded-lg border border-slate-300 px-3 py-2" />
+                <div className="flex items-center gap-1.5">
+                  <input type="number" min={1} max={4} value={newGrpMin} onChange={(e) => setNewGrpMin(Number(e.target.value))} className="w-14 rounded-lg border border-slate-300 px-2 py-2" title="Min selections" />
+                  <span>–</span>
+                  <input type="number" min={1} max={4} value={newGrpMax} onChange={(e) => setNewGrpMax(Number(e.target.value))} className="w-14 rounded-lg border border-slate-300 px-2 py-2" title="Max selections" />
+                </div>
+                <button type="submit" className="rounded-lg bg-[#0061F2] px-3 py-2 font-semibold text-white hover:bg-[#0052CC]">Add Group</button>
+              </form>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const res = addElectiveOption({
+                    electiveGroupId: newOptGroupId,
+                    subjectId: newOptSubId,
+                    facultyId: newOptFacId,
+                    maxCapacity: Number(newOptCap) || 40,
+                  });
+                  setToast(res.message);
+                }}
+                className="grid grid-cols-1 sm:grid-cols-5 gap-2 text-xs"
+              >
+                <select value={newOptGroupId} onChange={(e) => setNewOptGroupId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  {(state.electiveGroups ?? []).map((g) => (
+                    <option key={g.id} value={g.id}>{g.name}</option>
+                  ))}
+                </select>
+                <select value={newOptSubId} onChange={(e) => setNewOptSubId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  {state.subjects.filter((s) => s.isElective).map((s) => (
+                    <option key={s.id} value={s.id}>{s.code} — {s.name}</option>
+                  ))}
+                </select>
+                <select value={newOptFacId} onChange={(e) => setNewOptFacId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  {state.faculty.map((f) => (
+                    <option key={f.id} value={f.id}>{f.name}</option>
+                  ))}
+                </select>
+                <input type="number" min={1} value={newOptCap} onChange={(e) => setNewOptCap(Number(e.target.value))} placeholder="Capacity" className="rounded-lg border border-slate-300 px-3 py-2" />
+                <button type="submit" className="rounded-lg border border-[#0061F2] bg-blue-50 px-3 py-2 font-semibold text-[#0052CC] hover:bg-blue-100">Map Option</button>
+              </form>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                {(state.electiveGroups ?? []).map((grp) => {
+                  const opts = (state.electiveOptions ?? []).filter((o) => o.electiveGroupId === grp.id);
+                  const sels = (state.studentElectiveSelections ?? []).filter((s) => s.electiveGroupId === grp.id && s.status !== 'Changed');
+                  const sem = state.semesters.find((s) => s.id === grp.semesterId);
+                  return (
+                    <div key={grp.id} className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <p className="font-bold text-slate-900">{grp.name}</p>
+                          <p className="text-[11px] text-slate-500">{sem?.label} · Limit: {grp.minSelections}–{grp.maxSelections} · {sels.length} selection(s)</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setToast(confirmElectiveSelections(grp.id).message)}
+                          className="rounded bg-[#0061F2] px-2.5 py-1 text-[11px] font-semibold text-white"
+                        >
+                          Confirm Group
+                        </button>
+                      </div>
+                      <div className="space-y-1">
+                        {opts.map((opt) => {
+                          const sub = state.subjects.find((s) => s.id === opt.subjectId);
+                          const fac = state.faculty.find((f) => f.id === opt.facultyId);
+                          const count = sels.filter((s) => s.electiveOptionId === opt.id).length;
+                          return (
+                            <div key={opt.id} className="flex items-center justify-between rounded bg-white border border-slate-200 px-2.5 py-1.5">
+                              <span className="truncate">
+                                <strong className="font-mono">{sub?.code}</strong> {sub?.name} {fac ? `(${fac.name})` : ''}
+                              </span>
+                              <Badge tone={opt.maxCapacity && count >= opt.maxCapacity ? 'red' : 'blue'}>
+                                {count}{opt.maxCapacity ? `/${opt.maxCapacity}` : ''}
+                              </Badge>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {(state.electiveChangeRequests ?? []).filter((r) => r.status === 'Pending').length > 0 && (
+                <div className="space-y-2 pt-2 border-t border-slate-100">
+                  <p className="text-xs font-bold text-slate-800">Pending Elective Change Requests</p>
+                  {(state.electiveChangeRequests ?? [])
+                    .filter((r) => r.status === 'Pending')
+                    .map((r) => {
+                      const stu = state.students.find((s) => s.id === r.studentId);
+                      const cur = state.subjects.find((s) => s.id === r.currentSubjectId);
+                      const req = state.subjects.find((s) => s.id === r.requestedSubjectId);
+                      return (
+                        <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs">
+                          <span>
+                            <strong>{stu?.rollNumber} ({stu?.name})</strong>: {cur?.code} → <strong>{req?.code}</strong> ({r.reason})
+                          </span>
+                          <div className="flex gap-2">
+                            <button type="button" onClick={() => setToast(reviewElectiveChangeRequest(r.id, true).message)} className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white">Approve</button>
+                            <button type="button" onClick={() => setToast(reviewElectiveChangeRequest(r.id, false).message)} className="rounded bg-rose-600 px-2.5 py-1 font-semibold text-white">Reject</button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
+          </Card>
+
+          <Card title="Semester 8 — Major Project & Internship Administration" subtitle="Assign project supervisors and verify internship placements & coordinators." topAccent="cyan">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+              <div className="space-y-2">
+                <p className="font-bold text-slate-900">Major Projects ({(state.majorProjects ?? []).length})</p>
+                {(state.majorProjects ?? []).length === 0 ? (
+                  <EmptyState title="No Semester 8 projects yet" description="Student proposals submitted in Semester 8 appear here." />
+                ) : (
+                  (state.majorProjects ?? []).map((proj) => {
+                    const stu = state.students.find((s) => s.id === proj.studentId);
+                    const activeSup = (state.projectSupervisors ?? []).find((ps) => ps.majorProjectId === proj.id && ps.isActive);
+                    const supFac = state.faculty.find((f) => f.id === activeSup?.facultyId);
+                    const chosenFac = projSupMap[proj.id] ?? activeSup?.facultyId ?? state.faculty[0]?.id ?? '';
+                    return (
+                      <div key={proj.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-900">{proj.title}</span>
+                          <Badge>{proj.status}</Badge>
+                        </div>
+                        <p className="text-slate-600">Student: {stu?.rollNumber} — {stu?.name} · Supervisor: <strong>{supFac?.name ?? 'Unassigned'}</strong></p>
+                        <div className="flex gap-2">
+                          <select value={chosenFac} onChange={(e) => setProjSupMap((p) => ({ ...p, [proj.id]: e.target.value }))} className="flex-1 rounded border border-slate-300 bg-white px-2 py-1">
+                            {state.faculty.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                          </select>
+                          <button type="button" onClick={() => setToast(assignProjectSupervisor(proj.id, chosenFac).message)} className="rounded bg-[#0061F2] px-3 py-1 font-semibold text-white">Assign Supervisor</button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <p className="font-bold text-slate-900">Internships ({(state.internshipRecords ?? []).length})</p>
+                {(state.internshipRecords ?? []).length === 0 ? (
+                  <EmptyState title="No Semester 8 internships yet" description="Submitted student internships appear here for verification." />
+                ) : (
+                  (state.internshipRecords ?? []).map((rec) => {
+                    const stu = state.students.find((s) => s.id === rec.studentId);
+                    const activeSup = (state.internshipSupervisors ?? []).find((isup) => isup.internshipRecordId === rec.id && isup.isActive);
+                    const supFac = state.faculty.find((f) => f.id === activeSup?.facultyId);
+                    const chosenFac = internSupMap[rec.id] ?? activeSup?.facultyId ?? state.faculty[0]?.id ?? '';
+                    return (
+                      <div key={rec.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-900">{rec.organizationName} — {rec.roleTitle}</span>
+                          <Badge tone={rec.status === 'Approved' || rec.status === 'Evaluated' ? 'green' : 'amber'}>{rec.status}</Badge>
+                        </div>
+                        <p className="text-slate-600">{stu?.rollNumber} ({stu?.name}) · {rec.durationWeeks} wks · Coordinator: <strong>{supFac?.name ?? 'Unassigned'}</strong></p>
+                        <div className="flex gap-2">
+                          <select value={chosenFac} onChange={(e) => setInternSupMap((p) => ({ ...p, [rec.id]: e.target.value }))} className="flex-1 rounded border border-slate-300 bg-white px-2 py-1">
+                            {state.faculty.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                          </select>
+                          <button type="button" onClick={() => setToast(verifyInternshipRecord(rec.id, true, chosenFac).message)} className="rounded bg-emerald-600 px-3 py-1 font-semibold text-white">Verify &amp; Assign</button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
           </Card>
 
           <Card title="Master Subjects Registry" topAccent="cyan">
@@ -3027,18 +3396,8 @@ export default function AdminDashboardPage() {
         <div className="space-y-6">
           <SectionHeader
             title="User & Role Management"
-            description={
-              isSuperAdmin
-                ? 'Super Admin permission: Manage system accounts, roles, and active status.'
-                : 'Restricted: Only Super Admin may modify global roles and permissions.'
-            }
+            description="Manage system accounts, roles, permissions, and active status."
           />
-          {!isSuperAdmin && (
-            <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
-              <Lock className="h-4 w-4 shrink-0" />
-              <span>You are signed in as College Admin. Global user/permission editing is restricted to Super Admin (`admin@ashoka.edu`).</span>
-            </div>
-          )}
           <Card title="System User Accounts & Granular Permissions" topAccent="blue">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
@@ -3048,7 +3407,7 @@ export default function AdminDashboardPage() {
                   <th className="px-4 py-2.5">Role</th>
                   <th className="px-4 py-2.5">Permissions</th>
                   <th className="px-4 py-2.5">Status</th>
-                  {isSuperAdmin && <th className="px-4 py-2.5 text-right">Action</th>}
+                  <th className="px-4 py-2.5 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
@@ -3057,29 +3416,27 @@ export default function AdminDashboardPage() {
                     <td className="px-4 py-2.5 font-medium text-slate-900">{u.name}</td>
                     <td className="px-4 py-2.5 font-mono">{u.email}</td>
                     <td className="px-4 py-2.5 uppercase font-semibold text-[#0052CC]">
-                      {u.role}{u.adminLevel ? ` (${u.adminLevel})` : ''}
+                      {u.role}
                     </td>
                     <td className="px-4 py-2.5 text-slate-500">{u.permissions.slice(0, 3).join(', ')}{u.permissions.length > 3 ? ` +${u.permissions.length - 3}` : ''}</td>
                     <td className="px-4 py-2.5"><Badge tone={u.active ? 'green' : 'red'}>{u.active ? 'Active' : 'Inactive'}</Badge></td>
-                    {isSuperAdmin && (
-                      <td className="px-4 py-2.5 text-right">
-                        {u.id !== currentUser?.id && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              updateState((prev) => ({
-                                ...prev,
-                                users: prev.users.map((x) => (x.id === u.id ? { ...x, active: !x.active } : x)),
-                              }));
-                              setToast(`Updated status for ${u.email}.`);
-                            }}
-                            className="text-[#0061F2] font-semibold hover:underline"
-                          >
-                            {u.active ? 'Deactivate' : 'Activate'}
-                          </button>
-                        )}
-                      </td>
-                    )}
+                    <td className="px-4 py-2.5 text-right">
+                      {u.id !== currentUser?.id && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateState((prev) => ({
+                              ...prev,
+                              users: prev.users.map((x) => (x.id === u.id ? { ...x, active: !x.active } : x)),
+                            }));
+                            setToast(`Updated status for ${u.email}.`);
+                          }}
+                          className="text-[#0061F2] font-semibold hover:underline"
+                        >
+                          {u.active ? 'Deactivate' : 'Activate'}
+                        </button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -3100,10 +3457,6 @@ export default function AdminDashboardPage() {
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (!isSuperAdmin) {
-                    setToast('Only Super Admin can save global system settings.');
-                    return;
-                  }
                   const computed = computeAttendancePct(3, 4, rounding);
                   let gradeBands: GradeBand[];
                   try {
@@ -3132,31 +3485,34 @@ export default function AdminDashboardPage() {
                       attendanceStatusConfigs: statusConfigs,
                       examFeeAmount: Number(examFeeAmt) || 0,
                       condonationFeeAmount: Number(condFeeAmt) || 0,
+                      revaluationFeeAmount: Number(revalFeeAmt) || 0,
+                      revaluationWindowDays: Number(revalWindowDays) || 7,
+                      notificationChannels: channelCfg,
                       gradeBands,
                     },
                   }));
-                  setToast(`Global policy saved (e.g. 3/4 rounds to ${computed}%, Exam fee ₹${Number(examFeeAmt) || 0}, top band ${gradeBands[0]?.grade ?? '—'}).`);
+                  setToast(`Global policy saved (e.g. 3/4 rounds to ${computed}%, Exam fee ₹${Number(examFeeAmt) || 0}, revaluation fee ₹${Number(revalFeeAmt) || 0}, top band ${gradeBands[0]?.grade ?? '—'}).`);
                 }}
                 className="space-y-3 text-xs"
               >
                 <div className="grid grid-cols-3 gap-3">
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Min Attendance %</label>
-                    <input type="number" disabled={!isSuperAdmin} value={minAtt} onChange={(e) => setMinAtt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                    <input type="number" value={minAtt} onChange={(e) => setMinAtt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Condonation Min %</label>
-                    <input type="number" disabled={!isSuperAdmin} value={condPct} onChange={(e) => setCondPct(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                    <input type="number" value={condPct} onChange={(e) => setCondPct(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Faculty Correction Window (hrs)</label>
-                    <input type="number" min={1} max={720} disabled={!isSuperAdmin} value={editWinHours} onChange={(e) => setEditWinHours(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                    <input type="number" min={1} max={720} value={editWinHours} onChange={(e) => setEditWinHours(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                   </div>
                 </div>
                 <div className="grid grid-cols-3 gap-3">
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Rounding Method</label>
-                    <select disabled={!isSuperAdmin} value={rounding} onChange={(e) => setRounding(e.target.value as InstitutionSettings['roundingMethod'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <select value={rounding} onChange={(e) => setRounding(e.target.value as InstitutionSettings['roundingMethod'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       <option value="Round Nearest">Round Nearest</option>
                       <option value="Floor">Floor</option>
                       <option value="Ceil">Ceil</option>
@@ -3164,14 +3520,14 @@ export default function AdminDashboardPage() {
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Overall Calculation</label>
-                    <select disabled={!isSuperAdmin} value={overallCalc} onChange={(e) => setOverallCalc(e.target.value as 'WEIGHTED' | 'SIMPLE_AVERAGE')} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <select value={overallCalc} onChange={(e) => setOverallCalc(e.target.value as 'WEIGHTED' | 'SIMPLE_AVERAGE')} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       <option value="WEIGHTED">Weighted (Recommended)</option>
                       <option value="SIMPLE_AVERAGE">Simple Subject Average</option>
                     </select>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Lab / Practical Counting</label>
-                    <select disabled={!isSuperAdmin} value={practicalMode} onChange={(e) => setPracticalMode(e.target.value as 'PERIOD_WISE' | 'SESSION_WISE')} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <select value={practicalMode} onChange={(e) => setPracticalMode(e.target.value as 'PERIOD_WISE' | 'SESSION_WISE')} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       <option value="PERIOD_WISE">Period-Wise Weight</option>
                       <option value="SESSION_WISE">1 Count Per Session</option>
                     </select>
@@ -3179,12 +3535,12 @@ export default function AdminDashboardPage() {
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
                   <label className="flex items-center gap-2 text-slate-700 font-medium">
-                    <input type="checkbox" disabled={!isSuperAdmin} checked={autoLockOn} onChange={(e) => setAutoLockOn(e.target.checked)} />
+                    <input type="checkbox" checked={autoLockOn} onChange={(e) => setAutoLockOn(e.target.checked)} />
                     Enable Auto-Lock After Deadline
                   </label>
                   <div className="flex items-center gap-2">
                     <span className="text-slate-600">Deadline (hrs):</span>
-                    <input type="number" min={1} max={720} disabled={!isSuperAdmin} value={autoLockHrs} onChange={(e) => setAutoLockHrs(Number(e.target.value))} className="w-20 rounded border border-slate-300 px-2 py-1" />
+                    <input type="number" min={1} max={720} value={autoLockHrs} onChange={(e) => setAutoLockHrs(Number(e.target.value))} className="w-20 rounded border border-slate-300 px-2 py-1" />
                   </div>
                 </div>
                 <div className="rounded-lg border border-slate-200 p-3 space-y-2">
@@ -3196,7 +3552,7 @@ export default function AdminDashboardPage() {
                         <span className="inline-flex items-center gap-2">
                           <input
                             type="checkbox"
-                            disabled={!isSuperAdmin || cfg.code === 'Present' || cfg.code === 'Absent'}
+                            disabled={cfg.code === 'Present' || cfg.code === 'Absent'}
                             checked={cfg.countsAsAttended}
                             onChange={(e) =>
                               setStatusConfigs((prev) =>
@@ -3217,18 +3573,42 @@ export default function AdminDashboardPage() {
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="block font-semibold text-slate-600 mb-1">Exam Fee (₹)</label>
-                      <input type="number" min={0} disabled={!isSuperAdmin} value={examFeeAmt} onChange={(e) => setExamFeeAmt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                      <input type="number" min={0} value={examFeeAmt} onChange={(e) => setExamFeeAmt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                     </div>
                     <div>
                       <label className="block font-semibold text-slate-600 mb-1">Condonation Fee (₹)</label>
-                      <input type="number" min={0} disabled={!isSuperAdmin} value={condFeeAmt} onChange={(e) => setCondFeeAmt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                      <input type="number" min={0} value={condFeeAmt} onChange={(e) => setCondFeeAmt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Revaluation Fee (₹)</label>
+                      <input type="number" min={0} value={revalFeeAmt} onChange={(e) => setRevalFeeAmt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Revaluation Window (days)</label>
+                      <input type="number" min={1} value={revalWindowDays} onChange={(e) => setRevalWindowDays(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Notification Channels (§4/§8 — in-portal delivery)</label>
+                    <div className="flex flex-wrap gap-3 pt-1">
+                      {(['IN_APP', 'EMAIL', 'SMS', 'PUSH'] as const).map((ch) => (
+                        <label key={ch} className="inline-flex items-center gap-1.5 text-slate-600">
+                          <input
+                            type="checkbox"
+                            checked={channelCfg[ch]}
+                            onChange={(e) => setChannelCfg({ ...channelCfg, [ch]: e.target.checked })}
+                            className="h-3.5 w-3.5"
+                          />
+                          <span className="font-semibold">{ch}</span>
+                          {ch !== 'IN_APP' && <span className="text-[10px] text-slate-400">(no external provider)</span>}
+                        </label>
+                      ))}
                     </div>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Grade Bands (JSON — minPct / grade / passed)</label>
                     <textarea
                       rows={6}
-                      disabled={!isSuperAdmin}
                       value={bandsText}
                       onChange={(e) => setBandsText(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-[11px]"
@@ -3236,14 +3616,12 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
                 <label className="flex items-center gap-2 text-slate-700">
-                  <input type="checkbox" disabled={!isSuperAdmin} checked={directCorr} onChange={(e) => setDirectCorr(e.target.checked)} />
+                  <input type="checkbox" checked={directCorr} onChange={(e) => setDirectCorr(e.target.checked)} />
                   Allow Faculty Direct Attendance Correction without Admin approval
                 </label>
-                {isSuperAdmin && (
-                  <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
-                    Save Institution Settings
-                  </button>
-                )}
+                <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
+                  Save Institution Settings
+                </button>
               </form>
             </Card>
 

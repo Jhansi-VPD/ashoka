@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
@@ -19,12 +19,11 @@ const ROLE_CARDS = [
   { role: 'Faculty', email: 'faculty@ashoka.edu', pass: 'Faculty@123', desc: 'Assigned subjects, attendance register, corrections & docs' },
   { role: 'Examination & Results', email: 'exam@ashoka.edu', pass: 'Exam@123', desc: 'Exam setup, eligibility, seating, hall tickets & results' },
   { role: 'Accounts', email: 'accounts@ashoka.edu', pass: 'Accounts@123', desc: 'Fee structures, transactions, reconciliation & receipts' },
-  { role: 'Admin (Super Admin)', email: 'admin@ashoka.edu', pass: 'Admin@123', desc: 'Academic config, allocations, approvals, users & settings' },
-  { role: 'Admin (College Admin)', email: 'collegeadmin@ashoka.edu', pass: 'College@123', desc: 'Day-to-day institutional admin (restricted system controls)' },
+  { role: 'Admin', email: 'admin@ashoka.edu', pass: 'Admin@123', desc: 'Academic config, allocations, approvals, users & settings' },
 ];
 
 export default function LoginPage() {
-  const { currentUser, hydrated, login, state } = useCms();
+  const { hydrated, login, state } = useCms();
   const router = useRouter();
 
   const [email, setEmail] = useState('');
@@ -32,12 +31,6 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showCreds, setShowCreds] = useState(false);
-
-  useEffect(() => {
-    if (hydrated && currentUser) {
-      router.replace(roleDashboardPath(currentUser.role));
-    }
-  }, [hydrated, currentUser, router]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -51,7 +44,7 @@ export default function LoginPage() {
       setError(res.error ?? 'Invalid credentials.');
       return;
     }
-    router.push(roleDashboardPath(res.user.role));
+    router.replace(roleDashboardPath(res.user.role));
   };
 
   if (!hydrated) {

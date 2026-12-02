@@ -458,3 +458,75 @@ export function computeInternalAssessmentSummary(
     breakdown,
   };
 }
+
+export type CurriculumSemesterStructureType = 'REGULAR' | 'ELECTIVE' | 'FINAL_YEAR';
+
+export function defaultCurriculumSemesterType(semesterNumber: number): CurriculumSemesterStructureType {
+  if (semesterNumber >= 8) return 'FINAL_YEAR';
+  if (semesterNumber >= 5 && semesterNumber <= 7) return 'ELECTIVE';
+  return 'REGULAR';
+}
+
+export function validateElectiveSelectionRules(input: {
+  studentSemesterId: string;
+  studentCourseId: string;
+  studentBranchId: string;
+  curriculumAllowsElectives: boolean;
+  group: {
+    semesterId: string;
+    courseId: string;
+    branchId: string;
+    minSelections: number;
+    maxSelections: number;
+    selectionStartDate?: string | null;
+    selectionEndDate?: string | null;
+  };
+  selectedOptionIds: string[];
+  options: Array<{
+    id: string;
+    subjectId: string;
+    maxCapacity?: number | null;
+    currentCount: number;
+    prerequisiteSubjectIds: string[];
+    alreadySelectedByStudent?: boolean;
+  }>;
+  completedSubjectIds: string[];
+  todayIso?: string;
+}): { ok: boolean; reason?: string } {
+  if (!input.curriculumAllowsElectives) {
+    return { ok: false, reason: 'Elective selection is only enabled for Elective semesters (Semesters 5–7)' };
+  }
+  if (input.studentSemesterId !== input.group.semesterId) {
+    return { ok: false, reason: 'Student does not belong to the elective group semester' };
+  }
+  if (input.studentCourseId !== input.group.courseId || input.studentBranchId !== input.group.branchId) {
+    return { ok: false, reason: 'Elective group is not offered for the student course and branch' };
+  }
+  const today = input.todayIso ?? new Date().toISOString().slice(0, 10);
+  if (input.group.selectionStartDate && today < input.group.selectionStartDate) {
+    return { ok: false, reason: `Elective selection opens on ${input.group.selectionStartDate}` };
+  }
+  if (input.group.selectionEndDate && today > input.group.selectionEndDate) {
+    return { ok: false, reason: `Elective selection window closed on ${input.group.selectionEndDate}` };
+  }
+  const uniqueIds = Array.from(new Set(input.selectedOptionIds));
+  if (uniqueIds.length < input.group.minSelections || uniqueIds.length > input.group.maxSelections) {
+    return {
+      ok: false,
+      reason: `Select between ${input.group.minSelections} and ${input.group.maxSelections} elective(s)`,
+    };
+  }
+  const completed = new Set(input.completedSubjectIds);
+  for (const optId of uniqueIds) {
+    const opt = input.options.find((o) => o.id === optId);
+    if (!opt) return { ok: false, reason: `Invalid elective option ${optId}` };
+    const missingPre = opt.prerequisiteSubjectIds.filter((p) => !completed.has(p));
+    if (missingPre.length > 0) {
+      return { ok: false, reason: 'Configured prerequisite subject requirement is not satisfied' };
+    }
+    if (opt.maxCapacity != null && !opt.alreadySelectedByStudent && opt.currentCount >= opt.maxCapacity) {
+      return { ok: false, reason: 'Elective capacity reached; no remaining seats available' };
+    }
+  }
+  return { ok: true };
+}

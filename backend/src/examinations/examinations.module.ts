@@ -111,6 +111,201 @@ class ExamDayAttendanceDto {
   @IsOptional() @IsString() incidentNote?: string;
 }
 
+/**
+ * PRD §3.1.7 shared condonation engine: used by BOTH the exam-cell per-record endpoint
+ * and the student-request (Requests module) approval flow, so fee assignment and
+ * EligibilityRecord.condonationStatus transitions stay identical across paths.
+ */
+@Injectable()
+export class CondonationService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService
+  ) {}
+
+  private async loadCondonationFeeTx(
+    tx: Prisma.TransactionClient,
+    exam: {
+      name: string;
+      academicYearId: string;
+      courseId: string;
+      branchId: string;
+      semesterId: string;
+      condonationFeePaise: number;
+      examStart: string;
+    },
+    studentId: string
+  ): Promise<void> {
+    let fs = await tx.feeStructure.findFirst({
+      where: { category: FeeCategory.CONDONATION_FEE, semesterId: exam.semesterId },
+    });
+    if (!fs) {
+      fs = await tx.feeStructure.create({
+        data: {
+          name: `Attendance Condonation Fee — ${exam.name}`,
+          category: FeeCategory.CONDONATION_FEE,
+          academicYearId: exam.academicYearId,
+          courseId: exam.courseId,
+          branchId: exam.branchId,
+          semesterId: exam.semesterId,
+          amountPaise: exam.condonationFeePaise,
+          dueDate: exam.examStart,
+          description: 'Condonation fee',
+        },
+      });
+    }
+    await tx.studentFeeRecord.create({
+      data: {
+        studentId,
+        feeStructureId: fs.id,
+        feeName: `Attendance Condonation Fee — ${exam.name}`,
+        category: FeeCategory.CONDONATION_FEE,
+        academicYearId: exam.academicYearId,
+        semesterId: exam.semesterId,
+        assignedPaise: exam.condonationFeePaise,
+        outstandingPaise: exam.condonationFeePaise,
+        dueDate: exam.examStart,
+      },
+    });
+  }
+
+  async approveForRecord(eligId: string, approverName: string) {
+    const elig = await this.prisma.eligibilityRecord.findUnique({ where: { id: eligId } });
+    if (!elig) throw new NotFoundException('Eligibility record not found');
+    const exam = await this.prisma.examination.findUnique({ where: { id: elig.examId } });
+    if (!exam) throw new NotFoundException('Examination not found');
+    if (!exam.condonationAllowed) throw new BadRequestException('Condonation not allowed for this exam');
+
+    const condFee = await this.prisma.studentFeeRecord.findFirst({
+      where: { studentId: elig.studentId, category: FeeCategory.CONDONATION_FEE, semesterId: exam.semesterId },
+    });
+    const paid = condFee?.status === 'PAID' || exam.condonationFeePaise === 0;
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (!condFee && exam.condonationFeePaise > 0) {
+        await this.loadCondonationFeeTx(tx, exam, elig.studentId);
+      }
+      return tx.eligibilityRecord.update({
+        where: { id: eligId },
+        data: {
+          status: paid && elig.feeCleared ? EligibilityStatus.APPROVED_OVERRIDE : EligibilityStatus.REVIEW_REQUIRED,
+          condonationStatus: paid ? CondonationStatus.APPROVED_AND_PAID : CondonationStatus.REQUESTED,
+          reasonCode: paid ? 'CONDONATION_PAID_AND_APPROVED' : 'AWAITING_CONDONATION_FEE',
+          approvedBy: approverName,
+        },
+      });
+    });
+
+    await this.audit.log({
+      actorName: approverName,
+      role: 'examination',
+      action: 'APPROVE_CONDONATION',
+      module: 'Examinations',
+      entityId: eligId,
+      details: `Condonation for student ${elig.studentId} subject ${elig.subjectId}: ${updated.condonationStatus}`,
+    });
+    return updated;
+  }
+
+  /** Approves every open attendance-shortage record (optionally scoped to one subject) for a student's condonation request. */
+  async approveForStudent(
+    params: { examId: string; studentId: string; subjectId?: string | null },
+    approverName: string
+  ) {
+    const exam = await this.prisma.examination.findUnique({ where: { id: params.examId } });
+    if (!exam) throw new NotFoundException('Examination not found');
+    if (!exam.condonationAllowed) throw new BadRequestException('Condonation not allowed for this examination');
+
+    const targets = await this.prisma.eligibilityRecord.findMany({
+      where: {
+        examId: exam.id,
+        studentId: params.studentId,
+        ...(params.subjectId ? { subjectId: params.subjectId } : {}),
+        condonationStatus: { not: CondonationStatus.APPROVED_AND_PAID },
+        status: { in: [EligibilityStatus.ATTENDANCE_SHORTAGE, EligibilityStatus.ATTENDANCE_AND_FEE_BLOCK, EligibilityStatus.REVIEW_REQUIRED] },
+      },
+    });
+    if (targets.length === 0) {
+      throw new BadRequestException('No attendance-shortage record is open for condonation for this student in this examination');
+    }
+
+    const condFee = await this.prisma.studentFeeRecord.findFirst({
+      where: { studentId: params.studentId, category: FeeCategory.CONDONATION_FEE, semesterId: exam.semesterId },
+    });
+    const paid = condFee?.status === 'PAID' || exam.condonationFeePaise === 0;
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (!condFee && exam.condonationFeePaise > 0) {
+        await this.loadCondonationFeeTx(tx, exam, params.studentId);
+      }
+      const results = [];
+      for (const rec of targets) {
+        results.push(
+          await tx.eligibilityRecord.update({
+            where: { id: rec.id },
+            data: {
+              status: paid && rec.feeCleared ? EligibilityStatus.APPROVED_OVERRIDE : EligibilityStatus.REVIEW_REQUIRED,
+              condonationStatus: paid ? CondonationStatus.APPROVED_AND_PAID : CondonationStatus.REQUESTED,
+              reasonCode: paid ? 'CONDONATION_PAID_AND_APPROVED' : 'AWAITING_CONDONATION_FEE',
+              approvedBy: approverName,
+            },
+          })
+        );
+      }
+      return results;
+    });
+
+    await this.audit.log({
+      actorName: approverName,
+      role: 'examination',
+      action: 'APPROVE_CONDONATION_REQUEST',
+      module: 'Examinations',
+      entityId: exam.id,
+      details: `Condonation request approved for student ${params.studentId}: ${updated.length} record(s) -> ${updated[0].condonationStatus}`,
+    });
+    return updated;
+  }
+
+  async rejectForStudent(
+    params: { examId: string; studentId: string; subjectId?: string | null },
+    reviewerName: string
+  ) {
+    const targets = await this.prisma.eligibilityRecord.findMany({
+      where: {
+        examId: params.examId,
+        studentId: params.studentId,
+        ...(params.subjectId ? { subjectId: params.subjectId } : {}),
+        condonationStatus: { in: [CondonationStatus.REQUESTED, CondonationStatus.NONE] },
+      },
+    });
+    if (targets.length === 0) return [];
+
+    const updated = [];
+    for (const rec of targets) {
+      updated.push(
+        await this.prisma.eligibilityRecord.update({
+          where: { id: rec.id },
+          data: {
+            condonationStatus: CondonationStatus.REJECTED,
+            status: rec.feeCleared ? EligibilityStatus.ATTENDANCE_SHORTAGE : EligibilityStatus.ATTENDANCE_AND_FEE_BLOCK,
+            reasonCode: 'CONDONATION_REJECTED_BY_EXAM_CELL',
+            approvedBy: reviewerName,
+          },
+        })
+      );
+    }
+    await this.audit.log({
+      actorName: reviewerName,
+      role: 'examination',
+      action: 'REJECT_CONDONATION_REQUEST',
+      module: 'Examinations',
+      entityId: params.examId,
+      details: `Condonation request rejected for student ${params.studentId}: ${updated.length} record(s)`,
+    });
+    return updated;
+  }
+}
+
 @ApiTags('Examinations')
 @ApiBearerAuth()
 @Controller()
@@ -1019,201 +1214,6 @@ export class ExaminationsController {
       where: { type: ExamType.SUPPLEMENTARY },
       include: { registrations: { include: { student: { select: { id: true, rollNumber: true, name: true, status: true } } } } },
     });
-  }
-}
-
-/**
- * PRD §3.1.7 shared condonation engine: used by BOTH the exam-cell per-record endpoint
- * and the student-request (Requests module) approval flow, so fee assignment and
- * EligibilityRecord.condonationStatus transitions stay identical across paths.
- */
-@Injectable()
-export class CondonationService {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly audit: AuditService
-  ) {}
-
-  private async loadCondonationFeeTx(
-    tx: Prisma.TransactionClient,
-    exam: {
-      name: string;
-      academicYearId: string;
-      courseId: string;
-      branchId: string;
-      semesterId: string;
-      condonationFeePaise: number;
-      examStart: string;
-    },
-    studentId: string
-  ): Promise<void> {
-    let fs = await tx.feeStructure.findFirst({
-      where: { category: FeeCategory.CONDONATION_FEE, semesterId: exam.semesterId },
-    });
-    if (!fs) {
-      fs = await tx.feeStructure.create({
-        data: {
-          name: `Attendance Condonation Fee — ${exam.name}`,
-          category: FeeCategory.CONDONATION_FEE,
-          academicYearId: exam.academicYearId,
-          courseId: exam.courseId,
-          branchId: exam.branchId,
-          semesterId: exam.semesterId,
-          amountPaise: exam.condonationFeePaise,
-          dueDate: exam.examStart,
-          description: 'Condonation fee',
-        },
-      });
-    }
-    await tx.studentFeeRecord.create({
-      data: {
-        studentId,
-        feeStructureId: fs.id,
-        feeName: `Attendance Condonation Fee — ${exam.name}`,
-        category: FeeCategory.CONDONATION_FEE,
-        academicYearId: exam.academicYearId,
-        semesterId: exam.semesterId,
-        assignedPaise: exam.condonationFeePaise,
-        outstandingPaise: exam.condonationFeePaise,
-        dueDate: exam.examStart,
-      },
-    });
-  }
-
-  async approveForRecord(eligId: string, approverName: string) {
-    const elig = await this.prisma.eligibilityRecord.findUnique({ where: { id: eligId } });
-    if (!elig) throw new NotFoundException('Eligibility record not found');
-    const exam = await this.prisma.examination.findUnique({ where: { id: elig.examId } });
-    if (!exam) throw new NotFoundException('Examination not found');
-    if (!exam.condonationAllowed) throw new BadRequestException('Condonation not allowed for this exam');
-
-    const condFee = await this.prisma.studentFeeRecord.findFirst({
-      where: { studentId: elig.studentId, category: FeeCategory.CONDONATION_FEE, semesterId: exam.semesterId },
-    });
-    const paid = condFee?.status === 'PAID' || exam.condonationFeePaise === 0;
-
-    const updated = await this.prisma.$transaction(async (tx) => {
-      if (!condFee && exam.condonationFeePaise > 0) {
-        await this.loadCondonationFeeTx(tx, exam, elig.studentId);
-      }
-      return tx.eligibilityRecord.update({
-        where: { id: eligId },
-        data: {
-          status: paid && elig.feeCleared ? EligibilityStatus.APPROVED_OVERRIDE : EligibilityStatus.REVIEW_REQUIRED,
-          condonationStatus: paid ? CondonationStatus.APPROVED_AND_PAID : CondonationStatus.REQUESTED,
-          reasonCode: paid ? 'CONDONATION_PAID_AND_APPROVED' : 'AWAITING_CONDONATION_FEE',
-          approvedBy: approverName,
-        },
-      });
-    });
-
-    await this.audit.log({
-      actorName: approverName,
-      role: 'examination',
-      action: 'APPROVE_CONDONATION',
-      module: 'Examinations',
-      entityId: eligId,
-      details: `Condonation for student ${elig.studentId} subject ${elig.subjectId}: ${updated.condonationStatus}`,
-    });
-    return updated;
-  }
-
-  /** Approves every open attendance-shortage record (optionally scoped to one subject) for a student's condonation request. */
-  async approveForStudent(
-    params: { examId: string; studentId: string; subjectId?: string | null },
-    approverName: string
-  ) {
-    const exam = await this.prisma.examination.findUnique({ where: { id: params.examId } });
-    if (!exam) throw new NotFoundException('Examination not found');
-    if (!exam.condonationAllowed) throw new BadRequestException('Condonation not allowed for this examination');
-
-    const targets = await this.prisma.eligibilityRecord.findMany({
-      where: {
-        examId: exam.id,
-        studentId: params.studentId,
-        ...(params.subjectId ? { subjectId: params.subjectId } : {}),
-        condonationStatus: { not: CondonationStatus.APPROVED_AND_PAID },
-        status: { in: [EligibilityStatus.ATTENDANCE_SHORTAGE, EligibilityStatus.ATTENDANCE_AND_FEE_BLOCK, EligibilityStatus.REVIEW_REQUIRED] },
-      },
-    });
-    if (targets.length === 0) {
-      throw new BadRequestException('No attendance-shortage record is open for condonation for this student in this examination');
-    }
-
-    const condFee = await this.prisma.studentFeeRecord.findFirst({
-      where: { studentId: params.studentId, category: FeeCategory.CONDONATION_FEE, semesterId: exam.semesterId },
-    });
-    const paid = condFee?.status === 'PAID' || exam.condonationFeePaise === 0;
-
-    const updated = await this.prisma.$transaction(async (tx) => {
-      if (!condFee && exam.condonationFeePaise > 0) {
-        await this.loadCondonationFeeTx(tx, exam, params.studentId);
-      }
-      const results = [];
-      for (const rec of targets) {
-        results.push(
-          await tx.eligibilityRecord.update({
-            where: { id: rec.id },
-            data: {
-              status: paid && rec.feeCleared ? EligibilityStatus.APPROVED_OVERRIDE : EligibilityStatus.REVIEW_REQUIRED,
-              condonationStatus: paid ? CondonationStatus.APPROVED_AND_PAID : CondonationStatus.REQUESTED,
-              reasonCode: paid ? 'CONDONATION_PAID_AND_APPROVED' : 'AWAITING_CONDONATION_FEE',
-              approvedBy: approverName,
-            },
-          })
-        );
-      }
-      return results;
-    });
-
-    await this.audit.log({
-      actorName: approverName,
-      role: 'examination',
-      action: 'APPROVE_CONDONATION_REQUEST',
-      module: 'Examinations',
-      entityId: exam.id,
-      details: `Condonation request approved for student ${params.studentId}: ${updated.length} record(s) -> ${updated[0].condonationStatus}`,
-    });
-    return updated;
-  }
-
-  async rejectForStudent(
-    params: { examId: string; studentId: string; subjectId?: string | null },
-    reviewerName: string
-  ) {
-    const targets = await this.prisma.eligibilityRecord.findMany({
-      where: {
-        examId: params.examId,
-        studentId: params.studentId,
-        ...(params.subjectId ? { subjectId: params.subjectId } : {}),
-        condonationStatus: { in: [CondonationStatus.REQUESTED, CondonationStatus.NONE] },
-      },
-    });
-    if (targets.length === 0) return [];
-
-    const updated = [];
-    for (const rec of targets) {
-      updated.push(
-        await this.prisma.eligibilityRecord.update({
-          where: { id: rec.id },
-          data: {
-            condonationStatus: CondonationStatus.REJECTED,
-            status: rec.feeCleared ? EligibilityStatus.ATTENDANCE_SHORTAGE : EligibilityStatus.ATTENDANCE_AND_FEE_BLOCK,
-            reasonCode: 'CONDONATION_REJECTED_BY_EXAM_CELL',
-            approvedBy: reviewerName,
-          },
-        })
-      );
-    }
-    await this.audit.log({
-      actorName: reviewerName,
-      role: 'examination',
-      action: 'REJECT_CONDONATION_REQUEST',
-      module: 'Examinations',
-      entityId: params.examId,
-      details: `Condonation request rejected for student ${params.studentId}: ${updated.length} record(s)`,
-    });
-    return updated;
   }
 }
 
