@@ -5,9 +5,11 @@ import { INITIAL_CMS_STATE } from '@/data/seed';
 import {
   computeAttendancePct,
   computeGrade,
+  computeInternalAssessmentSummary,
   computeWeightedSessionTotals,
   DEFAULT_ATTENDANCE_STATUS_CONFIGS,
   DEFAULT_INITIAL_PASSWORD,
+  dummyRazorpaySignature,
   evaluateDualEligibility,
   formatRollNumberFromConfig,
   getStudentOutstandingFee,
@@ -21,6 +23,7 @@ import {
   ExamStatus,
   GradeBand,
   MarksRecord,
+  PaymentOrder,
   Role,
   Student,
   StudentImportBatch,
@@ -64,8 +67,29 @@ interface CmsContextValue {
     }>;
   };
   processPayment: (feeRecordId: string, outcome: 'Successful' | 'Pending' | 'Failed') => string;
+  createRazorpayOrder: (feeRecordId: string) => { ok: boolean; message?: string; order?: PaymentOrder };
+  simulateQrScan: (
+    orderId: string
+  ) => {
+    ok: boolean;
+    message?: string;
+    payment?: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string; upiRef: string };
+  };
+  verifyRazorpayPayment: (orderId: string, paymentId: string, signature: string) => { ok: boolean; message: string; receiptNumber?: string };
   reconcileTransaction: (txId: string, note?: string) => string;
   runEligibilityForExam: (examId: string) => number;
+  publishAssignmentEvaluation: (evaluationId: string, actorName?: string) => { ok: boolean; message: string };
+  syncInternalComponentEntry: (input: {
+    componentId: string;
+    studentId: string;
+    subjectId: string;
+    semesterId: string;
+    sourceAssignmentId?: string;
+    maxMarks: number;
+    marksAwarded: number;
+    remarks?: string;
+    actorName: string;
+  }) => void;
   registerStudentsBatch: (
     rows: Array<{
       name: string;
@@ -137,6 +161,14 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
             classTimetableEntries: parsed.classTimetableEntries ?? INITIAL_CMS_STATE.classTimetableEntries,
             timetableChangeRequests: parsed.timetableChangeRequests ?? INITIAL_CMS_STATE.timetableChangeRequests,
             examDayAttendance: parsed.examDayAttendance ?? INITIAL_CMS_STATE.examDayAttendance,
+            internalAssessmentComponents: parsed.internalAssessmentComponents ?? INITIAL_CMS_STATE.internalAssessmentComponents,
+            internalAssessmentEntries: parsed.internalAssessmentEntries ?? INITIAL_CMS_STATE.internalAssessmentEntries,
+            internalAssessmentResults: parsed.internalAssessmentResults ?? INITIAL_CMS_STATE.internalAssessmentResults,
+            assignments: parsed.assignments ?? INITIAL_CMS_STATE.assignments,
+            assignmentRecipients: parsed.assignmentRecipients ?? INITIAL_CMS_STATE.assignmentRecipients,
+            assignmentSubmissions: parsed.assignmentSubmissions ?? INITIAL_CMS_STATE.assignmentSubmissions,
+            assignmentExtensions: parsed.assignmentExtensions ?? INITIAL_CMS_STATE.assignmentExtensions,
+            assignmentEvaluations: parsed.assignmentEvaluations ?? INITIAL_CMS_STATE.assignmentEvaluations,
             settings: { ...INITIAL_CMS_STATE.settings, ...(parsed.settings ?? {}) },
           });
         }
@@ -530,6 +562,190 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       : `Payment Failed (${gwId}). No amount deducted; please retry.`;
   };
 
+  const createRazorpayOrder = (feeRecordId: string): { ok: boolean; message?: string; order?: PaymentOrder } => {
+    const fee = state.studentFeeRecords.find((f) => f.id === feeRecordId);
+    if (!fee) return { ok: false, message: 'Fee record not found.' };
+    if (fee.outstandingAmount <= 0) return { ok: false, message: 'Fee already cleared.' };
+    const ts = nowStr();
+    const txId = uid('tx');
+    const gwId = `GW-PAY-${Math.floor(100000 + Math.random() * 900000)}`;
+    const order: PaymentOrder = {
+      id: uid('ord'),
+      orderId: `order_dummy_${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 10)}`,
+      transactionId: txId,
+      studentId: fee.studentId,
+      studentFeeRecordId: fee.id,
+      amount: fee.outstandingAmount,
+      currency: 'INR',
+      mode: 'dummy',
+      status: 'Created',
+      createdAt: ts,
+      feeName: fee.feeName,
+    };
+    updateState((prev) => ({
+      ...prev,
+      transactions: [
+        {
+          id: txId,
+          studentFeeRecordId: fee.id,
+          studentId: fee.studentId,
+          gatewayTxId: gwId,
+          amount: fee.outstandingAmount,
+          status: 'Initiated' as const,
+          initiatedAt: ts,
+        },
+        ...prev.transactions,
+      ],
+      paymentOrders: [order, ...(prev.paymentOrders ?? [])],
+    }));
+    return { ok: true, order };
+  };
+
+  const simulateQrScan = (
+    orderId: string
+  ): {
+    ok: boolean;
+    message?: string;
+    payment?: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string; upiRef: string };
+  } => {
+    const order = (state.paymentOrders ?? []).find((o) => o.orderId === orderId);
+    if (!order) return { ok: false, message: 'Payment order not found.' };
+    if (order.status === 'Paid') return { ok: false, message: 'Order already paid.' };
+    const paymentId = `pay_dummy_${Math.random().toString(36).slice(2, 12)}${Math.random().toString(36).slice(2, 8)}`;
+    const signature = dummyRazorpaySignature(order.orderId, paymentId);
+    updateState((prev) => ({
+      ...prev,
+      paymentOrders: (prev.paymentOrders ?? []).map((o) =>
+        o.orderId === orderId ? { ...o, paymentId, signature, status: 'Scanned' as const } : o
+      ),
+      transactions: prev.transactions.map((t) =>
+        t.id === order.transactionId ? { ...t, status: 'Gateway Processing' as const } : t
+      ),
+    }));
+    return {
+      ok: true,
+      payment: {
+        razorpayOrderId: order.orderId,
+        razorpayPaymentId: paymentId,
+        razorpaySignature: signature,
+        upiRef: `UPI/${Math.floor(100000 + Math.random() * 900000)}`,
+      },
+    };
+  };
+
+  const verifyRazorpayPayment = (orderId: string, paymentId: string, signature: string) => {
+    const order = (state.paymentOrders ?? []).find((o) => o.orderId === orderId);
+    if (!order) return { ok: false, message: 'Payment order not found.' };
+    if (order.status === 'Paid') return { ok: true, message: 'Payment already verified.' };
+    const fee = state.studentFeeRecords.find((f) => f.id === order.studentFeeRecordId);
+    if (!fee) return { ok: false, message: 'Fee record not found.' };
+    const ts = nowStr();
+
+    if (dummyRazorpaySignature(order.orderId, paymentId) !== signature) {
+      updateState((prev) => ({
+        ...prev,
+        paymentOrders: (prev.paymentOrders ?? []).map((o) => (o.orderId === orderId ? { ...o, status: 'Failed' as const } : o)),
+        transactions: prev.transactions.map((t) =>
+          t.id === order.transactionId
+            ? { ...t, status: 'Failed' as const, completedAt: ts, reconciliationNote: 'Razorpay signature verification failed' }
+            : t
+        ),
+        auditLogs: [
+          {
+            id: uid('aud'),
+            actor: currentUser?.name ?? 'Student',
+            role: currentUser?.role ?? 'student',
+            action: 'RAZORPAY_VERIFY_FAILED',
+            module: 'Accounts',
+            details: `Signature mismatch for ${order.orderId} / ${paymentId}`,
+            timestamp: ts,
+          },
+          ...prev.auditLogs,
+        ],
+      }));
+      return { ok: false, message: 'Signature verification failed. No amount was deducted.' };
+    }
+
+    const receiptNo = `RCP-2026-${String(state.receipts.length + 1).padStart(4, '0')}`;
+    updateState((prev) => {
+      const nextFeeRecords = prev.studentFeeRecords.map((f) =>
+        f.id === fee.id ? { ...f, paidAmount: f.assignedAmount, outstandingAmount: 0, status: 'Paid' as const } : f
+      );
+      return {
+        ...prev,
+        studentFeeRecords: nextFeeRecords,
+        receipts: [
+          {
+            id: uid('rcp'),
+            receiptNumber: receiptNo,
+            transactionId: order.transactionId,
+            studentId: fee.studentId,
+            feeName: fee.feeName,
+            category: fee.category,
+            amount: order.amount,
+            issuedAt: ts.slice(0, 10),
+          },
+          ...prev.receipts,
+        ],
+        transactions: prev.transactions.map((t) =>
+          t.id === order.transactionId
+            ? {
+                ...t,
+                status: 'Successful' as const,
+                completedAt: ts,
+                receiptNumber: receiptNo,
+                reconciliationNote: undefined,
+              }
+            : t
+        ),
+        paymentOrders: (prev.paymentOrders ?? []).map((o) =>
+          o.orderId === orderId ? { ...o, status: 'Paid' as const, paidAt: ts, paymentId, signature } : o
+        ),
+        examRegistrations:
+          fee.category === 'Examination Fee'
+            ? prev.examRegistrations.map((r) =>
+                r.studentId === fee.studentId && !r.feePaid
+                  ? { ...r, feePaid: true, transactionId: order.transactionId, status: 'Confirmed' as const }
+                  : r
+              )
+            : prev.examRegistrations,
+        eligibilityRecords: syncStudentEligibilityWithFees(
+          prev.eligibilityRecords,
+          nextFeeRecords,
+          fee.studentId,
+          fee.category === 'Condonation Fee'
+        ),
+        notifications: [
+          {
+            id: uid('notif'),
+            title: `Payment Receipt ${receiptNo}`,
+            message: `Razorpay payment of ₹${order.amount} for ${fee.feeName} verified (${order.orderId} / ${paymentId}).`,
+            type: 'Fee',
+            targetRoles: ['student', 'accounts'],
+            targetStudentId: fee.studentId,
+            createdBy: 'Razorpay Checkout Verification',
+            createdAt: ts,
+            readBy: [],
+          },
+          ...prev.notifications,
+        ],
+        auditLogs: [
+          {
+            id: uid('aud'),
+            actor: currentUser?.name ?? 'Student',
+            role: currentUser?.role ?? 'student',
+            action: 'RAZORPAY_VERIFY_SUCCESS',
+            module: 'Accounts',
+            details: `${order.orderId} / ${paymentId} settled ₹${order.amount} for ${fee.feeName}`,
+            timestamp: ts,
+          },
+          ...prev.auditLogs,
+        ],
+      };
+    });
+    return { ok: true, message: `Payment verified. Receipt ${receiptNo} generated.`, receiptNumber: receiptNo };
+  };
+
   const reconcileTransaction = (txId: string, note = 'Verified settlement via Accounts reconciliation') => {
     const tx = state.transactions.find((t) => t.id === txId);
     if (!tx) return 'Transaction not found.';
@@ -921,6 +1137,155 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     };
   };
 
+  const syncInternalComponentEntry: CmsContextValue['syncInternalComponentEntry'] = (input) => {
+    const ts = nowStr();
+    updateState((prev) => {
+      const entries = [...(prev.internalAssessmentEntries ?? [])];
+      const existingIdx = input.sourceAssignmentId
+        ? entries.findIndex(
+            (e) =>
+              e.studentId === input.studentId &&
+              e.subjectId === input.subjectId &&
+              e.semesterId === input.semesterId &&
+              e.sourceAssignmentId === input.sourceAssignmentId
+          )
+        : entries.findIndex(
+            (e) =>
+              e.componentId === input.componentId &&
+              e.studentId === input.studentId &&
+              !e.sourceAssignmentId
+          );
+      if (existingIdx >= 0) {
+        entries[existingIdx] = {
+          ...entries[existingIdx],
+          componentId: input.componentId,
+          maxMarks: input.maxMarks,
+          marksAwarded: input.marksAwarded,
+          remarks: input.remarks ?? entries[existingIdx].remarks,
+          updatedBy: input.actorName,
+          updatedAt: ts,
+        };
+      } else {
+        entries.push({
+          id: uid('iae'),
+          componentId: input.componentId,
+          studentId: input.studentId,
+          subjectId: input.subjectId,
+          semesterId: input.semesterId,
+          sourceAssignmentId: input.sourceAssignmentId,
+          maxMarks: input.maxMarks,
+          marksAwarded: input.marksAwarded,
+          remarks: input.remarks,
+          updatedBy: input.actorName,
+          updatedAt: ts,
+        });
+      }
+
+      const comps = (prev.internalAssessmentComponents ?? []).filter(
+        (c) => c.subjectId === input.subjectId && c.semesterId === input.semesterId
+      );
+      const stuSubEntries = entries.filter(
+        (e) => e.studentId === input.studentId && e.subjectId === input.subjectId && e.semesterId === input.semesterId
+      );
+      const summary = computeInternalAssessmentSummary(comps, stuSubEntries);
+      const prevResults = prev.internalAssessmentResults ?? [];
+      const existingResult = prevResults.find(
+        (r) => r.studentId === input.studentId && r.subjectId === input.subjectId && r.semesterId === input.semesterId
+      );
+      const updatedResult = {
+        id: existingResult?.id ?? uid('iar'),
+        studentId: input.studentId,
+        subjectId: input.subjectId,
+        semesterId: input.semesterId,
+        totalMarks: summary.totalMarks,
+        maxMarks: summary.maxMarks,
+        breakdown: summary.breakdown,
+        calculatedAt: ts,
+        history: [
+          {
+            previousTotal: existingResult?.totalMarks ?? 0,
+            updatedTotal: summary.totalMarks,
+            reason: input.remarks || 'Synced component marks',
+            changedBy: input.actorName,
+            changedAt: ts,
+          },
+          ...(existingResult?.history ?? []),
+        ],
+      };
+
+      return {
+        ...prev,
+        internalAssessmentEntries: entries,
+        internalAssessmentResults: [
+          updatedResult,
+          ...prevResults.filter((r) => r.id !== existingResult?.id),
+        ],
+      };
+    });
+  };
+
+  const publishAssignmentEvaluation: CmsContextValue['publishAssignmentEvaluation'] = (evaluationId, actorName) => {
+    const ev = (state.assignmentEvaluations ?? []).find((e) => e.id === evaluationId);
+    if (!ev) return { ok: false, message: 'Evaluation record not found.' };
+    const asgn = (state.assignments ?? []).find((a) => a.id === ev.assignmentId);
+    if (!asgn) return { ok: false, message: 'Parent assignment not found.' };
+    const ts = nowStr();
+    const actor = actorName ?? currentUser?.name ?? 'Faculty';
+
+    updateState((prev) => ({
+      ...prev,
+      assignmentEvaluations: (prev.assignmentEvaluations ?? []).map((x) =>
+        x.id === evaluationId
+          ? {
+              ...x,
+              evaluationStatus: 'Published',
+              finalizedAt: x.finalizedAt ?? ts,
+              publishedAt: x.publishedAt ?? ts,
+            }
+          : x
+      ),
+      assignmentRecipients: (prev.assignmentRecipients ?? []).map((r) =>
+        r.assignmentId === asgn.id && r.studentId === ev.studentId ? { ...r, submissionStatus: 'Evaluated' } : r
+      ),
+      notifications: [
+        {
+          id: uid('not'),
+          title: `Assignment Marks Published — ${asgn.title}`,
+          message: `You scored ${ev.marksAwarded}/${ev.maxMarks}. Marks have been synced to Internal Assessment.`,
+          type: 'Document',
+          targetRoles: ['student'],
+          targetStudentId: ev.studentId,
+          createdBy: actor,
+          createdAt: ts,
+          readBy: [],
+        },
+        ...prev.notifications,
+      ],
+    }));
+
+    const compId = ev.internalAssessmentComponentId ?? asgn.internalAssessmentComponentId;
+    if (compId) {
+      syncInternalComponentEntry({
+        componentId: compId,
+        studentId: ev.studentId,
+        subjectId: asgn.subjectId,
+        semesterId: asgn.semesterId,
+        sourceAssignmentId: asgn.id,
+        maxMarks: ev.maxMarks,
+        marksAwarded: ev.marksAwarded,
+        remarks: asgn.title,
+        actorName: actor,
+      });
+    }
+
+    return {
+      ok: true,
+      message: compId
+        ? `Published ${ev.marksAwarded}/${ev.maxMarks} and synced to Internal Assessment.`
+        : `Published ${ev.marksAwarded}/${ev.maxMarks} to Student Dashboard.`,
+    };
+  };
+
   return (
     <CmsContext.Provider
       value={{
@@ -938,8 +1303,13 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         getStudentFeeSummary,
         evaluateStudentExamEligibility,
         processPayment,
+        createRazorpayOrder,
+        simulateQrScan,
+        verifyRazorpayPayment,
         reconcileTransaction,
         runEligibilityForExam,
+        publishAssignmentEvaluation,
+        syncInternalComponentEntry,
         registerStudentsBatch,
       }}
     >

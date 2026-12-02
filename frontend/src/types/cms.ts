@@ -375,6 +375,23 @@ export interface Receipt {
   issuedAt: string;
 }
 
+export interface PaymentOrder {
+  id: string;
+  orderId: string;
+  paymentId?: string;
+  signature?: string;
+  transactionId: string;
+  studentId: string;
+  studentFeeRecordId: string;
+  amount: number;
+  currency: 'INR';
+  mode: 'dummy' | 'live';
+  status: 'Created' | 'Scanned' | 'Paid' | 'Failed';
+  createdAt: string;
+  paidAt?: string;
+  feeName: string;
+}
+
 export type ExamStatus =
   | 'Draft'
   | 'Registration Open'
@@ -631,6 +648,127 @@ export interface TimetableChangeRequest {
   remarks?: string;
 }
 
+export interface InternalAssessmentComponent {
+  id: string;
+  subjectId: string;
+  semesterId: string;
+  name: string;
+  componentType: 'ASSIGNMENT' | 'TEST' | 'PRACTICAL' | 'OTHER';
+  maxMarks: number;
+  weightagePct: number;
+  createdBy: string;
+}
+
+export interface InternalAssessmentEntry {
+  id: string;
+  componentId: string;
+  studentId: string;
+  subjectId: string;
+  semesterId: string;
+  sourceAssignmentId?: string;
+  maxMarks: number;
+  marksAwarded: number;
+  remarks?: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface InternalAssessmentResult {
+  id: string;
+  studentId: string;
+  subjectId: string;
+  semesterId: string;
+  totalMarks: number;
+  maxMarks: number;
+  breakdown: Array<{ componentId: string; name: string; componentType: string; maxMarks: number; marksAwarded: number }>;
+  calculatedAt: string;
+  history?: Array<{ previousTotal: number; updatedTotal: number; reason: string; changedBy: string; changedAt: string }>;
+}
+
+export type AssignmentSubmissionStatus =
+  | 'Assigned'
+  | 'Submitted'
+  | 'Late Submitted'
+  | 'Under Review'
+  | 'Evaluated'
+  | 'Returned'
+  | 'Missing';
+
+export interface AssignmentItem {
+  id: string;
+  title: string;
+  description: string;
+  subjectId: string;
+  batchId: string;
+  facultyId: string;
+  academicYearId: string;
+  semesterId: string;
+  internalAssessmentComponentId?: string;
+  maxMarks: number;
+  assignedDate: string;
+  dueDate: string;
+  allowedFileTypes: string[];
+  maxFileSizeMb: number;
+  allowResubmission: boolean;
+  allowLateSubmission: boolean;
+  attachmentFileName?: string;
+  status: 'Draft' | 'Published' | 'Closed' | 'Cancelled';
+}
+
+export interface AssignmentRecipient {
+  id: string;
+  assignmentId: string;
+  studentId: string;
+  assignedAt: string;
+  individualDeadline?: string;
+  submissionStatus: AssignmentSubmissionStatus;
+}
+
+export interface AssignmentSubmission {
+  id: string;
+  assignmentId: string;
+  studentId: string;
+  versionNumber: number;
+  fileName: string;
+  fileType: string;
+  fileSizeKb: number;
+  storageKey: string;
+  submittedAt: string;
+  submissionStatus: AssignmentSubmissionStatus;
+  isLate: boolean;
+  isLatestVersion: boolean;
+  history?: Array<{ versionNumber: number; action: string; details: string; recordedAt: string }>;
+}
+
+export interface AssignmentExtension {
+  id: string;
+  assignmentId: string;
+  studentId: string;
+  originalDeadline: string;
+  extendedDeadline: string;
+  extensionReason: string;
+  approvedBy: string;
+  approvedAt: string;
+  status: 'Approved';
+}
+
+export interface AssignmentEvaluation {
+  id: string;
+  assignmentId: string;
+  studentId: string;
+  submissionId?: string;
+  internalAssessmentComponentId?: string;
+  maxMarks: number;
+  marksAwarded: number;
+  feedback?: string;
+  evaluationStatus: 'Not Evaluated' | 'Draft' | 'Finalized' | 'Published';
+  evaluatedBy: string;
+  evaluatedAt: string;
+  finalizedAt?: string;
+  publishedAt?: string;
+  history?: Array<{ previousMarks?: number; updatedMarks: number; changedBy: string; reason: string; changedAt: string }>;
+}
+
 export interface CmsState {
   users: UserAccount[];
   departments: Department[];
@@ -659,6 +797,7 @@ export interface CmsState {
   studentFeeRecords: StudentFeeRecord[];
   transactions: PaymentTransaction[];
   receipts: Receipt[];
+  paymentOrders?: PaymentOrder[];
   examinations: Examination[];
   examRegistrations: ExamRegistration[];
   eligibilityRecords: EligibilityRecord[];
@@ -668,6 +807,14 @@ export interface CmsState {
   hallTickets: HallTicket[];
   examDayAttendance: ExamDayAttendance[];
   marksRecords: MarksRecord[];
+  internalAssessmentComponents: InternalAssessmentComponent[];
+  internalAssessmentEntries: InternalAssessmentEntry[];
+  internalAssessmentResults: InternalAssessmentResult[];
+  assignments: AssignmentItem[];
+  assignmentRecipients: AssignmentRecipient[];
+  assignmentSubmissions: AssignmentSubmission[];
+  assignmentExtensions: AssignmentExtension[];
+  assignmentEvaluations: AssignmentEvaluation[];
   notifications: NotificationItem[];
   auditLogs: AuditLog[];
   settings: InstitutionSettings;

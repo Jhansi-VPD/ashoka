@@ -32,12 +32,13 @@ import {
 } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import {
+  ASSIGNMENT_ALLOWED_FORMATS,
   downloadCsv,
   normalizeAttendanceStatusLabel,
   parseAttendanceSpreadsheetFile,
   uid,
 } from '@/lib/cmsUtils';
-import type { AttendanceRecordStatus } from '@/types/cms';
+import type { AssignmentItem, AttendanceRecordStatus } from '@/types/cms';
 
 const PERIODS = [
   'Period 1 (09:00 - 10:00)',
@@ -48,7 +49,7 @@ const PERIODS = [
 ];
 
 export default function FacultyDashboardPage() {
-  const { state, currentUser, updateState, markNotificationRead } = useCms();
+  const { state, currentUser, updateState, markNotificationRead, publishAssignmentEvaluation } = useCms();
   const [tab, setTab] = useState('overview');
   const [toast, setToast] = useState<string | null>(null);
   const [renderNow, setRenderNow] = useState(0);
@@ -111,6 +112,24 @@ export default function FacultyDashboardPage() {
   // Classes filter
   const [classSubFilter, setClassSubFilter] = useState('all');
 
+  // Assignment Management state
+  const [asgnTitle, setAsgnTitle] = useState('');
+  const [asgnDesc, setAsgnDesc] = useState('');
+  const [asgnSubjectId, setAsgnSubjectId] = useState(myAllocations[0]?.subjectId ?? '');
+  const [asgnBatchId, setAsgnBatchId] = useState(myAllocations[0]?.batchId ?? '');
+  const [asgnIaComponentId, setAsgnIaComponentId] = useState('');
+  const [asgnMaxMarks, setAsgnMaxMarks] = useState(20);
+  const [asgnDueDate, setAsgnDueDate] = useState('2026-12-10');
+  const [asgnMaxMb, setAsgnMaxMb] = useState(10);
+  const [asgnAttachment, setAsgnAttachment] = useState('');
+  const [asgnAssignAll, setAsgnAssignAll] = useState(true);
+  const [asgnSelectedStudents, setAsgnSelectedStudents] = useState<string[]>([]);
+  const [activeAsgnId, setActiveAsgnId] = useState<string>((state.assignments ?? [])[0]?.id ?? '');
+  const [extStudentId, setExtStudentId] = useState('');
+  const [extDate, setExtDate] = useState('2026-12-14');
+  const [extReason, setExtReason] = useState('');
+  const [gradeInputs, setGradeInputs] = useState<Record<string, { marks: string; feedback: string }>>({});
+
   const registerStudents = useMemo(
     () =>
       state.students.filter(
@@ -138,6 +157,7 @@ export default function FacultyDashboardPage() {
   const navItems: NavItem[] = [
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
     { id: 'schedule', label: 'My Teaching Schedule', icon: <Calendar className="h-4 w-4" /> },
+    { id: 'assignments', label: 'Assignments & Grading', icon: <FileText className="h-4 w-4" />, badge: (state.assignments ?? []).filter((a) => a.facultyId === faculty.id).length },
     { id: 'subjects', label: 'My Subjects', icon: <BookOpen className="h-4 w-4" /> },
     { id: 'classes', label: 'My Classes & Batches', icon: <Users className="h-4 w-4" /> },
     { id: 'register', label: 'Attendance Register', icon: <ClipboardCheck className="h-4 w-4" /> },
@@ -1359,6 +1379,477 @@ export default function FacultyDashboardPage() {
           </div>
         </div>
       )}
+
+      {/* DOCUMENT REQUESTS & REVIEWS */}
+      {tab === 'assignments' && (() => {
+        const myAssignments = (state.assignments ?? []).filter((a) => a.facultyId === faculty.id);
+        const targetAssignSub = state.subjects.find((s) => s.id === asgnSubjectId);
+        const subjectComponents = (state.internalAssessmentComponents ?? []).filter(
+          (c) => c.subjectId === asgnSubjectId && (!targetAssignSub || c.semesterId === targetAssignSub.semesterId)
+        );
+        const eligibleBatchStudents = state.students.filter(
+          (s) => s.status === 'Active' && s.batchId === asgnBatchId && s.enrolledSubjectIds.includes(asgnSubjectId)
+        );
+        const activeAsgn = myAssignments.find((a) => a.id === activeAsgnId) ?? myAssignments[0];
+        const activeRecipients = activeAsgn
+          ? (state.assignmentRecipients ?? []).filter((r) => r.assignmentId === activeAsgn.id)
+          : [];
+        const activeSubs = activeAsgn
+          ? (state.assignmentSubmissions ?? []).filter((s) => s.assignmentId === activeAsgn.id)
+          : [];
+        const activeEvals = activeAsgn
+          ? (state.assignmentEvaluations ?? []).filter((e) => e.assignmentId === activeAsgn.id)
+          : [];
+
+        const handleCreateAssignment = (publishNow: boolean) => {
+          if (!asgnTitle.trim() || !asgnSubjectId || !asgnBatchId) {
+            setToast('Enter assignment title, subject, and batch.');
+            return;
+          }
+          const authorized = myAllocations.some((a) => a.subjectId === asgnSubjectId && a.batchId === asgnBatchId);
+          if (!authorized) {
+            setToast('You can only create assignments for your allocated subjects and batches.');
+            return;
+          }
+          const compId = asgnIaComponentId || subjectComponents[0]?.id || '';
+          const comp = subjectComponents.find((c) => c.id === compId);
+          if (comp && asgnMaxMarks > comp.maxMarks) {
+            setToast(`Assignment max marks (${asgnMaxMarks}) cannot exceed component allocation (${comp.maxMarks}).`);
+            return;
+          }
+          const chosenRecipients = asgnAssignAll
+            ? eligibleBatchStudents
+            : eligibleBatchStudents.filter((s) => asgnSelectedStudents.includes(s.id));
+          if (chosenRecipients.length === 0) {
+            setToast('Select at least one enrolled student recipient.');
+            return;
+          }
+          const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+          const asgnId = uid('asgn');
+          const batchObj = state.batches.find((b) => b.id === asgnBatchId);
+          const newAsgn: AssignmentItem = {
+            id: asgnId,
+            title: asgnTitle.trim(),
+            description: asgnDesc.trim() || 'Complete the task and upload before deadline.',
+            subjectId: asgnSubjectId,
+            batchId: asgnBatchId,
+            facultyId: faculty.id,
+            academicYearId: batchObj?.academicYearId ?? 'ay-26',
+            semesterId: targetAssignSub?.semesterId ?? batchObj?.semesterId ?? 'sem-3',
+            internalAssessmentComponentId: compId || undefined,
+            maxMarks: Math.max(1, Number(asgnMaxMarks) || 20),
+            assignedDate: ts.slice(0, 10),
+            dueDate: asgnDueDate,
+            allowedFileTypes: ASSIGNMENT_ALLOWED_FORMATS,
+            maxFileSizeMb: Math.max(1, Number(asgnMaxMb) || 10),
+            allowResubmission: true,
+            allowLateSubmission: true,
+            attachmentFileName: asgnAttachment || undefined,
+            status: publishNow ? 'Published' : 'Draft',
+          };
+          const newRecipients = chosenRecipients.map((s) => ({
+            id: uid('ar'),
+            assignmentId: asgnId,
+            studentId: s.id,
+            assignedAt: ts.slice(0, 10),
+            submissionStatus: 'Assigned' as const,
+          }));
+          updateState((prev) => ({
+            ...prev,
+            assignments: [newAsgn, ...(prev.assignments ?? [])],
+            assignmentRecipients: [...newRecipients, ...(prev.assignmentRecipients ?? [])],
+            notifications: publishNow
+              ? [
+                  {
+                    id: uid('not'),
+                    title: `New Assignment: ${newAsgn.title}`,
+                    message: `${targetAssignSub?.code ?? ''} · Due ${newAsgn.dueDate} (${newAsgn.maxMarks} marks).`,
+                    type: 'Document',
+                    targetRoles: ['student'],
+                    targetBatchId: asgnBatchId,
+                    createdBy: faculty.name,
+                    createdAt: ts,
+                    readBy: [],
+                  },
+                  ...prev.notifications,
+                ]
+              : prev.notifications,
+          }));
+          setActiveAsgnId(asgnId);
+          setAsgnTitle('');
+          setAsgnDesc('');
+          setAsgnAttachment('');
+          setToast(
+            publishNow
+              ? `Published "${newAsgn.title}" to ${chosenRecipients.length} student(s).`
+              : `Saved draft assignment "${newAsgn.title}".`
+          );
+        };
+
+        const handleGrantExtension = (e: React.FormEvent) => {
+          e.preventDefault();
+          if (!activeAsgn || !extStudentId || !extReason.trim()) {
+            setToast('Select student, extended date, and reason.');
+            return;
+          }
+          const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+          updateState((prev) => ({
+            ...prev,
+            assignmentRecipients: (prev.assignmentRecipients ?? []).map((r) =>
+              r.assignmentId === activeAsgn.id && r.studentId === extStudentId
+                ? { ...r, individualDeadline: extDate }
+                : r
+            ),
+            assignmentExtensions: [
+              {
+                id: uid('aext'),
+                assignmentId: activeAsgn.id,
+                studentId: extStudentId,
+                originalDeadline: activeAsgn.dueDate,
+                extendedDeadline: extDate,
+                extensionReason: extReason.trim(),
+                approvedBy: faculty.name,
+                approvedAt: ts,
+                status: 'Approved',
+              },
+              ...(prev.assignmentExtensions ?? []),
+            ],
+            notifications: [
+              {
+                id: uid('not'),
+                title: `Deadline Extended — ${activeAsgn.title}`,
+                message: `Individual extension granted until ${extDate}: ${extReason.trim()}`,
+                type: 'Document',
+                targetRoles: ['student'],
+                targetStudentId: extStudentId,
+                createdBy: faculty.name,
+                createdAt: ts,
+                readBy: [],
+              },
+              ...prev.notifications,
+            ],
+          }));
+          setExtReason('');
+          setToast(`Granted individual deadline extension until ${extDate}.`);
+        };
+
+        const handleSaveEvaluation = (studentId: string, marksVal: number, feedback: string, action: 'Draft' | 'Finalized') => {
+          if (!activeAsgn) return;
+          if (marksVal < 0 || marksVal > activeAsgn.maxMarks) {
+            setToast(`Marks must be between 0 and ${activeAsgn.maxMarks}.`);
+            return;
+          }
+          const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+          const latestSub = activeSubs.find((s) => s.studentId === studentId && s.isLatestVersion);
+          const existingEval = activeEvals.find((ev) => ev.studentId === studentId);
+          const nextEvalId = existingEval?.id ?? uid('aev');
+          updateState((prev) => {
+            const nextEvals = [...(prev.assignmentEvaluations ?? [])];
+            const histEntry = {
+              previousMarks: existingEval?.marksAwarded,
+              updatedMarks: marksVal,
+              changedBy: faculty.name,
+              reason: existingEval ? 'Faculty updated marks/feedback' : 'Initial Faculty evaluation',
+              changedAt: ts,
+            };
+            const record = {
+              id: nextEvalId,
+              assignmentId: activeAsgn.id,
+              studentId,
+              submissionId: latestSub?.id,
+              internalAssessmentComponentId: activeAsgn.internalAssessmentComponentId,
+              maxMarks: activeAsgn.maxMarks,
+              marksAwarded: marksVal,
+              feedback,
+              evaluationStatus: existingEval?.evaluationStatus === 'Published' ? ('Published' as const) : action,
+              evaluatedBy: faculty.name,
+              evaluatedAt: ts,
+              finalizedAt: action === 'Finalized' ? ts : existingEval?.finalizedAt,
+              publishedAt: existingEval?.publishedAt,
+              history: [histEntry, ...(existingEval?.history ?? [])],
+            };
+            const idx = nextEvals.findIndex((x) => x.id === nextEvalId);
+            if (idx >= 0) nextEvals[idx] = record;
+            else nextEvals.unshift(record);
+            return { ...prev, assignmentEvaluations: nextEvals };
+          });
+          if (existingEval?.evaluationStatus === 'Published') {
+            publishAssignmentEvaluation(nextEvalId, faculty.name);
+          } else {
+            setToast(`Saved ${action} evaluation (${marksVal}/${activeAsgn.maxMarks}).`);
+          }
+        };
+
+        return (
+          <div className="space-y-6">
+            <SectionHeader
+              title="Assignment Management & Internal Assessment Grading"
+              description="Create individual assignments mapped to Internal Assessment components, grant individual extensions, evaluate submissions, and publish marks to Examination."
+            />
+
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+              <Card title="Create & Assign Work" topAccent="blue" className="lg:col-span-1">
+                <div className="space-y-3 text-xs">
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Assignment Title *</label>
+                    <input value={asgnTitle} onChange={(e) => setAsgnTitle(e.target.value)} placeholder="e.g. DBMS Normalization Task 2" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Subject</label>
+                      <select value={asgnSubjectId} onChange={(e) => setAsgnSubjectId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                        {mySubjectIds.map((sid) => {
+                          const sub = state.subjects.find((s) => s.id === sid);
+                          return <option key={sid} value={sid}>{sub?.code} — {sub?.name}</option>;
+                        })}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Batch</label>
+                      <select value={asgnBatchId} onChange={(e) => setAsgnBatchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                        {Array.from(new Set(myAllocations.map((a) => a.batchId))).map((bid) => {
+                          const bat = state.batches.find((b) => b.id === bid);
+                          return <option key={bid} value={bid}>{bat?.name}</option>;
+                        })}
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Internal Assessment Component (from Exam Module)</label>
+                    <select value={asgnIaComponentId || subjectComponents[0]?.id || ''} onChange={(e) => setAsgnIaComponentId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                      {subjectComponents.length === 0 ? (
+                        <option value="">No component configured by Examination</option>
+                      ) : (
+                        subjectComponents.map((c) => (
+                          <option key={c.id} value={c.id}>{c.name} ({c.componentType} · Max {c.maxMarks})</option>
+                        ))
+                      )}
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Max Marks</label>
+                      <input type="number" min={1} max={100} value={asgnMaxMarks} onChange={(e) => setAsgnMaxMarks(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Due Date</label>
+                      <input type="date" value={asgnDueDate} onChange={(e) => setAsgnDueDate(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2 py-2" />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Max MB</label>
+                      <input type="number" min={1} max={50} value={asgnMaxMb} onChange={(e) => setAsgnMaxMb(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Reference Attachment (Optional)</label>
+                    <input type="file" onChange={(e) => setAsgnAttachment(e.target.files?.[0]?.name ?? '')} className="w-full text-[11px] text-slate-600" />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Instructions</label>
+                    <textarea rows={2} value={asgnDesc} onChange={(e) => setAsgnDesc(e.target.value)} placeholder="Requirements & deliverables..." className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-1.5">
+                    <label className="flex items-center gap-2 font-semibold text-slate-700">
+                      <input type="checkbox" checked={asgnAssignAll} onChange={(e) => setAsgnAssignAll(e.target.checked)} />
+                      Assign to all {eligibleBatchStudents.length} enrolled students in batch
+                    </label>
+                    {!asgnAssignAll && (
+                      <div className="max-h-24 overflow-y-auto space-y-1 pl-1">
+                        {eligibleBatchStudents.map((st) => (
+                          <label key={st.id} className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={asgnSelectedStudents.includes(st.id)}
+                              onChange={(e) =>
+                                setAsgnSelectedStudents((prev) =>
+                                  e.target.checked ? [...prev, st.id] : prev.filter((x) => x !== st.id)
+                                )
+                              }
+                            />
+                            <span>{st.rollNumber} — {st.name}</span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex gap-2">
+                    <button type="button" onClick={() => handleCreateAssignment(false)} className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-semibold text-slate-700 hover:bg-slate-50">
+                      Save Draft
+                    </button>
+                    <button type="button" onClick={() => handleCreateAssignment(true)} className="flex-1 rounded-lg bg-[#0061F2] px-3 py-2 font-semibold text-white hover:bg-[#0052CC]">
+                      Publish
+                    </button>
+                  </div>
+                </div>
+              </Card>
+
+              <div className="lg:col-span-2 space-y-6">
+                <Card
+                  title="Submissions Overview, Individual Extensions & Grading"
+                  topAccent="amber"
+                  action={
+                    <select
+                      value={activeAsgn?.id ?? ''}
+                      onChange={(e) => setActiveAsgnId(e.target.value)}
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium"
+                    >
+                      {myAssignments.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.title} [{a.status} · {a.maxMarks} marks]
+                        </option>
+                      ))}
+                    </select>
+                  }
+                >
+                  {!activeAsgn ? (
+                    <EmptyState title="No assignments yet" description="Create and publish an assignment to collect submissions and grade." />
+                  ) : (
+                    <div className="space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs border border-slate-200">
+                        <span>
+                          Due: <strong>{activeAsgn.dueDate}</strong> · Max Marks: <strong>{activeAsgn.maxMarks}</strong> · Component:{' '}
+                          <strong>{state.internalAssessmentComponents?.find((c) => c.id === activeAsgn.internalAssessmentComponentId)?.name ?? 'Unmapped'}</strong>
+                        </span>
+                        {activeAsgn.status === 'Draft' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateState((prev) => ({
+                                ...prev,
+                                assignments: (prev.assignments ?? []).map((x) => (x.id === activeAsgn.id ? { ...x, status: 'Published' } : x)),
+                              }));
+                              setToast(`Published ${activeAsgn.title}.`);
+                            }}
+                            className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-700"
+                          >
+                            Publish Now
+                          </button>
+                        )}
+                      </div>
+
+                      <TableWrap>
+                        <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                          <tr>
+                            <th className="px-3 py-2">Student</th>
+                            <th className="px-3 py-2">Submission & Versions</th>
+                            <th className="px-3 py-2">Status</th>
+                            <th className="px-3 py-2">Marks & Feedback</th>
+                            <th className="px-3 py-2 text-right">Evaluate</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-xs">
+                          {activeRecipients.map((r) => {
+                            const stu = state.students.find((s) => s.id === r.studentId);
+                            const stuSubs = activeSubs.filter((s) => s.studentId === r.studentId);
+                            const latest = stuSubs.find((s) => s.isLatestVersion) ?? stuSubs[0];
+                            const ev = activeEvals.find((e) => e.studentId === r.studentId);
+                            const draftInput = gradeInputs[r.studentId] ?? {
+                              marks: ev ? String(ev.marksAwarded) : '',
+                              feedback: ev?.feedback ?? '',
+                            };
+                            const effDeadline = r.individualDeadline ?? activeAsgn.dueDate;
+                            const isMissing = !latest && renderNow > 0 && Date.parse(`${effDeadline}T23:59:59Z`) < renderNow;
+                            const displayStatus = isMissing ? 'Missing' : ev?.evaluationStatus === 'Published' ? 'Evaluated' : r.submissionStatus;
+                            return (
+                              <tr key={r.id}>
+                                <td className="px-3 py-2">
+                                  <p className="font-medium text-slate-900">{stu?.rollNumber} — {stu?.name}</p>
+                                  {r.individualDeadline && <p className="text-[10px] text-amber-700">Extended: {r.individualDeadline}</p>}
+                                </td>
+                                <td className="px-3 py-2">
+                                  {latest ? (
+                                    <div>
+                                      <p className="font-mono text-[#0052CC]">{latest.fileName} (v{latest.versionNumber})</p>
+                                      <p className="text-[10px] text-slate-500">{latest.submittedAt} · {latest.fileSizeKb} KB</p>
+                                    </div>
+                                  ) : (
+                                    <span className="text-slate-400">No upload</span>
+                                  )}
+                                </td>
+                                <td className="px-3 py-2">
+                                  <Badge tone={displayStatus === 'Evaluated' ? 'green' : displayStatus === 'Missing' ? 'red' : displayStatus === 'Late Submitted' ? 'amber' : 'blue'}>
+                                    {displayStatus}
+                                  </Badge>
+                                  {ev && <p className="text-[10px] text-slate-500 mt-0.5">{ev.evaluationStatus}</p>}
+                                </td>
+                                <td className="px-3 py-2 space-y-1">
+                                  <div className="flex items-center gap-1">
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={activeAsgn.maxMarks}
+                                      placeholder={`/${activeAsgn.maxMarks}`}
+                                      value={draftInput.marks}
+                                      onChange={(e) =>
+                                        setGradeInputs((prev) => ({
+                                          ...prev,
+                                          [r.studentId]: { ...draftInput, marks: e.target.value },
+                                        }))
+                                      }
+                                      className="w-16 rounded border border-slate-300 px-2 py-1"
+                                    />
+                                    <input
+                                      placeholder="Feedback..."
+                                      value={draftInput.feedback}
+                                      onChange={(e) =>
+                                        setGradeInputs((prev) => ({
+                                          ...prev,
+                                          [r.studentId]: { ...draftInput, feedback: e.target.value },
+                                        }))
+                                      }
+                                      className="w-32 rounded border border-slate-300 px-2 py-1"
+                                    />
+                                  </div>
+                                </td>
+                                <td className="px-3 py-2 text-right space-x-1 whitespace-nowrap">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSaveEvaluation(r.studentId, Number(draftInput.marks), draftInput.feedback, 'Finalized')}
+                                    className="rounded border border-slate-300 px-2 py-1 font-semibold hover:bg-slate-50"
+                                  >
+                                    Finalize
+                                  </button>
+                                  {ev && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const res = publishAssignmentEvaluation(ev.id, faculty.name);
+                                        setToast(res.message);
+                                      }}
+                                      className="rounded bg-emerald-600 px-2 py-1 font-semibold text-white hover:bg-emerald-700"
+                                    >
+                                      {ev.evaluationStatus === 'Published' ? 'Re-Sync IA' : 'Publish & Sync'}
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </TableWrap>
+
+                      <form onSubmit={handleGrantExtension} className="grid grid-cols-1 sm:grid-cols-4 gap-2 rounded-lg border border-amber-200 bg-amber-50/40 p-3 text-xs">
+                        <select value={extStudentId} onChange={(e) => setExtStudentId(e.target.value)} className="rounded border border-slate-300 bg-white px-2.5 py-1.5">
+                          <option value="">Extend Deadline For...</option>
+                          {activeRecipients.map((r) => {
+                            const st = state.students.find((s) => s.id === r.studentId);
+                            return <option key={r.studentId} value={r.studentId}>{st?.rollNumber} — {st?.name}</option>;
+                          })}
+                        </select>
+                        <input type="date" value={extDate} onChange={(e) => setExtDate(e.target.value)} className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
+                        <input value={extReason} onChange={(e) => setExtReason(e.target.value)} placeholder="Extension reason..." className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
+                        <button type="submit" className="rounded-lg bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-700">
+                          Grant Extension
+                        </button>
+                      </form>
+                    </div>
+                  )}
+                </Card>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* DOCUMENT REQUESTS & REVIEWS */}
       {tab === 'documents' && (

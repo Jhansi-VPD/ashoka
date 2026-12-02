@@ -64,6 +64,12 @@ enum FeeCategory {
   SEMESTER_FEE
   EXAMINATION_FEE
   CONDONATION_FEE
+  REVALUATION_FEE
+}
+
+enum RevaluationType {
+  REVALUATION
+  RECOUNT
 }
 
 enum FeeDueStatus {
@@ -145,6 +151,30 @@ enum NotificationType {
   GENERAL
 }
 
+enum AssignmentStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+  CANCELLED
+}
+
+enum AssignmentSubmissionStatus {
+  ASSIGNED
+  SUBMITTED
+  LATE_SUBMITTED
+  UNDER_REVIEW
+  EVALUATED
+  RETURNED
+  MISSING
+}
+
+enum AssignmentEvaluationStatus {
+  NOT_EVALUATED
+  DRAFT
+  FINALIZED
+  PUBLISHED
+}
+
 model User {
   id                String   @id @default(uuid()) @db.Uuid
   email             String   @unique
@@ -154,6 +184,7 @@ model User {
   role         UserRole
   active       Boolean  @default(true)
   permissions  String[] @default([])
+  pushToken    String?
   createdAt    DateTime @default(now()) @db.Timestamptz(6)
   updatedAt    DateTime @updatedAt @db.Timestamptz(6)
 
@@ -193,6 +224,8 @@ model AcademicYear {
   examinations       Examination[]
   classTimetables    ClassTimetableVersion[]
   attendanceSessions AttendanceSession[]
+  assignments        Assignment[]
+  iaComponents       InternalAssessmentComponent[]
 }
 
 model Course {
@@ -248,6 +281,11 @@ model Semester {
   examinations       Examination[]
   classTimetables    ClassTimetableVersion[]
   attendanceSessions AttendanceSession[]
+  assignments        Assignment[]
+  iaComponents       InternalAssessmentComponent[]
+  iaRules            InternalAssessmentRule[]
+  iaEntries          InternalAssessmentEntry[]
+  iaResults          InternalAssessmentResult[]
 }
 
 model Batch {
@@ -268,6 +306,7 @@ model Batch {
   documentRequests   DocumentRequest[]
   classTimetables    ClassTimetableVersion[]
   timetableEntries   ClassTimetableEntry[]
+  assignments        Assignment[]
 
   @@unique([name, branchId, semesterId, academicYearId])
 }
@@ -295,6 +334,12 @@ model Subject {
   marksRecords          MarksRecord[]
   classTimetableEntries ClassTimetableEntry[]
   shortageAlerts        AttendanceShortageAlert[]
+  revaluationRequests   RevaluationRequest[]
+  assignments           Assignment[]
+  iaComponents          InternalAssessmentComponent[]
+  iaRules               InternalAssessmentRule[]
+  iaEntries             InternalAssessmentEntry[]
+  iaResults             InternalAssessmentResult[]
 }
 
 model Student {
@@ -357,6 +402,7 @@ model Student {
   requests           StudentRequest[]
   feeRecords         StudentFeeRecord[]
   transactions       PaymentTransaction[]
+  paymentOrders      PaymentOrder[]
   receipts           Receipt[]
   examRegistrations  ExamRegistration[]
   eligibilityRecords EligibilityRecord[]
@@ -364,7 +410,14 @@ model Student {
   hallTickets        HallTicket[]
   marksRecords       MarksRecord[]
   marksMemos         MarksMemo[]
+  revaluationRequests RevaluationRequest[]
   examDayAttendance  ExamCandidateAttendance[]
+  assignmentRecipients  AssignmentRecipient[]
+  assignmentSubmissions AssignmentSubmission[]
+  assignmentEvaluations AssignmentEvaluation[]
+  assignmentExtensions  AssignmentExtension[]
+  iaEntries             InternalAssessmentEntry[]
+  iaResults             InternalAssessmentResult[]
 }
 
 model StudentProfileHistory {
@@ -503,6 +556,7 @@ model Faculty {
   allocations        FacultyAllocation[]
   attendanceSessions AttendanceSession[]
   timetableEntries   ClassTimetableEntry[]
+  assignments        Assignment[]
 }
 
 model FacultyAllocation {
@@ -838,6 +892,8 @@ model StudentFeeRecord {
   semester         Semester     @relation(fields: [semesterId], references: [id])
 
   transactions PaymentTransaction[]
+  paymentOrders PaymentOrder[]
+  revaluationRequests RevaluationRequest[]
 }
 
 model PaymentTransaction {
@@ -855,6 +911,33 @@ model PaymentTransaction {
   studentFeeRecord   StudentFeeRecord  @relation(fields: [studentFeeRecordId], references: [id])
   student            Student           @relation(fields: [studentId], references: [id])
   receipt            Receipt?
+  paymentOrder       PaymentOrder?
+}
+
+model PaymentOrder {
+  id                 String             @id @default(uuid()) @db.Uuid
+  orderId            String             @unique
+  paymentId          String?            @unique
+  signature          String?
+  transactionId      String             @unique @db.Uuid
+  studentId          String             @db.Uuid
+  studentFeeRecordId String             @db.Uuid
+  amountPaise        Int
+  currency           String             @default("INR")
+  mode               String             @default("dummy")
+  status             String             @default("Created")
+  refundId           String?
+  refundAmountPaise  Int?
+  refundedAt         DateTime?          @db.Timestamptz(6)
+  refundNote         String?
+  createdAt          DateTime           @default(now()) @db.Timestamptz(6)
+  paidAt             DateTime?          @db.Timestamptz(6)
+  transaction        PaymentTransaction @relation(fields: [transactionId], references: [id])
+  student            Student            @relation(fields: [studentId], references: [id])
+  studentFeeRecord   StudentFeeRecord   @relation(fields: [studentFeeRecordId], references: [id])
+
+  @@index([studentId])
+  @@index([studentFeeRecordId])
 }
 
 model Receipt {
@@ -904,6 +987,7 @@ model Examination {
   hallTickets        HallTicket[]
   marksRecords       MarksRecord[]
   marksMemos         MarksMemo[]
+  revaluationRequests RevaluationRequest[]
   examDayAttendance  ExamCandidateAttendance[]
 }
 
@@ -1080,6 +1164,7 @@ model MarksRecord {
   exam             Examination         @relation(fields: [examId], references: [id])
   student          Student             @relation(fields: [studentId], references: [id])
   subject          Subject             @relation(fields: [subjectId], references: [id])
+  revaluationRequests RevaluationRequest[]
 
   @@unique([examId, studentId, subjectId])
 }
@@ -1101,6 +1186,34 @@ model MarksMemo {
   @@unique([examId, studentId])
 }
 
+model RevaluationRequest {
+  id             String          @id @default(uuid()) @db.Uuid
+  studentId      String          @db.Uuid
+  examId         String          @db.Uuid
+  subjectId      String          @db.Uuid
+  marksRecordId  String?         @db.Uuid
+  type           RevaluationType @default(REVALUATION)
+  status         String          @default("Pending")
+  originalMarks  Int
+  revisedMarks   Int?
+  revisedGrade   String?
+  feeAmountPaise Int             @default(0)
+  feePaid        Boolean         @default(false)
+  feeRecordId    String?         @db.Uuid
+  reason         String?
+  reviewRemarks  String?
+  reviewedBy     String?
+  requestedAt    DateTime        @default(now()) @db.Timestamptz(6)
+  completedAt    DateTime?       @db.Timestamptz(6)
+  student        Student         @relation(fields: [studentId], references: [id])
+  examination    Examination     @relation(fields: [examId], references: [id])
+  subject        Subject         @relation(fields: [subjectId], references: [id])
+  marksRecord    MarksRecord?    @relation(fields: [marksRecordId], references: [id])
+  feeRecord      StudentFeeRecord? @relation(fields: [feeRecordId], references: [id])
+
+  @@unique([studentId, examId, subjectId, type])
+}
+
 model Notification {
   id              String           @id @default(uuid()) @db.Uuid
   title           String
@@ -1116,6 +1229,22 @@ model Notification {
   createdAt       DateTime         @default(now()) @db.Timestamptz(6)
 
   readStates NotificationReadState[]
+  deliveries NotificationDelivery[]
+}
+
+model NotificationDelivery {
+  id                String       @id @default(uuid()) @db.Uuid
+  notificationId    String       @db.Uuid
+  channel           String
+  recipient         String
+  status            String       @default("Queued")
+  providerMessageId String?
+  error             String?
+  sentAt            DateTime?    @db.Timestamptz(6)
+  createdAt         DateTime     @default(now()) @db.Timestamptz(6)
+  notification      Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+
+  @@index([notificationId])
 }
 
 model NotificationReadState {
@@ -1235,4 +1364,263 @@ model TimetableChangeRequest {
   reviewedAt      DateTime?           @db.Timestamptz(6)
   remarks         String?
   entry           ClassTimetableEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+}
+
+// ==========================================
+// INTERNAL ASSESSMENT (EXAMINATION & RESULTS MODULE)
+// ==========================================
+
+model InternalAssessmentComponent {
+  id             String        @id @default(uuid()) @db.Uuid
+  subjectId      String        @db.Uuid
+  semesterId     String        @db.Uuid
+  academicYearId String?       @db.Uuid
+  name           String
+  componentType  String        @default("ASSIGNMENT")
+  maxMarks       Int
+  weightagePct   Float         @default(100)
+  createdBy      String
+  createdAt      DateTime      @default(now()) @db.Timestamptz(6)
+  subject        Subject       @relation(fields: [subjectId], references: [id])
+  semester       Semester      @relation(fields: [semesterId], references: [id])
+  academicYear   AcademicYear? @relation(fields: [academicYearId], references: [id])
+
+  entries     InternalAssessmentEntry[]
+  assignments Assignment[]
+  evaluations AssignmentEvaluation[]
+
+  @@unique([subjectId, semesterId, name])
+}
+
+model InternalAssessmentRule {
+  id                    String    @id @default(uuid()) @db.Uuid
+  subjectId             String?   @db.Uuid
+  semesterId            String?   @db.Uuid
+  totalInternalMaxMarks Int       @default(70)
+  passingMarks          Int       @default(28)
+  calculationMethod     String    @default("SUM_CAPPED")
+  isActive              Boolean   @default(true)
+  subject               Subject?  @relation(fields: [subjectId], references: [id])
+  semester              Semester? @relation(fields: [semesterId], references: [id])
+}
+
+model InternalAssessmentEntry {
+  id                 String                      @id @default(uuid()) @db.Uuid
+  componentId        String                      @db.Uuid
+  studentId          String                      @db.Uuid
+  subjectId          String                      @db.Uuid
+  semesterId         String                      @db.Uuid
+  sourceAssignmentId String?                     @db.Uuid
+  maxMarks           Float
+  marksAwarded       Float
+  remarks            String?
+  updatedBy          String
+  updatedAt          DateTime                    @updatedAt @db.Timestamptz(6)
+  component          InternalAssessmentComponent @relation(fields: [componentId], references: [id], onDelete: Cascade)
+  student            Student                     @relation(fields: [studentId], references: [id])
+  subject            Subject                     @relation(fields: [subjectId], references: [id])
+  semester           Semester                    @relation(fields: [semesterId], references: [id])
+  sourceAssignment   Assignment?                 @relation(fields: [sourceAssignmentId], references: [id], onDelete: SetNull)
+
+  @@unique([componentId, studentId, sourceAssignmentId])
+}
+
+model InternalAssessmentResult {
+  id            String                      @id @default(uuid()) @db.Uuid
+  studentId     String                      @db.Uuid
+  subjectId     String                      @db.Uuid
+  semesterId    String                      @db.Uuid
+  totalMarks    Float
+  maxMarks      Float
+  breakdownJson Json?
+  calculatedAt  DateTime                    @default(now()) @db.Timestamptz(6)
+  student       Student                     @relation(fields: [studentId], references: [id])
+  subject       Subject                     @relation(fields: [subjectId], references: [id])
+  semester      Semester                    @relation(fields: [semesterId], references: [id])
+  history       InternalAssessmentHistory[]
+
+  @@unique([studentId, subjectId, semesterId])
+}
+
+model InternalAssessmentHistory {
+  id            String                   @id @default(uuid()) @db.Uuid
+  resultId      String                   @db.Uuid
+  studentId     String                   @db.Uuid
+  subjectId     String                   @db.Uuid
+  previousTotal Float
+  updatedTotal  Float
+  changeReason  String
+  changedBy     String
+  changedAt     DateTime                 @default(now()) @db.Timestamptz(6)
+  result        InternalAssessmentResult @relation(fields: [resultId], references: [id], onDelete: Cascade)
+}
+
+// ==========================================
+// ASSIGNMENT MANAGEMENT (10 SPEC TABLES)
+// ==========================================
+
+model Assignment {
+  id                          String                       @id @default(uuid()) @db.Uuid
+  title                       String
+  description                 String
+  subjectId                   String                       @db.Uuid
+  batchId                     String                       @db.Uuid
+  facultyId                   String                       @db.Uuid
+  academicYearId              String                       @db.Uuid
+  semesterId                  String                       @db.Uuid
+  internalAssessmentComponentId String?                    @db.Uuid
+  maxMarks                    Int
+  assignedDate                String
+  dueDate                     String
+  allowedFileTypes            String[]                     @default(["pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx", "csv", "txt", "rtf", "jpg", "jpeg", "png", "gif", "webp"])
+  maxFileSizeMb               Int                          @default(10)
+  allowResubmission           Boolean                      @default(true)
+  allowLateSubmission         Boolean                      @default(true)
+  status                      AssignmentStatus             @default(DRAFT)
+  createdAt                   DateTime                     @default(now()) @db.Timestamptz(6)
+  updatedAt                   DateTime                     @updatedAt @db.Timestamptz(6)
+  subject                     Subject                      @relation(fields: [subjectId], references: [id])
+  batch                       Batch                        @relation(fields: [batchId], references: [id])
+  faculty                     Faculty                      @relation(fields: [facultyId], references: [id])
+  academicYear                AcademicYear                 @relation(fields: [academicYearId], references: [id])
+  semester                    Semester                     @relation(fields: [semesterId], references: [id])
+  internalComponent           InternalAssessmentComponent? @relation(fields: [internalAssessmentComponentId], references: [id])
+
+  recipients    AssignmentRecipient[]
+  attachments   AssignmentAttachment[]
+  submissions   AssignmentSubmission[]
+  evaluations   AssignmentEvaluation[]
+  extensions    AssignmentExtension[]
+  notifications AssignmentNotification[]
+  iaEntries     InternalAssessmentEntry[]
+}
+
+model AssignmentRecipient {
+  id                 String                     @id @default(uuid()) @db.Uuid
+  assignmentId       String                     @db.Uuid
+  studentId          String                     @db.Uuid
+  assignedAt         DateTime                   @default(now()) @db.Timestamptz(6)
+  individualDeadline String?
+  submissionStatus   AssignmentSubmissionStatus @default(ASSIGNED)
+  assignment         Assignment                 @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  student            Student                    @relation(fields: [studentId], references: [id])
+
+  @@unique([assignmentId, studentId])
+}
+
+model AssignmentAttachment {
+  id            String     @id @default(uuid()) @db.Uuid
+  assignmentId  String     @db.Uuid
+  fileName      String
+  storageKey    String
+  fileType      String
+  fileSizeBytes Int        @default(0)
+  uploadedAt    DateTime   @default(now()) @db.Timestamptz(6)
+  assignment    Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+}
+
+model AssignmentSubmission {
+  id               String                     @id @default(uuid()) @db.Uuid
+  assignmentId     String                     @db.Uuid
+  studentId        String                     @db.Uuid
+  versionNumber    Int                        @default(1)
+  submittedAt      DateTime                   @default(now()) @db.Timestamptz(6)
+  submissionStatus AssignmentSubmissionStatus @default(SUBMITTED)
+  isLate           Boolean                    @default(false)
+  isLatestVersion  Boolean                    @default(true)
+  submittedBy      String
+  createdAt        DateTime                   @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime                   @updatedAt @db.Timestamptz(6)
+  assignment       Assignment                 @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  student          Student                    @relation(fields: [studentId], references: [id])
+
+  files       AssignmentSubmissionFile[]
+  history     AssignmentSubmissionHistory[]
+  evaluations AssignmentEvaluation[]
+
+  @@unique([assignmentId, studentId, versionNumber])
+}
+
+model AssignmentSubmissionFile {
+  id            String               @id @default(uuid()) @db.Uuid
+  submissionId  String               @db.Uuid
+  fileName      String
+  storageKey    String
+  fileType      String
+  fileSizeBytes Int
+  uploadedAt    DateTime             @default(now()) @db.Timestamptz(6)
+  submission    AssignmentSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+}
+
+model AssignmentSubmissionHistory {
+  id            String               @id @default(uuid()) @db.Uuid
+  submissionId  String               @db.Uuid
+  assignmentId  String               @db.Uuid
+  studentId     String               @db.Uuid
+  versionNumber Int
+  action        String
+  details       String?
+  recordedAt    DateTime             @default(now()) @db.Timestamptz(6)
+  submission    AssignmentSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+}
+
+model AssignmentEvaluation {
+  id                            String                       @id @default(uuid()) @db.Uuid
+  assignmentId                  String                       @db.Uuid
+  studentId                     String                       @db.Uuid
+  submissionId                  String?                      @db.Uuid
+  internalAssessmentComponentId String?                      @db.Uuid
+  maxMarks                      Int
+  marksAwarded                  Float
+  feedback                      String?
+  evaluationStatus              AssignmentEvaluationStatus   @default(DRAFT)
+  evaluatedBy                   String
+  evaluatedAt                   DateTime                     @default(now()) @db.Timestamptz(6)
+  finalizedAt                   DateTime?                    @db.Timestamptz(6)
+  publishedAt                   DateTime?                    @db.Timestamptz(6)
+  assignment                    Assignment                   @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  student                       Student                      @relation(fields: [studentId], references: [id])
+  submission                    AssignmentSubmission?        @relation(fields: [submissionId], references: [id])
+  internalComponent             InternalAssessmentComponent? @relation(fields: [internalAssessmentComponentId], references: [id])
+  history                       AssignmentEvaluationHistory[]
+
+  @@unique([assignmentId, studentId])
+}
+
+model AssignmentEvaluationHistory {
+  id               String               @id @default(uuid()) @db.Uuid
+  evaluationId     String               @db.Uuid
+  previousMarks    Float?
+  updatedMarks     Float
+  previousFeedback String?
+  updatedFeedback  String?
+  changedBy        String
+  changeReason     String?
+  changedAt        DateTime             @default(now()) @db.Timestamptz(6)
+  evaluation       AssignmentEvaluation @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+}
+
+model AssignmentNotification {
+  id           String     @id @default(uuid()) @db.Uuid
+  assignmentId String     @db.Uuid
+  studentId    String?    @db.Uuid
+  title        String
+  message      String
+  type         String     @default("ASSIGNMENT")
+  createdAt    DateTime   @default(now()) @db.Timestamptz(6)
+  assignment   Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+}
+
+model AssignmentExtension {
+  id               String     @id @default(uuid()) @db.Uuid
+  assignmentId     String     @db.Uuid
+  studentId        String     @db.Uuid
+  originalDeadline String
+  extendedDeadline String
+  extensionReason  String
+  approvedBy       String
+  approvedAt       DateTime   @default(now()) @db.Timestamptz(6)
+  status           String     @default("APPROVED")
+  assignment       Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  student          Student    @relation(fields: [studentId], references: [id])
 }

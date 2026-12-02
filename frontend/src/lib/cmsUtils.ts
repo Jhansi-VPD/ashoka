@@ -515,3 +515,149 @@ export function getUserAvatarPath(
   const firstWord = cleaned.split(/\s+/)[0] ?? '';
   return FEMALE_FIRST_NAMES.has(firstWord) ? '/avatars/female.svg' : '/avatars/male.svg';
 }
+
+// ---- Razorpay dummy-scanner helpers ------------------------------------
+
+const DUMMY_RZP_SECRET = 'dummy_scanner_secret_ashoka_cms';
+
+export function hashStringHex(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < input.length; i++) {
+    const c = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761) >>> 0;
+    h2 = Math.imul(h2 ^ (c + i), 2246822519) >>> 0;
+  }
+  return (
+    h1.toString(16).padStart(8, '0') +
+    h2.toString(16).padStart(8, '0') +
+    input.length.toString(16).padStart(4, '0')
+  );
+}
+
+export function dummyRazorpaySignature(orderId: string, paymentId: string): string {
+  return `sig_${hashStringHex(`${orderId}|${paymentId}|${DUMMY_RZP_SECRET}`)}`;
+}
+
+export function toUpiUri(orderId: string, amountRupees: number, payeeName = 'Ashoka University'): string {
+  const params = new URLSearchParams({
+    pa: 'ashokacms@hdfcbank',
+    pn: payeeName,
+    am: amountRupees.toFixed(2),
+    cu: 'INR',
+    tn: orderId,
+  });
+  return `upi://pay?${params.toString()}`;
+}
+
+/**
+ * Deterministic pseudo-QR bitmap (n x n) seeded by the order id — a visual
+ * stand-in for a real gateway QR code in the dummy scanner flow.
+ */
+export function pseudoQrCells(seed: string, size = 21): boolean[][] {
+  const cells: boolean[][] = Array.from({ length: size }, () => Array<boolean>(size).fill(false));
+  let h = 2166136261;
+  const next = () => {
+    h = Math.imul(h ^ seed.charCodeAt(h % seed.length), 2654435761) >>> 0;
+    h = (h ^ (h >>> 15)) >>> 0;
+    return h / 0xffffffff;
+  };
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) cells[y][x] = next() > 0.5;
+  }
+  // Finder patterns (three corner squares) so it reads as a QR code
+  const finder = (ox: number, oy: number) => {
+    for (let y = 0; y < 7; y++) {
+      for (let x = 0; x < 7; x++) {
+        const edge = x === 0 || x === 6 || y === 0 || y === 6;
+        const core = x >= 2 && x <= 4 && y >= 2 && y <= 4;
+        cells[oy + y][ox + x] = edge || core;
+      }
+    }
+    for (let y = -1; y <= 7; y++) {
+      for (let x = -1; x <= 7; x++) {
+        const py = oy + y;
+        const px = ox + x;
+        if (py < 0 || px < 0 || py >= size || px >= size) continue;
+        if (x === -1 || x === 7 || y === -1 || y === 7) cells[py][px] = false;
+      }
+    }
+  };
+  finder(0, 0);
+  finder(size - 7, 0);
+  finder(0, size - 7);
+  return cells;
+}
+
+export const ASSIGNMENT_ALLOWED_FORMATS = [
+  'pdf',
+  'doc',
+  'docx',
+  'txt',
+  'rtf',
+  'ppt',
+  'pptx',
+  'xls',
+  'xlsx',
+  'csv',
+  'jpg',
+  'jpeg',
+  'png',
+  'gif',
+  'webp',
+];
+
+export function validateAssignmentFile(
+  fileName: string,
+  fileSizeBytes: number,
+  maxFileSizeMb = 10,
+  allowedFormats: string[] = ASSIGNMENT_ALLOWED_FORMATS
+): { valid: boolean; ext: string; message?: string } {
+  const clean = (fileName ?? '').trim();
+  const ext = clean.includes('.') ? clean.split('.').pop()!.toLowerCase() : '';
+  const allow = allowedFormats.map((x) => x.trim().toLowerCase());
+  if (!ext || !allow.includes(ext)) {
+    return { valid: false, ext, message: `Unsupported file type ".${ext || 'none'}". Allowed: ${allow.join(', ')}` };
+  }
+  if (fileSizeBytes < 0 || fileSizeBytes > Math.max(1, maxFileSizeMb) * 1024 * 1024) {
+    return { valid: false, ext, message: `File exceeds ${maxFileSizeMb} MB limit` };
+  }
+  return { valid: true, ext };
+}
+
+export function checkAssignmentSubmissionWindow(
+  baseDueDate: string,
+  individualDeadline?: string,
+  nowMs: number = Date.now()
+): { allowed: boolean; isLate: boolean; effectiveDeadline: string } {
+  const parseEnd = (d: string) => (/^\d{4}-\d{2}-\d{2}$/.test(d.trim()) ? Date.parse(`${d.trim()}T23:59:59.999Z`) : Date.parse(d));
+  const baseMs = parseEnd(baseDueDate);
+  const extMs = individualDeadline ? parseEnd(individualDeadline) : NaN;
+  const useExt = Number.isFinite(extMs) && extMs > baseMs;
+  const effectiveDeadline = useExt && individualDeadline ? individualDeadline : baseDueDate;
+  const effectiveMs = useExt ? extMs : baseMs;
+  if (!Number.isFinite(effectiveMs)) return { allowed: true, isLate: false, effectiveDeadline };
+  const allowed = nowMs <= effectiveMs;
+  const isLate = allowed && Number.isFinite(baseMs) && nowMs > baseMs;
+  return { allowed, isLate, effectiveDeadline };
+}
+
+export function computeInternalAssessmentSummary(
+  components: Array<{ id: string; name: string; componentType: string; maxMarks: number }>,
+  entries: Array<{ componentId: string; marksAwarded: number }>
+): {
+  totalMarks: number;
+  maxMarks: number;
+  breakdown: Array<{ componentId: string; name: string; componentType: string; maxMarks: number; marksAwarded: number }>;
+} {
+  let totalMarks = 0;
+  let maxMarks = 0;
+  const breakdown = components.map((comp) => {
+    const raw = entries.filter((e) => e.componentId === comp.id).reduce((s, e) => s + Math.max(0, e.marksAwarded), 0);
+    const awarded = Math.min(comp.maxMarks, Math.round(raw * 100) / 100);
+    totalMarks += awarded;
+    maxMarks += comp.maxMarks;
+    return { componentId: comp.id, name: comp.name, componentType: comp.componentType, maxMarks: comp.maxMarks, marksAwarded: awarded };
+  });
+  return { totalMarks: Math.round(totalMarks * 100) / 100, maxMarks, breakdown };
+}

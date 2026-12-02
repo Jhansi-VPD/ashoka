@@ -5,15 +5,18 @@ import {
   computeEffectiveSeatingCapacity,
   computeGrade,
   computeGridSeat,
+  computeInternalAssessmentSummary,
   computeWeightedOverallAttendance,
   computeWeightedSessionTotals,
   DEFAULT_ATTENDANCE_WEIGHTS,
   detectClassTimetableConflicts,
   detectExamScheduleClashes,
+  evaluateSubmissionWindow,
   formatRollNumber,
   normalizeAttendanceStatusCode,
   packExamSchedule,
   toCsv,
+  validateAssignmentFileUpload,
   validateStudentRowInput,
 } from './domain.util';
 
@@ -101,6 +104,31 @@ describe('CMS Domain & Security Utilities', () => {
     });
     expect(normalizeAttendanceStatusCode('od')).toBe('ON_DUTY');
     expect(normalizeAttendanceStatusCode('ml')).toBe('MEDICAL_LEAVE');
+  });
+
+  it('validates assignment files, individual extensions, and capped internal assessment aggregation', () => {
+    expect(validateAssignmentFileUpload('lab_report.pdf', 1024 * 1024, 10).valid).toBe(true);
+    expect(validateAssignmentFileUpload('malware.exe', 1024, 10).valid).toBe(false);
+    expect(validateAssignmentFileUpload('huge.png', 12 * 1024 * 1024, 10).valid).toBe(false);
+
+    const lateWin = evaluateSubmissionWindow('2026-12-10', '2026-12-13', Date.parse('2026-12-11T10:00:00Z'));
+    expect(lateWin).toEqual({ allowed: true, isLate: true, effectiveDeadline: '2026-12-13' });
+    expect(evaluateSubmissionWindow('2026-12-10', null, Date.parse('2026-12-11T10:00:00Z')).allowed).toBe(false);
+
+    const ia = computeInternalAssessmentSummary(
+      [
+        { id: 'c-assign', name: 'Assignment Component', componentType: 'ASSIGNMENT', maxMarks: 40 },
+        { id: 'c-test', name: 'Internal Test', componentType: 'TEST', maxMarks: 30 },
+      ],
+      [
+        { componentId: 'c-assign', marksAwarded: 18 },
+        { componentId: 'c-assign', marksAwarded: 16 },
+        { componentId: 'c-test', marksAwarded: 24 },
+      ],
+      'SUM_CAPPED'
+    );
+    expect(ia.totalMarks).toBe(58);
+    expect(ia.maxMarks).toBe(70);
   });
 
   it('packs exam subjects into day/shift schedule cells in one pass (PRD §3.3)', () => {

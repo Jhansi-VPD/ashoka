@@ -23,7 +23,10 @@ CREATE TYPE "DocumentSubmissionStatus" AS ENUM ('SUBMITTED', 'APPROVED', 'REJECT
 CREATE TYPE "StudentRequestType" AS ENUM ('ELECTIVE_CHANGE', 'CONDONATION', 'OTHER');
 
 -- CreateEnum
-CREATE TYPE "FeeCategory" AS ENUM ('SEMESTER_FEE', 'EXAMINATION_FEE', 'CONDONATION_FEE');
+CREATE TYPE "FeeCategory" AS ENUM ('SEMESTER_FEE', 'EXAMINATION_FEE', 'CONDONATION_FEE', 'REVALUATION_FEE');
+
+-- CreateEnum
+CREATE TYPE "RevaluationType" AS ENUM ('REVALUATION', 'RECOUNT');
 
 -- CreateEnum
 CREATE TYPE "FeeDueStatus" AS ENUM ('UNPAID', 'PARTIAL', 'PAID');
@@ -55,6 +58,15 @@ CREATE TYPE "MarksWorkflowStatus" AS ENUM ('DRAFT', 'SUBMITTED', 'REVIEWED', 'AP
 -- CreateEnum
 CREATE TYPE "NotificationType" AS ENUM ('EXAM', 'FEE', 'ATTENDANCE', 'DOCUMENT', 'CERTIFICATE', 'GENERAL');
 
+-- CreateEnum
+CREATE TYPE "AssignmentStatus" AS ENUM ('DRAFT', 'PUBLISHED', 'CLOSED', 'CANCELLED');
+
+-- CreateEnum
+CREATE TYPE "AssignmentSubmissionStatus" AS ENUM ('ASSIGNED', 'SUBMITTED', 'LATE_SUBMITTED', 'UNDER_REVIEW', 'EVALUATED', 'RETURNED', 'MISSING');
+
+-- CreateEnum
+CREATE TYPE "AssignmentEvaluationStatus" AS ENUM ('NOT_EVALUATED', 'DRAFT', 'FINALIZED', 'PUBLISHED');
+
 -- CreateTable
 CREATE TABLE "User" (
     "id" UUID NOT NULL,
@@ -65,6 +77,7 @@ CREATE TABLE "User" (
     "role" "UserRole" NOT NULL,
     "active" BOOLEAN NOT NULL DEFAULT true,
     "permissions" TEXT[] DEFAULT ARRAY[]::TEXT[],
+    "pushToken" TEXT,
     "createdAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMPTZ(6) NOT NULL,
 
@@ -666,6 +679,29 @@ CREATE TABLE "PaymentTransaction" (
 );
 
 -- CreateTable
+CREATE TABLE "PaymentOrder" (
+    "id" UUID NOT NULL,
+    "orderId" TEXT NOT NULL,
+    "paymentId" TEXT,
+    "signature" TEXT,
+    "transactionId" UUID NOT NULL,
+    "studentId" UUID NOT NULL,
+    "studentFeeRecordId" UUID NOT NULL,
+    "amountPaise" INTEGER NOT NULL,
+    "currency" TEXT NOT NULL DEFAULT 'INR',
+    "mode" TEXT NOT NULL DEFAULT 'dummy',
+    "status" TEXT NOT NULL DEFAULT 'Created',
+    "refundId" TEXT,
+    "refundAmountPaise" INTEGER,
+    "refundedAt" TIMESTAMPTZ(6),
+    "refundNote" TEXT,
+    "createdAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "paidAt" TIMESTAMPTZ(6),
+
+    CONSTRAINT "PaymentOrder_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
 CREATE TABLE "Receipt" (
     "id" UUID NOT NULL,
     "receiptNumber" TEXT NOT NULL,
@@ -878,6 +914,30 @@ CREATE TABLE "MarksMemo" (
 );
 
 -- CreateTable
+CREATE TABLE "RevaluationRequest" (
+    "id" UUID NOT NULL,
+    "studentId" UUID NOT NULL,
+    "examId" UUID NOT NULL,
+    "subjectId" UUID NOT NULL,
+    "marksRecordId" UUID,
+    "type" "RevaluationType" NOT NULL DEFAULT 'REVALUATION',
+    "status" TEXT NOT NULL DEFAULT 'Pending',
+    "originalMarks" INTEGER NOT NULL,
+    "revisedMarks" INTEGER,
+    "revisedGrade" TEXT,
+    "feeAmountPaise" INTEGER NOT NULL DEFAULT 0,
+    "feePaid" BOOLEAN NOT NULL DEFAULT false,
+    "feeRecordId" UUID,
+    "reason" TEXT,
+    "reviewRemarks" TEXT,
+    "reviewedBy" TEXT,
+    "requestedAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "completedAt" TIMESTAMPTZ(6),
+
+    CONSTRAINT "RevaluationRequest_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
 CREATE TABLE "Notification" (
     "id" UUID NOT NULL,
     "title" TEXT NOT NULL,
@@ -893,6 +953,21 @@ CREATE TABLE "Notification" (
     "createdAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "Notification_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "NotificationDelivery" (
+    "id" UUID NOT NULL,
+    "notificationId" UUID NOT NULL,
+    "channel" TEXT NOT NULL,
+    "recipient" TEXT NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'Queued',
+    "providerMessageId" TEXT,
+    "error" TEXT,
+    "sentAt" TIMESTAMPTZ(6),
+    "createdAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "NotificationDelivery_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
@@ -1011,6 +1086,237 @@ CREATE TABLE "TimetableChangeRequest" (
     CONSTRAINT "TimetableChangeRequest_pkey" PRIMARY KEY ("id")
 );
 
+-- CreateTable
+CREATE TABLE "InternalAssessmentComponent" (
+    "id" UUID NOT NULL,
+    "subjectId" UUID NOT NULL,
+    "semesterId" UUID NOT NULL,
+    "academicYearId" UUID,
+    "name" TEXT NOT NULL,
+    "componentType" TEXT NOT NULL DEFAULT 'ASSIGNMENT',
+    "maxMarks" INTEGER NOT NULL,
+    "weightagePct" DOUBLE PRECISION NOT NULL DEFAULT 100,
+    "createdBy" TEXT NOT NULL,
+    "createdAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "InternalAssessmentComponent_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "InternalAssessmentRule" (
+    "id" UUID NOT NULL,
+    "subjectId" UUID,
+    "semesterId" UUID,
+    "totalInternalMaxMarks" INTEGER NOT NULL DEFAULT 70,
+    "passingMarks" INTEGER NOT NULL DEFAULT 28,
+    "calculationMethod" TEXT NOT NULL DEFAULT 'SUM_CAPPED',
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+
+    CONSTRAINT "InternalAssessmentRule_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "InternalAssessmentEntry" (
+    "id" UUID NOT NULL,
+    "componentId" UUID NOT NULL,
+    "studentId" UUID NOT NULL,
+    "subjectId" UUID NOT NULL,
+    "semesterId" UUID NOT NULL,
+    "sourceAssignmentId" UUID,
+    "maxMarks" DOUBLE PRECISION NOT NULL,
+    "marksAwarded" DOUBLE PRECISION NOT NULL,
+    "remarks" TEXT,
+    "updatedBy" TEXT NOT NULL,
+    "updatedAt" TIMESTAMPTZ(6) NOT NULL,
+
+    CONSTRAINT "InternalAssessmentEntry_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "InternalAssessmentResult" (
+    "id" UUID NOT NULL,
+    "studentId" UUID NOT NULL,
+    "subjectId" UUID NOT NULL,
+    "semesterId" UUID NOT NULL,
+    "totalMarks" DOUBLE PRECISION NOT NULL,
+    "maxMarks" DOUBLE PRECISION NOT NULL,
+    "breakdownJson" JSONB,
+    "calculatedAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "InternalAssessmentResult_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "InternalAssessmentHistory" (
+    "id" UUID NOT NULL,
+    "resultId" UUID NOT NULL,
+    "studentId" UUID NOT NULL,
+    "subjectId" UUID NOT NULL,
+    "previousTotal" DOUBLE PRECISION NOT NULL,
+    "updatedTotal" DOUBLE PRECISION NOT NULL,
+    "changeReason" TEXT NOT NULL,
+    "changedBy" TEXT NOT NULL,
+    "changedAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "InternalAssessmentHistory_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "Assignment" (
+    "id" UUID NOT NULL,
+    "title" TEXT NOT NULL,
+    "description" TEXT NOT NULL,
+    "subjectId" UUID NOT NULL,
+    "batchId" UUID NOT NULL,
+    "facultyId" UUID NOT NULL,
+    "academicYearId" UUID NOT NULL,
+    "semesterId" UUID NOT NULL,
+    "internalAssessmentComponentId" UUID,
+    "maxMarks" INTEGER NOT NULL,
+    "assignedDate" TEXT NOT NULL,
+    "dueDate" TEXT NOT NULL,
+    "allowedFileTypes" TEXT[] DEFAULT ARRAY['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'csv', 'txt', 'rtf', 'jpg', 'jpeg', 'png', 'gif', 'webp']::TEXT[],
+    "maxFileSizeMb" INTEGER NOT NULL DEFAULT 10,
+    "allowResubmission" BOOLEAN NOT NULL DEFAULT true,
+    "allowLateSubmission" BOOLEAN NOT NULL DEFAULT true,
+    "status" "AssignmentStatus" NOT NULL DEFAULT 'DRAFT',
+    "createdAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMPTZ(6) NOT NULL,
+
+    CONSTRAINT "Assignment_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "AssignmentRecipient" (
+    "id" UUID NOT NULL,
+    "assignmentId" UUID NOT NULL,
+    "studentId" UUID NOT NULL,
+    "assignedAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "individualDeadline" TEXT,
+    "submissionStatus" "AssignmentSubmissionStatus" NOT NULL DEFAULT 'ASSIGNED',
+
+    CONSTRAINT "AssignmentRecipient_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "AssignmentAttachment" (
+    "id" UUID NOT NULL,
+    "assignmentId" UUID NOT NULL,
+    "fileName" TEXT NOT NULL,
+    "storageKey" TEXT NOT NULL,
+    "fileType" TEXT NOT NULL,
+    "fileSizeBytes" INTEGER NOT NULL DEFAULT 0,
+    "uploadedAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "AssignmentAttachment_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "AssignmentSubmission" (
+    "id" UUID NOT NULL,
+    "assignmentId" UUID NOT NULL,
+    "studentId" UUID NOT NULL,
+    "versionNumber" INTEGER NOT NULL DEFAULT 1,
+    "submittedAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "submissionStatus" "AssignmentSubmissionStatus" NOT NULL DEFAULT 'SUBMITTED',
+    "isLate" BOOLEAN NOT NULL DEFAULT false,
+    "isLatestVersion" BOOLEAN NOT NULL DEFAULT true,
+    "submittedBy" TEXT NOT NULL,
+    "createdAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMPTZ(6) NOT NULL,
+
+    CONSTRAINT "AssignmentSubmission_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "AssignmentSubmissionFile" (
+    "id" UUID NOT NULL,
+    "submissionId" UUID NOT NULL,
+    "fileName" TEXT NOT NULL,
+    "storageKey" TEXT NOT NULL,
+    "fileType" TEXT NOT NULL,
+    "fileSizeBytes" INTEGER NOT NULL,
+    "uploadedAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "AssignmentSubmissionFile_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "AssignmentSubmissionHistory" (
+    "id" UUID NOT NULL,
+    "submissionId" UUID NOT NULL,
+    "assignmentId" UUID NOT NULL,
+    "studentId" UUID NOT NULL,
+    "versionNumber" INTEGER NOT NULL,
+    "action" TEXT NOT NULL,
+    "details" TEXT,
+    "recordedAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "AssignmentSubmissionHistory_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "AssignmentEvaluation" (
+    "id" UUID NOT NULL,
+    "assignmentId" UUID NOT NULL,
+    "studentId" UUID NOT NULL,
+    "submissionId" UUID,
+    "internalAssessmentComponentId" UUID,
+    "maxMarks" INTEGER NOT NULL,
+    "marksAwarded" DOUBLE PRECISION NOT NULL,
+    "feedback" TEXT,
+    "evaluationStatus" "AssignmentEvaluationStatus" NOT NULL DEFAULT 'DRAFT',
+    "evaluatedBy" TEXT NOT NULL,
+    "evaluatedAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "finalizedAt" TIMESTAMPTZ(6),
+    "publishedAt" TIMESTAMPTZ(6),
+
+    CONSTRAINT "AssignmentEvaluation_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "AssignmentEvaluationHistory" (
+    "id" UUID NOT NULL,
+    "evaluationId" UUID NOT NULL,
+    "previousMarks" DOUBLE PRECISION,
+    "updatedMarks" DOUBLE PRECISION NOT NULL,
+    "previousFeedback" TEXT,
+    "updatedFeedback" TEXT,
+    "changedBy" TEXT NOT NULL,
+    "changeReason" TEXT,
+    "changedAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "AssignmentEvaluationHistory_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "AssignmentNotification" (
+    "id" UUID NOT NULL,
+    "assignmentId" UUID NOT NULL,
+    "studentId" UUID,
+    "title" TEXT NOT NULL,
+    "message" TEXT NOT NULL,
+    "type" TEXT NOT NULL DEFAULT 'ASSIGNMENT',
+    "createdAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "AssignmentNotification_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "AssignmentExtension" (
+    "id" UUID NOT NULL,
+    "assignmentId" UUID NOT NULL,
+    "studentId" UUID NOT NULL,
+    "originalDeadline" TEXT NOT NULL,
+    "extendedDeadline" TEXT NOT NULL,
+    "extensionReason" TEXT NOT NULL,
+    "approvedBy" TEXT NOT NULL,
+    "approvedAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "status" TEXT NOT NULL DEFAULT 'APPROVED',
+
+    CONSTRAINT "AssignmentExtension_pkey" PRIMARY KEY ("id")
+);
+
 -- CreateIndex
 CREATE UNIQUE INDEX "User_email_key" ON "User"("email");
 
@@ -1096,6 +1402,21 @@ CREATE UNIQUE INDEX "PaymentTransaction_gatewayEventId_key" ON "PaymentTransacti
 CREATE UNIQUE INDEX "PaymentTransaction_idempotencyKey_key" ON "PaymentTransaction"("idempotencyKey");
 
 -- CreateIndex
+CREATE UNIQUE INDEX "PaymentOrder_orderId_key" ON "PaymentOrder"("orderId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "PaymentOrder_paymentId_key" ON "PaymentOrder"("paymentId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "PaymentOrder_transactionId_key" ON "PaymentOrder"("transactionId");
+
+-- CreateIndex
+CREATE INDEX "PaymentOrder_studentId_idx" ON "PaymentOrder"("studentId");
+
+-- CreateIndex
+CREATE INDEX "PaymentOrder_studentFeeRecordId_idx" ON "PaymentOrder"("studentFeeRecordId");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "Receipt_receiptNumber_key" ON "Receipt"("receiptNumber");
 
 -- CreateIndex
@@ -1144,13 +1465,43 @@ CREATE UNIQUE INDEX "MarksMemo_memoNumber_key" ON "MarksMemo"("memoNumber");
 CREATE UNIQUE INDEX "MarksMemo_examId_studentId_key" ON "MarksMemo"("examId", "studentId");
 
 -- CreateIndex
+CREATE UNIQUE INDEX "RevaluationRequest_studentId_examId_subjectId_type_key" ON "RevaluationRequest"("studentId", "examId", "subjectId", "type");
+
+-- CreateIndex
+CREATE INDEX "NotificationDelivery_notificationId_idx" ON "NotificationDelivery"("notificationId");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "NotificationReadState_notificationId_userId_key" ON "NotificationReadState"("notificationId", "userId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "RefreshToken_tokenHash_key" ON "RefreshToken"("tokenHash");
+
+-- CreateIndex
+CREATE INDEX "RefreshToken_userId_idx" ON "RefreshToken"("userId");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "TimetablePeriod_periodNumber_key" ON "TimetablePeriod"("periodNumber");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "ClassTimetableVersion_batchId_versionNumber_key" ON "ClassTimetableVersion"("batchId", "versionNumber");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "InternalAssessmentComponent_subjectId_semesterId_name_key" ON "InternalAssessmentComponent"("subjectId", "semesterId", "name");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "InternalAssessmentEntry_componentId_studentId_sourceAssignm_key" ON "InternalAssessmentEntry"("componentId", "studentId", "sourceAssignmentId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "InternalAssessmentResult_studentId_subjectId_semesterId_key" ON "InternalAssessmentResult"("studentId", "subjectId", "semesterId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "AssignmentRecipient_assignmentId_studentId_key" ON "AssignmentRecipient"("assignmentId", "studentId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "AssignmentSubmission_assignmentId_studentId_versionNumber_key" ON "AssignmentSubmission"("assignmentId", "studentId", "versionNumber");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "AssignmentEvaluation_assignmentId_studentId_key" ON "AssignmentEvaluation"("assignmentId", "studentId");
 
 -- AddForeignKey
 ALTER TABLE "Course" ADD CONSTRAINT "Course_departmentId_fkey" FOREIGN KEY ("departmentId") REFERENCES "Department"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
@@ -1393,6 +1744,15 @@ ALTER TABLE "PaymentTransaction" ADD CONSTRAINT "PaymentTransaction_studentFeeRe
 ALTER TABLE "PaymentTransaction" ADD CONSTRAINT "PaymentTransaction_studentId_fkey" FOREIGN KEY ("studentId") REFERENCES "Student"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
+ALTER TABLE "PaymentOrder" ADD CONSTRAINT "PaymentOrder_transactionId_fkey" FOREIGN KEY ("transactionId") REFERENCES "PaymentTransaction"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "PaymentOrder" ADD CONSTRAINT "PaymentOrder_studentId_fkey" FOREIGN KEY ("studentId") REFERENCES "Student"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "PaymentOrder" ADD CONSTRAINT "PaymentOrder_studentFeeRecordId_fkey" FOREIGN KEY ("studentFeeRecordId") REFERENCES "StudentFeeRecord"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "Receipt" ADD CONSTRAINT "Receipt_transactionId_fkey" FOREIGN KEY ("transactionId") REFERENCES "PaymentTransaction"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
@@ -1489,10 +1849,31 @@ ALTER TABLE "MarksMemo" ADD CONSTRAINT "MarksMemo_examId_fkey" FOREIGN KEY ("exa
 ALTER TABLE "MarksMemo" ADD CONSTRAINT "MarksMemo_studentId_fkey" FOREIGN KEY ("studentId") REFERENCES "Student"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
+ALTER TABLE "RevaluationRequest" ADD CONSTRAINT "RevaluationRequest_studentId_fkey" FOREIGN KEY ("studentId") REFERENCES "Student"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "RevaluationRequest" ADD CONSTRAINT "RevaluationRequest_examId_fkey" FOREIGN KEY ("examId") REFERENCES "Examination"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "RevaluationRequest" ADD CONSTRAINT "RevaluationRequest_subjectId_fkey" FOREIGN KEY ("subjectId") REFERENCES "Subject"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "RevaluationRequest" ADD CONSTRAINT "RevaluationRequest_marksRecordId_fkey" FOREIGN KEY ("marksRecordId") REFERENCES "MarksRecord"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "RevaluationRequest" ADD CONSTRAINT "RevaluationRequest_feeRecordId_fkey" FOREIGN KEY ("feeRecordId") REFERENCES "StudentFeeRecord"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "NotificationDelivery" ADD CONSTRAINT "NotificationDelivery_notificationId_fkey" FOREIGN KEY ("notificationId") REFERENCES "Notification"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "NotificationReadState" ADD CONSTRAINT "NotificationReadState_notificationId_fkey" FOREIGN KEY ("notificationId") REFERENCES "Notification"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "NotificationReadState" ADD CONSTRAINT "NotificationReadState_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "RefreshToken" ADD CONSTRAINT "RefreshToken_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "AuditLog" ADD CONSTRAINT "AuditLog_actorId_fkey" FOREIGN KEY ("actorId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
@@ -1531,57 +1912,107 @@ ALTER TABLE "ClassTimetableEntry" ADD CONSTRAINT "ClassTimetableEntry_roomId_fke
 ALTER TABLE "TimetableChangeRequest" ADD CONSTRAINT "TimetableChangeRequest_entryId_fkey" FOREIGN KEY ("entryId") REFERENCES "ClassTimetableEntry"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "RefreshToken" ADD CONSTRAINT "RefreshToken_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "InternalAssessmentComponent" ADD CONSTRAINT "InternalAssessmentComponent_subjectId_fkey" FOREIGN KEY ("subjectId") REFERENCES "Subject"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
-CREATE INDEX "RefreshToken_userId_idx" ON "RefreshToken"("userId");
+-- AddForeignKey
+ALTER TABLE "InternalAssessmentComponent" ADD CONSTRAINT "InternalAssessmentComponent_semesterId_fkey" FOREIGN KEY ("semesterId") REFERENCES "Semester"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
+-- AddForeignKey
+ALTER TABLE "InternalAssessmentComponent" ADD CONSTRAINT "InternalAssessmentComponent_academicYearId_fkey" FOREIGN KEY ("academicYearId") REFERENCES "AcademicYear"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
--- PRD §3.1.7: condonation requests reference the exam (and optional subject) under review
-ALTER TABLE "StudentRequest" ADD COLUMN IF NOT EXISTS "examId" UUID;
-ALTER TABLE "StudentRequest" ADD COLUMN IF NOT EXISTS "subjectId" UUID;
+-- AddForeignKey
+ALTER TABLE "InternalAssessmentRule" ADD CONSTRAINT "InternalAssessmentRule_subjectId_fkey" FOREIGN KEY ("subjectId") REFERENCES "Subject"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
--- PRD §4: circulars can be scoped to course / branch / semester / batch audiences
-ALTER TABLE "Notification" ADD COLUMN IF NOT EXISTS "targetCourseId" UUID;
-ALTER TABLE "Notification" ADD COLUMN IF NOT EXISTS "targetBranchId" UUID;
-ALTER TABLE "Notification" ADD COLUMN IF NOT EXISTS "targetSemesterId" UUID;
-ALTER TABLE "Notification" ADD COLUMN IF NOT EXISTS "targetBatchId" UUID;
+-- AddForeignKey
+ALTER TABLE "InternalAssessmentRule" ADD CONSTRAINT "InternalAssessmentRule_semesterId_fkey" FOREIGN KEY ("semesterId") REFERENCES "Semester"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
--- PRD §2.1: structured emergency contact (name + relationship + number)
-ALTER TABLE "Student" ADD COLUMN IF NOT EXISTS "emergencyContactName" TEXT;
-ALTER TABLE "Student" ADD COLUMN IF NOT EXISTS "emergencyContactRelation" TEXT;
-ALTER TABLE "Student" ADD COLUMN IF NOT EXISTS "emergencyContactNumber" TEXT;
-UPDATE "Student" SET
-  "emergencyContactNumber" = regexp_replace("emergencyContact", '\s*\([^)]*\)\s*$', ''),
-  "emergencyContactRelation" = substring("emergencyContact" from '\(([^)]*)\)'),
-  "emergencyContactName" = 'Pending Update'
-WHERE "emergencyContact" IS NOT NULL AND "emergencyContactNumber" IS NULL;
-ALTER TABLE "Student" DROP COLUMN IF EXISTS "emergencyContact";
+-- AddForeignKey
+ALTER TABLE "InternalAssessmentEntry" ADD CONSTRAINT "InternalAssessmentEntry_componentId_fkey" FOREIGN KEY ("componentId") REFERENCES "InternalAssessmentComponent"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
--- PRD §6: rotating refresh sessions (idempotent re-run for provisioned databases)
-CREATE TABLE IF NOT EXISTS "RefreshToken" (
-  "id" UUID NOT NULL DEFAULT gen_random_uuid(),
-  "userId" UUID NOT NULL,
-  "tokenHash" TEXT NOT NULL,
-  "expiresAt" TIMESTAMPTZ(6) NOT NULL,
-  "revokedAt" TIMESTAMPTZ(6),
-  "createdAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  CONSTRAINT "RefreshToken_pkey" PRIMARY KEY ("id")
-);
-ALTER TABLE "RefreshToken" ADD COLUMN IF NOT EXISTS "userId" UUID;
-ALTER TABLE "RefreshToken" ADD COLUMN IF NOT EXISTS "tokenHash" TEXT;
-ALTER TABLE "RefreshToken" ADD COLUMN IF NOT EXISTS "expiresAt" TIMESTAMPTZ(6);
-ALTER TABLE "RefreshToken" ADD COLUMN IF NOT EXISTS "revokedAt" TIMESTAMPTZ(6);
-ALTER TABLE "RefreshToken" ADD COLUMN IF NOT EXISTS "createdAt" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP;
-DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'RefreshToken_pkey') THEN
-    ALTER TABLE "RefreshToken" ADD CONSTRAINT "RefreshToken_pkey" PRIMARY KEY ("id");
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'RefreshToken_tokenHash_key') THEN
-    ALTER TABLE "RefreshToken" ADD CONSTRAINT "RefreshToken_tokenHash_key" UNIQUE ("tokenHash");
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'RefreshToken_userId_fkey') THEN
-    ALTER TABLE "RefreshToken" ADD CONSTRAINT "RefreshToken_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-  END IF;
-END $$;
-CREATE INDEX IF NOT EXISTS "RefreshToken_userId_idx" ON "RefreshToken"("userId");
+-- AddForeignKey
+ALTER TABLE "InternalAssessmentEntry" ADD CONSTRAINT "InternalAssessmentEntry_studentId_fkey" FOREIGN KEY ("studentId") REFERENCES "Student"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "InternalAssessmentEntry" ADD CONSTRAINT "InternalAssessmentEntry_subjectId_fkey" FOREIGN KEY ("subjectId") REFERENCES "Subject"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "InternalAssessmentEntry" ADD CONSTRAINT "InternalAssessmentEntry_semesterId_fkey" FOREIGN KEY ("semesterId") REFERENCES "Semester"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "InternalAssessmentEntry" ADD CONSTRAINT "InternalAssessmentEntry_sourceAssignmentId_fkey" FOREIGN KEY ("sourceAssignmentId") REFERENCES "Assignment"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "InternalAssessmentResult" ADD CONSTRAINT "InternalAssessmentResult_studentId_fkey" FOREIGN KEY ("studentId") REFERENCES "Student"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "InternalAssessmentResult" ADD CONSTRAINT "InternalAssessmentResult_subjectId_fkey" FOREIGN KEY ("subjectId") REFERENCES "Subject"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "InternalAssessmentResult" ADD CONSTRAINT "InternalAssessmentResult_semesterId_fkey" FOREIGN KEY ("semesterId") REFERENCES "Semester"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "InternalAssessmentHistory" ADD CONSTRAINT "InternalAssessmentHistory_resultId_fkey" FOREIGN KEY ("resultId") REFERENCES "InternalAssessmentResult"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "Assignment" ADD CONSTRAINT "Assignment_subjectId_fkey" FOREIGN KEY ("subjectId") REFERENCES "Subject"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "Assignment" ADD CONSTRAINT "Assignment_batchId_fkey" FOREIGN KEY ("batchId") REFERENCES "Batch"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "Assignment" ADD CONSTRAINT "Assignment_facultyId_fkey" FOREIGN KEY ("facultyId") REFERENCES "Faculty"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "Assignment" ADD CONSTRAINT "Assignment_academicYearId_fkey" FOREIGN KEY ("academicYearId") REFERENCES "AcademicYear"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "Assignment" ADD CONSTRAINT "Assignment_semesterId_fkey" FOREIGN KEY ("semesterId") REFERENCES "Semester"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "Assignment" ADD CONSTRAINT "Assignment_internalAssessmentComponentId_fkey" FOREIGN KEY ("internalAssessmentComponentId") REFERENCES "InternalAssessmentComponent"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AssignmentRecipient" ADD CONSTRAINT "AssignmentRecipient_assignmentId_fkey" FOREIGN KEY ("assignmentId") REFERENCES "Assignment"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AssignmentRecipient" ADD CONSTRAINT "AssignmentRecipient_studentId_fkey" FOREIGN KEY ("studentId") REFERENCES "Student"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AssignmentAttachment" ADD CONSTRAINT "AssignmentAttachment_assignmentId_fkey" FOREIGN KEY ("assignmentId") REFERENCES "Assignment"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AssignmentSubmission" ADD CONSTRAINT "AssignmentSubmission_assignmentId_fkey" FOREIGN KEY ("assignmentId") REFERENCES "Assignment"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AssignmentSubmission" ADD CONSTRAINT "AssignmentSubmission_studentId_fkey" FOREIGN KEY ("studentId") REFERENCES "Student"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AssignmentSubmissionFile" ADD CONSTRAINT "AssignmentSubmissionFile_submissionId_fkey" FOREIGN KEY ("submissionId") REFERENCES "AssignmentSubmission"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AssignmentSubmissionHistory" ADD CONSTRAINT "AssignmentSubmissionHistory_submissionId_fkey" FOREIGN KEY ("submissionId") REFERENCES "AssignmentSubmission"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AssignmentEvaluation" ADD CONSTRAINT "AssignmentEvaluation_assignmentId_fkey" FOREIGN KEY ("assignmentId") REFERENCES "Assignment"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AssignmentEvaluation" ADD CONSTRAINT "AssignmentEvaluation_studentId_fkey" FOREIGN KEY ("studentId") REFERENCES "Student"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AssignmentEvaluation" ADD CONSTRAINT "AssignmentEvaluation_submissionId_fkey" FOREIGN KEY ("submissionId") REFERENCES "AssignmentSubmission"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AssignmentEvaluation" ADD CONSTRAINT "AssignmentEvaluation_internalAssessmentComponentId_fkey" FOREIGN KEY ("internalAssessmentComponentId") REFERENCES "InternalAssessmentComponent"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AssignmentEvaluationHistory" ADD CONSTRAINT "AssignmentEvaluationHistory_evaluationId_fkey" FOREIGN KEY ("evaluationId") REFERENCES "AssignmentEvaluation"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AssignmentNotification" ADD CONSTRAINT "AssignmentNotification_assignmentId_fkey" FOREIGN KEY ("assignmentId") REFERENCES "Assignment"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AssignmentExtension" ADD CONSTRAINT "AssignmentExtension_assignmentId_fkey" FOREIGN KEY ("assignmentId") REFERENCES "Assignment"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AssignmentExtension" ADD CONSTRAINT "AssignmentExtension_studentId_fkey" FOREIGN KEY ("studentId") REFERENCES "Student"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 

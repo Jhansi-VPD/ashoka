@@ -12,6 +12,9 @@ export const SETTING_KEYS = {
   minAttendancePct: 'attendance.minAttendancePct',
   examFeePaise: 'fees.examFeePaise',
   condonationFeePaise: 'fees.condonationFeePaise',
+  revaluationFeePaise: 'fees.revaluationFeePaise',
+  revaluationWindowDays: 'exams.revaluationWindowDays',
+  notificationChannels: 'notifications.channels',
   gradeBands: 'grading.gradeBands',
 } as const;
 
@@ -28,6 +31,26 @@ export const DEFAULT_GRADE_BANDS: GradeBand[] = [
 export const DEFAULT_MIN_ATTENDANCE_PCT = 75;
 export const DEFAULT_EXAM_FEE_PAISE = 250000;
 export const DEFAULT_CONDONATION_FEE_PAISE = 150000;
+export const DEFAULT_REVALUATION_FEE_PAISE = 150000;
+export const DEFAULT_REVALUATION_WINDOW_DAYS = 7;
+
+export type NotificationChannel = 'IN_APP' | 'EMAIL' | 'SMS' | 'PUSH';
+
+// Deployment is in-portal only: external providers are not integrated, so only
+// IN_APP deliveries actually occur; other channels record 'Skipped' status rows.
+export interface NotificationChannelsConfig {
+  IN_APP: boolean;
+  EMAIL: boolean;
+  SMS: boolean;
+  PUSH: boolean;
+}
+
+export const DEFAULT_NOTIFICATION_CHANNELS: NotificationChannelsConfig = {
+  IN_APP: true,
+  EMAIL: false,
+  SMS: false,
+  PUSH: false,
+};
 
 async function getSetting<T>(prisma: PrismaService, key: string, fallback: T): Promise<T> {
   try {
@@ -49,6 +72,18 @@ export function getExamFeePaise(prisma: PrismaService): Promise<number> {
 
 export function getCondonationFeePaise(prisma: PrismaService): Promise<number> {
   return getSetting<number>(prisma, SETTING_KEYS.condonationFeePaise, DEFAULT_CONDONATION_FEE_PAISE);
+}
+
+export function getRevaluationFeePaise(prisma: PrismaService): Promise<number> {
+  return getSetting<number>(prisma, SETTING_KEYS.revaluationFeePaise, DEFAULT_REVALUATION_FEE_PAISE);
+}
+
+export function getRevaluationWindowDays(prisma: PrismaService): Promise<number> {
+  return getSetting<number>(prisma, SETTING_KEYS.revaluationWindowDays, DEFAULT_REVALUATION_WINDOW_DAYS);
+}
+
+export function getNotificationChannels(prisma: PrismaService): Promise<NotificationChannelsConfig> {
+  return getSetting<NotificationChannelsConfig>(prisma, SETTING_KEYS.notificationChannels, DEFAULT_NOTIFICATION_CHANNELS);
 }
 
 export function getGradeBands(prisma: PrismaService): Promise<GradeBand[]> {

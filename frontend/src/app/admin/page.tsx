@@ -317,6 +317,7 @@ export default function AdminDashboardPage() {
     { id: 'departments', label: 'Departments', icon: <Building className="h-4 w-4" /> },
     { id: 'academic', label: 'Academic Configuration', icon: <BookOpen className="h-4 w-4" /> },
     { id: 'timetables', label: 'Class Timetables', icon: <Calendar className="h-4 w-4" />, badge: pendingTtRequests.length },
+    { id: 'assignments', label: 'Assignment Oversight', icon: <FileCheck2 className="h-4 w-4" />, badge: (state.assignments ?? []).length },
     { id: 'allocations', label: 'Faculty Allocation', icon: <UserCheck className="h-4 w-4" /> },
     { id: 'attendance', label: 'Attendance Monitoring', icon: <ClipboardCheck className="h-4 w-4" />, badge: pendingCorrections.length },
     { id: 'requests', label: 'Student Requests', icon: <Inbox className="h-4 w-4" />, badge: pendingRequests.length },
@@ -2334,6 +2335,87 @@ export default function AdminDashboardPage() {
                     </tbody>
                   </TableWrap>
                 </div>
+              )}
+            </Card>
+          </div>
+        );
+      })()}
+
+      {/* ASSIGNMENT OVERSIGHT */}
+      {tab === 'assignments' && (() => {
+        const asgns = state.assignments ?? [];
+        const recs = state.assignmentRecipients ?? [];
+        const evals = state.assignmentEvaluations ?? [];
+        const exts = state.assignmentExtensions ?? [];
+        return (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+              <StatCard tag="Total" label="Assignments Created" value={asgns.length} accent="blue" icon={<FileCheck2 className="h-5 w-5" />} />
+              <StatCard tag="Published" label="Active Assignments" value={asgns.filter((a) => a.status === 'Published').length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
+              <StatCard tag="Submissions" label="Student Submissions" value={recs.filter((r) => r.submissionStatus !== 'Assigned' && r.submissionStatus !== 'Missing').length} accent="cyan" icon={<ClipboardCheck className="h-5 w-5" />} />
+              <StatCard tag="Extensions" label="Individual Extensions" value={exts.length} accent="amber" icon={<Calendar className="h-5 w-5" />} />
+            </div>
+            <SectionHeader
+              title="Assignment Activity & Internal Marks Oversight"
+              description="Monitor subject-wise assignment publishing, submission rates, individual deadline extensions, and finalized evaluations."
+              actions={
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadCsv(
+                      'assignments_oversight_report.csv',
+                      ['Title', 'Subject', 'Faculty', 'Due Date', 'Max Marks', 'Assigned', 'Submitted', 'Published Evaluations'],
+                      asgns.map((a) => {
+                        const sb = state.subjects.find((s) => s.id === a.subjectId);
+                        const fc = state.faculty.find((f) => f.id === a.facultyId);
+                        const aRecs = recs.filter((r) => r.assignmentId === a.id);
+                        const aPub = evals.filter((e) => e.assignmentId === a.id && e.evaluationStatus === 'Published').length;
+                        const subCount = aRecs.filter((r) => r.submissionStatus !== 'Assigned' && r.submissionStatus !== 'Missing').length;
+                        return [a.title, sb?.code ?? '', fc?.name ?? '', a.dueDate, a.maxMarks, aRecs.length, subCount, aPub];
+                      })
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
+                >
+                  <Download className="h-3.5 w-3.5" /> Export Report CSV
+                </button>
+              }
+            />
+            <Card title="All Assignments Overview" topAccent="blue">
+              {asgns.length === 0 ? (
+                <EmptyState title="No assignments created yet" description="Faculty assignments and grading completion appear here." />
+              ) : (
+                <TableWrap>
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5">Assignment</th>
+                      <th className="px-4 py-2.5">Subject & Faculty</th>
+                      <th className="px-4 py-2.5">Due Date</th>
+                      <th className="px-4 py-2.5 text-right">Submitted / Assigned</th>
+                      <th className="px-4 py-2.5 text-right">Published Marks</th>
+                      <th className="px-4 py-2.5">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {asgns.map((a) => {
+                      const sb = state.subjects.find((s) => s.id === a.subjectId);
+                      const fc = state.faculty.find((f) => f.id === a.facultyId);
+                      const aRecs = recs.filter((r) => r.assignmentId === a.id);
+                      const subCount = aRecs.filter((r) => r.submissionStatus !== 'Assigned' && r.submissionStatus !== 'Missing').length;
+                      const pubCount = evals.filter((e) => e.assignmentId === a.id && e.evaluationStatus === 'Published').length;
+                      return (
+                        <tr key={a.id}>
+                          <td className="px-4 py-2.5 font-medium">{a.title} ({a.maxMarks} marks)</td>
+                          <td className="px-4 py-2.5">{sb?.code} · {fc?.name}</td>
+                          <td className="px-4 py-2.5 font-mono">{a.dueDate}</td>
+                          <td className="px-4 py-2.5 text-right">{subCount} / {aRecs.length}</td>
+                          <td className="px-4 py-2.5 text-right font-semibold text-emerald-700">{pubCount}</td>
+                          <td className="px-4 py-2.5"><Badge tone={a.status === 'Published' ? 'green' : 'amber'}>{a.status}</Badge></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </TableWrap>
               )}
             </Card>
           </div>

@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { AcademicsModule } from './academics/academics.module';
 import { AdminModule } from './admin/admin.module';
+import { AssignmentsModule } from './assignments/assignments.module';
 import { AttendanceModule } from './attendance/attendance.module';
 import { AuthModule } from './auth/auth.module';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
@@ -41,6 +42,7 @@ import { TimetablesModule } from './timetables/timetables.module';
     ReportsModule,
     AdminModule,
     TimetablesModule,
+    AssignmentsModule,
   ],
   controllers: [HealthController],
   providers: [

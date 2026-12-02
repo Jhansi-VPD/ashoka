@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Award,
   Bell,
@@ -33,8 +33,19 @@ import {
   WelcomeBanner,
 } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
-import { computeWeightedOverallAttendance, formatCurrency, isEligibilityPassingStatus, randomDigits, uid } from '@/lib/cmsUtils';
-import { Examination, HallTicket, Receipt } from '@/types/cms';
+import {
+  ASSIGNMENT_ALLOWED_FORMATS,
+  checkAssignmentSubmissionWindow,
+  computeWeightedOverallAttendance,
+  formatCurrency,
+  isEligibilityPassingStatus,
+  pseudoQrCells,
+  randomDigits,
+  toUpiUri,
+  uid,
+  validateAssignmentFile,
+} from '@/lib/cmsUtils';
+import { Examination, HallTicket, PaymentOrder, Receipt } from '@/types/cms';
 
 export default function StudentDashboardPage() {
   const {
@@ -45,10 +56,18 @@ export default function StudentDashboardPage() {
     getStudentSubjectAttendance,
     evaluateStudentExamEligibility,
     processPayment,
+    createRazorpayOrder,
+    simulateQrScan,
+    verifyRazorpayPayment,
   } = useCms();
 
   const [tab, setTab] = useState('overview');
   const [toast, setToast] = useState<string | null>(null);
+  const [renderNow, setRenderNow] = useState(0);
+  useEffect(() => {
+    const id = window.setTimeout(() => setRenderNow(Date.now()), 0);
+    return () => window.clearTimeout(id);
+  }, []);
 
   const student = state.students.find((s) => s.id === currentUser?.refId) ?? state.students[0];
 
@@ -75,8 +94,23 @@ export default function StudentDashboardPage() {
   const [uploadFileName, setUploadFileName] = useState('');
   const [uploadFileSize, setUploadFileSize] = useState(420);
 
-  // Payment gateway modal state
-  const [payingFeeId, setPayingFeeId] = useState<string | null>(null);
+  // Razorpay checkout modal state (dummy QR-scanner flow)
+  const [rzpOrder, setRzpOrder] = useState<PaymentOrder | null>(null);
+  const [rzpStage, setRzpStage] = useState<'qr' | 'scanning' | 'confirm' | 'processing' | 'success' | 'failed'>('qr');
+  const [rzpPayment, setRzpPayment] = useState<{
+    razorpayOrderId: string;
+    razorpayPaymentId: string;
+    razorpaySignature: string;
+    upiRef: string;
+  } | null>(null);
+  const [rzpReceiptNo, setRzpReceiptNo] = useState<string | null>(null);
+  const [rzpError, setRzpError] = useState<string | null>(null);
+  const rzpTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const clearRzpTimers = () => {
+    rzpTimers.current.forEach(clearTimeout);
+    rzpTimers.current = [];
+  };
+  useEffect(() => () => clearRzpTimers(), []);
 
   // Printable preview modals
   const [ticketModal, setTicketModal] = useState<{ exam: Examination; ticket: HallTicket } | null>(null);
@@ -172,6 +206,12 @@ export default function StudentDashboardPage() {
     { id: 'exams', label: 'Examinations', icon: <Ticket className="h-4 w-4" /> },
     { id: 'results', label: 'Results & Marks Memos', icon: <Award className="h-4 w-4" /> },
     { id: 'fees', label: 'Fees & Payments', icon: <CreditCard className="h-4 w-4" />, badge: totalDue > 0 ? 1 : 0 },
+    {
+      id: 'assignments',
+      label: 'Assignments & Internal',
+      icon: <FileText className="h-4 w-4" />,
+      badge: (state.assignmentRecipients ?? []).filter((r) => r.studentId === student.id && r.submissionStatus === 'Assigned').length,
+    },
     { id: 'documents', label: 'Document Submissions', icon: <Upload className="h-4 w-4" />, badge: pendingDocsCount },
     { id: 'certificates', label: 'Certificates', icon: <FileCheck2 className="h-4 w-4" /> },
     { id: 'circulars', label: 'Circulars & Alerts', icon: <Bell className="h-4 w-4" />, badge: unreadNotifs },
@@ -460,7 +500,64 @@ export default function StudentDashboardPage() {
     setToast('Document uploaded securely to Private Storage and sent for review.');
   };
 
-  const payingFee = state.studentFeeRecords.find((f) => f.id === payingFeeId);
+  const closeRzpCheckout = () => {
+    clearRzpTimers();
+    setRzpOrder(null);
+    setRzpPayment(null);
+    setRzpReceiptNo(null);
+    setRzpError(null);
+    setRzpStage('qr');
+  };
+
+  const openRzpCheckout = (feeRecordId: string) => {
+    const res = createRazorpayOrder(feeRecordId);
+    if (!res.ok || !res.order) {
+      setToast(res.message ?? 'Unable to start payment.');
+      return;
+    }
+    clearRzpTimers();
+    setRzpOrder(res.order);
+    setRzpPayment(null);
+    setRzpReceiptNo(null);
+    setRzpError(null);
+    setRzpStage('qr');
+  };
+
+  const startRzpScan = () => {
+    if (!rzpOrder) return;
+    setRzpError(null);
+    setRzpStage('scanning');
+    rzpTimers.current.push(
+      setTimeout(() => {
+        const res = simulateQrScan(rzpOrder.orderId);
+        if (!res.ok || !res.payment) {
+          setRzpError(res.message ?? 'Scanner could not read the QR code.');
+          setRzpStage('failed');
+          return;
+        }
+        setRzpPayment(res.payment);
+        setRzpStage('confirm');
+      }, 1600)
+    );
+  };
+
+  const confirmRzpPay = () => {
+    if (!rzpPayment) return;
+    setRzpStage('processing');
+    rzpTimers.current.push(
+      setTimeout(() => {
+        const res = verifyRazorpayPayment(rzpPayment.razorpayOrderId, rzpPayment.razorpayPaymentId, rzpPayment.razorpaySignature);
+        if (!res.ok) {
+          setRzpError(res.message);
+          setRzpStage('failed');
+          return;
+        }
+        setRzpReceiptNo(res.receiptNumber ?? null);
+        setRzpStage('success');
+        setToast(res.message);
+      }, 1400)
+    );
+  };
 
   return (
     <DashboardShell role="student" navItems={navItems} activeTab={tab} onSelectTab={setTab}>
@@ -1430,7 +1527,7 @@ export default function StudentDashboardPage() {
                       {f.outstandingAmount > 0 ? (
                         <button
                           type="button"
-                          onClick={() => setPayingFeeId(f.id)}
+                          onClick={() => openRzpCheckout(f.id)}
                           className="rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
                         >
                           Pay Now
@@ -1483,6 +1580,179 @@ export default function StudentDashboardPage() {
           </Card>
         </div>
       )}
+
+      {/* ASSIGNMENTS & INTERNAL ASSESSMENT MARKS */}
+      {tab === 'assignments' && (() => {
+        const myRecs = (state.assignmentRecipients ?? []).filter((r) => {
+          if (r.studentId !== student.id) return false;
+          const a = (state.assignments ?? []).find((x) => x.id === r.assignmentId);
+          return a && (a.status === 'Published' || a.status === 'Closed');
+        });
+        const myIaResults = (state.internalAssessmentResults ?? []).filter((r) => r.studentId === student.id);
+
+        const handleUploadAssignmentFile = (asgnId: string, file: File | undefined) => {
+          if (!file) return;
+          const asgn = (state.assignments ?? []).find((a) => a.id === asgnId);
+          const rec = (state.assignmentRecipients ?? []).find((r) => r.assignmentId === asgnId && r.studentId === student.id);
+          if (!asgn || !rec || asgn.status !== 'Published') {
+            setToast('Assignment is not open for submission.');
+            return;
+          }
+          const check = validateAssignmentFile(file.name, file.size, asgn.maxFileSizeMb, asgn.allowedFileTypes);
+          if (!check.valid) {
+            setToast(check.message ?? 'Invalid file format or size.');
+            return;
+          }
+          const win = checkAssignmentSubmissionWindow(asgn.dueDate, rec.individualDeadline, renderNow || Date.now());
+          if (!win.allowed) {
+            setToast(`Submission deadline (${win.effectiveDeadline}) has passed.`);
+            return;
+          }
+          const prevSubs = (state.assignmentSubmissions ?? []).filter((s) => s.assignmentId === asgnId && s.studentId === student.id);
+          if (prevSubs.length > 0 && !asgn.allowResubmission) {
+            setToast('Resubmission is disabled for this assignment.');
+            return;
+          }
+          const nextVer = prevSubs.reduce((m, s) => Math.max(m, s.versionNumber), 0) + 1;
+          const status = win.isLate ? ('Late Submitted' as const) : ('Submitted' as const);
+          const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+          const sizeKb = Math.max(1, Math.round(file.size / 1024));
+          updateState((prev) => ({
+            ...prev,
+            assignmentSubmissions: [
+              {
+                id: uid('asub'),
+                assignmentId: asgnId,
+                studentId: student.id,
+                versionNumber: nextVer,
+                fileName: file.name,
+                fileType: check.ext,
+                fileSizeKb: sizeKb,
+                storageKey: `assignment-submissions/${student.id}/v${nextVer}_${file.name}`,
+                submittedAt: ts,
+                submissionStatus: status,
+                isLate: win.isLate,
+                isLatestVersion: true,
+                history: [{ versionNumber: nextVer, action: nextVer > 1 ? 'RESUBMITTED' : 'SUBMITTED', details: file.name, recordedAt: ts }],
+              },
+              ...(prev.assignmentSubmissions ?? []).map((s) =>
+                s.assignmentId === asgnId && s.studentId === student.id ? { ...s, isLatestVersion: false } : s
+              ),
+            ],
+            assignmentRecipients: (prev.assignmentRecipients ?? []).map((r) =>
+              r.id === rec.id ? { ...r, submissionStatus: status } : r
+            ),
+          }));
+          setToast(`Uploaded ${file.name} (v${nextVer}, ${status}).`);
+        };
+
+        return (
+          <div className="space-y-6">
+            <SectionHeader
+              title="Individual Assignments & Internal Assessment Marks"
+              description={`Supported uploads: ${ASSIGNMENT_ALLOWED_FORMATS.slice(0, 10).join(', ').toUpperCase()}, images. Resubmit anytime before deadline; view marks after Faculty publication.`}
+            />
+
+            <div className="space-y-4">
+              {myRecs.length === 0 ? (
+                <EmptyState title="No assignments assigned yet" description="Published assignments from your subject faculty appear here." />
+              ) : (
+                myRecs.map((rec) => {
+                  const asgn = (state.assignments ?? []).find((a) => a.id === rec.assignmentId)!;
+                  const sub = state.subjects.find((s) => s.id === asgn.subjectId);
+                  const fac = state.faculty.find((f) => f.id === asgn.facultyId);
+                  const comp = (state.internalAssessmentComponents ?? []).find((c) => c.id === asgn.internalAssessmentComponentId);
+                  const mySubs = (state.assignmentSubmissions ?? [])
+                    .filter((s) => s.assignmentId === asgn.id && s.studentId === student.id)
+                    .sort((a, b) => b.versionNumber - a.versionNumber);
+                  const latest = mySubs[0];
+                  const ev = (state.assignmentEvaluations ?? []).find(
+                    (e) => e.assignmentId === asgn.id && e.studentId === student.id && e.evaluationStatus === 'Published'
+                  );
+                  const win = checkAssignmentSubmissionWindow(asgn.dueDate, rec.individualDeadline, renderNow || 0);
+                  const isMissing = !latest && !win.allowed;
+                  const statusLabel = ev ? 'Evaluated' : isMissing ? 'Missing' : rec.submissionStatus;
+                  return (
+                    <Card
+                      key={rec.id}
+                      title={`${asgn.title} (${sub?.code ?? ''})`}
+                      subtitle={`Faculty: ${fac?.name ?? '-'} · Max Marks: ${asgn.maxMarks} · Component: ${comp?.name ?? 'Internal'} · Assigned: ${asgn.assignedDate} · Deadline: ${win.effectiveDeadline}${rec.individualDeadline ? ' (Extended)' : ''}`}
+                      topAccent="blue"
+                      action={<Badge tone={statusLabel === 'Evaluated' ? 'green' : statusLabel === 'Missing' ? 'red' : statusLabel === 'Late Submitted' ? 'amber' : 'blue'}>{statusLabel}</Badge>}
+                    >
+                      <div className="space-y-3 text-xs">
+                        <p className="text-slate-600">{asgn.description}</p>
+                        {asgn.attachmentFileName && (
+                          <p className="text-slate-700">
+                            Reference Material: <span className="font-mono font-semibold text-[#0052CC]">{asgn.attachmentFileName}</span>
+                          </p>
+                        )}
+                        {ev && (
+                          <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-emerald-900">
+                            <p className="font-bold">Published Score: {ev.marksAwarded} / {ev.maxMarks}</p>
+                            {ev.feedback && <p className="mt-0.5 text-emerald-800">Faculty Feedback: {ev.feedback}</p>}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                          <div className="text-slate-600">
+                            {latest ? (
+                              <span>Latest Upload: <strong className="font-mono">{latest.fileName}</strong> (v{latest.versionNumber}, {latest.submittedAt})</span>
+                            ) : (
+                              <span>No submission uploaded yet.</span>
+                            )}
+                          </div>
+                          {asgn.status === 'Published' && win.allowed && (asgn.allowResubmission || !latest) && !ev && (
+                            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#0061F2] px-3.5 py-1.5 font-semibold text-white hover:bg-[#0052CC]">
+                              <Upload className="h-3.5 w-3.5" />
+                              {latest ? `Resubmit (v${latest.versionNumber + 1})` : 'Upload & Submit'}
+                              <input
+                                type="file"
+                                accept={asgn.allowedFileTypes.map((ext) => `.${ext}`).join(',')}
+                                onChange={(e) => handleUploadAssignmentFile(asgn.id, e.target.files?.[0])}
+                                className="hidden"
+                              />
+                            </label>
+                          )}
+                        </div>
+                      </div>
+                    </Card>
+                  );
+                })
+              )}
+            </div>
+
+            <Card title="Synced Subject Internal Assessment Marks (Examination Module)" topAccent="cyan">
+              {myIaResults.length === 0 ? (
+                <EmptyState title="No internal marks recorded yet" description="Once Faculty publishes assignment evaluations or Exam adds test marks, totals calculate here." />
+              ) : (
+                <TableWrap>
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5">Subject</th>
+                      <th className="px-4 py-2.5">Component Breakdown</th>
+                      <th className="px-4 py-2.5 text-right">Official Internal Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {myIaResults.map((res) => {
+                      const sub = state.subjects.find((s) => s.id === res.subjectId);
+                      return (
+                        <tr key={res.id}>
+                          <td className="px-4 py-2.5 font-medium">{sub?.code} — {sub?.name}</td>
+                          <td className="px-4 py-2.5 text-slate-600">
+                            {res.breakdown.map((b) => `${b.name}: ${b.marksAwarded}/${b.maxMarks}`).join(' · ')}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-bold text-[#0052CC]">{res.totalMarks} / {res.maxMarks}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </TableWrap>
+              )}
+            </Card>
+          </div>
+        );
+      })()}
 
       {/* DOCUMENT SUBMISSIONS */}
       {tab === 'documents' && (
@@ -1721,53 +1991,191 @@ export default function StudentDashboardPage() {
         </form>
       </Modal>
 
-      {/* PAYMENT GATEWAY SIMULATION MODAL */}
-      <Modal open={!!payingFee} onClose={() => setPayingFeeId(null)} title="External Payment Gateway">
-        {payingFee && (
+      {/* RAZORPAY CHECKOUT — DUMMY UPI QR SCANNER */}
+      <Modal open={!!rzpOrder} onClose={closeRzpCheckout} title="Razorpay Secure Checkout" maxWidth="max-w-lg">
+        {rzpOrder && (
           <div className="space-y-4 text-xs">
-            <div className="rounded-lg bg-slate-50 border border-slate-200 p-4 space-y-1">
-              <p className="text-slate-500">Paying Fee Record</p>
-              <p className="text-sm font-bold text-slate-900">{payingFee.feeName}</p>
-              <p className="text-lg font-bold text-[#0061F2]">{formatCurrency(payingFee.outstandingAmount)}</p>
+            <div className="flex items-center justify-between rounded-xl bg-gradient-to-r from-[#0A2540] to-[#0B5FFF] p-4 text-white">
+              <div className="min-w-0">
+                <p className="text-[10px] uppercase tracking-widest text-white/70">Razorpay Secure Checkout</p>
+                <p className="truncate text-sm font-semibold">{rzpOrder.feeName}</p>
+                <p className="truncate font-mono text-[10px] text-white/70">{rzpOrder.orderId}</p>
+              </div>
+              <div className="text-right">
+                <p className="text-2xl font-bold">{formatCurrency(rzpOrder.amount)}</p>
+                <p className="text-[10px] text-white/70">Ashoka University · {rzpOrder.mode === 'dummy' ? 'Test Mode' : 'Live'}</p>
+              </div>
             </div>
-            <p className="text-slate-600">
-              Accounts verifies the gateway webhook server-side before marking dues paid or issuing a receipt. Choose a simulated gateway outcome:
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  const msg = processPayment(payingFee.id, 'Successful');
-                  setPayingFeeId(null);
-                  setToast(msg);
-                }}
-                className="rounded-lg bg-emerald-600 px-3 py-2.5 font-semibold text-white hover:bg-emerald-700"
-              >
-                Verify Successful
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const msg = processPayment(payingFee.id, 'Pending');
-                  setPayingFeeId(null);
-                  setToast(msg);
-                }}
-                className="rounded-lg bg-amber-500 px-3 py-2.5 font-semibold text-white hover:bg-amber-600"
-              >
-                Simulate Pending
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const msg = processPayment(payingFee.id, 'Failed');
-                  setPayingFeeId(null);
-                  setToast(msg);
-                }}
-                className="rounded-lg bg-rose-600 px-3 py-2.5 font-semibold text-white hover:bg-rose-700"
-              >
-                Simulate Failure
-              </button>
-            </div>
+
+            {(rzpStage === 'qr' || rzpStage === 'scanning') && (
+              <div className="space-y-3">
+                <div className="relative mx-auto w-fit">
+                  <svg viewBox={`0 0 21 21`} className="h-44 w-44 rounded-lg border border-slate-200 bg-white">
+                    {(() => {
+                      const cells = pseudoQrCells(rzpOrder.orderId, 21);
+                      return (
+                        <>
+                          {cells.flatMap((row, y) =>
+                            row.map((on, x) => (on ? <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} fill="#0f172a" /> : null))
+                          )}
+                        </>
+                      );
+                    })()}
+                  </svg>
+                  {rzpStage === 'scanning' && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-lg bg-white/60 backdrop-blur-[1px]">
+                      <div className="h-0.5 w-full animate-pulse bg-emerald-500" />
+                      <p className="animate-pulse font-semibold text-emerald-700">Scanning QR with UPI app…</p>
+                    </div>
+                  )}
+                </div>
+                <p className="text-center text-[11px] text-slate-500">Scan with any UPI app (GPay / PhonePe / Paytm)</p>
+                <p className="truncate rounded border border-slate-200 bg-slate-50 px-2 py-1 text-center font-mono text-[10px] text-slate-600">
+                  {toUpiUri(rzpOrder.orderId, rzpOrder.amount)}
+                </p>
+                {rzpStage === 'qr' && (
+                  <button
+                    type="button"
+                    onClick={startRzpScan}
+                    className="w-full rounded-lg bg-emerald-600 px-4 py-2.5 font-semibold text-white hover:bg-emerald-700"
+                  >
+                    Open Dummy Scanner &amp; Scan QR
+                  </button>
+                )}
+              </div>
+            )}
+
+            {rzpStage === 'confirm' && rzpPayment && (
+              <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                  <p className="font-bold text-slate-900">DummyPay UPI</p>
+                  <Badge>{rzpPayment.upiRef}</Badge>
+                </div>
+                <dl className="space-y-1.5">
+                  <div className="flex justify-between">
+                    <dt className="text-slate-500">From</dt>
+                    <dd className="font-mono">{student.rollNumber.toLowerCase()}@upi</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-slate-500">To</dt>
+                    <dd className="font-mono">ashokacms@hdfcbank (Ashoka University)</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-slate-500">Amount</dt>
+                    <dd className="text-base font-bold text-slate-900">{formatCurrency(rzpOrder.amount)}</dd>
+                  </div>
+                </dl>
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={closeRzpCheckout}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-semibold text-slate-600 hover:bg-slate-100"
+                  >
+                    Decline
+                  </button>
+                  <button
+                    type="button"
+                    onClick={confirmRzpPay}
+                    className="rounded-lg bg-emerald-600 px-3 py-2 font-semibold text-white hover:bg-emerald-700"
+                  >
+                    Pay {formatCurrency(rzpOrder.amount)}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {rzpStage === 'processing' && (
+              <div className="flex flex-col items-center gap-3 py-8">
+                <div className="h-10 w-10 animate-spin rounded-full border-4 border-slate-200 border-t-[#0B5FFF]" />
+                <p className="font-semibold text-slate-700">Processing payment… do not close this window.</p>
+              </div>
+            )}
+
+            {rzpStage === 'success' && (
+              <div className="flex flex-col items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-6 text-center">
+                <CheckCircle2 className="h-10 w-10 text-emerald-600" />
+                <p className="text-base font-bold text-emerald-800">Payment Successful</p>
+                <p className="text-slate-600">{formatCurrency(rzpOrder.amount)} paid via UPI (signature verified server-side)</p>
+                {rzpReceiptNo && (
+                  <p className="mt-1 font-mono font-semibold text-slate-900">Receipt: {rzpReceiptNo}</p>
+                )}
+                <button
+                  type="button"
+                  onClick={closeRzpCheckout}
+                  className="mt-2 rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]"
+                >
+                  Done
+                </button>
+              </div>
+            )}
+
+            {rzpStage === 'failed' && (
+              <div className="flex flex-col items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 p-6 text-center">
+                <p className="text-base font-bold text-rose-800">Payment Not Completed</p>
+                <p className="text-slate-600">{rzpError ?? 'The gateway could not confirm this payment. No amount was deducted.'}</p>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={closeRzpCheckout}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-semibold text-slate-600 hover:bg-slate-100"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRzpError(null);
+                      setRzpStage('qr');
+                    }}
+                    className="rounded-lg bg-[#0061F2] px-3 py-2 font-semibold text-white hover:bg-[#0052CC]"
+                  >
+                    Retry Scan
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <details className="rounded-lg border border-slate-200 p-3">
+              <summary className="cursor-pointer font-semibold text-slate-600">Advanced: gateway outcome simulator</summary>
+              <p className="mt-2 text-slate-500">
+                Accounts verifies the gateway webhook server-side before marking dues paid or issuing a receipt.
+              </p>
+              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const msg = processPayment(rzpOrder.studentFeeRecordId, 'Successful');
+                    closeRzpCheckout();
+                    setToast(msg);
+                  }}
+                  className="rounded-lg bg-emerald-600 px-3 py-2 font-semibold text-white hover:bg-emerald-700"
+                >
+                  Verify Successful
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const msg = processPayment(rzpOrder.studentFeeRecordId, 'Pending');
+                    closeRzpCheckout();
+                    setToast(msg);
+                  }}
+                  className="rounded-lg bg-amber-500 px-3 py-2 font-semibold text-white hover:bg-amber-600"
+                >
+                  Simulate Pending
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const msg = processPayment(rzpOrder.studentFeeRecordId, 'Failed');
+                    closeRzpCheckout();
+                    setToast(msg);
+                  }}
+                  className="rounded-lg bg-rose-600 px-3 py-2 font-semibold text-white hover:bg-rose-700"
+                >
+                  Simulate Failure
+                </button>
+              </div>
+            </details>
           </div>
         )}
       </Modal>

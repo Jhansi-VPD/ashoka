@@ -355,3 +355,106 @@ export function validateStudentRowInput(row: {
   }
   return { valid: true };
 }
+
+export const ALLOWED_ASSIGNMENT_EXTENSIONS = [
+  'pdf',
+  'doc',
+  'docx',
+  'txt',
+  'rtf',
+  'ppt',
+  'pptx',
+  'xls',
+  'xlsx',
+  'csv',
+  'jpg',
+  'jpeg',
+  'png',
+  'gif',
+  'webp',
+];
+
+export function validateAssignmentFileUpload(
+  fileName: string,
+  fileSizeBytes: number,
+  maxFileSizeMb = 10,
+  allowedExtensions: string[] = ALLOWED_ASSIGNMENT_EXTENSIONS
+): { valid: boolean; ext: string; message?: string } {
+  const cleanName = (fileName ?? '').trim();
+  const ext = cleanName.includes('.') ? cleanName.split('.').pop()!.toLowerCase() : '';
+  const allow = allowedExtensions.map((x) => x.trim().toLowerCase());
+  if (!ext || !allow.includes(ext)) {
+    return { valid: false, ext, message: `Unsupported file type ".${ext || 'none'}". Allowed: ${allow.join(', ')}` };
+  }
+  const maxBytes = Math.max(1, maxFileSizeMb) * 1024 * 1024;
+  if (fileSizeBytes < 0 || fileSizeBytes > maxBytes) {
+    return { valid: false, ext, message: `File size exceeds maximum limit of ${maxFileSizeMb} MB` };
+  }
+  return { valid: true, ext };
+}
+
+function parseDeadlineEndMs(deadline: string): number {
+  const trimmed = (deadline ?? '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return Date.parse(`${trimmed}T23:59:59.999Z`);
+  }
+  return Date.parse(trimmed);
+}
+
+export function evaluateSubmissionWindow(
+  baseDueDate: string,
+  individualDeadline?: string | null,
+  nowMs: number = Date.now()
+): { allowed: boolean; isLate: boolean; effectiveDeadline: string } {
+  const baseMs = parseDeadlineEndMs(baseDueDate);
+  const extMs = individualDeadline ? parseDeadlineEndMs(individualDeadline) : NaN;
+  const hasValidExt = Number.isFinite(extMs) && extMs > baseMs;
+  const effectiveDeadline = hasValidExt && individualDeadline ? individualDeadline : baseDueDate;
+  const effectiveMs = hasValidExt ? extMs : baseMs;
+  if (!Number.isFinite(effectiveMs)) {
+    return { allowed: true, isLate: false, effectiveDeadline };
+  }
+  const allowed = nowMs <= effectiveMs;
+  const isLate = allowed && Number.isFinite(baseMs) && nowMs > baseMs;
+  return { allowed, isLate, effectiveDeadline };
+}
+
+export function computeInternalAssessmentSummary(
+  components: Array<{ id: string; name: string; componentType: string; maxMarks: number; weightagePct?: number }>,
+  entries: Array<{ componentId: string; marksAwarded: number; maxMarks?: number }>,
+  calculationMethod = 'SUM_CAPPED'
+): {
+  totalMarks: number;
+  maxMarks: number;
+  breakdown: Array<{ componentId: string; name: string; componentType: string; maxMarks: number; marksAwarded: number }>;
+} {
+  let totalMarks = 0;
+  let maxMarks = 0;
+  const breakdown = components.map((comp) => {
+    const compEntries = entries.filter((e) => e.componentId === comp.id);
+    const rawSum = compEntries.reduce((sum, e) => sum + Math.max(0, e.marksAwarded), 0);
+    const capped = Math.min(comp.maxMarks, Math.round(rawSum * 100) / 100);
+    const awarded =
+      calculationMethod === 'WEIGHTED' && comp.weightagePct !== undefined && comp.maxMarks > 0
+        ? Math.round(capped * (comp.weightagePct / 100) * 100) / 100
+        : capped;
+    const compMax =
+      calculationMethod === 'WEIGHTED' && comp.weightagePct !== undefined
+        ? Math.round(comp.maxMarks * (comp.weightagePct / 100) * 100) / 100
+        : comp.maxMarks;
+    totalMarks += awarded;
+    maxMarks += compMax;
+    return {
+      componentId: comp.id,
+      name: comp.name,
+      componentType: comp.componentType,
+      maxMarks: compMax,
+      marksAwarded: awarded,
+    };
+  });
+  return {
+    totalMarks: Math.round(totalMarks * 100) / 100,
+    maxMarks: Math.round(maxMarks * 100) / 100,
+    breakdown,
+  };
+}

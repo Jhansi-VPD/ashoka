@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import {
   addIsoDays,
+  checkAssignmentSubmissionWindow,
   computeAttendancePct,
   computeEffectiveSeatingCapacity,
   computeGrade,
+  computeInternalAssessmentSummary,
   computeRoomGridSeat,
   computeWeightedOverallAttendance,
   computeWeightedSessionTotals,
@@ -16,6 +18,7 @@ import {
   getUserAvatarPath,
   normalizeAttendanceStatusLabel,
   packExamSchedule,
+  validateAssignmentFile,
   validateStudentRegistrationFields,
 } from '../src/lib/cmsUtils.ts';
 import { INITIAL_CMS_STATE } from '../src/data/seed.ts';
@@ -124,6 +127,25 @@ assert.equal(getUserAvatarPath({ name: 'Dr. Priya Nair', gender: 'Female' }), '/
 assert.equal(getUserAvatarPath({ name: 'Vikram Desai', gender: 'Male' }), '/avatars/male.svg');
 assert.equal(getUserAvatarPath({ name: 'Meera Kulkarni' }), '/avatars/female.svg');
 assert.equal(DEFAULT_INITIAL_PASSWORD, 'Ashoka@123');
+assert.equal(validateAssignmentFile('solution.pdf', 1024 * 500, 10).valid, true);
+assert.equal(validateAssignmentFile('script.exe', 1024, 10).valid, false);
+assert.deepEqual(
+  checkAssignmentSubmissionWindow('2026-12-10', '2026-12-13', Date.parse('2026-12-11T10:00:00Z')),
+  { allowed: true, isLate: true, effectiveDeadline: '2026-12-13' }
+);
+const iaRes = computeInternalAssessmentSummary(
+  [
+    { id: 'c1', name: 'Assignment', componentType: 'ASSIGNMENT', maxMarks: 40 },
+    { id: 'c2', name: 'Test', componentType: 'TEST', maxMarks: 30 },
+  ],
+  [
+    { componentId: 'c1', marksAwarded: 18 },
+    { componentId: 'c1', marksAwarded: 16 },
+    { componentId: 'c2', marksAwarded: 24 },
+  ]
+);
+assert.equal(iaRes.totalMarks, 58);
+assert.equal(iaRes.maxMarks, 70);
 
 // Verify single-action exam schedule packing & generation-time clash detection (PRD §3.3)
 const scheduleCells = packExamSchedule(

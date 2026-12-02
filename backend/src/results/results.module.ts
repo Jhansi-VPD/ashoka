@@ -11,14 +11,14 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { ExamStatus, MarksWorkflowStatus, NotificationType, UserRole } from '@prisma/client';
-import { IsArray, IsInt, IsOptional, IsString, Max, Min, ValidateNested } from 'class-validator';
+import { ExamStatus, FeeCategory, MarksWorkflowStatus, NotificationType, RevaluationType, UserRole } from '@prisma/client';
+import { IsArray, IsEnum, IsInt, IsOptional, IsString, Max, Min, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
 import { computeGrade } from '../common/domain.util';
 import { buildPdfDocument } from '../common/pdf.util';
-import { getGradeBands } from '../common/settings.util';
+import { getGradeBands, getRevaluationFeePaise, getRevaluationWindowDays } from '../common/settings.util';
 import { StorageService } from '../common/storage.module';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -45,6 +45,22 @@ class CorrectPublishedDto {
   @IsString() subjectId!: string;
   @IsInt() @Min(0) correctedMarks!: number;
   @IsString() reason!: string;
+}
+
+class RevaluationRequestDto {
+  @IsString() examId!: string;
+  @IsString() subjectId!: string;
+  @IsEnum(RevaluationType) type!: RevaluationType;
+  @IsOptional() @IsString() reason?: string;
+}
+
+class RevaluationReviewDto {
+  @IsEnum(['Approved', 'Rejected']) decision!: 'Approved' | 'Rejected';
+  @IsOptional() @IsString() remarks?: string;
+}
+
+class RevaluationCompleteDto {
+  @IsInt() @Min(0) revisedMarks!: number;
 }
 
 @ApiTags('Results')
@@ -377,6 +393,230 @@ export class ResultsController {
         signedUrl: m.documentUri ? await this.storage.getSignedUrl(m.documentUri) : null,
       }))
     );
+  }
+
+  @Roles(UserRole.STUDENT)
+  @Post('results/revaluation/request')
+  async requestRevaluation(@CurrentUser() user: AuthUser, @Body() dto: RevaluationRequestDto) {
+    const studentId = user.studentId;
+    if (!studentId) throw new NotFoundException('Student profile not linked');
+    const marks = await this.prisma.marksRecord.findUnique({
+      where: { examId_studentId_subjectId: { examId: dto.examId, studentId, subjectId: dto.subjectId } },
+    });
+    if (!marks || marks.status !== MarksWorkflowStatus.PUBLISHED) {
+      throw new NotFoundException('No published marks record found for this exam/subject');
+    }
+    const firstMemo = await this.prisma.marksMemo.findFirst({
+      where: { examId: dto.examId },
+      orderBy: { publishedAt: 'asc' },
+    });
+    if (!firstMemo) throw new ConflictException('Results for this examination have not been published yet');
+    const windowDays = await getRevaluationWindowDays(this.prisma);
+    const deadline = new Date(firstMemo.publishedAt.getTime() + windowDays * 24 * 60 * 60 * 1000);
+    if (new Date() > deadline) {
+      throw new BadRequestException(`Revaluation window closed (${windowDays} day(s) after publication)`);
+    }
+    const dupe = await this.prisma.revaluationRequest.findUnique({
+      where: { studentId_examId_subjectId_type: { studentId, examId: dto.examId, subjectId: dto.subjectId, type: dto.type } },
+    });
+    if (dupe) {
+      throw new ConflictException(`A ${dto.type === 'RECOUNT' ? 'recount' : 'revaluation'} request already exists for this subject`);
+    }
+    const exam = await this.prisma.examination.findUnique({ where: { id: dto.examId } });
+    if (!exam) throw new NotFoundException('Examination not found');
+    const subject = await this.prisma.subject.findUnique({ where: { id: dto.subjectId } });
+    const feePaise = await getRevaluationFeePaise(this.prisma);
+    const feeLabel = `${dto.type === 'RECOUNT' ? 'Recount' : 'Revaluation'} Fee — ${subject?.code ?? dto.subjectId}`;
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      let fs = await tx.feeStructure.findFirst({
+        where: { category: FeeCategory.REVALUATION_FEE, semesterId: exam.semesterId },
+      });
+      if (!fs) {
+        fs = await tx.feeStructure.create({
+          data: {
+            name: `Revaluation Fee — ${exam.name}`,
+            category: FeeCategory.REVALUATION_FEE,
+            academicYearId: exam.academicYearId,
+            courseId: exam.courseId,
+            branchId: exam.branchId,
+            semesterId: exam.semesterId,
+            amountPaise: feePaise,
+            dueDate: exam.examEnd,
+            description: 'Revaluation / recount fee',
+          },
+        });
+      }
+      const feeRecord = await tx.studentFeeRecord.create({
+        data: {
+          studentId,
+          feeStructureId: fs.id,
+          feeName: feeLabel,
+          category: FeeCategory.REVALUATION_FEE,
+          academicYearId: exam.academicYearId,
+          semesterId: exam.semesterId,
+          assignedPaise: feePaise,
+          outstandingPaise: feePaise,
+          dueDate: exam.examEnd,
+        },
+      });
+      return tx.revaluationRequest.create({
+        data: {
+          studentId,
+          examId: dto.examId,
+          subjectId: dto.subjectId,
+          marksRecordId: marks.id,
+          type: dto.type,
+          originalMarks: marks.marksObtained,
+          feeAmountPaise: feePaise,
+          feeRecordId: feeRecord.id,
+          reason: dto.reason,
+        },
+      });
+    });
+
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'REVALUATION_REQUESTED',
+      module: 'Results',
+      entityId: created.id,
+      details: `${dto.type} for exam ${dto.examId}, subject ${dto.subjectId}; original marks ${marks.marksObtained}; fee ${feePaise} paise`,
+    });
+    return created;
+  }
+
+  @Roles(UserRole.STUDENT)
+  @Get('results/revaluation/me')
+  myRevaluations(@CurrentUser() user: AuthUser) {
+    if (!user.studentId) throw new NotFoundException('Student profile not linked');
+    return this.prisma.revaluationRequest.findMany({
+      where: { studentId: user.studentId },
+      include: { subject: true, examination: true, feeRecord: true },
+      orderBy: { requestedAt: 'desc' },
+    });
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Get('results/revaluation')
+  listRevaluations(@Query('examId') examId?: string, @Query('status') status?: string, @Query('type') type?: string) {
+    return this.prisma.revaluationRequest.findMany({
+      where: {
+        ...(examId ? { examId } : {}),
+        ...(status ? { status } : {}),
+        ...(type ? { type: type as RevaluationType } : {}),
+      },
+      include: { student: { select: { rollNumber: true, name: true } }, subject: true, examination: true, feeRecord: true },
+      orderBy: { requestedAt: 'desc' },
+    });
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Post('results/revaluation/:id/review')
+  async reviewRevaluation(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: RevaluationReviewDto) {
+    const req = await this.prisma.revaluationRequest.findUnique({ where: { id } });
+    if (!req) throw new NotFoundException('Revaluation request not found');
+    if (req.status === 'Completed' || req.status === 'Rejected') {
+      throw new ConflictException(`Request already ${req.status.toLowerCase()}`);
+    }
+    if (dto.decision === 'Approved' && !req.feePaid) {
+      throw new ConflictException('Revaluation fee must be paid before approval');
+    }
+    const updated = await this.prisma.revaluationRequest.update({
+      where: { id },
+      data: { status: dto.decision, reviewRemarks: dto.remarks, reviewedBy: user.name },
+    });
+    await this.prisma.notification.create({
+      data: {
+        title: `Revaluation Request ${dto.decision}`,
+        message: `Your ${req.type === 'RECOUNT' ? 'recount' : 'revaluation'} request was ${dto.decision.toLowerCase()}${dto.remarks ? `: ${dto.remarks}` : ''}.`,
+        type: NotificationType.EXAM,
+        targetRoles: [UserRole.STUDENT],
+        targetStudentId: req.studentId,
+        createdBy: user.name,
+      },
+    });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'REVALUATION_REVIEWED',
+      module: 'Results',
+      entityId: id,
+      details: `${dto.decision}${dto.remarks ? ` — ${dto.remarks}` : ''}`,
+    });
+    return updated;
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Post('results/revaluation/:id/complete')
+  async completeRevaluation(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: RevaluationCompleteDto) {
+    const req = await this.prisma.revaluationRequest.findUnique({ where: { id }, include: { subject: true, examination: true } });
+    if (!req) throw new NotFoundException('Revaluation request not found');
+    if (req.status !== 'Approved') {
+      throw new ConflictException(`Only approved requests can be completed (current status: ${req.status})`);
+    }
+    const marks = await this.prisma.marksRecord.findUnique({ where: { id: req.marksRecordId! } });
+    if (!marks) throw new NotFoundException('Linked marks record not found');
+    if (dto.revisedMarks < 0 || dto.revisedMarks > marks.maxMarks) {
+      throw new BadRequestException(`Marks must be between 0 and ${marks.maxMarks}`);
+    }
+    const bands = await getGradeBands(this.prisma);
+    const { grade } = computeGrade(dto.revisedMarks, marks.maxMarks, bands);
+    const typeLabel = req.type === 'RECOUNT' ? 'Recount' : 'Revaluation';
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.marksRecord.update({
+        where: { id: marks.id },
+        data: {
+          originalMarks: marks.originalMarks ?? marks.marksObtained,
+          marksObtained: dto.revisedMarks,
+          grade,
+          correctionReason: `${typeLabel} revised from ${marks.marksObtained} to ${dto.revisedMarks}`,
+        },
+      });
+      const allStudentMarks = await tx.marksRecord.findMany({ where: { examId: req.examId, studentId: req.studentId } });
+      const totalMarks = allStudentMarks.reduce((a, b) => a + b.marksObtained, 0);
+      const maxMarks = allStudentMarks.reduce((a, b) => a + b.maxMarks, 0);
+      const overallPass = allStudentMarks.every((x) => x.grade !== 'F' && x.grade !== 'AB' && x.grade !== 'WH');
+      await tx.marksMemo.updateMany({
+        where: { examId: req.examId, studentId: req.studentId },
+        data: { totalMarks, maxMarks, overallPass, version: { increment: 1 } },
+      });
+      await tx.revaluationRequest.update({
+        where: { id },
+        data: { revisedMarks: dto.revisedMarks, revisedGrade: grade, status: 'Completed', completedAt: new Date() },
+      });
+      await tx.notification.create({
+        data: {
+          title: `Result Revised After ${typeLabel}`,
+          message: `Your ${req.subject.code} marks were revised from ${marks.marksObtained} to ${dto.revisedMarks} (grade ${grade}). An updated Marks Memo is available.`,
+          type: NotificationType.EXAM,
+          targetRoles: [UserRole.STUDENT],
+          targetStudentId: req.studentId,
+          createdBy: user.name,
+        },
+      });
+    });
+
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'REVALUATION_COMPLETED',
+      module: 'Results',
+      entityId: id,
+      details: `${typeLabel}: ${marks.marksObtained} -> ${dto.revisedMarks} (grade ${grade})`,
+    });
+
+    const memo = await this.prisma.marksMemo.findUnique({
+      where: { examId_studentId: { examId: req.examId, studentId: req.studentId } },
+    });
+    if (memo?.documentUri) {
+      await this.renderMemoArtifact(req.examId, req.studentId, memo.memoNumber, memo.documentUri);
+    }
+    return this.prisma.revaluationRequest.findUnique({ where: { id }, include: { subject: true, examination: true, feeRecord: true } });
   }
 }
 

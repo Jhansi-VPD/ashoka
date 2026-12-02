@@ -78,6 +78,7 @@ export default function ExaminationDashboardPage() {
     updateState,
     runEligibilityForExam,
     evaluateStudentExamEligibility,
+    syncInternalComponentEntry,
     markNotificationRead,
   } = useCms();
   const [tab, setTab] = useState('overview');
@@ -134,6 +135,17 @@ export default function ExaminationDashboardPage() {
   // Single-action draft schedule capacity report (PRD §3.3)
   const [draftShortfalls, setDraftShortfalls] = useState<Record<string, Array<{ subjectId: string; shortfall: number }>>>({});
 
+  // Internal Assessment state
+  const [iaSubId, setIaSubId] = useState(state.subjects[0]?.id ?? 'sub-dbms');
+  const [iaSemId, setIaSemId] = useState('sem-3');
+  const [iaCompName, setIaCompName] = useState('');
+  const [iaCompType, setIaCompType] = useState<'ASSIGNMENT' | 'TEST' | 'PRACTICAL' | 'OTHER'>('TEST');
+  const [iaCompMax, setIaCompMax] = useState(30);
+  const [iaStuId, setIaStuId] = useState(state.students[0]?.id ?? 'stu-1');
+  const [iaEntryCompId, setIaEntryCompId] = useState((state.internalAssessmentComponents ?? [])[1]?.id ?? '');
+  const [iaEntryMarks, setIaEntryMarks] = useState('24');
+  const [iaEntryRemarks, setIaEntryRemarks] = useState('Mid-Sem Internal Test');
+
   const exam = state.examinations.find((e) => e.id === selectedExamId) ?? state.examinations[0];
   const examRegs = state.examRegistrations.filter((r) => r.examId === exam?.id);
   const examElig = state.eligibilityRecords.filter((e) => e.examId === exam?.id);
@@ -154,6 +166,7 @@ export default function ExaminationDashboardPage() {
     { id: 'timetable', label: 'Timetable & Shifts', icon: <Calendar className="h-4 w-4" /> },
     { id: 'seating', label: 'Room & Seating', icon: <Building2 className="h-4 w-4" /> },
     { id: 'examday', label: 'Exam-Day Ops', icon: <UserCheck className="h-4 w-4" />, badge: examDayRows.filter((d) => d.status === 'Malpractice').length || undefined },
+    { id: 'internal', label: 'Internal Assessment', icon: <ClipboardList className="h-4 w-4" /> },
     { id: 'marks', label: 'Marks Management', icon: <FileSpreadsheet className="h-4 w-4" /> },
     { id: 'results', label: 'Results & Approval', icon: <Award className="h-4 w-4" /> },
     { id: 'supplementary', label: 'Supplementary', icon: <RefreshCw className="h-4 w-4" /> },
@@ -2406,6 +2419,164 @@ export default function ExaminationDashboardPage() {
           </Card>
         </div>
       )}
+
+      {/* INTERNAL ASSESSMENT INTEGRATION */}
+      {tab === 'internal' && (() => {
+        const comps = state.internalAssessmentComponents ?? [];
+        const results = state.internalAssessmentResults ?? [];
+        const subComps = comps.filter((c) => c.subjectId === iaSubId && c.semesterId === iaSemId);
+        return (
+          <div className="space-y-6">
+            <SectionHeader
+              title="Internal Assessment Components & Results Ledger"
+              description="Configure official subject internal components, enter test/practical marks, and receive published Assignment marks automatically."
+            />
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <Card title="Configure Assessment Component" topAccent="blue">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!iaCompName.trim() || iaCompMax <= 0) {
+                      setToast('Enter a component name and positive maximum marks.');
+                      return;
+                    }
+                    const id = uid('iac');
+                    updateState((prev) => ({
+                      ...prev,
+                      internalAssessmentComponents: [
+                        ...(prev.internalAssessmentComponents ?? []),
+                        {
+                          id,
+                          subjectId: iaSubId,
+                          semesterId: iaSemId,
+                          name: iaCompName.trim(),
+                          componentType: iaCompType,
+                          maxMarks: Number(iaCompMax),
+                          weightagePct: 100,
+                          createdBy: currentUser?.name ?? 'Exam Controller',
+                        },
+                      ],
+                    }));
+                    setIaCompName('');
+                    setToast(`Added component (${iaCompType}, max ${iaCompMax} marks).`);
+                  }}
+                  className="space-y-3 text-xs"
+                >
+                  <div className="grid grid-cols-2 gap-2">
+                    <select value={iaSubId} onChange={(e) => setIaSubId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                      {state.subjects.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
+                    </select>
+                    <select value={iaSemId} onChange={(e) => setIaSemId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                      {state.semesters.map((sm) => <option key={sm.id} value={sm.id}>{sm.label}</option>)}
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <input value={iaCompName} onChange={(e) => setIaCompName(e.target.value)} placeholder="Component Name (e.g. Lab Assessment)" className="col-span-2 rounded-lg border border-slate-300 px-3 py-2" />
+                    <input type="number" min={1} max={100} value={iaCompMax} onChange={(e) => setIaCompMax(Number(e.target.value))} placeholder="Max Marks" className="rounded-lg border border-slate-300 px-2.5 py-2" />
+                  </div>
+                  <div className="flex gap-2">
+                    <select value={iaCompType} onChange={(e) => setIaCompType(e.target.value as 'ASSIGNMENT' | 'TEST' | 'PRACTICAL' | 'OTHER')} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                      <option value="ASSIGNMENT">Assignment Component</option>
+                      <option value="TEST">Internal Test</option>
+                      <option value="PRACTICAL">Practical / Lab</option>
+                      <option value="OTHER">Other</option>
+                    </select>
+                    <button type="submit" className="flex-1 rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
+                      Save Assessment Component
+                    </button>
+                  </div>
+                </form>
+              </Card>
+
+              <Card title="Enter Internal Test / Practical Marks" topAccent="amber">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const comp = comps.find((c) => c.id === (iaEntryCompId || subComps[0]?.id));
+                    if (!comp) {
+                      setToast('Configure or select an assessment component first.');
+                      return;
+                    }
+                    const marks = Number(iaEntryMarks);
+                    if (!Number.isFinite(marks) || marks < 0 || marks > comp.maxMarks) {
+                      setToast(`Marks must be between 0 and ${comp.maxMarks}.`);
+                      return;
+                    }
+                    syncInternalComponentEntry({
+                      componentId: comp.id,
+                      studentId: iaStuId,
+                      subjectId: comp.subjectId,
+                      semesterId: comp.semesterId,
+                      maxMarks: comp.maxMarks,
+                      marksAwarded: marks,
+                      remarks: iaEntryRemarks.trim() || comp.name,
+                      actorName: currentUser?.name ?? 'Exam Controller',
+                    });
+                    setToast(`Updated ${comp.name} marks (${marks}/${comp.maxMarks}) & recalculated internal total.`);
+                  }}
+                  className="space-y-3 text-xs"
+                >
+                  <div className="grid grid-cols-2 gap-2">
+                    <select value={iaStuId} onChange={(e) => setIaStuId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                      {state.students.filter((s) => s.status === 'Active').map((s) => (
+                        <option key={s.id} value={s.id}>{s.rollNumber} — {s.name}</option>
+                      ))}
+                    </select>
+                    <select value={iaEntryCompId || subComps[0]?.id || ''} onChange={(e) => setIaEntryCompId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                      {comps.map((c) => {
+                        const sb = state.subjects.find((x) => x.id === c.subjectId);
+                        return <option key={c.id} value={c.id}>{sb?.code} · {c.name} (Max {c.maxMarks})</option>;
+                      })}
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <input type="number" min={0} step="0.5" value={iaEntryMarks} onChange={(e) => setIaEntryMarks(e.target.value)} placeholder="Marks" className="rounded-lg border border-slate-300 px-3 py-2" />
+                    <input value={iaEntryRemarks} onChange={(e) => setIaEntryRemarks(e.target.value)} placeholder="Remarks" className="col-span-2 rounded-lg border border-slate-300 px-3 py-2" />
+                  </div>
+                  <button type="submit" className="w-full rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-700">
+                    Save Component Marks & Recalculate Total
+                  </button>
+                </form>
+              </Card>
+            </div>
+
+            <Card title="Official Internal Assessment Marks (Including Synced Assignment Marks)" topAccent="cyan">
+              {results.length === 0 ? (
+                <EmptyState title="No internal assessment totals yet" description="Publish assignment evaluations in Faculty Dashboard or enter test marks above." />
+              ) : (
+                <TableWrap>
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5">Student</th>
+                      <th className="px-4 py-2.5">Subject</th>
+                      <th className="px-4 py-2.5">Component Breakdown</th>
+                      <th className="px-4 py-2.5 text-right">Official Internal Total</th>
+                      <th className="px-4 py-2.5">Last Updated</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {results.map((r) => {
+                      const st = state.students.find((s) => s.id === r.studentId);
+                      const sb = state.subjects.find((s) => s.id === r.subjectId);
+                      return (
+                        <tr key={r.id}>
+                          <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
+                          <td className="px-4 py-2.5">{sb?.code} — {sb?.name}</td>
+                          <td className="px-4 py-2.5 text-slate-600">
+                            {r.breakdown.map((b) => `${b.name}: ${b.marksAwarded}/${b.maxMarks}`).join(' · ')}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-bold text-[#0052CC]">{r.totalMarks} / {r.maxMarks}</td>
+                          <td className="px-4 py-2.5 font-mono text-slate-500">{r.calculatedAt}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </TableWrap>
+              )}
+            </Card>
+          </div>
+        );
+      })()}
 
       {/* PREVIEW MODALS */}
       <Modal open={!!ticketPreview} onClose={() => setTicketPreview(null)} title="Hall Ticket Preview" maxWidth="max-w-2xl">
