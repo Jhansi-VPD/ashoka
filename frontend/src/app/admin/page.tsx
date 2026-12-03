@@ -21,6 +21,9 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
+import { AdminCalendarOversightPanel } from '@/components/calendar/AdminCalendarOversightPanel';
+import { AdminFeeExtensionsPanel, AdminResultApprovalPanel } from '@/components/exam/AdminExamStagesPanel';
+import { ExamAdminElectiveQueuePanel, PassedOutArchiveSearchPanel, PendingPolicyConfigPanel } from '@/components/exam/TechSpecV2Panels';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
 import {
   ActionTile,
@@ -340,6 +343,7 @@ export default function AdminDashboardPage() {
     { id: 'faculty', label: 'Faculty Management', icon: <Users className="h-4 w-4" /> },
     { id: 'departments', label: 'Departments', icon: <Building className="h-4 w-4" /> },
     { id: 'academic', label: 'Academic Configuration', icon: <BookOpen className="h-4 w-4" /> },
+    { id: 'calendar', label: 'Academic Calendar & Exams', icon: <Calendar className="h-4 w-4" /> },
     { id: 'timetables', label: 'Class Timetables', icon: <Calendar className="h-4 w-4" />, badge: pendingTtRequests.length },
     { id: 'assignments', label: 'Assignment Oversight', icon: <FileCheck2 className="h-4 w-4" />, badge: (state.assignments ?? []).length },
     { id: 'allocations', label: 'Faculty Allocation', icon: <UserCheck className="h-4 w-4" /> },
@@ -873,6 +877,14 @@ export default function AdminDashboardPage() {
     <DashboardShell role="admin" navItems={navItems} activeTab={tab} onSelectTab={setTab}>
       <Toast message={toast} onClear={() => setToast(null)} />
 
+      {/* ACADEMIC CALENDAR & EXAM OVERSIGHT */}
+      {tab === 'calendar' && (
+        <div className="space-y-6">
+          <AdminCalendarOversightPanel onToast={setToast} />
+          <AdminResultApprovalPanel onToast={setToast} />
+        </div>
+      )}
+
       {/* OVERVIEW */}
       {tab === 'overview' && (
         <div className="space-y-6">
@@ -1120,6 +1132,7 @@ export default function AdminDashboardPage() {
       {/* STUDENT MANAGEMENT */}
       {tab === 'students' && (
         <div className="space-y-6">
+          <PassedOutArchiveSearchPanel onToast={setToast} />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard tag="Total" label="Student Records" value={state.students.length} accent="blue" icon={<GraduationCap className="h-5 w-5" />} onClick={() => { setStuView('directory'); setStuStatusFilter('all'); }} />
             <StatCard tag="Active" label="Currently Enrolled" value={state.students.filter((s) => s.status === 'Active').length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} onClick={() => { setStuView('directory'); setStuStatusFilter('Active'); }} />
@@ -3075,6 +3088,8 @@ export default function AdminDashboardPage() {
       {tab === 'requests' && (
         <div className="space-y-6">
           <SectionHeader title="Student Requests & Approvals" description="Approving elective changes updates enrolment while preserving historical attendance on the original elective." />
+          <ExamAdminElectiveQueuePanel onToast={setToast} />
+          <AdminFeeExtensionsPanel onToast={setToast} />
           {state.studentRequests.length === 0 ? (
             <EmptyState title="No student requests" description="Elective change and exception requests appear here." />
           ) : (
@@ -3452,6 +3467,7 @@ export default function AdminDashboardPage() {
             title="System Settings & Audit Oversight"
             description="Configurable institutional policies (thresholds, rounding, correction rights) and audit logs."
           />
+          <PendingPolicyConfigPanel onToast={setToast} />
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <Card title="Configurable Policy Rules" topAccent="blue">
               <form

@@ -9,16 +9,25 @@ import {
   computeWeightedOverallAttendance,
   computeWeightedSessionTotals,
   DEFAULT_ATTENDANCE_WEIGHTS,
+  allocateNonAdjacentSeating,
+  computeCombinedSubjectMarks,
+  computeGradePoint,
+  computeWeightedSgpa,
   defaultCurriculumSemesterType,
+  derivePlanningStatus,
   detectClassTimetableConflicts,
   detectExamScheduleClashes,
+  evaluateHallTicketSubjectPolicy,
   evaluateSubmissionWindow,
   formatRollNumber,
   normalizeAttendanceStatusCode,
   packExamSchedule,
+  parseGridSeatCode,
   toCsv,
   validateAssignmentFileUpload,
   validateElectiveSelectionRules,
+  validateExaminationTimetable,
+  validateHorizontalSeatAdjacency,
   validateStudentRowInput,
 } from './domain.util';
 
@@ -203,5 +212,193 @@ describe('CMS Domain & Security Utilities', () => {
     expect(validateElectiveSelectionRules({ ...baseInput, completedSubjectIds: [] }).ok).toBe(false);
     expect(validateElectiveSelectionRules({ ...baseInput, selectedOptionIds: ['opt-ai'] }).ok).toBe(false);
     expect(validateElectiveSelectionRules({ ...baseInput, todayIso: '2026-12-20' }).ok).toBe(false);
+  });
+
+  it('validates exam timetable window, time range, duplicate subjects, holiday clash, and student overlap conflicts', () => {
+    const validRes = validateExaminationTimetable({
+      sessions: [
+        { subjectId: 'sub-1', subjectCode: 'CS501', examinationDate: '2026-12-10', startTime: '09:30', endTime: '12:30' },
+        { subjectId: 'sub-2', subjectCode: 'CS502', examinationDate: '2026-12-12', startTime: '09:30', endTime: '12:30' },
+      ],
+      examSubjectIds: ['sub-1', 'sub-2'],
+      windowStart: '2026-12-10',
+      windowEnd: '2026-12-20',
+      holidayWindows: [{ startDate: '2026-12-13', endDate: '2026-12-13', title: 'Founder Day' }],
+      studentSubjectSets: [{ studentId: 'stu-1', subjectIds: ['sub-1', 'sub-2'] }],
+    });
+    expect(validRes.valid).toBe(true);
+    expect(validRes.errors).toHaveLength(0);
+
+    const invalidRes = validateExaminationTimetable({
+      sessions: [
+        { subjectId: 'sub-1', subjectCode: 'CS501', examinationDate: '2026-12-13', startTime: '13:00', endTime: '10:00' },
+        { subjectId: 'sub-2', subjectCode: 'CS502', examinationDate: '2026-12-13', startTime: '09:30', endTime: '12:30' },
+        { subjectId: 'sub-2', subjectCode: 'CS502', examinationDate: '2026-12-25', startTime: '09:30', endTime: '12:30' },
+      ],
+      examSubjectIds: ['sub-1', 'sub-2'],
+      windowStart: '2026-12-10',
+      windowEnd: '2026-12-20',
+      holidayWindows: [{ startDate: '2026-12-13', endDate: '2026-12-13', title: 'Founder Day' }],
+      studentSubjectSets: [{ studentId: 'stu-1', subjectIds: ['sub-1', 'sub-2'] }],
+    });
+    expect(invalidRes.valid).toBe(false);
+    const errorTypes = invalidRes.errors.map((e) => e.type);
+    expect(errorTypes).toContain('INVALID_TIME_RANGE');
+    expect(errorTypes).toContain('HOLIDAY_CONFLICT');
+    expect(errorTypes).toContain('DUPLICATE_SUBJECT');
+    expect(errorTypes).toContain('DATE_OUTSIDE_WINDOW');
+  });
+
+  it('derives calendar event planning status from linked examinations and timetable versions', () => {
+    expect(derivePlanningStatus({ eventStatus: 'PUBLISHED', startDate: '2026-12-10', todayIso: '2026-12-01', examinations: [] })).toBe('PLANNING_REQUIRED');
+    expect(derivePlanningStatus({ eventStatus: 'PUBLISHED', startDate: '2027-05-10', todayIso: '2026-12-01', examinations: [] })).toBe('UPCOMING');
+    expect(derivePlanningStatus({ eventStatus: 'PUBLISHED', startDate: '2026-12-10', examinations: [{ calendarRevisionFlagged: true }] })).toBe('REVISION_REQUIRED');
+    expect(derivePlanningStatus({ eventStatus: 'PUBLISHED', startDate: '2026-12-10', examinations: [{ timetableVersions: [{ status: 'UNDER_REVIEW' }] }] })).toBe('AWAITING_APPROVAL');
+    expect(derivePlanningStatus({ eventStatus: 'PUBLISHED', startDate: '2026-12-10', examinations: [{ timetableVersions: [{ status: 'PUBLISHED' }] }] })).toBe('PUBLISHED');
+  });
+
+  it('enforces horizontal non-adjacent same-subject seating allocation and manual edit checks', () => {
+    const rooms = [{ id: 'room-1', roomNumber: 'R101', rowsCount: 2, columnsCount: 4, capacity: 8 }];
+    const interleaved = allocateNonAdjacentSeating(
+      [
+        { studentId: 's1', slotId: 'sl-a', subjectId: 'sub-a', rollNumber: 'R001' },
+        { studentId: 's2', slotId: 'sl-a', subjectId: 'sub-a', rollNumber: 'R002' },
+        { studentId: 's3', slotId: 'sl-b', subjectId: 'sub-b', rollNumber: 'R003' },
+        { studentId: 's4', slotId: 'sl-b', subjectId: 'sub-b', rollNumber: 'R004' },
+      ],
+      rooms,
+      'INTERLEAVED'
+    );
+    expect(interleaved.ok).toBe(true);
+    expect(interleaved.allocations).toHaveLength(4);
+    expect(
+      validateHorizontalSeatAdjacency(
+        interleaved.allocations.map((a) => ({
+          studentId: a.studentId,
+          subjectId: a.subjectId,
+          roomId: a.roomId,
+          rowLabel: a.rowLabel,
+          colNumber: a.colNumber,
+        }))
+      ).valid
+    ).toBe(true);
+
+    // Single-subject candidates automatically receive safe alternating desks
+    const singleSubject = allocateNonAdjacentSeating(
+      [
+        { studentId: 's1', slotId: 'sl-a', subjectId: 'sub-a', rollNumber: 'R001' },
+        { studentId: 's2', slotId: 'sl-a', subjectId: 'sub-a', rollNumber: 'R002' },
+        { studentId: 's3', slotId: 'sl-a', subjectId: 'sub-a', rollNumber: 'R003' },
+        { studentId: 's4', slotId: 'sl-a', subjectId: 'sub-a', rollNumber: 'R004' },
+      ],
+      rooms,
+      'CONSECUTIVE'
+    );
+    expect(singleSubject.ok).toBe(true);
+    expect(
+      validateHorizontalSeatAdjacency(
+        singleSubject.allocations.map((a) => ({
+          studentId: a.studentId,
+          subjectId: a.subjectId,
+          roomId: a.roomId,
+          rowLabel: a.rowLabel,
+          colNumber: a.colNumber,
+        }))
+      ).valid
+    ).toBe(true);
+
+    // Exceeding non-adjacent capacity fails cleanly with unplaced count
+    const overflow = allocateNonAdjacentSeating(
+      [
+        { studentId: 's1', slotId: 'sl-a', subjectId: 'sub-a', rollNumber: 'R001' },
+        { studentId: 's2', slotId: 'sl-a', subjectId: 'sub-a', rollNumber: 'R002' },
+        { studentId: 's3', slotId: 'sl-a', subjectId: 'sub-a', rollNumber: 'R003' },
+        { studentId: 's4', slotId: 'sl-a', subjectId: 'sub-a', rollNumber: 'R004' },
+        { studentId: 's5', slotId: 'sl-a', subjectId: 'sub-a', rollNumber: 'R005' },
+      ],
+      rooms,
+      'CONSECUTIVE'
+    );
+    expect(overflow.ok).toBe(false);
+    expect(overflow.unplacedCount).toBe(1);
+
+    expect(parseGridSeatCode('R101-B3', 4)).toEqual({ rowLabel: 'B', colNumber: 3 });
+    expect(
+      validateHorizontalSeatAdjacency([
+        { studentId: 's1', subjectId: 'sub-a', roomId: 'room-1', rowLabel: 'A', colNumber: 1 },
+        { studentId: 's2', subjectId: 'sub-a', roomId: 'room-1', rowLabel: 'A', colNumber: 2 },
+      ]).valid
+    ).toBe(false);
+  });
+
+  it('combines configurable internal + external marks and computes weighted SGPA accurately', () => {
+    const combined = computeCombinedSubjectMarks({
+      internalMarks: 32,
+      internalMaxMarks: 40,
+      externalMarks: 48,
+      externalMaxMarks: 60,
+      internalWeightPct: 40,
+      externalWeightPct: 60,
+      maxMarks: 100,
+    });
+    expect(combined.combinedMarks).toBe(80);
+    expect(computeGradePoint('A+')).toBe(9);
+    expect(computeGradePoint('F')).toBe(0);
+
+    const sgpaSummary = computeWeightedSgpa([
+      { credits: 4, grade: 'O', gradePoints: 10, passed: true },
+      { credits: 3, grade: 'A', gradePoints: 8, passed: true },
+      { credits: 3, grade: 'F', gradePoints: 0, passed: false },
+    ]);
+    expect(sgpaSummary).toEqual({
+      sgpa: 6.4,
+      totalCredits: 10,
+      earnedCredits: 7,
+      backlogCount: 1,
+      overallPass: false,
+    });
+  });
+
+  it('skips unavailable room seats, supports CHECKERBOARD_2D adjacency, and evaluates partial vs full hall-ticket policy', () => {
+    const rooms = [{ id: 'r1', roomNumber: 'R101', rowsCount: 2, columnsCount: 3, capacity: 6, unavailableSeats: ['A1'] }];
+    const res = allocateNonAdjacentSeating(
+      [
+        { studentId: 's1', slotId: 'sl1', subjectId: 'sub1', rollNumber: 'R01' },
+        { studentId: 's2', slotId: 'sl1', subjectId: 'sub1', rollNumber: 'R02' },
+      ],
+      rooms,
+      'CONSECUTIVE',
+      'CHECKERBOARD_2D'
+    );
+    expect(res.ok).toBe(true);
+    expect(res.usableCapacity).toBe(5);
+    expect(res.allocations.some((a) => a.seatNumber === 'R101-A1')).toBe(false);
+    expect(
+      validateHorizontalSeatAdjacency(
+        res.allocations.map((a) => ({
+          studentId: a.studentId,
+          subjectId: a.subjectId,
+          roomId: a.roomId,
+          rowLabel: a.rowLabel,
+          colNumber: a.colNumber,
+        })),
+        'CHECKERBOARD_2D'
+      ).valid
+    ).toBe(true);
+
+    const subjStates = [
+      { subjectId: 'math', eligible: true },
+      { subjectId: 'physics', eligible: false, reasonCode: 'ATTENDANCE_BELOW_THRESHOLD' },
+      { subjectId: 'chem', eligible: true },
+    ];
+    expect(evaluateHallTicketSubjectPolicy(subjStates, 'BLOCK_ALL')).toMatchObject({
+      issueTicket: false,
+      blockedSubjectIds: ['physics'],
+    });
+    expect(evaluateHallTicketSubjectPolicy(subjStates, 'PARTIAL_ELIGIBLE_SUBJECTS')).toMatchObject({
+      issueTicket: true,
+      permittedSubjectIds: ['math', 'chem'],
+      blockedSubjectIds: ['physics'],
+    });
   });
 });

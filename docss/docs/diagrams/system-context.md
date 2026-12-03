@@ -4,30 +4,32 @@ C4-style context view of the College Management System (PRD §1, §2, §9).
 
 ```mermaid
 flowchart TB
-    subgraph Users["Users (PRD §2, §6 roles)"]
-        S["Student<br/>(web portal + mobile app)"]
+    subgraph Users["Users (PRD §2, §6, Tech Spec §13 — 7 roles)"]
+        S["Student (Active / Passed-Out)<br/>(web portal + mobile app)"]
         F["Faculty"]
         CA["College Admin"]
         SA["Super Admin"]
-        E["Examination & Results personnel"]
-        A["Accounts staff"]
+        EC["Examination Controller"]
+        EA["Examination Dept Admin"]
+        A["Accounts Admin"]
     end
 
     subgraph CMS["College Management System (modular monolith — ADR-0001)"]
-        WEB["Web portal: 5 role dashboards<br/>Student / Faculty / Admin / Exam&Results / Accounts"]
-        API["REST API /api/v1<br/>RBAC + audit (src/auth, src/admin)"]
+        WEB["Web portal: 5 integrated portals<br/>Student / Faculty / Admin / Exam&Results / Fee Mgmt"]
+        API["REST API /api/v1<br/>7-Role RBAC + audit (src/auth, src/admin)"]
         DB[("PostgreSQL 16<br/>(ADR-0003)")]
         MOBILE["Student Mobile App<br/>(React Native/Expo — ADR-0002)"]
     end
 
-    PG["Payment Gateway<br/>(provider TBD — PRD §8)"]
+    PG["Payment Gateway<br/>(pluggable interface — PRD §8)"]
     CHANNELS["SMS / Email / Push channels<br/>(optional — PRD §8)"]
 
     S -- HTTPS --> WEB
     F -- HTTPS --> WEB
     CA -- HTTPS --> WEB
     SA -- HTTPS --> WEB
-    E -- HTTPS --> WEB
+    EC -- HTTPS --> WEB
+    EA -- HTTPS --> WEB
     A -- HTTPS --> WEB
     S -- HTTPS --> MOBILE
     MOBILE -- REST /api/v1 --> API

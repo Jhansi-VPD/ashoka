@@ -18,6 +18,8 @@ import {
   Upload,
   User,
 } from 'lucide-react';
+import { PublishedScheduleAndCalendarPanel } from '@/components/calendar/PublishedScheduleAndCalendarPanel';
+import { StudentExamGateAndSeatingPanel, StudentSgpaMemosPanel } from '@/components/exam/StudentExamLifecyclePanel';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
 import { HallTicketView, MarksMemoView, ReceiptView } from '@/components/ui/PrintableDocs';
 import {
@@ -1680,6 +1682,9 @@ export default function StudentDashboardPage() {
             description="Important: Successful registration & fee payment does not automatically grant hall-ticket eligibility."
           />
 
+          <PublishedScheduleAndCalendarPanel persona="student" />
+          <StudentExamGateAndSeatingPanel activeExamId={applicableExams[0]?.id} onToast={setToast} />
+
           <div className="space-y-4">
             {applicableExams.map((exam) => {
               const reg = state.examRegistrations.find((r) => r.examId === exam.id && r.studentId === student.id);
@@ -2011,6 +2016,7 @@ export default function StudentDashboardPage() {
             title="Results & Marks Memos"
             description="Only officially published results for your permanent student ID are visible."
           />
+          <StudentSgpaMemosPanel />
           {(() => {
             const publishedExamIds = Array.from(
               new Set(

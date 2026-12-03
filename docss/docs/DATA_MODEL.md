@@ -1,6 +1,6 @@
 # Data Model — College Management System
 
-Entities derive from PRD §7 (Core Data Areas) and the workflows in PRD §3. Field lists below are the domain minimum; operational fields (`createdAt`, `updatedAt`, etc.) are omitted for brevity. Anything marked **(configurable — PRD §8)** is stored as an institution setting, never a code constant.
+Entities derive from PRD §7 (Core Data Areas), the workflows in PRD §3, and the extended requirements in `docs/TECHNICAL_SPECIFICATION.md` §14. Field lists below are the domain minimum; operational fields (`createdAt`, `updatedAt`, etc.) are omitted for brevity. Anything marked **(configurable — PRD §8)** is stored as an institution setting, never a code constant.
 
 ## ER overview
 
@@ -8,6 +8,7 @@ Entities derive from PRD §7 (Core Data Areas) and the workflows in PRD §3. Fie
 erDiagram
     USER ||--o| STUDENT : "role identity"
     USER ||--o| FACULTY : "role identity"
+    STUDENT ||--o| STUDENT_ARCHIVE_RECORD : "passed-out snapshot"
 
     COURSE ||--o{ BRANCH : contains
     COURSE ||--o{ SUBJECT : offers
@@ -28,21 +29,32 @@ erDiagram
     ATTENDANCE_SESSION ||--o{ ATTENDANCE_RECORD : contains
     STUDENT ||--o{ ATTENDANCE_RECORD : marked-for
     ATTENDANCE_RECORD ||--o{ ATTENDANCE_CORRECTION : "correction history"
+    STUDENT ||--o{ ATTENDANCE_ADJUSTMENT : "conditional carry-forward"
+
+    ELECTIVE_CHANGE_REQUEST ||--o{ ELECTIVE_CHANGE_HISTORY : transitions
+    STUDENT ||--o{ ELECTIVE_CHANGE_REQUEST : submits
 
     EXAM_NOTIFICATION ||--o{ EXAM_REGISTRATION : receives
     STUDENT ||--o{ EXAM_REGISTRATION : submits
     STUDENT ||--o{ ELIGIBILITY_CHECK : evaluated
+    CONDONATION_REQUEST ||--o| CONDONATION_APPROVAL : "separate approval"
     STUDENT ||--o{ HALL_TICKET : issued
+    HALL_TICKET_BATCH ||--o{ HALL_TICKET : batches
+    EXAM_NOTIFICATION ||--o{ GENERATION_BATCH : drafts
+    GENERATION_BATCH ||--o{ GENERATION_CONFLICT : reports
     EXAM_NOTIFICATION ||--o{ TIMETABLE_SLOT : scheduled
+    SHIFT_CONFIG ||--o{ TIMETABLE_SLOT : assigns
     TIMETABLE_SLOT }o--|| ROOM : held-in
     SEAT_ALLOCATION }o--|| TIMETABLE_SLOT : "per session"
+    SEATING_PLAN ||--o{ SEAT_ALLOCATION : versions
     STUDENT ||--o{ SEAT_ALLOCATION : assigned
 
     STUDENT ||--o{ RESULT : earns
     EXAM_NOTIFICATION ||--o{ RESULT : produces
+    EXAM_NOTIFICATION ||--o{ RESULT_APPROVAL : "Controller->Admin"
     STUDENT ||--o{ FEE_DUE : owes
     FEE_DUE ||--o{ FEE_TRANSACTION : settled-by
-    STUDENT ||--o{ REQUEST : submits
+    STUDENT ||--o{ FEE_EXTENSION_REQUEST : submits
     STUDENT ||--o{ CIRCULAR_READ_STATE : reads
     CIRCULAR ||--o{ CIRCULAR_TARGET : targets
     USER ||--o{ NOTIFICATION : receives
@@ -74,51 +86,55 @@ erDiagram
 **AttendanceCorrection** — record, previous value, new value, reason, corrected-by, corrected-at; append-only audit (PRD §2.2, §6).
 Percentages and shortage lists are computed from records vs approved enrolments; the minimum threshold is read from settings **(configurable — PRD §8)**.
 
-### Examinations
+### Examinations & One-Click Scheduling / Seating
 
-**ExamNotification** — exam type (regular/supplementary), academic year, semester, subjects, registration window, dates, applicable rules, publish state **(rules configurable — PRD §8)**.
-**ExamRegistration** — student, notification, subjects chosen, fee-payment status (required for supplementary confirmation, PRD §3.5), state (submitted/confirmed/withdrawn).
-**EligibilityCheck** — student, notification, subject, computed attendance %, threshold applied, outcome (eligible/flagged + reason incl. condonation state), evaluated-at, evaluation-context (registration-time vs hall-ticket-time — PRD §3.1 steps 4–5).
-**HallTicket** — student, notification, number, released-at, state; generated only after a passing eligibility re-check (PRD §3.1).
-**TimetableSlot** — notification, subject, date, shift, room; **Room** — venue, capacity.
-**SeatAllocation** — student, timetable slot, room, seat number; **unique per session** (PRD §3.3); generation guarantees no student is double-booked across overlapping slots.
+**ExamNotification (`Examination`)** — exam type (`REGULAR` / `SUPPLEMENTARY` / `INTERNAL`), academic year, course, branch, semester, calendar window reference, registration window, exam dates, applicable rules **(configurable — PRD §8)**.
+**ExamRegistration** — student, examination, selected subjects, `attemptNumber` / supplementary metadata (reusing core registration rather than duplicating tables), fee-payment status, state (`PENDING_PAYMENT` / `CONFIRMED` / `WITHDRAWN`), `verificationStatus` (`SUBMITTED`/`VERIFIED`/`INELIGIBLE`/`PAYMENT_PENDING`).
+**EligibilityCheck (`EligibilityRecord`)** — student, exam, subject, attended/conducted/pct, threshold applied, rule version, Accounts `outstandingFeePaise` & `feeCleared`, outcome + `reasonCode`, condonation state, `evaluatedAt`.
+**CondonationRequest** & **CondonationApproval** — separates student request & Accounts fee status from authorized approval + audit decision (**payment alone never grants attendance override**).
+**HallTicketBatch** & **HallTicket** — branch/semester/batch verification counts (`registeredCount`, `eligibleCount`, `ineligibleCount`, `skippedExistingCount`), unique ticket number, version, revoke reason, PDF artifact URI; issued only when latest re-check passes.
+**ExaminationShiftConfiguration** & **ExaminationShiftAllocation** — institution-configured shifts (`shiftCode`, `label`, `startTime`, `endTime`, `reportingTime`) replacing free-text shift arrays.
+**ExaminationGenerationBatch** & **ExaminationGenerationConflict** — draft one-click automation batch snapshot (`DRAFT` / `VALIDATED` / `PUBLISHED`) + critical conflict/capacity/unallocated candidate rows.
+**TimetableSlot / ExaminationTimetableVersion / Room (`ExamRoom`)** — scheduled slots, versioned plans (`DRAFT → UNDER_REVIEW → APPROVED → PUBLISHED`), rooms with `rowsCount`, `columnsCount`, `capacity`, `unavailableSeats`.
+**SeatingPlan**, **SeatingGenerationLog**, & **SeatAllocation** — versioned plans, capacity/adjacency validation logs, `(slotId, seatNumber)` & `(slotId, studentId)` uniqueness, horizontal same-subject non-adjacency (`col ± 1`), vertical adjacency mode configurable **(pending client decision)**.
 
 ### Results
 
-**Result** — notification, student, subject, marks, grade/status (per institution scheme **(configurable — PRD §8)**), state machine: `entered → validated → approved → published` (PRD §3.4). Writes restricted to EXAMINATION roles; student surface is read-only (PRD §2.4).
-**MarksMemo** — published snapshot per student per exam (immutable once released); historical results retained (PRD §2.4, §3.5).
+**Result (`MarksRecord`)** — exam, student, subject, `internalMarks` (auto-linked from `InternalAssessmentResult`), `externalMarks`, `marksObtained`, grade/gradePoints/credits/passed per configurable scheme **(PRD §8)**; state machine: `DRAFT → SUBMITTED → REVIEWED → APPROVED → PUBLISHED`. **Faculty submit allocated subject marks; Examination Controller verifies & submits (`ResultApproval`); College Admin approves & officially publishes.** Student surface strictly read-only.
+**ResultApproval** — Controller submission & College Admin approval/rejection decisions with comments and timestamps.
+**MarksMemo** — published immutable snapshot per student per exam with weighted `sgpa`, `totalCredits`, `earnedCredits`, `backlogCount`, `version`; retained permanently in passed-out history.
 
 ### Fees
 
-**FeeCategory** — semester / examination / condonation (PRD §2.5), amount rules, applicability.
-**FeeDue** — student, category, amount, due-date, status.
-**FeeTransaction** — due(s), gateway reference, amount, status (`pending / success / failed`), reconciliation data where the gateway supports it; immutable (PRD §2.5).
-**Receipt** — generated from successful transactions; available to students (PRD §2.5).
-Gateway provider and refund/reconciliation requirements are **(configurable — PRD §8)**.
+**FeeCategory** — semester / examination / condonation / custom institution categories (configured by `ACCOUNTS`).
+**FeeDue (`StudentFeeRecord`)** — student, category, assigned/outstanding integer paise, due-date, status (`UNPAID`/`PARTIAL`/`PAID`).
+**FeeTransaction (`PaymentTransaction`)** — due(s), gateway reference, amount, status (`INITIATED`/`PENDING`/`SUCCESSFUL`/`FAILED`/`RECONCILIATION_REQUIRED`/`RECONCILED`); immutable.
+**FeeExtensionRequest** — student deadline-extension request reviewed by Admin (`PENDING`/`APPROVED`/`REJECTED`, `extendedDeadline`); extends deadline without clearing `feeCleared`.
+**Receipt** — generated from verified `SUCCESSFUL` transactions; permanently readable by student.
 
-### Requests & approvals
+### Requests, Elective Changes & Student History
 
-**Request** — student, type (`ELECTIVE_CHANGE` / `CONDONATION` / authorized exception), payload, state machine: `submitted → under_review → approved | rejected` (with effective date on approval), handled-by, decision reason; every transition audited (PRD §3.2, §6).
-Approval may gate on fee status where the institution defines it (e.g. condonation fee — PRD §3.1 step 7).
+**ElectiveChangeRequest (`elective_change_requests`)** & **ElectiveChangeRequestHistory** — routed to **`EXAM_ADMIN`**; status flow `DRAFT → SUBMITTED → UNDER_REVIEW → APPROVED | REJECTED | CANCELLED`; stores `attendancePctSnapshot`, `examRegistrationStatus`, `effectiveDate`; preserves prior `StudentSubjectEnrolment` cleanly.
+**AttendanceAdjustment** *(conditional — created only if Carry-Forward policy Option A is confirmed)* — records authorized carry-forward credits without mutating original `AttendanceRecord` rows.
+**StudentArchiveRecord** — permanent passed-out archival snapshot (`studentId`, `graduationAcademicYearId`, `finalCgpa`, `totalCreditsEarned`, `backlogsPending`) complementing `Student.status = PASSED_OUT` and `StudentStatusHistory`.
 
 ### Communications
 
-**Circular** — title, body, published-by, audience targeting: role / course / branch / semester / batch / individual student (PRD §4).
-**CircularTarget**, **CircularReadState** (per user read tracking).
-**Notification** — per-user message (exam updates, results availability, fee reminders/payment confirmations, timetable/hall-ticket updates), channel (in-portal; push/SMS/email when configured **(PRD §8)**), delivery status where supported, read state.
+**Circular** — title, body, published-by, audience targeting (`role` / `course` / `branch` / `semester` / `batch` / individual student — PRD §4).
+**Notification** — domain event alerts (exam creation, schedule release, elective decision, fee extension, hall-ticket release, Controller-to-Admin submit, student & faculty result publication) + delivery & read states.
 
 ### Governance (`src/admin`)
 
-**InstitutionSetting** — key/value policy store: attendance thresholds & rounding, eligibility rule set, elective change window & transition rule, scheduling constraints, grading scheme, fee categories' applicability, notification channels **(all PRD §8)**.
-**AuditLog** — actor, action, entity type/id, before/after snapshot, reason, timestamp; append-only (PRD §6).
-**Role / Permission** — backing the RBAC matrix in `ARCHITECTURE.md` §RBAC.
+**InstitutionSetting** — attendance thresholds (default 75%), rounding, leave weights, elective change rule & transition mode, seating adjacency mode, shift defaults, grading bands, supplementary attempt/fee limits **(all configurable — PRD §8)**.
+**AuditLog** — immutable append-only log (`actor`, `role`, `action`, `module`, `entityId`, `details`, timestamp).
+**Role / Permission** — 7-role RBAC matrix (`STUDENT`, `FACULTY`, `EXAMINATION`, `EXAM_ADMIN`, `ACCOUNTS`, `COLLEGE_ADMIN`, `SUPER_ADMIN`).
 
-## Integrity rules (must hold in schema and tests)
+## Integrity rules (must hold in schema, code, and tests)
 
-1. Seat allocations are unique per timetable slot; a student cannot hold seats in overlapping slots (PRD §3.3).
-2. Attendance records attach to sessions tied to approved enrolments (PRD §3.1).
-3. Elective change approval never mutates prior attendance records; it changes enrolment from an effective date (PRD §3.2).
-4. Hall tickets exist only for students whose latest eligibility re-check passed (PRD §3.1, §2.4).
-5. Results transition only through the state machine; publication produces immutable memos + circular + notifications (PRD §3.4).
-6. Payment records are immutable; corrections are new transactions/receipts (PRD §2.5).
-7. Audit log is append-only.
+1. Seat allocations are unique per `(slotId, seatNumber)` and `(slotId, studentId)`; same-subject candidates cannot sit horizontally side by side (`col ± 1`), and overlapping student exams are blocked.
+2. Attendance records attach only to `FacultyAllocation`-scoped sessions tied to active enrolments; passed-out transitions never delete or overwrite historical attendance, exam, or memo data.
+3. Elective change approval never deletes or silently mutates prior `AttendanceRecord` rows; any future carry-forward requires explicit confirmed policy + `AttendanceAdjustment` audit record.
+4. Hall tickets generate only after latest subject-wise attendance + Accounts `outstandingPaise === 0` re-check passes; duplicate active tickets are prevented (`@@unique([examId, studentId])`).
+5. Result transitions separate duties: Faculty (allocated subjects) → Controller (completeness + SGPA verify/submit) → College Admin (final approve & publish immutable `MarksMemo`).
+6. Payment transactions, receipts, condonation approvals, and audit logs are append-only; payment of condonation fee alone never approves attendance shortage.
+7. Detailed entity schemas, keys, indexes, and constraints live in `docs/TECHNICAL_SPECIFICATION.md` §14.

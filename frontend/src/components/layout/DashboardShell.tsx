@@ -15,11 +15,15 @@ import {
 } from 'lucide-react';
 import { roleDashboardPath, useCms } from '@/context/CmsContext';
 import {
+  fetchBackendNotificationsApi,
+  markBackendNotificationReadApi,
+} from '@/lib/apiClient';
+import {
   DEFAULT_INITIAL_PASSWORD,
   getUserAvatarPath,
   isNotificationVisibleToUser,
 } from '@/lib/cmsUtils';
-import { Role } from '@/types/cms';
+import { NotificationItem, Role } from '@/types/cms';
 
 export interface NavItem {
   id: string;
@@ -50,10 +54,11 @@ export function DashboardShell({
   onSelectTab: (id: string) => void;
   children: React.ReactNode;
 }) {
-  const { state, currentUser, hydrated, logout, changePassword, markNotificationRead } = useCms();
+  const { state, currentUser, apiToken, hydrated, logout, changePassword, markNotificationRead } = useCms();
   const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [backendNotifs, setBackendNotifs] = useState<Array<{ id: string; title: string; message: string; type: string; createdBy: string; createdAt: string; read: boolean }>>([]);
   const [profileOpen, setProfileOpen] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
   const [curPw, setCurPw] = useState('');
@@ -72,6 +77,21 @@ export function DashboardShell({
       router.replace(roleDashboardPath(currentUser.role));
     }
   }, [hydrated, currentUser, role, router]);
+
+  useEffect(() => {
+    if (!hydrated || !apiToken || !currentUser) return;
+    let cancelled = false;
+    fetchBackendNotificationsApi()
+      .then((items) => {
+        if (!cancelled) setBackendNotifs(items);
+      })
+      .catch(() => {
+        // Ignore transient network errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated, apiToken, currentUser, activeTab, notifOpen]);
 
   if (!hydrated || !currentUser || currentUser.role !== role) {
     return (
@@ -98,7 +118,7 @@ export function DashboardShell({
         )
       : undefined;
   // PRD §4: circulars are scoped to respective students/faculty (semester, branch, course, admission date).
-  const myNotifs = state.notifications.filter((n) =>
+  const localNotifs = state.notifications.filter((n) =>
     isNotificationVisibleToUser(n, {
       role,
       currentUserRefId: currentUser.refId,
@@ -108,6 +128,17 @@ export function DashboardShell({
       branches: state.branches,
     }),
   );
+  const backendMapped: NotificationItem[] = backendNotifs.map((b) => ({
+    id: `be-${b.id}`,
+    title: b.title,
+    message: b.message,
+    type: 'Exam',
+    targetRoles: [role],
+    createdBy: b.createdBy,
+    createdAt: b.createdAt.slice(0, 16).replace('T', ' '),
+    readBy: b.read ? [currentUser.id] : [],
+  }));
+  const myNotifs = [...backendMapped, ...localNotifs];
   const unreadCount = myNotifs.filter((n) => !n.readBy.includes(currentUser.id)).length;
   const activeNav = navItems.find((i) => i.id === activeTab);
   const avatarSrc = getUserAvatarPath(currentUser, linkedStudent?.gender);
@@ -347,7 +378,17 @@ export function DashboardShell({
                           <button
                             key={n.id}
                             type="button"
-                            onClick={() => markNotificationRead(n.id)}
+                            onClick={() => {
+                              if (n.id.startsWith('be-')) {
+                                const rawId = n.id.slice(3);
+                                setBackendNotifs((prev) =>
+                                  prev.map((x) => (x.id === rawId ? { ...x, read: true } : x)),
+                                );
+                                markBackendNotificationReadApi(rawId).catch(() => {});
+                              } else {
+                                markNotificationRead(n.id);
+                              }
+                            }}
                             className={`w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors ${
                               unread ? 'bg-blue-50/40' : ''
                             }`}

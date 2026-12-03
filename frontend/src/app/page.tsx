@@ -23,28 +23,34 @@ const ROLE_CARDS = [
 ];
 
 export default function LoginPage() {
-  const { hydrated, login, state } = useCms();
+  const { hydrated, loginWithBackend, state } = useCms();
   const router = useRouter();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
   const [showCreds, setShowCreds] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     if (!email.trim() || !password) {
       setError('Please enter both your institutional email and password.');
       return;
     }
-    const res = login(email, password);
-    if (!res.ok || !res.user) {
-      setError(res.error ?? 'Invalid credentials.');
-      return;
+    setSigningIn(true);
+    try {
+      const res = await loginWithBackend(email, password);
+      if (!res.ok || !res.user) {
+        setError(res.error ?? 'Invalid credentials.');
+        return;
+      }
+      router.replace(roleDashboardPath(res.user.role));
+    } finally {
+      setSigningIn(false);
     }
-    router.replace(roleDashboardPath(res.user.role));
   };
 
   if (!hydrated) {
@@ -125,10 +131,11 @@ export default function LoginPage() {
 
             <button
               type="submit"
-              className="w-full flex items-center justify-center gap-2 rounded-lg bg-[#0061F2] px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-[#0052CC] focus:outline-none focus:ring-2 focus:ring-blue-500/40 transition-colors"
+              disabled={signingIn}
+              className="w-full flex items-center justify-center gap-2 rounded-lg bg-[#0061F2] px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-[#0052CC] disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-blue-500/40 transition-colors"
             >
               <ShieldCheck className="h-4 w-4" />
-              Sign In to Dashboard
+              {signingIn ? 'Signing In...' : 'Sign In to Dashboard'}
             </button>
           </form>
 

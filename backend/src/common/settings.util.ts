@@ -16,6 +16,9 @@ export const SETTING_KEYS = {
   revaluationWindowDays: 'exams.revaluationWindowDays',
   notificationChannels: 'notifications.channels',
   gradeBands: 'grading.gradeBands',
+  hallTicketShortagePolicy: 'exams.hallTicketShortagePolicy',
+  seatingAdjacencyMode: 'exams.seatingAdjacencyMode',
+  electiveAttendanceTransitionPolicy: 'attendance.electiveTransitionPolicy',
 } as const;
 
 export const DEFAULT_GRADE_BANDS: GradeBand[] = [
@@ -88,4 +91,34 @@ export function getNotificationChannels(prisma: PrismaService): Promise<Notifica
 
 export function getGradeBands(prisma: PrismaService): Promise<GradeBand[]> {
   return getSetting<GradeBand[]>(prisma, SETTING_KEYS.gradeBands, DEFAULT_GRADE_BANDS);
+}
+
+export function getHallTicketShortagePolicy(
+  prisma: PrismaService
+): Promise<'BLOCK_ALL' | 'PARTIAL_ELIGIBLE_SUBJECTS'> {
+  return getSetting<'BLOCK_ALL' | 'PARTIAL_ELIGIBLE_SUBJECTS'>(
+    prisma,
+    SETTING_KEYS.hallTicketShortagePolicy,
+    'BLOCK_ALL'
+  );
+}
+
+export function getSeatingAdjacencyMode(
+  prisma: PrismaService
+): Promise<'HORIZONTAL' | 'CHECKERBOARD_2D'> {
+  return getSetting<'HORIZONTAL' | 'CHECKERBOARD_2D'>(
+    prisma,
+    SETTING_KEYS.seatingAdjacencyMode,
+    'HORIZONTAL'
+  );
+}
+
+export function getElectiveAttendanceTransitionPolicy(
+  prisma: PrismaService
+): Promise<'SEPARATE_HISTORY' | 'CARRY_FORWARD'> {
+  return getSetting<'SEPARATE_HISTORY' | 'CARRY_FORWARD'>(
+    prisma,
+    SETTING_KEYS.electiveAttendanceTransitionPolicy,
+    'SEPARATE_HISTORY'
+  );
 }

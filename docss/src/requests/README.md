@@ -2,9 +2,9 @@
 
 ## Owns
 
-- The request/approval engine (PRD §7 "Requests and approvals"): request state machine `submitted → under_review → approved | rejected`, with effective dates, decision reasons, and audit records on every transition (PRD §6).
-- **Elective-change workflow** (PRD §3.2): student submission → admin verification (change window, subject availability, prerequisites) → approval updates the active elective enrolment with an effective date → historical attendance stays under the original subject; new-subject attendance counts from the effective date (default policy; configurable transition rule — PRD §8).
-- **Condonation / authorized exception workflow** (PRD §3.1.7): submissions whose approval (and, where configured, fee status) feed the eligibility engine.
+- The request/approval engine (PRD §7 "Requests and approvals"): status lifecycle `DRAFT → SUBMITTED → UNDER_REVIEW → APPROVED | REJECTED | CANCELLED`, with effective dates, decision reasons, and immutable transition history (`ElectiveChangeRequestHistory`) + `AuditLog` (PRD §6; Spec §5).
+- **Elective-change workflow** (PRD §3.2, updated): student submission → routed to **`Examination Department Admin` (`EXAM_ADMIN`)** showing student details, current/requested elective, reason, current subject-wise attendance %, exam registration status, and request history → approval updates active elective enrolment (preserving prior elective selection), syncs open exam registration, re-evaluates eligibility, and notifies student. **Attendance carry-forward (Option A via `attendance_adjustments` vs Option B Separate History) remains pending client confirmation.**
+- **Condonation & Fee Extension workflows**: condonation approvals (separate from fee payment!) feed `EligibilityRecord`; `FeeExtensionRequest` Admin approval sets `extendedDeadline` without bypassing Accounts fee clearance.
 
 ## Does NOT own
 
@@ -20,4 +20,4 @@ Submit (student, typed), queue/query (staff, scoped), approve/reject (role-scope
 
 ## Open questions
 
-Exact elective change deadline and transition rule (PRD §8); which role approves condonation (Admin vs Examination per institutional policy).
+Exact elective change deadline and attendance transition policy (Carry-Forward adjustment vs Separate History — Spec §18 D2).

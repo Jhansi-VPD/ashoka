@@ -16,6 +16,8 @@ import {
   User,
   Users,
 } from 'lucide-react';
+import { PublishedScheduleAndCalendarPanel } from '@/components/calendar/PublishedScheduleAndCalendarPanel';
+import { FacultyExternalMarksPanel } from '@/components/exam/FacultyExternalMarksPanel';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
 import {
   ActionTile,
@@ -204,6 +206,8 @@ export default function FacultyDashboardPage() {
   const navItems: NavItem[] = [
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
     { id: 'schedule', label: 'My Teaching Schedule', icon: <Calendar className="h-4 w-4" /> },
+    { id: 'exam_schedule', label: 'Examination Schedule', icon: <ClipboardCheck className="h-4 w-4" /> },
+    { id: 'external_marks', label: 'External Marks & Results', icon: <CheckSquare className="h-4 w-4" /> },
     { id: 'assignments', label: 'Assignments & Grading', icon: <FileText className="h-4 w-4" />, badge: (state.assignments ?? []).filter((a) => a.facultyId === faculty.id).length },
     { id: 'subjects', label: 'My Subjects', icon: <BookOpen className="h-4 w-4" /> },
     { id: 'sem8', label: 'Projects & Internships', icon: <CheckSquare className="h-4 w-4" />, badge: mySupervisedProjects.length + mySupervisedInternships.length },
@@ -590,6 +594,10 @@ export default function FacultyDashboardPage() {
   return (
     <DashboardShell role="faculty" navItems={navItems} activeTab={tab} onSelectTab={setTab}>
       <Toast message={toast} onClear={() => setToast(null)} />
+
+      {/* PUBLISHED EXAMINATION SCHEDULE & ACADEMIC CALENDAR */}
+      {tab === 'exam_schedule' && <PublishedScheduleAndCalendarPanel persona="faculty" />}
+      {tab === 'external_marks' && <FacultyExternalMarksPanel onToast={setToast} />}
 
       {/* OVERVIEW */}
       {tab === 'overview' && (

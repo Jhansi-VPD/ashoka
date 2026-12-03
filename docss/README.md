@@ -49,6 +49,7 @@ Commands beyond `docker compose` become runnable as soon as the application scaf
 
 | Doc | What it covers |
 |---|---|
+| `docs/TECHNICAL_SPECIFICATION.md` | **Master 20-section Technical Specification** (updated client requirements, 7-role RBAC, seating/shift/elective workflows, DB, APIs, open decisions, roadmap & acceptance tests) |
 | `docs/BRIEF.md` | One-page PRD summary incl. open items requiring institutional confirmation |
 | `docs/DATA_MODEL.md` | Entities, relationships, state machines |
 | `docs/API.md` | REST API contract (`/api/v1`) per module |

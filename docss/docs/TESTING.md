@@ -12,12 +12,12 @@ Frameworks: **Vitest** (unit), **Supertest** (integration against real PostgreSQ
 
 ## 2. Priority targets (highest domain risk)
 
-1. **Eligibility engine** (PRD §3.1): subject-wise percentage computation; threshold comparison; rounding; approved-leave/condonation interactions; re-check at hall-ticket time; flagged reasons. Table-driven, boundary-heavy (exactly-at-threshold, zero sessions, changed electives). Because threshold values are configurable (PRD §8), tests cover the *rule*, with thresholds injected as parameters — never asserted against a magic number.
-2. **Scheduling engine** (PRD §3.3): draft timetable generation; shift allocation; room capacity constraints; unique seat per session; no overlapping exams/conflicting shifts for any student; clash detection with electives; determinism for identical input.
-3. **Result state machine** (PRD §3.4): `entered → validated → approved → published`; illegal transitions rejected; publication produces memo + circular + notification atomically; student read-only surface.
-4. **Elective change flow** (PRD §3.2): approval updates enrolment with effective date; **historical attendance remains under the original subject**; new-subject attendance counted from the effective date; audited.
-5. **Fee transactions** (PRD §2.5): integer-paise math; initiation idempotency; webhook signature verification; success/pending/failed paths; receipt generation; no double issuance on webhook replays.
-6. **RBAC matrix**: every endpoint × authorized/unauthorized roles + record ownership (a student fetching another student's memo must get 403/404; faculty must have no result-write path — PRD §2.4).
+1. **Subject-wise Eligibility engine** (PRD §3.1, Spec §4): **per-subject** percentage computation (never overall-only fallback — e.g. 90% Math, 68% Physics, 82% Chemistry flags Physics specifically); threshold comparison; rounding; Accounts `outstandingPaise === 0` clearance; condonation dual-gate (payment + separate authorized approval); re-check at hall-ticket time; snapshots & rule versions.
+2. **One-click Scheduling, Shift & Non-Adjacent Seating engine** (PRD §3.3, Spec §6–8): draft timetable + shift allocation + room grids (`unavailableSeats` excluded); zero student clashes; capacity shortfall reporting; **same-subject candidates never seated horizontally side by side (`col ± 1`)**; manual reassignment re-validation; post-publish versioning & audit.
+3. **Result state machine & SGPA separation of duties** (PRD §3.4, Spec §15): Faculty enters allocated-subject marks (unallocated -> `403`); Controller verifies completeness & submits (`ResultApproval`); Controller blocked (`403`) from final approve/publish; College Admin publishes weighted SGPA memo + student & faculty notifications; student read-only surface.
+4. **Elective change flow (`EXAM_ADMIN`)** (PRD §3.2, Spec §5): queue routing with student, attendance %, exam registration & history context; approval updates enrolment effective date, preserves prior elective & original attendance untouched (or writes authorized `attendance_adjustments` if Option A policy enabled), syncs exam eligibility, audited.
+5. **Fee transactions & extensions** (PRD §2.5, Spec §12): integer-paise math; initiation idempotency; HMAC webhook verification; pending/failed reconciliation; receipt generation; `FeeExtensionRequest` extends deadline without marking `feeCleared = true`.
+6. **7-Role RBAC & Passed-Out Archival** (Spec §10, §13): server-side matrix across `STUDENT`, `FACULTY`, `EXAMINATION`, `EXAM_ADMIN`, `ACCOUNTS`, `COLLEGE_ADMIN`, `SUPER_ADMIN`; student graduation to `PASSED_OUT` preserves full attendance/marks/certificates read-only and supports `SUPPLEMENTARY` exam reuse without duplicating exam engines.
 
 ## 3. Integration tests
 

@@ -22,6 +22,9 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
+import { ExamPlanningTimetablePanel } from '@/components/calendar/ExamPlanningTimetablePanel';
+import { ControllerStagesPanel } from '@/components/exam/ControllerStagesPanel';
+import { ExamAdminElectiveQueuePanel, ExamShiftAndDraftBatchPanel } from '@/components/exam/TechSpecV2Panels';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
 import { HallTicketView, MarksMemoView } from '@/components/ui/PrintableDocs';
 import {
@@ -169,12 +172,15 @@ export default function ExaminationDashboardPage() {
 
   const navItems: NavItem[] = [
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
+    { id: 'planning', label: 'Examination Planning', icon: <Calendar className="h-4 w-4" /> },
+    { id: 'timetable_versions', label: 'Timetable Management', icon: <ClipboardList className="h-4 w-4" /> },
     { id: 'config', label: 'Configuration', icon: <Settings className="h-4 w-4" /> },
     { id: 'notifications', label: 'Notifications', icon: <Bell className="h-4 w-4" /> },
     { id: 'registrations', label: 'Registrations', icon: <ClipboardList className="h-4 w-4" />, badge: examRegs.length },
     { id: 'eligibility', label: 'Eligibility Engine', icon: <ShieldCheck className="h-4 w-4" />, badge: blockedEligCount },
     { id: 'halltickets', label: 'Hall Tickets', icon: <Ticket className="h-4 w-4" /> },
     { id: 'timetable', label: 'Timetable & Shifts', icon: <Calendar className="h-4 w-4" /> },
+    { id: 'elective_changes', label: 'Elective Changes (Dept Admin)', icon: <ClipboardList className="h-4 w-4" /> },
     { id: 'seating', label: 'Room & Seating', icon: <Building2 className="h-4 w-4" /> },
     { id: 'examday', label: 'Exam-Day Ops', icon: <UserCheck className="h-4 w-4" />, badge: examDayRows.filter((d) => d.status === 'Malpractice').length || undefined },
     { id: 'internal', label: 'Internal Assessment', icon: <ClipboardList className="h-4 w-4" /> },
@@ -1192,7 +1198,7 @@ export default function ExaminationDashboardPage() {
       <Toast message={toast} onClear={() => setToast(null)} />
 
       {/* Active Examination Selector Bar (shown on operational tabs; on overview KPIs come first) */}
-      {tab !== 'overview' && (
+      {tab !== 'overview' && tab !== 'planning' && tab !== 'timetable_versions' && (
         <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-xs">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-semibold text-slate-600 uppercase tracking-wide">Active Examination:</span>
@@ -1213,6 +1219,22 @@ export default function ExaminationDashboardPage() {
             <Badge>{exam.status}</Badge>
           </div>
         </div>
+      )}
+
+      {/* EXAMINATION PLANNING & TIMETABLE VERSIONING */}
+      {tab === 'planning' && (
+        <ExamPlanningTimetablePanel
+          mode="planning"
+          onToast={setToast}
+          onSwitchMode={(next) => setTab(next === 'timetable' ? 'timetable_versions' : 'planning')}
+        />
+      )}
+      {tab === 'timetable_versions' && (
+        <ExamPlanningTimetablePanel
+          mode="timetable"
+          onToast={setToast}
+          onSwitchMode={(next) => setTab(next === 'timetable' ? 'timetable_versions' : 'planning')}
+        />
       )}
 
       {/* OVERVIEW */}
@@ -1517,6 +1539,7 @@ export default function ExaminationDashboardPage() {
             <StatCard tag="Pending" label="Awaiting Fee Payment" value={examRegs.filter((r) => !r.feePaid).length} accent="amber" icon={<Users className="h-5 w-5" />} />
           </div>
           <SectionHeader title="Examination Registrations" description="Tracks student registrations and verified fee status from Accounts." />
+          <ControllerStagesPanel examId={exam?.id} stage="registrations" onToast={setToast} />
           <Card title={`Applications (${examRegs.length})`} topAccent="blue">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
@@ -1736,6 +1759,7 @@ export default function ExaminationDashboardPage() {
               </div>
             }
           />
+          <ControllerStagesPanel examId={exam?.id} stage="halltickets" onToast={setToast} />
           <Card title={`Hall Tickets (${examTickets.length})`} topAccent="blue">
             {examTickets.length === 0 ? (
               <EmptyState title="No hall tickets generated yet" description="Ensure students meet BOTH attendance and fee clearance, then click Revalidate & Generate Bulk Tickets." />
@@ -1810,6 +1834,7 @@ export default function ExaminationDashboardPage() {
       {/* TIMETABLE & SHIFTS */}
       {tab === 'timetable' && (
         <div className="space-y-6">
+          <ExamShiftAndDraftBatchPanel examId={exam?.id} onToast={setToast} />
           <SectionHeader
             title="Timetable & Shift Management"
             description="One action drafts the schedule: subjects packed into day/shift cells, candidate clashes detected during generation, and seating allocated — then approve & publish."
@@ -1900,9 +1925,21 @@ export default function ExaminationDashboardPage() {
         </div>
       )}
 
+      {/* ELECTIVE CHANGES (EXAM DEPT ADMIN) */}
+      {tab === 'elective_changes' && (
+        <div className="space-y-6">
+          <SectionHeader
+            title="Elective Subject Change Requests (Examination Dept Admin)"
+            description="Review student elective changes alongside current subject attendance, exam registration status, and full transition trail."
+          />
+          <ExamAdminElectiveQueuePanel onToast={setToast} />
+        </div>
+      )}
+
       {/* ROOM & SEATING */}
       {tab === 'seating' && (
         <div className="space-y-6">
+          <ControllerStagesPanel examId={exam?.id} stage="seating" onToast={setToast} />
           <SectionHeader
             title="Room & Seating Allocation (Rows × Columns Grid)"
             description="Admin maintains rooms; Examination allocates eligible candidates per session or full exam batch with visual grid and manual adjustments."
@@ -2339,8 +2376,9 @@ export default function ExaminationDashboardPage() {
         <div className="space-y-6">
           <SectionHeader
             title="Results Review, Approval & Official Publication"
-            description="Results remain hidden from students until Official Result Publication."
+            description="Examination Controller verifies completeness and submits results; Admin holds final approval and publication authority."
           />
+          <ControllerStagesPanel examId={exam?.id} stage="results" onToast={setToast} />
           <Card
             title="Result Batch Workflow Controls"
             topAccent="amber"

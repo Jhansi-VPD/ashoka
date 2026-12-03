@@ -249,7 +249,7 @@ export class StudentsController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.EXAM_ADMIN)
   @Get()
   async list(
     @Query('search') search?: string,
@@ -661,7 +661,7 @@ export class StudentsController {
     return safe;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.EXAM_ADMIN)
   @Get(':id')
   async getById(@Param('id') id: string) {
     const stu = await this.prisma.student.findUnique({
@@ -675,11 +675,42 @@ export class StudentsController {
         enrolments: { include: { semesterEnrolments: true, subjectEnrolments: { include: { subject: true } } } },
         profileHistory: { orderBy: { modifiedAt: 'desc' } },
         statusHistory: { orderBy: { changedAt: 'desc' } },
+        archiveRecord: true,
         certificates: true,
         documentSubmissions: { include: { request: true } },
       },
     });
     if (!stu) throw new NotFoundException('Student not found');
+    const { aadhaarEncrypted: _, ...safe } = stu;
+    void _;
+    return safe;
+  }
+
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.EXAM_ADMIN, UserRole.STUDENT)
+  @Get(':id/archive')
+  async getHistoricalArchive(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    if (user.role === UserRole.STUDENT && user.studentId !== id) {
+      throw new ForbiddenException('Students may only access their own historical records');
+    }
+    const stu = await this.prisma.student.findUnique({
+      where: { id },
+      include: {
+        course: true,
+        branch: true,
+        semester: true,
+        academicYear: true,
+        archiveRecord: true,
+        statusHistory: { orderBy: { changedAt: 'desc' } },
+        enrolments: { include: { semesterEnrolments: true, subjectEnrolments: { include: { subject: true } } } },
+        examRegistrations: { include: { exam: true }, orderBy: { registeredAt: 'desc' } },
+        marksRecords: { where: { status: 'PUBLISHED' }, include: { subject: true, exam: true } },
+        marksMemos: { include: { exam: true }, orderBy: { publishedAt: 'desc' } },
+        certificates: true,
+        documentSubmissions: { include: { request: true } },
+        receipts: true,
+      },
+    });
+    if (!stu) throw new NotFoundException('Student archive not found');
     const { aadhaarEncrypted: _, ...safe } = stu;
     void _;
     return safe;
@@ -782,7 +813,7 @@ export class StudentsController {
           changedBy: user.name,
         },
       });
-      return tx.student.update({
+      const savedStu = await tx.student.update({
         where: { id },
         data: {
           status: dto.status,
@@ -790,6 +821,36 @@ export class StudentsController {
           statusEffectiveDate: effectiveDate,
         },
       });
+      if (dto.status === StudentStatus.PASSED_OUT) {
+        const memos = await tx.marksMemo.findMany({ where: { studentId: id } });
+        const totalCreditsEarned = memos.reduce((s, m) => s + m.earnedCredits, 0);
+        const backlogsPending = memos.reduce((s, m) => s + m.backlogCount, 0);
+        const sgpas = memos.map((m) => m.sgpa).filter((x): x is number => typeof x === 'number');
+        const finalCgpa = sgpas.length ? Math.round((sgpas.reduce((a, b) => a + b, 0) / sgpas.length) * 100) / 100 : null;
+        await tx.studentArchiveRecord.upsert({
+          where: { studentId: id },
+          update: {
+            graduationAcademicYearId: stu.academicYearId,
+            graduatedAt: effectiveDate,
+            finalCgpa,
+            totalCreditsEarned,
+            backlogsPending,
+            archivedBy: user.name,
+            readOnlyVerified: true,
+          },
+          create: {
+            studentId: id,
+            graduationAcademicYearId: stu.academicYearId,
+            graduatedAt: effectiveDate,
+            finalCgpa,
+            totalCreditsEarned,
+            backlogsPending,
+            archivedBy: user.name,
+            readOnlyVerified: true,
+          },
+        });
+      }
+      return savedStu;
     });
 
     await this.audit.log({

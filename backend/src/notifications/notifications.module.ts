@@ -12,6 +12,9 @@ class CreateCircularDto {
   @IsOptional() @IsEnum(NotificationType) type?: NotificationType;
   @IsArray() targetRoles!: UserRole[];
   @IsOptional() @IsString() targetStudentId?: string;
+  @IsOptional() @IsArray() targetFacultyIds?: string[];
+  @IsOptional() @IsUUID() targetExamId?: string;
+  @IsOptional() @IsUUID() targetCalendarId?: string;
   @IsOptional() @IsUUID() targetCourseId?: string;
   @IsOptional() @IsUUID() targetBranchId?: string;
   @IsOptional() @IsUUID() targetSemesterId?: string;
@@ -22,6 +25,7 @@ interface DispatchableNotification {
   id: string;
   targetRoles: UserRole[];
   targetStudentId: string | null;
+  targetFacultyIds: string[];
   targetCourseId: string | null;
   targetBranchId: string | null;
   targetSemesterId: string | null;
@@ -121,7 +125,61 @@ export class NotificationDispatchService {
     };
   }
 
-  // Mirrors myNotifications recipient scoping: role list + student scope narrowing.
+  /**
+   * Creates + dispatches an in-portal notification while preventing duplicate notifications
+   * when an operation (such as publish or revision notification) is retried.
+   */
+  async createAndDispatch(params: {
+    title: string;
+    message: string;
+    type?: NotificationType;
+    targetRoles: UserRole[];
+    targetStudentId?: string;
+    targetFacultyIds?: string[];
+    targetExamId?: string;
+    targetCalendarId?: string;
+    targetCourseId?: string;
+    targetBranchId?: string;
+    targetSemesterId?: string;
+    targetBatchId?: string;
+    createdBy: string;
+    dedupeSeconds?: number;
+  }) {
+    const windowSec = params.dedupeSeconds ?? 30;
+    if (windowSec > 0) {
+      const recent = await this.prisma.notification.findFirst({
+        where: {
+          title: params.title,
+          message: params.message,
+          ...(params.targetExamId ? { targetExamId: params.targetExamId } : {}),
+          ...(params.targetCalendarId ? { targetCalendarId: params.targetCalendarId } : {}),
+          createdAt: { gte: new Date(Date.now() - windowSec * 1000) },
+        },
+      });
+      if (recent) return { notification: recent, deduplicated: true };
+    }
+    const created = await this.prisma.notification.create({
+      data: {
+        title: params.title,
+        message: params.message,
+        type: params.type ?? NotificationType.GENERAL,
+        targetRoles: params.targetRoles,
+        targetStudentId: params.targetStudentId,
+        targetFacultyIds: params.targetFacultyIds ?? [],
+        targetExamId: params.targetExamId,
+        targetCalendarId: params.targetCalendarId,
+        targetCourseId: params.targetCourseId,
+        targetBranchId: params.targetBranchId,
+        targetSemesterId: params.targetSemesterId,
+        targetBatchId: params.targetBatchId,
+        createdBy: params.createdBy,
+      },
+    });
+    const delivery = await this.dispatch(created.id);
+    return { notification: created, delivery, deduplicated: false };
+  }
+
+  // Mirrors myNotifications recipient scoping: role list + student & faculty scope narrowing.
   private async resolveRecipients(notification: DispatchableNotification) {
     const users = await this.prisma.user.findMany({
       where: {
@@ -131,18 +189,48 @@ export class NotificationDispatchService {
       },
       include: {
         student: { select: { mobile: true, courseId: true, branchId: true, semesterId: true, batchId: true } },
+        faculty: {
+          select: {
+            id: true,
+            departmentId: true,
+            allocations: { where: { status: 'Active' }, select: { semesterId: true, branchId: true } },
+          },
+        },
       },
     });
+    const targetBranch = notification.targetBranchId
+      ? await this.prisma.branch.findUnique({ where: { id: notification.targetBranchId }, select: { departmentId: true } })
+      : null;
+
     return users.filter((u) => {
-      if (u.role !== UserRole.STUDENT) return true;
-      const s = u.student;
-      if (!s) return false;
-      return (
-        (!notification.targetCourseId || s.courseId === notification.targetCourseId) &&
-        (!notification.targetBranchId || s.branchId === notification.targetBranchId) &&
-        (!notification.targetSemesterId || s.semesterId === notification.targetSemesterId) &&
-        (!notification.targetBatchId || s.batchId === notification.targetBatchId)
-      );
+      if (u.role === UserRole.STUDENT) {
+        const s = u.student;
+        if (!s) return false;
+        return (
+          (!notification.targetCourseId || s.courseId === notification.targetCourseId) &&
+          (!notification.targetBranchId || s.branchId === notification.targetBranchId) &&
+          (!notification.targetSemesterId || s.semesterId === notification.targetSemesterId) &&
+          (!notification.targetBatchId || s.batchId === notification.targetBatchId)
+        );
+      }
+      if (u.role === UserRole.FACULTY) {
+        const f = u.faculty;
+        if (!f) return notification.targetFacultyIds.length === 0;
+        if (notification.targetFacultyIds.length > 0 && !notification.targetFacultyIds.includes(f.id)) {
+          return false;
+        }
+        if (notification.targetSemesterId || notification.targetBranchId) {
+          if (f.allocations.length > 0) {
+            return f.allocations.some(
+              (a) =>
+                (!notification.targetSemesterId || a.semesterId === notification.targetSemesterId) &&
+                (!notification.targetBranchId || a.branchId === notification.targetBranchId)
+            );
+          }
+          if (targetBranch && f.departmentId !== targetBranch.departmentId) return false;
+        }
+      }
+      return true;
     });
   }
 }
@@ -166,6 +254,9 @@ export class NotificationsController {
         type: dto.type ?? NotificationType.GENERAL,
         targetRoles: dto.targetRoles,
         targetStudentId: dto.targetStudentId,
+        targetFacultyIds: dto.targetFacultyIds ?? [],
+        targetExamId: dto.targetExamId,
+        targetCalendarId: dto.targetCalendarId,
         targetCourseId: dto.targetCourseId,
         targetBranchId: dto.targetBranchId,
         targetSemesterId: dto.targetSemesterId,
@@ -227,6 +318,18 @@ export class NotificationsController {
         };
       }
     }
+    const facProfile =
+      user.role === UserRole.FACULTY && user.facultyId
+        ? await this.prisma.faculty.findUnique({
+            where: { id: user.facultyId },
+            select: {
+              id: true,
+              departmentId: true,
+              allocations: { where: { status: 'Active' }, select: { semesterId: true, branchId: true } },
+            },
+          })
+        : null;
+    const branches = facProfile ? await this.prisma.branch.findMany({ select: { id: true, departmentId: true } }) : [];
     const items = await this.prisma.notification.findMany({
       where: {
         targetRoles: { has: user.role },
@@ -238,7 +341,25 @@ export class NotificationsController {
       include: { readStates: { where: { userId: user.id } } },
       orderBy: { createdAt: 'desc' },
     });
-    return items.map((n) => ({
+    const scoped = items.filter((n) => {
+      if (user.role !== UserRole.FACULTY || !facProfile) return true;
+      if (n.targetFacultyIds.length > 0 && !n.targetFacultyIds.includes(facProfile.id)) return false;
+      if (n.targetSemesterId || n.targetBranchId) {
+        if (facProfile.allocations.length > 0) {
+          return facProfile.allocations.some(
+            (a) =>
+              (!n.targetSemesterId || a.semesterId === n.targetSemesterId) &&
+              (!n.targetBranchId || a.branchId === n.targetBranchId)
+          );
+        }
+        if (n.targetBranchId) {
+          const deptId = branches.find((b) => b.id === n.targetBranchId)?.departmentId;
+          if (deptId && facProfile.departmentId !== deptId) return false;
+        }
+      }
+      return true;
+    });
+    return scoped.map((n) => ({
       id: n.id,
       title: n.title,
       message: n.message,
@@ -247,6 +368,9 @@ export class NotificationsController {
       createdAt: n.createdAt,
       targetRoles: n.targetRoles,
       targetStudentId: n.targetStudentId,
+      targetFacultyIds: n.targetFacultyIds,
+      targetExamId: n.targetExamId,
+      targetCalendarId: n.targetCalendarId,
       targetCourseId: n.targetCourseId,
       targetBranchId: n.targetBranchId,
       targetSemesterId: n.targetSemesterId,

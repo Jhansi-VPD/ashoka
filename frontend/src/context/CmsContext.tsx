@@ -1,7 +1,15 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { INITIAL_CMS_STATE } from '@/data/seed';
+import {
+  authLoginApi,
+  getPortalStateApi,
+  getStoredApiToken,
+  mapBackendRoleToFrontend,
+  setStoredApiToken,
+  syncPortalStateApi,
+} from '@/lib/apiClient';
 import {
   computeAttendancePct,
   computeGrade,
@@ -47,8 +55,10 @@ const USER_KEY = 'ashoka_cms_user_v1';
 interface CmsContextValue {
   state: CmsState;
   currentUser: UserAccount | null;
+  apiToken: string | null;
   hydrated: boolean;
   login: (email: string, password: string) => { ok: boolean; error?: string; user?: UserAccount };
+  loginWithBackend: (email: string, password: string) => Promise<{ ok: boolean; error?: string; user?: UserAccount }>;
   logout: () => void;
   changePassword: (currentPassword: string, newPassword: string) => { ok: boolean; message: string };
   resetDemoData: () => void;
@@ -265,17 +275,53 @@ function mergeParsedCmsState(parsed: Partial<CmsState>): CmsState {
 export function CmsProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<CmsState>(INITIAL_CMS_STATE);
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [apiToken, setApiToken] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
+  const portalVersionRef = useRef<number>(0);
+  const syncTimerRef = useRef<number | null>(null);
+  const pendingStateRef = useRef<CmsState | null>(null);
+  const latestStateRef = useRef<CmsState>(INITIAL_CMS_STATE);
+
+  const hydrateFromBackend = useCallback(async (tokenOverride?: string | null, bootstrapIfEmpty = false, fallbackState?: CmsState) => {
+    const token = tokenOverride ?? getStoredApiToken();
+    if (!token) return null;
+    try {
+      const res = await getPortalStateApi(token);
+      if (res.initialized && res.state) {
+        if (res.version >= portalVersionRef.current) {
+          portalVersionRef.current = res.version;
+          const merged = mergeParsedCmsState(res.state as Partial<CmsState>);
+          latestStateRef.current = merged;
+          setState(merged);
+          try {
+            localStorage.setItem(STATE_KEY, JSON.stringify(merged));
+          } catch {
+            // Ignore quota errors
+          }
+          return merged;
+        }
+      } else if (bootstrapIfEmpty && fallbackState) {
+        const initRes = await syncPortalStateApi(fallbackState, 0, token);
+        portalVersionRef.current = initRes.version;
+      }
+    } catch {
+      // Backend optional in offline fallback
+    }
+    return null;
+  }, []);
 
   useEffect(() => {
     const id = window.setTimeout(() => {
       try {
+        let loadedState = INITIAL_CMS_STATE;
         let loadedUsers = INITIAL_CMS_STATE.users;
         const rawState = localStorage.getItem(STATE_KEY);
         if (rawState) {
           const parsed = JSON.parse(rawState) as Partial<CmsState>;
           const merged = mergeParsedCmsState(parsed);
           loadedUsers = merged.users;
+          loadedState = merged;
+          latestStateRef.current = merged;
           setState(merged);
         }
         // Always purge legacy persistent user sessions so fresh opens require sign-in.
@@ -284,11 +330,20 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         } catch {
           // Ignore
         }
+        const storedToken = getStoredApiToken();
+        if (storedToken) setApiToken(storedToken);
         const rawUser = sessionStorage.getItem(USER_KEY);
         if (rawUser) {
           const parsedUser = JSON.parse(rawUser) as UserAccount;
-          const activeAccount = loadedUsers.find((u) => u.id === parsedUser.id && u.active);
-          if (activeAccount) {
+          const activeAccount = loadedUsers.find(
+            (u) =>
+              (u.id === parsedUser.id || u.email.toLowerCase() === parsedUser.email.toLowerCase()) &&
+              u.active,
+          );
+          if (storedToken) {
+            setCurrentUser({ ...parsedUser, password: '' });
+            void hydrateFromBackend(storedToken, parsedUser.role === 'admin', loadedState);
+          } else if (activeAccount) {
             setCurrentUser({ ...activeAccount, password: '' });
           } else {
             sessionStorage.removeItem(USER_KEY);
@@ -304,26 +359,67 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       if (e.key !== STATE_KEY || !e.newValue) return;
       try {
         const parsed = JSON.parse(e.newValue) as Partial<CmsState>;
-        setState(mergeParsedCmsState(parsed));
+        const merged = mergeParsedCmsState(parsed);
+        latestStateRef.current = merged;
+        setState(merged);
       } catch {
         // Ignore malformed external updates
       }
     };
+    const handleFocus = () => {
+      if (getStoredApiToken() && !pendingStateRef.current) {
+        void hydrateFromBackend();
+      }
+    };
+    const pollId = window.setInterval(() => {
+      if (getStoredApiToken() && !pendingStateRef.current && document.visibilityState === 'visible') {
+        void hydrateFromBackend();
+      }
+    }, 12000);
     window.addEventListener('storage', handleStorage);
+    window.addEventListener('focus', handleFocus);
     return () => {
       window.clearTimeout(id);
+      window.clearInterval(pollId);
+      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
       window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('focus', handleFocus);
     };
+  }, [hydrateFromBackend]);
+
+  const scheduleBackendSync = useCallback((nextState: CmsState) => {
+    const token = getStoredApiToken();
+    if (!token) return;
+    pendingStateRef.current = nextState;
+    if (syncTimerRef.current) {
+      window.clearTimeout(syncTimerRef.current);
+    }
+    syncTimerRef.current = window.setTimeout(() => {
+      const payload = pendingStateRef.current;
+      pendingStateRef.current = null;
+      if (!payload) return;
+      syncPortalStateApi(payload, portalVersionRef.current, getStoredApiToken())
+        .then((res) => {
+          if (res?.version) {
+            portalVersionRef.current = Math.max(portalVersionRef.current, res.version);
+          }
+        })
+        .catch(() => {
+          // Non-fatal in offline demo mode
+        });
+    }, 300);
   }, []);
 
   const updateState = (updater: (prev: CmsState) => CmsState) => {
     setState((prev) => {
       const next = updater(prev);
+      latestStateRef.current = next;
       try {
         localStorage.setItem(STATE_KEY, JSON.stringify(next));
       } catch {
         // Ignore quota errors in restricted environments
       }
+      scheduleBackendSync(next);
       return next;
     });
   };
@@ -375,8 +471,73 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     return { ok: true, user: sessionUser };
   };
 
+  const loginWithBackend = async (
+    email: string,
+    password: string,
+  ): Promise<{ ok: boolean; error?: string; user?: UserAccount }> => {
+    const cleanEmail = email.trim().toLowerCase();
+    try {
+      const authRes = await authLoginApi(cleanEmail, password);
+      const role = mapBackendRoleToFrontend(authRes.user.role);
+      setStoredApiToken(authRes.accessToken);
+      setApiToken(authRes.accessToken);
+      const hydratedBackendState =
+        (await hydrateFromBackend(authRes.accessToken, role === 'admin', latestStateRef.current)) ??
+        latestStateRef.current;
+      const linkedStu =
+        role === 'student'
+          ? hydratedBackendState.students.find((s) => s.institutionalEmail.toLowerCase() === cleanEmail) ??
+            hydratedBackendState.students.find((s) => s.name.toLowerCase() === authRes.user.name.toLowerCase())
+          : undefined;
+      const linkedFac =
+        role === 'faculty'
+          ? hydratedBackendState.faculty.find((f) => f.institutionalEmail.toLowerCase() === cleanEmail) ??
+            hydratedBackendState.faculty.find((f) => f.name.toLowerCase() === authRes.user.name.toLowerCase())
+          : undefined;
+      const sessionUser: UserAccount = {
+        id: authRes.user.id,
+        email: authRes.user.email,
+        password: '',
+        mustResetPassword: authRes.user.mustResetPassword,
+        name: authRes.user.name,
+        role,
+        refId: linkedStu?.id ?? linkedFac?.id ?? authRes.user.studentId ?? authRes.user.facultyId ?? authRes.user.id,
+        active: true,
+        permissions: authRes.user.permissions,
+      };
+      setCurrentUser(sessionUser);
+      try {
+        sessionStorage.setItem(USER_KEY, JSON.stringify(sessionUser));
+      } catch {
+        // Ignore
+      }
+      return { ok: true, user: sessionUser };
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      if (status === 401 || status === 403 || status === 429) {
+        // Check if account was provisioned locally (e.g. demo student/faculty not yet created on backend)
+        const localFallback = login(email, password);
+        if (localFallback.ok) {
+          setStoredApiToken(null);
+          setApiToken(null);
+          return localFallback;
+        }
+        return { ok: false, error: (err as Error).message || 'Invalid credentials or inactive account.' };
+      }
+      // Network offline fallback
+      const offline = login(email, password);
+      if (offline.ok) {
+        setStoredApiToken(null);
+        setApiToken(null);
+      }
+      return offline;
+    }
+  };
+
   const logout = () => {
     setCurrentUser(null);
+    setApiToken(null);
+    setStoredApiToken(null);
     try {
       sessionStorage.removeItem(USER_KEY);
       localStorage.removeItem(USER_KEY);
@@ -2438,8 +2599,10 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       value={{
         state,
         currentUser,
+        apiToken,
         hydrated,
         login,
+        loginWithBackend,
         logout,
         changePassword,
         resetDemoData,

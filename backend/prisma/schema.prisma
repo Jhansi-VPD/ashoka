@@ -3,15 +3,15 @@ generator client {
 }
 
 datasource db {
-  provider  = "postgresql"
-  url       = env("DATABASE_URL")
-  directUrl = env("DIRECT_URL")
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
 }
 
 enum UserRole {
   STUDENT
   FACULTY
   EXAMINATION
+  EXAM_ADMIN
   ACCOUNTS
   COLLEGE_ADMIN
   SUPER_ADMIN
@@ -205,6 +205,44 @@ enum ProjectInternshipStatus {
   EVALUATED
 }
 
+enum AcademicCalendarStatus {
+  DRAFT
+  PENDING_APPROVAL
+  PUBLISHED
+  REVISION_REQUIRED
+  ARCHIVED
+}
+
+enum AcademicCalendarEventType {
+  SEMESTER_START
+  SEMESTER_END
+  INTERNAL_ASSESSMENT
+  PRACTICAL_EXAMINATION
+  SEMESTER_END_EXAMINATION
+  SUPPLEMENTARY_EXAMINATION
+  REGISTRATION_PERIOD
+  HOLIDAY
+  COLLEGE_EVENT
+  OTHER_ACADEMIC_ACTIVITY
+}
+
+enum CalendarEventStatus {
+  DRAFT
+  PUBLISHED
+  REVISION_REQUIRED
+  CANCELLED
+}
+
+enum ExamTimetableVersionStatus {
+  DRAFT
+  UNDER_REVIEW
+  APPROVED
+  PUBLISHED
+  REJECTED
+  REVISION_REQUIRED
+  ARCHIVED
+}
+
 model User {
   id                String   @id @default(uuid()) @db.Uuid
   email             String   @unique
@@ -260,6 +298,7 @@ model AcademicYear {
   electiveGroups      ElectiveGroup[]
   majorProjects       MajorProject[]
   internshipRecords   InternshipRecord[]
+  academicCalendars   AcademicCalendar[]
 }
 
 model Course {
@@ -279,6 +318,8 @@ model Course {
   classTimetables     ClassTimetableVersion[]
   curriculumStructures CurriculumStructure[]
   electiveGroups      ElectiveGroup[]
+  academicCalendars   AcademicCalendar[]
+  academicCalendarEvents AcademicCalendarEvent[]
 }
 
 model Branch {
@@ -301,6 +342,8 @@ model Branch {
   classTimetables     ClassTimetableVersion[]
   curriculumStructures CurriculumStructure[]
   electiveGroups      ElectiveGroup[]
+  academicCalendars   AcademicCalendar[]
+  academicCalendarEvents AcademicCalendarEvent[]
 }
 
 model Semester {
@@ -329,6 +372,8 @@ model Semester {
   electiveChangeRequests  ElectiveChangeRequest[]
   majorProjects           MajorProject[]
   internshipRecords       InternshipRecord[]
+  academicCalendars       AcademicCalendar[]
+  academicCalendarEvents  AcademicCalendarEvent[]
 }
 
 model Batch {
@@ -388,6 +433,7 @@ model Subject {
   studentElectiveSelections      StudentElectiveSelection[]
   electiveChangeCurrent          ElectiveChangeRequest[] @relation("ElectiveChangeCurrentSubject")
   electiveChangeRequested        ElectiveChangeRequest[] @relation("ElectiveChangeRequestedSubject")
+  examTimetableSessions          ExaminationTimetableSession[]
 }
 
 model Student {
@@ -470,6 +516,10 @@ model Student {
   electiveChangeRequests   ElectiveChangeRequest[]
   majorProjects            MajorProject[]
   internshipRecords        InternshipRecord[]
+  feeExtensionRequests     FeeExtensionRequest[]
+  attendanceAdjustments    AttendanceAdjustment[]
+  archiveRecord            StudentArchiveRecord?
+  condonationRequests      CondonationRequest[]
 }
 
 model StudentProfileHistory {
@@ -1015,66 +1065,126 @@ model Receipt {
 }
 
 model Examination {
-  id                   String       @id @default(uuid()) @db.Uuid
-  name                 String
-  type                 ExamType
-  academicYearId       String       @db.Uuid
-  semesterId           String       @db.Uuid
-  courseId             String       @db.Uuid
-  branchId             String       @db.Uuid
-  regStart             String
-  regEnd               String
-  examStart            String
-  examEnd              String
-  shifts               String[]
-  minAttendancePct     Int          @default(75)
-  condonationAllowed   Boolean      @default(true)
-  condonationFeePaise  Int          @default(150000)
-  examFeePaise         Int          @default(250000)
-  status               ExamStatus   @default(DRAFT)
-  createdAt            DateTime     @default(now()) @db.Timestamptz(6)
-  academicYear         AcademicYear @relation(fields: [academicYearId], references: [id])
-  semester             Semester     @relation(fields: [semesterId], references: [id])
-  course               Course       @relation(fields: [courseId], references: [id])
-  branch               Branch       @relation(fields: [branchId], references: [id])
+  id                      String                 @id @default(uuid()) @db.Uuid
+  academicCalendarEventId String?                @db.Uuid
+  examinationCode         String?                @unique
+  name                    String
+  type                    ExamType
+  category                String?
+  academicYearId          String                 @db.Uuid
+  semesterId              String                 @db.Uuid
+  courseId                String                 @db.Uuid
+  branchId                String                 @db.Uuid
+  regStart                String
+  regEnd                  String
+  examStart               String
+  examEnd                 String
+  timetablePublishDate    String?
+  hallTicketReleaseDate   String?
+  instructions            String?
+  shifts                  String[]
+  defaultMaxMarks         Int                    @default(100)
+  defaultPassingMarks     Int                    @default(40)
+  sessionConfig           Json?
+  minAttendancePct        Int                    @default(75)
+  condonationAllowed      Boolean                @default(true)
+  condonationFeePaise     Int                    @default(150000)
+  examFeePaise            Int                    @default(250000)
+  status                  ExamStatus             @default(DRAFT)
+  calendarRevisionFlagged Boolean                @default(false)
+  calendarRevisionNote    String?
+  outsideCalendarOverride Boolean                @default(false)
+  overrideJustification   String?
+  createdBy               String?
+  createdAt               DateTime               @default(now()) @db.Timestamptz(6)
+  updatedAt               DateTime               @default(now()) @updatedAt @db.Timestamptz(6)
+  calendarEvent           AcademicCalendarEvent? @relation(fields: [academicCalendarEventId], references: [id], onDelete: SetNull)
+  academicYear            AcademicYear           @relation(fields: [academicYearId], references: [id])
+  semester                Semester               @relation(fields: [semesterId], references: [id])
+  course                  Course                 @relation(fields: [courseId], references: [id])
+  branch                  Branch                 @relation(fields: [branchId], references: [id])
 
-  subjects           ExaminationSubject[]
-  registrations      ExamRegistration[]
-  eligibilityRecords EligibilityRecord[]
-  timetableSlots     ExamTimetableSlot[]
-  seatingPlans       SeatingPlan[]
-  seatingAllocations SeatingAllocation[]
-  hallTickets        HallTicket[]
-  marksRecords       MarksRecord[]
-  marksMemos         MarksMemo[]
-  revaluationRequests RevaluationRequest[]
-  examDayAttendance  ExamCandidateAttendance[]
+  subjects            ExaminationSubject[]
+  registrations       ExamRegistration[]
+  eligibilityRecords  EligibilityRecord[]
+  timetableSlots      ExamTimetableSlot[]
+  timetableVersions   ExaminationTimetableVersion[]
+  seatingPlans        SeatingPlan[]
+  seatingAllocations  SeatingAllocation[]
+  hallTickets          HallTicket[]
+  hallTicketBatches    HallTicketBatch[]
+  marksRecords         MarksRecord[]
+  marksMemos           MarksMemo[]
+  resultApprovals      ResultApproval[]
+  revaluationRequests  RevaluationRequest[]
+  examDayAttendance    ExamCandidateAttendance[]
+  feeExtensionRequests FeeExtensionRequest[]
+  shiftAllocations     ExaminationShiftAllocation[]
+  generationBatches    ExaminationGenerationBatch[]
+  condonationRequests  CondonationRequest[]
+  auditLogs            ExaminationAuditLog[]
+
+  @@index([academicCalendarEventId])
+  @@index([academicYearId, semesterId, branchId])
 }
 
 model ExaminationSubject {
-  id        String      @id @default(uuid()) @db.Uuid
-  examId    String      @db.Uuid
-  subjectId String      @db.Uuid
-  exam      Examination @relation(fields: [examId], references: [id], onDelete: Cascade)
-  subject   Subject     @relation(fields: [subjectId], references: [id])
+  id                String      @id @default(uuid()) @db.Uuid
+  examId            String      @db.Uuid
+  subjectId         String      @db.Uuid
+  maximumMarks      Int         @default(100)
+  passingMarks      Int         @default(40)
+  internalMaxMarks  Int         @default(40)
+  externalMaxMarks  Int         @default(60)
+  internalWeightPct Float       @default(40)
+  externalWeightPct Float       @default(60)
+  createdAt         DateTime    @default(now()) @db.Timestamptz(6)
+  exam              Examination @relation(fields: [examId], references: [id], onDelete: Cascade)
+  subject           Subject     @relation(fields: [subjectId], references: [id])
+
+  timetableSessions ExaminationTimetableSession[]
 
   @@unique([examId, subjectId])
 }
 
 model ExamRegistration {
-  id            String                 @id @default(uuid()) @db.Uuid
-  examId        String                 @db.Uuid
-  studentId     String                 @db.Uuid
-  applicationNo String                 @unique
-  subjectIds    String[]
-  feePaid       Boolean                @default(false)
-  transactionId String?
-  registeredAt  DateTime               @default(now()) @db.Timestamptz(6)
-  status        ExamRegistrationStatus @default(PENDING_PAYMENT)
-  exam          Examination            @relation(fields: [examId], references: [id])
-  student       Student                @relation(fields: [studentId], references: [id])
+  id                 String                 @id @default(uuid()) @db.Uuid
+  examId             String                 @db.Uuid
+  studentId          String                 @db.Uuid
+  applicationNo      String                 @unique
+  subjectIds         String[]
+  feePaid            Boolean                @default(false)
+  transactionId      String?
+  registeredAt       DateTime               @default(now()) @db.Timestamptz(6)
+  status             ExamRegistrationStatus @default(PENDING_PAYMENT)
+  verificationStatus String                 @default("SUBMITTED")
+  verificationNotes  String?
+  verifiedAt         DateTime?              @db.Timestamptz(6)
+  verifiedBy         String?
+  attemptNumber      Int                    @default(1)
+  originExamId       String?                @db.Uuid
+  exam               Examination            @relation(fields: [examId], references: [id])
+  student            Student                @relation(fields: [studentId], references: [id])
 
   @@unique([examId, studentId])
+}
+
+model FeeExtensionRequest {
+  id                   String         @id @default(uuid()) @db.Uuid
+  studentId            String         @db.Uuid
+  examId               String?        @db.Uuid
+  feeRecordId          String?        @db.Uuid
+  outstandingPaise     Int            @default(0)
+  reason               String
+  requestedPaymentDate String
+  extendedDeadline     String?
+  status               ApprovalStatus @default(PENDING)
+  reviewedBy           String?
+  reviewRemarks        String?
+  reviewedAt           DateTime?      @db.Timestamptz(6)
+  createdAt            DateTime       @default(now()) @db.Timestamptz(6)
+  student              Student        @relation(fields: [studentId], references: [id])
+  examination          Examination?   @relation(fields: [examId], references: [id])
 }
 
 model EligibilityRecord {
@@ -1122,11 +1232,12 @@ model ExamRoom {
   roomNumber   String  @unique
   building     String
   floor        String  @default("Floor 1")
-  rowsCount    Int     @default(5)
-  columnsCount Int     @default(6)
-  capacity     Int
-  accessible   Boolean @default(true)
-  status       String  @default("Available")
+  rowsCount        Int      @default(5)
+  columnsCount     Int      @default(6)
+  capacity         Int
+  unavailableSeats String[] @default([])
+  accessible       Boolean  @default(true)
+  status           String   @default("Available")
 
   seatingAllocations SeatingAllocation[]
   examDayAttendance  ExamCandidateAttendance[]
@@ -1147,7 +1258,8 @@ model SeatingPlan {
   createdAt        DateTime    @default(now()) @db.Timestamptz(6)
   exam             Examination @relation(fields: [examId], references: [id])
 
-  allocations SeatingAllocation[]
+  allocations    SeatingAllocation[]
+  generationLogs SeatingGenerationLog[]
 }
 
 model SeatingAllocation {
@@ -1191,59 +1303,112 @@ model ExamCandidateAttendance {
   @@unique([slotId, studentId])
 }
 
+model HallTicketBatch {
+  id                   String      @id @default(uuid()) @db.Uuid
+  examId               String      @db.Uuid
+  branchId             String?     @db.Uuid
+  semesterId           String?     @db.Uuid
+  batchId              String?     @db.Uuid
+  registeredCount      Int         @default(0)
+  eligibleCount        Int         @default(0)
+  ineligibleCount      Int         @default(0)
+  generatedCount       Int         @default(0)
+  skippedExistingCount Int         @default(0)
+  generatedBy          String
+  publishedAt          DateTime?   @db.Timestamptz(6)
+  createdAt            DateTime    @default(now()) @db.Timestamptz(6)
+  exam                 Examination @relation(fields: [examId], references: [id])
+  hallTickets          HallTicket[]
+}
+
 model HallTicket {
-  id           String      @id @default(uuid()) @db.Uuid
-  examId       String      @db.Uuid
-  studentId    String      @db.Uuid
-  ticketNumber String      @unique
-  version      Int         @default(1)
-  revokeReason String?
-  documentUri  String?
-  generatedAt  DateTime    @default(now()) @db.Timestamptz(6)
-  status       String      @default("Generated")
-  exam         Examination @relation(fields: [examId], references: [id])
-  student      Student     @relation(fields: [studentId], references: [id])
+  id            String           @id @default(uuid()) @db.Uuid
+  examId        String           @db.Uuid
+  studentId     String           @db.Uuid
+  batchRecordId String?          @db.Uuid
+  ticketNumber  String           @unique
+  version       Int              @default(1)
+  revokeReason  String?
+  documentUri   String?
+  generatedAt   DateTime         @default(now()) @db.Timestamptz(6)
+  status        String           @default("Generated")
+  exam          Examination      @relation(fields: [examId], references: [id])
+  student       Student          @relation(fields: [studentId], references: [id])
+  batchRecord   HallTicketBatch? @relation(fields: [batchRecordId], references: [id])
 
   @@unique([examId, studentId])
 }
 
 model MarksRecord {
-  id               String              @id @default(uuid()) @db.Uuid
-  examId           String              @db.Uuid
-  studentId        String              @db.Uuid
-  subjectId        String              @db.Uuid
-  maxMarks         Int                 @default(100)
-  marksObtained    Int
-  originalMarks    Int?
-  grade            String
-  resultCase       String              @default("PRESENT")
-  status           MarksWorkflowStatus @default(DRAFT)
-  importBatchId    String?
-  remarks          String?
-  correctionReason String?
-  exam             Examination         @relation(fields: [examId], references: [id])
-  student          Student             @relation(fields: [studentId], references: [id])
-  subject          Subject             @relation(fields: [subjectId], references: [id])
+  id                  String               @id @default(uuid()) @db.Uuid
+  examId              String               @db.Uuid
+  studentId           String               @db.Uuid
+  subjectId           String               @db.Uuid
+  maxMarks            Int                  @default(100)
+  internalMarks       Float?
+  externalMarks       Float?
+  marksObtained       Int
+  originalMarks       Int?
+  grade               String
+  gradePoints         Float?
+  credits             Int?
+  passed              Boolean?
+  resultCase          String               @default("PRESENT")
+  status              MarksWorkflowStatus  @default(DRAFT)
+  importBatchId       String?
+  enteredById         String?
+  enteredByName       String?
+  verifiedBy          String?
+  approvedBy          String?
+  publishedBy         String?
+  remarks             String?
+  correctionReason    String?
+  exam                Examination          @relation(fields: [examId], references: [id])
+  student             Student              @relation(fields: [studentId], references: [id])
+  subject             Subject              @relation(fields: [subjectId], references: [id])
   revaluationRequests RevaluationRequest[]
 
   @@unique([examId, studentId, subjectId])
 }
 
 model MarksMemo {
-  id          String      @id @default(uuid()) @db.Uuid
-  examId      String      @db.Uuid
-  studentId   String      @db.Uuid
-  memoNumber  String      @unique
-  version     Int         @default(1)
-  totalMarks  Int
-  maxMarks    Int
-  overallPass Boolean
-  documentUri String?
-  publishedAt DateTime    @default(now()) @db.Timestamptz(6)
-  exam        Examination @relation(fields: [examId], references: [id])
-  student     Student     @relation(fields: [studentId], references: [id])
+  id            String      @id @default(uuid()) @db.Uuid
+  examId        String      @db.Uuid
+  studentId     String      @db.Uuid
+  memoNumber    String      @unique
+  version       Int         @default(1)
+  totalMarks    Int
+  maxMarks      Int
+  sgpa          Float?
+  totalCredits  Int         @default(0)
+  earnedCredits Int         @default(0)
+  backlogCount  Int         @default(0)
+  overallPass   Boolean
+  approvedBy    String?
+  approvedAt    DateTime?   @db.Timestamptz(6)
+  publishedBy   String?
+  documentUri   String?
+  publishedAt   DateTime    @default(now()) @db.Timestamptz(6)
+  exam          Examination @relation(fields: [examId], references: [id])
+  student       Student     @relation(fields: [studentId], references: [id])
 
   @@unique([examId, studentId])
+}
+
+model ResultApproval {
+  id              String         @id @default(uuid()) @db.Uuid
+  examId          String         @db.Uuid
+  submittedById   String?
+  submittedByName String
+  submittedAt     DateTime       @default(now()) @db.Timestamptz(6)
+  totalRecords    Int            @default(0)
+  totalStudents   Int            @default(0)
+  status          ApprovalStatus @default(PENDING)
+  approverId      String?
+  approverName    String?
+  comments        String?
+  actionAt        DateTime?      @db.Timestamptz(6)
+  exam            Examination    @relation(fields: [examId], references: [id])
 }
 
 model RevaluationRequest {
@@ -1279,13 +1444,16 @@ model Notification {
   title           String
   message         String
   type            NotificationType @default(GENERAL)
-  targetRoles     UserRole[]
-  targetStudentId String?          @db.Uuid
-  targetCourseId  String?          @db.Uuid
-  targetBranchId  String?          @db.Uuid
-  targetSemesterId String?         @db.Uuid
-  targetBatchId   String?          @db.Uuid
-  createdBy       String
+  targetRoles      UserRole[]
+  targetStudentId  String?          @db.Uuid
+  targetFacultyIds String[]         @default([])
+  targetExamId     String?          @db.Uuid
+  targetCalendarId String?          @db.Uuid
+  targetCourseId   String?          @db.Uuid
+  targetBranchId   String?          @db.Uuid
+  targetSemesterId String?          @db.Uuid
+  targetBatchId    String?          @db.Uuid
+  createdBy        String
   createdAt       DateTime         @default(now()) @db.Timestamptz(6)
 
   readStates NotificationReadState[]
@@ -1823,25 +1991,67 @@ model StudentElectiveSelection {
 }
 
 model ElectiveChangeRequest {
-  id                 String         @id @default(uuid()) @db.Uuid
-  studentId          String         @db.Uuid
-  semesterId         String         @db.Uuid
-  electiveGroupId    String?        @db.Uuid
-  currentSubjectId   String         @db.Uuid
-  requestedSubjectId String         @db.Uuid
-  reason             String
-  status             ApprovalStatus @default(PENDING)
-  reviewedBy         String?
-  reviewedAt         DateTime?      @db.Timestamptz(6)
-  remarks            String?
-  submittedAt        DateTime       @default(now()) @db.Timestamptz(6)
-  student            Student        @relation(fields: [studentId], references: [id])
-  semester           Semester       @relation(fields: [semesterId], references: [id])
-  electiveGroup      ElectiveGroup? @relation(fields: [electiveGroupId], references: [id])
-  currentSubject     Subject        @relation("ElectiveChangeCurrentSubject", fields: [currentSubjectId], references: [id])
-  requestedSubject   Subject        @relation("ElectiveChangeRequestedSubject", fields: [requestedSubjectId], references: [id])
+  id                     String                         @id @default(uuid()) @db.Uuid
+  studentId              String                         @db.Uuid
+  semesterId             String                         @db.Uuid
+  electiveGroupId        String?                        @db.Uuid
+  currentSubjectId       String                         @db.Uuid
+  requestedSubjectId     String                         @db.Uuid
+  examId                 String?                        @db.Uuid
+  reason                 String
+  attendancePctSnapshot  Float?
+  examRegistrationStatus String?
+  effectiveDate          String?
+  workflowStatus         String                         @default("SUBMITTED")
+  status                 ApprovalStatus                 @default(PENDING)
+  reviewedBy             String?
+  reviewedAt             DateTime?                      @db.Timestamptz(6)
+  remarks                String?
+  submittedAt            DateTime                       @default(now()) @db.Timestamptz(6)
+  student                Student                        @relation(fields: [studentId], references: [id])
+  semester               Semester                       @relation(fields: [semesterId], references: [id])
+  electiveGroup          ElectiveGroup?                 @relation(fields: [electiveGroupId], references: [id])
+  currentSubject         Subject                        @relation("ElectiveChangeCurrentSubject", fields: [currentSubjectId], references: [id])
+  requestedSubject       Subject                        @relation("ElectiveChangeRequestedSubject", fields: [requestedSubjectId], references: [id])
+  history                ElectiveChangeRequestHistory[]
 
+  @@index([status, semesterId])
+  @@index([studentId, submittedAt])
   @@map("elective_change_requests")
+}
+
+model ElectiveChangeRequestHistory {
+  id         String                @id @default(uuid()) @db.Uuid
+  requestId  String                @db.Uuid
+  fromStatus String?
+  toStatus   String
+  actorId    String?
+  actorRole  String?
+  remarks    String?
+  createdAt  DateTime              @default(now()) @db.Timestamptz(6)
+  request    ElectiveChangeRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([requestId, createdAt])
+  @@map("elective_change_request_history")
+}
+
+model AttendanceAdjustment {
+  id                        String   @id @default(uuid()) @db.Uuid
+  studentId                 String   @db.Uuid
+  semesterId                String   @db.Uuid
+  sourceSubjectId           String   @db.Uuid
+  targetSubjectId           String   @db.Uuid
+  electiveChangeRequestId   String   @db.Uuid
+  creditedWeightedSessions  Float    @default(0)
+  creditedConductedSessions Int      @default(0)
+  policyMode                String   @default("CARRY_FORWARD")
+  approvedBy                String
+  approvedAt                DateTime @default(now()) @db.Timestamptz(6)
+  student                   Student  @relation(fields: [studentId], references: [id])
+
+  @@unique([electiveChangeRequestId, targetSubjectId])
+  @@index([studentId, targetSubjectId])
+  @@map("attendance_adjustments")
 }
 
 // ==========================================
@@ -2013,4 +2223,326 @@ model InternshipEvaluation {
   internshipRecord   InternshipRecord @relation(fields: [internshipRecordId], references: [id], onDelete: Cascade)
 
   @@map("internship_evaluations")
+}
+
+// ==========================================
+// ACADEMIC CALENDAR & EXAMINATION TIMETABLE VERSIONING
+// ==========================================
+
+model AcademicCalendar {
+  id             String                 @id @default(uuid()) @db.Uuid
+  name           String
+  academicYearId String                 @db.Uuid
+  courseId       String?                @db.Uuid
+  branchId       String?                @db.Uuid
+  semesterId     String?                @db.Uuid
+  startDate      String
+  endDate        String
+  description    String                 @default("")
+  status         AcademicCalendarStatus @default(DRAFT)
+  revisionNumber Int                    @default(1)
+  revisionReason String?
+  createdBy      String
+  submittedBy    String?
+  submittedAt    DateTime?              @db.Timestamptz(6)
+  approvedBy     String?
+  approvedAt     DateTime?              @db.Timestamptz(6)
+  publishedBy    String?
+  publishedAt    DateTime?              @db.Timestamptz(6)
+  createdAt      DateTime               @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime               @updatedAt @db.Timestamptz(6)
+
+  academicYear AcademicYear              @relation(fields: [academicYearId], references: [id])
+  course       Course?                   @relation(fields: [courseId], references: [id])
+  branch       Branch?                   @relation(fields: [branchId], references: [id])
+  semester     Semester?                 @relation(fields: [semesterId], references: [id])
+  events       AcademicCalendarEvent[]
+  history      AcademicCalendarHistory[]
+
+  @@index([academicYearId, status])
+  @@map("academic_calendars")
+}
+
+model AcademicCalendarEvent {
+  id                 String                    @id @default(uuid()) @db.Uuid
+  academicCalendarId String                    @db.Uuid
+  title              String
+  eventType          AcademicCalendarEventType
+  courseId           String?                   @db.Uuid
+  branchId           String?                   @db.Uuid
+  semesterId         String?                   @db.Uuid
+  startDate          String
+  endDate            String
+  description        String                    @default("")
+  instructions       String?
+  status             CalendarEventStatus       @default(DRAFT)
+  createdAt          DateTime                  @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime                  @updatedAt @db.Timestamptz(6)
+
+  academicCalendar AcademicCalendar @relation(fields: [academicCalendarId], references: [id], onDelete: Cascade)
+  course           Course?          @relation(fields: [courseId], references: [id])
+  branch           Branch?          @relation(fields: [branchId], references: [id])
+  semester         Semester?        @relation(fields: [semesterId], references: [id])
+  examinations     Examination[]
+
+  @@index([academicCalendarId, eventType, status])
+  @@index([semesterId, branchId])
+  @@map("academic_calendar_events")
+}
+
+model AcademicCalendarHistory {
+  id                 String                  @id @default(uuid()) @db.Uuid
+  academicCalendarId String                  @db.Uuid
+  action             String
+  actorId            String?                 @db.Uuid
+  actorName          String
+  previousStatus     AcademicCalendarStatus?
+  newStatus          AcademicCalendarStatus
+  notes              String?
+  snapshot           Json?
+  createdAt          DateTime                @default(now()) @db.Timestamptz(6)
+
+  academicCalendar AcademicCalendar @relation(fields: [academicCalendarId], references: [id], onDelete: Cascade)
+
+  @@index([academicCalendarId, createdAt])
+  @@map("academic_calendar_history")
+}
+
+model ExaminationTimetableVersion {
+  id              String                     @id @default(uuid()) @db.Uuid
+  examinationId   String                     @db.Uuid
+  versionNumber   Int
+  status          ExamTimetableVersionStatus @default(DRAFT)
+  revisionReason  String?
+  submittedById   String?                    @db.Uuid
+  submittedByName String?
+  submittedAt     DateTime?                  @db.Timestamptz(6)
+  approvedById    String?                    @db.Uuid
+  approvedByName  String?
+  approvedAt      DateTime?                  @db.Timestamptz(6)
+  publishedById   String?                    @db.Uuid
+  publishedByName String?
+  publishedAt     DateTime?                  @db.Timestamptz(6)
+  rejectedReason  String?
+  createdAt       DateTime                   @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime                   @updatedAt @db.Timestamptz(6)
+
+  examination Examination                    @relation(fields: [examinationId], references: [id], onDelete: Cascade)
+  sessions    ExaminationTimetableSession[]
+  approvals   ExaminationTimetableApproval[]
+  auditLogs   ExaminationAuditLog[]
+
+  @@unique([examinationId, versionNumber])
+  @@index([examinationId, status])
+  @@map("examination_timetable_versions")
+}
+
+model ExaminationTimetableSession {
+  id                   String   @id @default(uuid()) @db.Uuid
+  timetableVersionId   String   @db.Uuid
+  examinationId        String   @db.Uuid
+  examinationSubjectId String   @db.Uuid
+  subjectId            String   @db.Uuid
+  examinationDate      String
+  startTime            String
+  endTime              String
+  reportingTime        String
+  durationMinutes      Int
+  sessionName          String
+  instructions         String?
+  createdAt            DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt            DateTime @updatedAt @db.Timestamptz(6)
+
+  timetableVersion   ExaminationTimetableVersion @relation(fields: [timetableVersionId], references: [id], onDelete: Cascade)
+  examinationSubject ExaminationSubject          @relation(fields: [examinationSubjectId], references: [id], onDelete: Cascade)
+  subject            Subject                     @relation(fields: [subjectId], references: [id])
+
+  @@unique([timetableVersionId, subjectId])
+  @@index([examinationId, examinationDate])
+  @@map("examination_timetable_sessions")
+}
+
+model ExaminationTimetableApproval {
+  id                 String   @id @default(uuid()) @db.Uuid
+  timetableVersionId String   @db.Uuid
+  approverId         String?  @db.Uuid
+  approverName       String
+  approverRole       String
+  action             String
+  comments           String?
+  actionAt           DateTime @default(now()) @db.Timestamptz(6)
+
+  timetableVersion ExaminationTimetableVersion @relation(fields: [timetableVersionId], references: [id], onDelete: Cascade)
+
+  @@index([timetableVersionId, actionAt])
+  @@map("examination_timetable_approvals")
+}
+
+model ExaminationAuditLog {
+  id                 String   @id @default(uuid()) @db.Uuid
+  examinationId      String   @db.Uuid
+  timetableVersionId String?  @db.Uuid
+  action             String
+  oldValues          Json?
+  newValues          Json?
+  performedById      String?  @db.Uuid
+  performedByName    String
+  performedAt        DateTime @default(now()) @db.Timestamptz(6)
+
+  examination      Examination                  @relation(fields: [examinationId], references: [id], onDelete: Cascade)
+  timetableVersion ExaminationTimetableVersion? @relation(fields: [timetableVersionId], references: [id], onDelete: SetNull)
+
+  @@index([examinationId, performedAt])
+  @@map("examination_audit_logs")
+}
+
+// ==========================================
+// TECH SPEC v2.0 EXTENSIONS (SHIFTS, DRAFT BATCHES, ARCHIVE, CONDONATION)
+// ==========================================
+
+model ExaminationShiftConfiguration {
+  id              String   @id @default(uuid()) @db.Uuid
+  academicYearId  String?  @db.Uuid
+  shiftCode       String
+  label           String
+  startTime       String
+  endTime         String
+  reportingTime   String
+  durationMinutes Int      @default(180)
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now()) @db.Timestamptz(6)
+
+  allocations ExaminationShiftAllocation[]
+
+  @@unique([shiftCode, label])
+  @@map("examination_shift_configurations")
+}
+
+model ExaminationShiftAllocation {
+  id                String                        @id @default(uuid()) @db.Uuid
+  generationBatchId String?                       @db.Uuid
+  examId            String                        @db.Uuid
+  subjectId         String                        @db.Uuid
+  shiftConfigId     String                        @db.Uuid
+  examDate          String
+  roomIds           String[]                      @default([])
+  exam              Examination                   @relation(fields: [examId], references: [id], onDelete: Cascade)
+  shiftConfig       ExaminationShiftConfiguration @relation(fields: [shiftConfigId], references: [id])
+  generationBatch   ExaminationGenerationBatch?   @relation(fields: [generationBatchId], references: [id], onDelete: SetNull)
+
+  @@unique([examId, subjectId])
+  @@index([examDate, shiftConfigId])
+  @@map("examination_shift_allocations")
+}
+
+model ExaminationGenerationBatch {
+  id               String   @id @default(uuid()) @db.Uuid
+  examId           String   @db.Uuid
+  generatedBy      String
+  policyConfigJson Json?
+  status           String   @default("DRAFT")
+  totalStudents    Int      @default(0)
+  unallocatedCount Int      @default(0)
+  conflictCount    Int      @default(0)
+  createdAt        DateTime @default(now()) @db.Timestamptz(6)
+
+  exam             Examination                     @relation(fields: [examId], references: [id], onDelete: Cascade)
+  conflicts        ExaminationGenerationConflict[]
+  shiftAllocations ExaminationShiftAllocation[]
+
+  @@index([examId, createdAt])
+  @@map("examination_generation_batches")
+}
+
+model ExaminationGenerationConflict {
+  id           String                     @id @default(uuid()) @db.Uuid
+  batchId      String                     @db.Uuid
+  conflictType String
+  severity     String                     @default("CRITICAL")
+  subjectIds   String[]                   @default([])
+  studentIds   String[]                   @default([])
+  roomId       String?
+  description  String
+  resolved     Boolean                    @default(false)
+  batch        ExaminationGenerationBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@index([batchId, severity])
+  @@map("examination_generation_conflicts")
+}
+
+model SeatingGenerationLog {
+  id                 String      @id @default(uuid()) @db.Uuid
+  seatingPlanId      String      @db.Uuid
+  batchId            String?     @db.Uuid
+  slotDate           String
+  shiftConfigId      String?     @db.Uuid
+  adjacencyMode      String      @default("HORIZONTAL")
+  usableCapacity     Int         @default(0)
+  requiredCandidates Int         @default(0)
+  status             String      @default("SUCCESS")
+  notes              String?
+  createdAt          DateTime    @default(now()) @db.Timestamptz(6)
+  seatingPlan        SeatingPlan @relation(fields: [seatingPlanId], references: [id], onDelete: Cascade)
+
+  @@map("seating_generation_logs")
+}
+
+model StudentArchiveRecord {
+  id                       String   @id @default(uuid()) @db.Uuid
+  studentId                String   @unique @db.Uuid
+  graduationAcademicYearId String?  @db.Uuid
+  graduatedAt              String
+  finalCgpa                Float?
+  totalCreditsEarned       Int      @default(0)
+  backlogsPending          Int      @default(0)
+  archivedBy               String
+  readOnlyVerified         Boolean  @default(true)
+  createdAt                DateTime @default(now()) @db.Timestamptz(6)
+  student                  Student  @relation(fields: [studentId], references: [id])
+
+  @@map("student_archive_records")
+}
+
+model CondonationRequest {
+  id                   String               @id @default(uuid()) @db.Uuid
+  studentId            String               @db.Uuid
+  examId               String               @db.Uuid
+  subjectId            String?              @db.Uuid
+  eligibilityRecordId  String?              @db.Uuid
+  attendancePctAtReq   Float                @default(0)
+  reason               String
+  supportingDocUri     String?
+  status               String               @default("PENDING")
+  createdAt            DateTime             @default(now()) @db.Timestamptz(6)
+  student              Student              @relation(fields: [studentId], references: [id])
+  examination          Examination          @relation(fields: [examId], references: [id])
+  approval             CondonationApproval?
+
+  @@index([examId, status])
+  @@map("condonation_requests")
+}
+
+model CondonationApproval {
+  id                   String             @id @default(uuid()) @db.Uuid
+  condonationRequestId String             @unique @db.Uuid
+  approved             Boolean
+  feeRecordId          String?            @db.Uuid
+  feeClearedSnapshot   Boolean            @default(false)
+  approverId           String?
+  approverRole         String?
+  remarks              String?
+  decidedAt            DateTime           @default(now()) @db.Timestamptz(6)
+  condonationRequest   CondonationRequest @relation(fields: [condonationRequestId], references: [id], onDelete: Cascade)
+
+  @@map("condonation_approvals")
+}
+
+model PortalWorkspaceState {
+  key       String   @id
+  stateJson Json
+  version   Int      @default(1)
+  updatedBy String?
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@map("portal_workspace_states")
 }
