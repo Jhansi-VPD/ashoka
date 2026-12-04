@@ -16,28 +16,34 @@ import { Badge, Card, TableWrap } from '@/components/ui/SharedUI';
 
 export function StudentExamGateAndSeatingPanel({
   activeExamId,
+  refreshKey = 0,
   onToast,
 }: {
   activeExamId?: string;
+  refreshKey?: number;
   onToast: (msg: string) => void;
 }) {
   const [precheck, setPrecheck] = useState<EligibilityPrecheckApi | null>(null);
   const [extensions, setExtensions] = useState<FeeExtensionRequestApi[]>([]);
   const [seating, setSeating] = useState<Awaited<ReturnType<typeof getMyExamSeatingApi>>>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const [reqDate, setReqDate] = useState('2026-12-12');
   const [busy, setBusy] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
+      setLoadError(null);
       const [exts, seat] = await Promise.all([listMyFeeExtensionRequestsApi(), getMyExamSeatingApi()]);
       setExtensions(exts);
       setSeating(seat);
       if (activeExamId) {
         setPrecheck(await precheckExamEligibilityApi(activeExamId));
+      } else {
+        setPrecheck(null);
       }
-    } catch {
-      // Backend optional in local demo state
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Unable to load examination gate data');
     }
   }, [activeExamId]);
 
@@ -45,6 +51,8 @@ export function StudentExamGateAndSeatingPanel({
     let active = true;
     (async () => {
       try {
+        if (!active) return;
+        setLoadError(null);
         const [exts, seat] = await Promise.all([listMyFeeExtensionRequestsApi(), getMyExamSeatingApi()]);
         if (!active) return;
         setExtensions(exts);
@@ -52,15 +60,17 @@ export function StudentExamGateAndSeatingPanel({
         if (activeExamId) {
           const p = await precheckExamEligibilityApi(activeExamId);
           if (active) setPrecheck(p);
+        } else if (active) {
+          setPrecheck(null);
         }
-      } catch {
-        // Backend optional in local demo state
+      } catch (err) {
+        if (active) setLoadError(err instanceof Error ? err.message : 'Unable to load examination gate data');
       }
     })();
     return () => {
       active = false;
     };
-  }, [activeExamId]);
+  }, [activeExamId, refreshKey]);
 
   const handleSubmitExtension = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,6 +94,11 @@ export function StudentExamGateAndSeatingPanel({
 
   return (
     <div className="space-y-4">
+      {loadError && (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+          {loadError}
+        </div>
+      )}
       {precheck && (
         <Card
           title={`Live Pre-Registration Eligibility Gate — ${precheck.examName}`}
@@ -193,22 +208,24 @@ export function StudentExamGateAndSeatingPanel({
   );
 }
 
-export function StudentSgpaMemosPanel() {
+export function StudentSgpaMemosPanel({ refreshKey = 0 }: { refreshKey?: number }) {
   const [memos, setMemos] = useState<Awaited<ReturnType<typeof getMyMarksMemosApi>>>([]);
   const [records, setRecords] = useState<Awaited<ReturnType<typeof getMyResultsApi>>>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     Promise.all([getMyMarksMemosApi(), getMyResultsApi()])
       .then(([m, r]) => {
         setMemos(m);
         setRecords(r);
+        setLoadError(null);
       })
-      .catch(() => {
-        // Optional in offline local mode
+      .catch((err) => {
+        setLoadError(err instanceof Error ? err.message : 'Unable to load published results');
       });
-  }, []);
+  }, [refreshKey]);
 
-  if (memos.length === 0 && records.length === 0) return null;
+  if (!loadError && memos.length === 0 && records.length === 0) return null;
 
   return (
     <Card
@@ -217,6 +234,11 @@ export function StudentSgpaMemosPanel() {
       subtitle="Weighted SGPA calculated from Internal + External combined grades and subject credits"
     >
       <div className="space-y-4">
+        {loadError && (
+          <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+            {loadError}
+          </div>
+        )}
         {memos.map((m) => (
           <div key={m.id} className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 text-xs space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -230,6 +252,16 @@ export function StudentSgpaMemosPanel() {
                 <Badge tone={m.overallPass ? 'green' : 'red'}>
                   {m.overallPass ? 'PASS' : `BACKLOGS: ${m.backlogCount}`}
                 </Badge>
+                {m.signedUrl && (
+                  <a
+                    href={m.signedUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="rounded-md bg-[#0061F2] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0052CC]"
+                  >
+                    Download PDF
+                  </a>
+                )}
               </div>
             </div>
             <p className="inline-flex items-center gap-1.5 text-slate-600">

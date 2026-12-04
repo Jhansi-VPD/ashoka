@@ -27,7 +27,7 @@ import {
   UserRole,
 } from '@prisma/client';
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
-import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, Min } from 'class-validator';
+import { IsArray, IsBoolean, IsEnum, IsInt, IsOptional, IsString, Min } from 'class-validator';
 import { AuthUser, CurrentUser, Public, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
 import { buildPdfDocument, formatPaise } from '../common/pdf.util';
@@ -58,6 +58,18 @@ class PaymentWebhookDto {
   @IsString() gatewayEventId!: string;
   @IsEnum(TransactionStatus) outcome!: TransactionStatus;
   @IsInt() amountPaise!: number;
+}
+
+class AssignStudentFeeDto {
+  @IsString() feeStructureId!: string;
+  @IsArray() studentIds!: string[];
+  @IsOptional() @IsString() dueDate?: string;
+}
+
+class AdjustStudentFeeDto {
+  @IsOptional() @IsInt() @Min(0) assignedPaise?: number;
+  @IsOptional() @IsString() dueDate?: string;
+  @IsString() reason!: string;
 }
 
 class ResolveReconDto {
@@ -161,16 +173,123 @@ export class FeesController {
     });
   }
 
+  @Roles(UserRole.ACCOUNTS, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Post('student-fees')
+  async assignFeeToStudents(@CurrentUser() user: AuthUser, @Body() dto: AssignStudentFeeDto) {
+    const fs = await this.prisma.feeStructure.findUnique({ where: { id: dto.feeStructureId } });
+    if (!fs) throw new NotFoundException('Fee structure not found');
+    const uniqueStudentIds = Array.from(new Set(dto.studentIds.filter(Boolean)));
+    if (uniqueStudentIds.length === 0) throw new BadRequestException('Select at least one student');
+
+    const created: Array<Record<string, any>> = [];
+    await this.prisma.$transaction(async (tx) => {
+      for (const studentId of uniqueStudentIds) {
+        const existing = await tx.studentFeeRecord.findFirst({
+          where: { studentId, feeStructureId: fs.id },
+        });
+        if (existing) continue;
+        const row = await tx.studentFeeRecord.create({
+          data: {
+            studentId,
+            feeStructureId: fs.id,
+            feeName: fs.name,
+            category: fs.category,
+            academicYearId: fs.academicYearId,
+            semesterId: fs.semesterId,
+            assignedPaise: fs.amountPaise,
+            outstandingPaise: fs.amountPaise,
+            dueDate: dto.dueDate ?? fs.dueDate,
+          },
+        });
+        created.push(row);
+      }
+    });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'ASSIGN_STUDENT_FEES',
+      module: 'Accounts',
+      entityId: fs.id,
+      details: `Assigned ${fs.name} to ${created.length} student(s)`,
+    });
+    return { assignedCount: created.length, records: created };
+  }
+
+  @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
+  @Post('student-fees/:id/adjust')
+  async adjustStudentFee(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: AdjustStudentFeeDto) {
+    const fee = await this.prisma.studentFeeRecord.findUnique({ where: { id } });
+    if (!fee) throw new NotFoundException('Student fee record not found');
+    const nextAssigned = dto.assignedPaise ?? fee.assignedPaise;
+    const nextOutstanding = Math.max(0, nextAssigned - fee.paidPaise);
+    const nextStatus =
+      nextOutstanding <= 0 ? FeeDueStatus.PAID : fee.paidPaise > 0 ? FeeDueStatus.PARTIAL : FeeDueStatus.UNPAID;
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const rec = await tx.studentFeeRecord.update({
+        where: { id },
+        data: {
+          assignedPaise: nextAssigned,
+          outstandingPaise: nextOutstanding,
+          status: nextStatus,
+          ...(dto.dueDate ? { dueDate: dto.dueDate } : {}),
+        },
+      });
+      if (nextStatus === FeeDueStatus.PAID && fee.category === FeeCategory.EXAMINATION_FEE) {
+        await tx.examRegistration.updateMany({
+          where: { studentId: fee.studentId, feePaid: false },
+          data: { feePaid: true, status: ExamRegistrationStatus.CONFIRMED },
+        });
+      }
+      return rec;
+    });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'ADJUST_STUDENT_FEE',
+      module: 'Accounts',
+      entityId: id,
+      details: `${fee.feeName} adjusted to ${nextAssigned} paise (outstanding ${nextOutstanding}): ${dto.reason}`,
+    });
+    return updated;
+  }
+
   @Roles(UserRole.STUDENT)
   @Get('fees/me')
   async myFees(@CurrentUser() user: AuthUser) {
     if (!user.studentId) throw new NotFoundException('Student profile not linked');
-    const [dues, transactions, receipts] = await Promise.all([
+    const [dues, transactions, rawReceipts, orders] = await Promise.all([
       this.prisma.studentFeeRecord.findMany({ where: { studentId: user.studentId }, orderBy: { createdAt: 'desc' } }),
       this.prisma.paymentTransaction.findMany({ where: { studentId: user.studentId }, orderBy: { initiatedAt: 'desc' } }),
       this.prisma.receipt.findMany({ where: { studentId: user.studentId }, orderBy: { issuedAt: 'desc' } }),
+      this.prisma.paymentOrder.findMany({ where: { studentId: user.studentId }, orderBy: { createdAt: 'desc' } }),
     ]);
-    return { dues, transactions, receipts };
+    const receipts = await Promise.all(
+      rawReceipts.map(async (r) => ({
+        ...r,
+        signedUrl: r.documentUri ? await this.storage.getSignedUrl(r.documentUri) : null,
+      }))
+    );
+    return { dues, transactions, receipts, orders };
+  }
+
+  @Roles(UserRole.STUDENT)
+  @Get('receipts/me')
+  async myReceipts(@CurrentUser() user: AuthUser) {
+    if (!user.studentId) throw new NotFoundException('Student profile not linked');
+    const receipts = await this.prisma.receipt.findMany({
+      where: { studentId: user.studentId },
+      include: { transaction: true },
+      orderBy: { issuedAt: 'desc' },
+    });
+    return Promise.all(
+      receipts.map(async (r) => ({
+        ...r,
+        signedUrl: r.documentUri ? await this.storage.getSignedUrl(r.documentUri) : null,
+      }))
+    );
   }
 
   @Roles(UserRole.STUDENT)
@@ -310,6 +429,9 @@ export class FeesController {
   @Roles(UserRole.STUDENT)
   @Post('fees/razorpay/scan')
   async dummyScanQr(@CurrentUser() user: AuthUser, @Body() dto: RazorpayScanDto) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new BadRequestException('Sandbox QR scan simulation is disabled in production');
+    }
     if (this.razorpayKeys()) {
       throw new BadRequestException('QR scan simulation is disabled while Razorpay live keys are configured');
     }
@@ -354,7 +476,10 @@ export class FeesController {
     if (order.status === 'Paid') return { verified: true, idempotent: true, orderId: order.orderId };
 
     const expected = this.razorpaySignature(order.orderId, dto.razorpayPaymentId);
-    if (dto.razorpaySignature !== expected || (order.paymentId && order.paymentId !== dto.razorpayPaymentId)) {
+    const sigBuf = Buffer.from(dto.razorpaySignature ?? '', 'utf8');
+    const expBuf = Buffer.from(expected, 'utf8');
+    const sigMatches = sigBuf.length === expBuf.length && timingSafeEqual(sigBuf, expBuf);
+    if (!sigMatches || (order.paymentId && order.paymentId !== dto.razorpayPaymentId)) {
       await this.prisma.$transaction([
         this.prisma.paymentOrder.update({ where: { id: order.id }, data: { status: 'Failed' } }),
         this.prisma.paymentTransaction.update({
@@ -379,6 +504,9 @@ export class FeesController {
       include: { studentFeeRecord: true },
     });
     if (!txRecord) throw new NotFoundException('Gateway transaction not found');
+    if (txRecord.studentId !== user.studentId || txRecord.studentFeeRecordId !== order.studentFeeRecordId) {
+      throw new BadRequestException('Payment order does not match expected student fee transaction');
+    }
 
     const receiptsToRender: { receiptNumber: string; studentId: string; feeName: string; category: string; amountPaise: number; documentUri: string | null; notificationId: string }[] = [];
     await this.prisma.$transaction(async (tx) => {
@@ -526,9 +654,10 @@ export class FeesController {
   ) {
     const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
     if (!secret) throw new ServiceUnavailableException('Razorpay webhook secret not configured');
-    const raw = req.rawBody ?? Buffer.from(JSON.stringify(req.body ?? {}));
-    const expected = createHmac('sha256', secret).update(raw).digest('hex');
-    const a = Buffer.from(sig ?? '', 'utf8');
+    if (!sig) throw new UnauthorizedException('Missing webhook signature');
+    if (!req.rawBody) throw new BadRequestException('Raw request body required for signature verification');
+    const expected = createHmac('sha256', secret).update(req.rawBody).digest('hex');
+    const a = Buffer.from(sig, 'utf8');
     const b = Buffer.from(expected, 'utf8');
     if (a.length !== b.length || !timingSafeEqual(a, b)) {
       throw new UnauthorizedException('Invalid webhook signature');
@@ -537,7 +666,7 @@ export class FeesController {
     const body = req.body as {
       event?: string;
       payload?: {
-        payment?: { entity?: { id?: string; order_id?: string } };
+        payment?: { entity?: { id?: string; order_id?: string; amount?: number } };
         refund?: { entity?: { id?: string; payment_id?: string } };
       };
     };
@@ -557,6 +686,19 @@ export class FeesController {
         include: { studentFeeRecord: true },
       });
       if (!txRecord) throw new NotFoundException('Gateway transaction not found');
+      if (order.studentId !== txRecord.studentId || order.studentFeeRecordId !== txRecord.studentFeeRecordId) {
+        throw new BadRequestException('Order and transaction ownership mismatch');
+      }
+      if (typeof entity.amount === 'number' && entity.amount !== order.amountPaise) {
+        await this.prisma.paymentTransaction.update({
+          where: { id: txRecord.id },
+          data: {
+            status: TransactionStatus.RECONCILIATION_REQUIRED,
+            reconciliationNote: `Webhook amount mismatch: expected ${order.amountPaise}, received ${entity.amount}`,
+          },
+        });
+        return { handled: false, reconciliationRequired: true, orderId: order.orderId };
+      }
 
       const paymentId = entity.id ?? order.paymentId ?? `pay_webhook_${randomBytes(9).toString('hex')}`;
       const receiptsToRender: { receiptNumber: string; studentId: string; feeName: string; category: string; amountPaise: number; documentUri: string | null; notificationId: string }[] = [];
@@ -614,12 +756,18 @@ export class FeesController {
   @Post('fees/payments/webhook')
   async gatewayWebhook(
     @Headers('x-webhook-signature') sig: string | undefined,
+    @Req() req: { rawBody?: Buffer },
     @Body() dto: PaymentWebhookDto
   ) {
     const secret = process.env.PAYMENT_GATEWAY_WEBHOOK_SECRET;
-    if (secret && sig) {
-      const expected = createHmac('sha256', secret).update(JSON.stringify(dto)).digest('hex');
-      if (sig !== expected) throw new UnauthorizedException('Invalid gateway webhook signature');
+    if (!secret) throw new ServiceUnavailableException('Payment gateway webhook secret not configured');
+    if (!sig) throw new UnauthorizedException('Missing gateway webhook signature');
+    if (!req.rawBody) throw new BadRequestException('Raw request body required for signature verification');
+    const expected = createHmac('sha256', secret).update(req.rawBody).digest('hex');
+    const a = Buffer.from(sig, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      throw new UnauthorizedException('Invalid gateway webhook signature');
     }
 
     // Idempotent duplicate callback guard
@@ -631,6 +779,13 @@ export class FeesController {
       include: { studentFeeRecord: true },
     });
     if (!txRecord) throw new NotFoundException('Gateway transaction not found');
+    if (txRecord.status === TransactionStatus.SUCCESSFUL) {
+      return { idempotent: true, transaction: txRecord };
+    }
+    const linkedOrder = await this.prisma.paymentOrder.findFirst({ where: { transactionId: txRecord.id } });
+    if (linkedOrder && (linkedOrder.studentId !== txRecord.studentId || linkedOrder.studentFeeRecordId !== txRecord.studentFeeRecordId)) {
+      throw new BadRequestException('Linked payment order does not match student fee transaction');
+    }
 
     if (dto.amountPaise !== txRecord.amountPaise) {
       return this.prisma.paymentTransaction.update({
@@ -655,7 +810,13 @@ export class FeesController {
       });
 
       if (dto.outcome === TransactionStatus.SUCCESSFUL) {
-        await this.settleSuccessfulPayment(tx, txRecord);
+        receiptsToRender.push(await this.settleSuccessfulPayment(tx, txRecord));
+        if (linkedOrder && linkedOrder.status !== 'Paid') {
+          await tx.paymentOrder.update({
+            where: { id: linkedOrder.id },
+            data: { status: 'Paid', paidAt: new Date() },
+          });
+        }
       }
       return updatedTx;
     });
@@ -753,18 +914,22 @@ export class FeesController {
       where: { id: fee.id },
       data: { paidPaise: fee.assignedPaise, outstandingPaise: 0, status: FeeDueStatus.PAID },
     });
-    const receiptNumber = `RCP-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 89999)}`;
-    const createdReceipt = await tx.receipt.create({
-      data: {
-        receiptNumber,
-        transactionId: txRecord.id,
-        studentId: txRecord.studentId,
-        feeName: fee.feeName,
-        category: fee.category,
-        amountPaise: txRecord.amountPaise,
-        documentUri: this.storage.buildPrivateUri('receipts', txRecord.studentId, `${receiptNumber}.pdf`),
-      },
-    });
+    const existingReceipt = await tx.receipt.findUnique({ where: { transactionId: txRecord.id } });
+    const receiptNumber =
+      existingReceipt?.receiptNumber ?? `RCP-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 89999)}`;
+    const createdReceipt =
+      existingReceipt ??
+      (await tx.receipt.create({
+        data: {
+          receiptNumber,
+          transactionId: txRecord.id,
+          studentId: txRecord.studentId,
+          feeName: fee.feeName,
+          category: fee.category,
+          amountPaise: txRecord.amountPaise,
+          documentUri: this.storage.buildPrivateUri('receipts', txRecord.studentId, `${receiptNumber}.pdf`),
+        },
+      }));
     if (fee.category === FeeCategory.EXAMINATION_FEE) {
       await tx.examRegistration.updateMany({
         where: { studentId: txRecord.studentId, feePaid: false },
@@ -835,6 +1000,24 @@ export class FeesController {
       footerNote: 'Computer-generated receipt. Retain this document for fee clearance and examination eligibility verification.',
     });
     await this.storage.putObject(receipt.documentUri, pdf);
+  }
+
+  @Roles(UserRole.ACCOUNTS, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Get('fees/receipts')
+  async listReceipts() {
+    const receipts = await this.prisma.receipt.findMany({
+      include: {
+        student: { select: { id: true, rollNumber: true, name: true } },
+        transaction: true,
+      },
+      orderBy: { issuedAt: 'desc' },
+    });
+    return Promise.all(
+      receipts.map(async (r) => ({
+        ...r,
+        signedUrl: r.documentUri ? await this.storage.getSignedUrl(r.documentUri) : null,
+      }))
+    );
   }
 
   @Roles(UserRole.ACCOUNTS, UserRole.STUDENT, UserRole.SUPER_ADMIN)

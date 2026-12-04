@@ -73,6 +73,7 @@ class CreateAssignmentDto {
   @IsOptional() @IsArray() selectedStudentIds?: string[];
   @IsOptional() @IsString() attachmentFileName?: string;
   @IsOptional() @IsString() attachmentFileType?: string;
+  @IsOptional() @IsString() attachmentContentBase64?: string;
   @IsOptional() @IsBoolean() publishNow?: boolean;
 }
 
@@ -92,8 +93,8 @@ class PublishAssignmentDto {
 class SubmitAssignmentDto {
   @IsString() fileName!: string;
   @IsOptional() @IsString() fileType?: string;
-  @IsInt() @Min(1) fileSizeBytes!: number;
-  @IsOptional() @IsString() contentBase64?: string;
+  @IsOptional() @IsInt() @Min(1) fileSizeBytes?: number;
+  @IsString() contentBase64!: string;
 }
 
 class GrantExtensionDto {
@@ -246,6 +247,19 @@ export class InternalAssessmentController {
     });
   }
 
+  @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Get('subjects/:id/results')
+  getSubjectIaResults(@Param('id') subjectId: string, @Query('semesterId') semesterId?: string) {
+    return this.prisma.internalAssessmentResult.findMany({
+      where: { subjectId, ...(semesterId ? { semesterId } : {}) },
+      include: {
+        student: { select: { id: true, rollNumber: true, name: true } },
+        subject: { select: { id: true, code: true, name: true } },
+      },
+      orderBy: { calculatedAt: 'desc' },
+    });
+  }
+
   @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Post('components')
   async createComponent(@CurrentUser() user: AuthUser, @Body() dto: CreateComponentDto) {
@@ -366,6 +380,21 @@ export class AssignmentsController {
       await this.validateIaComponent(dto.internalAssessmentComponentId, dto.subjectId, dto.semesterId, dto.maxMarks);
     }
 
+    const uploadedAttachment =
+      dto.attachmentFileName && dto.attachmentContentBase64
+        ? await this.storage.uploadValidatedBase64({
+            folder: 'assignment-materials',
+            ownerId: user.facultyId,
+            fileName: dto.attachmentFileName,
+            contentBase64: dto.attachmentContentBase64,
+            mimeType: dto.attachmentFileType,
+            maxSizeMb: dto.maxFileSizeMb ?? 10,
+          })
+        : null;
+    if (dto.attachmentFileName && !uploadedAttachment) {
+      throw new BadRequestException('Attachment file bytes (attachmentContentBase64) are required');
+    }
+
     const created = await this.prisma.$transaction(async (tx) => {
       const assignment = await tx.assignment.create({
         data: {
@@ -390,14 +419,14 @@ export class AssignmentsController {
           status: dto.publishNow ? AssignmentStatus.PUBLISHED : AssignmentStatus.DRAFT,
         },
       });
-      if (dto.attachmentFileName) {
-        const storageKey = this.storage.buildPrivateUri('assignment-materials', assignment.id, dto.attachmentFileName);
+      if (uploadedAttachment && dto.attachmentFileName) {
         await tx.assignmentAttachment.create({
           data: {
             assignmentId: assignment.id,
             fileName: dto.attachmentFileName,
-            storageKey,
-            fileType: dto.attachmentFileType ?? 'application/pdf',
+            storageKey: uploadedAttachment.storageUri,
+            fileType: uploadedAttachment.contentType,
+            fileSizeBytes: uploadedAttachment.byteLength,
           },
         });
       }
@@ -905,19 +934,35 @@ export class AssignmentsController {
       }),
     ]);
 
-    return recipients.map((r) => {
-      const sub = submissions.find((s) => s.assignmentId === r.assignmentId) ?? null;
-      const ev = evaluations.find((e) => e.assignmentId === r.assignmentId) ?? null;
-      const win = evaluateSubmissionWindow(r.assignment.dueDate, r.individualDeadline);
-      return {
-        assignment: r.assignment,
-        recipient: r,
-        effectiveDeadline: win.effectiveDeadline,
-        canSubmit: r.assignment.status === AssignmentStatus.PUBLISHED && win.allowed && (r.assignment.allowResubmission || !sub),
-        latestSubmission: sub,
-        publishedResult: ev,
-      };
-    });
+    return Promise.all(
+      recipients.map(async (r) => {
+        const sub = submissions.find((s) => s.assignmentId === r.assignmentId) ?? null;
+        const ev = evaluations.find((e) => e.assignmentId === r.assignmentId) ?? null;
+        const win = evaluateSubmissionWindow(r.assignment.dueDate, r.individualDeadline);
+        const signedAttachments = await Promise.all(
+          (r.assignment.attachments ?? []).map(async (att) => ({
+            ...att,
+            signedUrl: await this.storage.getSignedUrl(att.storageKey),
+          }))
+        );
+        const signedSubFiles = sub
+          ? await Promise.all(
+              sub.files.map(async (f) => ({
+                ...f,
+                signedUrl: await this.storage.getSignedUrl(f.storageKey),
+              }))
+            )
+          : [];
+        return {
+          assignment: { ...r.assignment, attachments: signedAttachments },
+          recipient: r,
+          effectiveDeadline: win.effectiveDeadline,
+          canSubmit: r.assignment.status === AssignmentStatus.PUBLISHED && win.allowed && (r.assignment.allowResubmission || !sub),
+          latestSubmission: sub ? { ...sub, files: signedSubFiles } : null,
+          publishedResult: ev,
+        };
+      })
+    );
   }
 
   @Roles(UserRole.STUDENT)
@@ -945,14 +990,6 @@ export class AssignmentsController {
       throw new ForbiddenException('Assignment is not open for your account');
     }
 
-    const fileCheck = validateAssignmentFileUpload(
-      dto.fileName,
-      dto.fileSizeBytes,
-      recipient.assignment.maxFileSizeMb,
-      recipient.assignment.allowedFileTypes
-    );
-    if (!fileCheck.valid) throw new BadRequestException(fileCheck.message);
-
     const win = evaluateSubmissionWindow(recipient.assignment.dueDate, recipient.individualDeadline);
     if (!win.allowed) {
       throw new ConflictException(`Submission deadline (${win.effectiveDeadline}) has passed`);
@@ -966,10 +1003,16 @@ export class AssignmentsController {
       throw new ConflictException('Resubmission is disabled for this assignment');
     }
 
-    const storageKey = this.storage.buildPrivateUri('assignment-submissions', user.studentId, dto.fileName);
-    if (dto.contentBase64) {
-      await this.storage.putObject(storageKey, Buffer.from(dto.contentBase64, 'base64'), dto.fileType ?? 'application/octet-stream');
-    }
+    const uploaded = await this.storage.uploadValidatedBase64({
+      folder: 'assignment-submissions',
+      ownerId: user.studentId,
+      fileName: dto.fileName,
+      contentBase64: dto.contentBase64,
+      mimeType: dto.fileType,
+      maxSizeMb: recipient.assignment.maxFileSizeMb,
+      allowedExtensions: recipient.assignment.allowedFileTypes,
+    });
+    const fileSizeBytes = uploaded.byteLength;
     const nextVersion = (prevLatest?.versionNumber ?? 0) + 1;
     const nextStatus = win.isLate ? AssignmentSubmissionStatus.LATE_SUBMITTED : AssignmentSubmissionStatus.SUBMITTED;
 
@@ -992,9 +1035,9 @@ export class AssignmentsController {
           files: {
             create: {
               fileName: dto.fileName,
-              storageKey,
-              fileType: dto.fileType ?? fileCheck.ext,
-              fileSizeBytes: dto.fileSizeBytes,
+              storageKey: uploaded.storageUri,
+              fileType: uploaded.contentType,
+              fileSizeBytes,
             },
           },
           history: {

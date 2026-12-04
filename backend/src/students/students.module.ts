@@ -249,7 +249,7 @@ export class StudentsController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.EXAM_ADMIN)
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.EXAM_ADMIN, UserRole.ACCOUNTS)
   @Get()
   async list(
     @Query('search') search?: string,

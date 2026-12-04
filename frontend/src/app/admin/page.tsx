@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -40,6 +40,77 @@ import {
 } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import {
+  addClassTimetableEntryApi,
+  addElectiveOptionApi,
+  approveClassTimetableApi,
+  approveStudentRequestAdminApi,
+  approveTimetableChangeRequestApi,
+  assignProjectSupervisorAdminApi,
+  autoGenerateClassTimetableApi,
+  autoLockAttendanceSessionsApi,
+  confirmElectiveSelectionsApi,
+  confirmStudentImportApi,
+  createClassTimetableVersionApi,
+  createCircularApi,
+  createDepartmentApi,
+  createElectiveGroupApi,
+  createExamRoomApi,
+  createFacultyAdminApi,
+  createFacultyAllocationAdminApi,
+  createStudentAdminApi,
+  createSubjectApi,
+  dispatchNotificationApi,
+  enrolStudentAcademicApi,
+  fetchBackendNotificationsApi,
+  fetchMasterRefsApi,
+  getAdminAssignmentsOverviewApi,
+  getInstitutionSettingsApi,
+  issueCertificateAdminApi,
+  listAdminUsersApi,
+  listAllCertificatesAdminApi,
+  listAttendanceCorrectionsApi,
+  listAttendanceSessionsApi,
+  listAttendanceShortagesAdminApi,
+  listAuditLogsApi,
+  listBackendExaminationsApi,
+  listBatchesApi,
+  listClassTimetableVersionsApi,
+  listCurriculumStructuresApi,
+  listDepartmentsApi,
+  listElectiveOverviewApi,
+  listExamRoomsApi,
+  listFacultyAdminApi,
+  listFacultyAllocationsAdminApi,
+  listInternshipsAdminApi,
+  listMajorProjectsAdminApi,
+  listRollConfigsApi,
+  listStudentFeesAdminApi,
+  listStudentImportBatchesApi,
+  listStudentRequestsAdminApi,
+  listStudentsAdminApi,
+  listTimetableChangeRequestsApi,
+  listTimetablePeriodsApi,
+  lockAttendanceSessionApi,
+  markBackendNotificationReadApi,
+  publishClassTimetableVersionApi,
+  putInstitutionSettingApi,
+  rejectStudentRequestAdminApi,
+  rejectTimetableChangeRequestApi,
+  removeClassTimetableEntryApi,
+  reviewAttendanceCorrectionApi,
+  reviewElectiveChangeApi,
+  submitClassTimetableApi,
+  updateAdminUserApi,
+  updateCurriculumSemesterApi,
+  updateExamRoomApi,
+  updateStudentAdminApi,
+  updateStudentLifecycleStatusApi,
+  upsertRollConfigApi,
+  validateClassTimetableVersionApi,
+  validateStudentImportApi,
+  verifyInternshipAdminApi,
+} from '@/lib/apiClient';
+import {
   computeAttendancePct,
   DEFAULT_ATTENDANCE_STATUS_CONFIGS,
   DEFAULT_GRADE_BANDS,
@@ -49,40 +120,186 @@ import {
   formatCurrency,
   formatRollNumberFromConfig,
   parseStudentSpreadsheetFile,
-  uid,
   validateStudentRegistrationFields,
 } from '@/lib/cmsUtils';
 import {
+  AttendanceSession,
   AttendanceStatusConfig,
+  AuditLog,
   ClassTimetableEntry,
+  ClassTimetableVersion,
+  CmsState,
+  ElectiveChangeRequest,
+  ElectiveGroup,
+  ElectiveOption,
   GradeBand,
   InstitutionSettings,
   NotificationChannelsConfig,
   NotificationItem,
   Role,
+  RollNumberConfig,
   Student,
   StudentLifecycleStatus,
+  TimetablePeriod,
 } from '@/types/cms';
 
+const STATUS_LABEL_MAP: Record<string, string> = {
+  ACTIVE: 'Active',
+  PASSED_OUT: 'Passed Out',
+  DISCONTINUED: 'Discontinued',
+  TRANSFERRED: 'Transferred',
+  SUSPENDED: 'Suspended',
+  DETAINED: 'Detained',
+  PENDING: 'Pending',
+  PENDING_FACULTY_REVIEW: 'Pending',
+  PENDING_ADMIN_REVIEW: 'Pending',
+  APPROVED: 'Approved',
+  REJECTED: 'Rejected',
+  DRAFT: 'Draft',
+  UNDER_REVIEW: 'Under Review',
+  PUBLISHED: 'Published',
+  SUBMITTED: 'Submitted',
+  LOCKED: 'Locked',
+  PAID: 'Paid',
+  UNPAID: 'Unpaid',
+  PARTIAL: 'Partial',
+  ELIGIBLE: 'Eligible',
+  APPROVED_OVERRIDE: 'Approved Override',
+};
+
+const toUiStatus = (val?: string | null): string => {
+  if (!val) return '';
+  return STATUS_LABEL_MAP[val] ?? val;
+};
+
+const toBackendLifecycleStatus = (label: StudentLifecycleStatus): 'ACTIVE' | 'DISCONTINUED' | 'PASSED_OUT' | 'SUSPENDED' | 'DETAINED' => {
+  if (label === 'Passed Out') return 'PASSED_OUT';
+  if (label === 'Discontinued') return 'DISCONTINUED';
+  if (label === 'Suspended') return 'SUSPENDED';
+  if (label === 'Transferred') return 'DETAINED';
+  return 'ACTIVE';
+};
+
+const toBackendRole = (r: Role): string => {
+  if (r === 'student') return 'STUDENT';
+  if (r === 'faculty') return 'FACULTY';
+  if (r === 'exam') return 'EXAMINATION';
+  if (r === 'accounts') return 'ACCOUNTS';
+  return 'COLLEGE_ADMIN';
+};
+
+const EMPTY_ADMIN_STATE: CmsState = {
+  users: [],
+  departments: [],
+  academicYears: [],
+  courses: [],
+  branches: [],
+  semesters: [],
+  batches: [],
+  subjects: [],
+  curriculumStructures: [],
+  curriculumSemesters: [],
+  electiveGroups: [],
+  electiveOptions: [],
+  studentElectiveSelections: [],
+  electiveChangeRequests: [],
+  majorProjects: [],
+  projectSupervisors: [],
+  internshipRecords: [],
+  internshipSupervisors: [],
+  internalAssessmentComponents: [],
+  internalAssessmentResults: [],
+  assignments: [],
+  assignmentRecipients: [],
+  assignmentSubmissions: [],
+  assignmentEvaluations: [],
+  assignmentExtensions: [],
+  students: [],
+  studentImportBatches: [],
+  rollNumberConfigs: [],
+  faculty: [],
+  facultyAllocations: [],
+  timetablePeriods: [],
+  classTimetableVersions: [],
+  classTimetableEntries: [],
+  timetableChangeRequests: [],
+  attendanceSessions: [],
+  attendanceCorrections: [],
+  documentRequests: [],
+  documentSubmissions: [],
+  certificates: [],
+  feeStructures: [],
+  studentFeeRecords: [],
+  paymentTransactions: [],
+  receipts: [],
+  examinations: [],
+  examRegistrations: [],
+  eligibilityRecords: [],
+  examRooms: [],
+  timetableSlots: [],
+  seatingAllocations: [],
+  examDayAttendance: [],
+  hallTickets: [],
+  marksRecords: [],
+  revaluationRequests: [],
+  notifications: [],
+  notificationDeliveries: [],
+  studentRequests: [],
+  auditLogs: [],
+  settings: {
+    institutionName: 'Ashoka Institute of Technology',
+    academicYear: '2026-2027',
+    minAttendancePct: 75,
+    condonationThresholdPct: 65,
+    roundingMethod: 'Round Nearest',
+    facultyDirectCorrection: false,
+    editWindowHours: 48,
+    overallCalculationMethod: 'WEIGHTED',
+    practicalCountingMode: 'PERIOD_WISE',
+    autoLockEnabled: false,
+    autoLockAfterHours: 72,
+    examFeeAmount: 2500,
+    condonationFeeAmount: 1500,
+    revaluationFeeAmount: 1500,
+    revaluationWindowDays: 7,
+    resultApprovalRequired: true,
+    notificationChannels: { IN_APP: true, EMAIL: false, SMS: false, PUSH: false },
+    attendanceStatusConfigs: DEFAULT_ATTENDANCE_STATUS_CONFIGS,
+    gradeBands: DEFAULT_GRADE_BANDS,
+  },
+};
+
 export default function AdminDashboardPage() {
-  const {
-    state,
-    currentUser,
-    updateState,
-    getStudentSubjectAttendance,
-    markNotificationRead,
-    registerStudentsBatch,
-    dispatchNotification,
-    updateCurriculumSemester,
-    createElectiveGroup,
-    addElectiveOption,
-    confirmElectiveSelections,
-    reviewElectiveChangeRequest,
-    assignProjectSupervisor,
-    verifyInternshipRecord,
-  } = useCms();
+  const { currentUser } = useCms();
+  const [liveState, setLiveState] = useState<CmsState>(EMPTY_ADMIN_STATE);
+  const [shortageRows, setShortageRows] = useState<
+    Array<{
+      student: { id: string; rollNumber: string; name: string; batchId: string };
+      subject: { id: string; code: string; name: string } | undefined;
+      attended: number;
+      conducted: number;
+      pct: number;
+    }>
+  >([]);
+  const [assignmentOverview, setAssignmentOverview] = useState<
+    Array<{
+      id: string;
+      title: string;
+      status: string;
+      dueDate: string;
+      maxMarks: number;
+      recipientCount: number;
+      submittedCount: number;
+      evaluatedCount: number;
+      extensionCount: number;
+      subject: { code: string; name: string };
+      batch: { name: string };
+      faculty: { name: string };
+    }>
+  >([]);
   const [tab, setTab] = useState('overview');
   const [toast, setToast] = useState<string | null>(null);
+  const state = liveState;
 
   // Student management sub-navigation & forms
   const [stuView, setStuView] = useState<'directory' | 'register' | 'bulk' | 'rollconfig' | 'enrolments' | 'certificates'>('directory');
@@ -97,7 +314,7 @@ export default function AdminDashboardPage() {
   const [newStuGuardian, setNewStuGuardian] = useState('');
   const [newStuGuardianMobile, setNewStuGuardianMobile] = useState('');
   const [newStuPrevQual, setNewStuPrevQual] = useState('Class XII (CBSE)');
-  const [newStuBranchId, setNewStuBranchId] = useState('br-cse');
+  const [newStuBranchId, setNewStuBranchId] = useState('');
   const [newStuEntryType, setNewStuEntryType] = useState<'REGULAR' | 'LATERAL'>('REGULAR');
 
   // Bulk CSV / XLSX registration state (staged table awaiting Admin edits & approval)
@@ -121,20 +338,20 @@ export default function AdminDashboardPage() {
 
   // Roll Number configuration state
   const defaultRollCfg = state.rollNumberConfigs?.[0];
-  const [cfgPrefix, setCfgPrefix] = useState(defaultRollCfg?.prefix ?? 'ASH');
-  const [cfgYear, setCfgYear] = useState(defaultRollCfg?.yearCode ?? '26');
-  const [cfgBranch, setCfgBranch] = useState(defaultRollCfg?.branchCode ?? 'CSE');
-  const [cfgSeqLen, setCfgSeqLen] = useState(defaultRollCfg?.sequenceLength ?? 3);
-  const [cfgNextSeq, setCfgNextSeq] = useState(defaultRollCfg?.nextSequence ?? 5);
-  const [cfgSuffix, setCfgSuffix] = useState(defaultRollCfg?.suffix ?? '');
+  const [cfgPrefix, setCfgPrefix] = useState('ASH');
+  const [cfgYear, setCfgYear] = useState('26');
+  const [cfgBranch, setCfgBranch] = useState('CSE');
+  const [cfgSeqLen, setCfgSeqLen] = useState(3);
+  const [cfgNextSeq, setCfgNextSeq] = useState(5);
+  const [cfgSuffix, setCfgSuffix] = useState('');
 
   // Academic Enrolment & Progression form
-  const [enrolStuId, setEnrolStuId] = useState('stu-1');
-  const [enrolSemId, setEnrolSemId] = useState('sem-3');
-  const [enrolBatchId, setEnrolBatchId] = useState('bat-cse-a');
+  const [enrolStuId, setEnrolStuId] = useState('');
+  const [enrolSemId, setEnrolSemId] = useState('');
+  const [enrolBatchId, setEnrolBatchId] = useState('');
 
   // Certificates form (System-Generated OR Uploaded)
-  const [certStudentId, setCertStudentId] = useState('stu-1');
+  const [certStudentId, setCertStudentId] = useState('');
   const [certTitle, setCertTitle] = useState('Course Completion / Bonafide Certificate');
   const [certMethod, setCertMethod] = useState<'Template' | 'Uploaded'>('Template');
   const [certFileName, setCertFileName] = useState('');
@@ -147,15 +364,15 @@ export default function AdminDashboardPage() {
   const [editStuEmail, setEditStuEmail] = useState('');
   const [editStuMobile, setEditStuMobile] = useState('');
   const [editStuGuardian, setEditStuGuardian] = useState('');
-  const [editStuBranchId, setEditStuBranchId] = useState('br-cse');
-  const [editStuSemId, setEditStuSemId] = useState('sem-1');
-  const [editStuBatchId, setEditStuBatchId] = useState('bat-cse-sem1-a');
+  const [editStuBranchId, setEditStuBranchId] = useState('');
+  const [editStuSemId, setEditStuSemId] = useState('');
+  const [editStuBatchId, setEditStuBatchId] = useState('');
 
   // Faculty creation
   const [newFacName, setNewFacName] = useState('');
   const [newFacEmail, setNewFacEmail] = useState('');
   const [newFacDesig, setNewFacDesig] = useState('Assistant Professor');
-  const [newFacDeptId, setNewFacDeptId] = useState(state.departments[0]?.id ?? 'dept-cse');
+  const [newFacDeptId, setNewFacDeptId] = useState('');
 
   // Department creation
   const [newDeptCode, setNewDeptCode] = useState('');
@@ -164,15 +381,15 @@ export default function AdminDashboardPage() {
   // Academic subject & curriculum / elective / Sem 8 management
   const [newSubCode, setNewSubCode] = useState('');
   const [newSubName, setNewSubName] = useState('');
-  const [newSubSemId, setNewSubSemId] = useState('sem-5');
+  const [newSubSemId, setNewSubSemId] = useState('');
   const [newSubElective, setNewSubElective] = useState(false);
-  const [newGrpCurSemId, setNewGrpCurSemId] = useState('csem-5');
+  const [newGrpCurSemId, setNewGrpCurSemId] = useState('');
   const [newGrpName, setNewGrpName] = useState('');
   const [newGrpMin, setNewGrpMin] = useState(1);
   const [newGrpMax, setNewGrpMax] = useState(1);
-  const [newOptGroupId, setNewOptGroupId] = useState(state.electiveGroups?.[0]?.id ?? 'egrp-sem5-1');
-  const [newOptSubId, setNewOptSubId] = useState('sub-sem5-cloud');
-  const [newOptFacId, setNewOptFacId] = useState(state.faculty[0]?.id ?? 'fac-1');
+  const [newOptGroupId, setNewOptGroupId] = useState('');
+  const [newOptSubId, setNewOptSubId] = useState('');
+  const [newOptFacId, setNewOptFacId] = useState('');
   const [newOptCap, setNewOptCap] = useState(40);
   const [projSupMap, setProjSupMap] = useState<Record<string, string>>({});
   const [internSupMap, setInternSupMap] = useState<Record<string, string>>({});
@@ -185,19 +402,19 @@ export default function AdminDashboardPage() {
   const [newRoomCols, setNewRoomCols] = useState(6);
 
   // Faculty allocation form
-  const [allocFacId, setAllocFacId] = useState('fac-2');
-  const [allocSubId, setAllocSubId] = useState('sub-cloud');
-  const [allocBatchId, setAllocBatchId] = useState('bat-cse-a');
+  const [allocFacId, setAllocFacId] = useState('');
+  const [allocSubId, setAllocSubId] = useState('');
+  const [allocBatchId, setAllocBatchId] = useState('');
 
   // Request review remarks
   const [reqRemarks, setReqRemarks] = useState<Record<string, string>>({});
 
   // Class Timetable Studio state
-  const [ttVersionId, setTtVersionId] = useState<string>(state.classTimetableVersions?.[0]?.id ?? '');
-  const [ttBatchId, setTtBatchId] = useState<string>(state.batches[0]?.id ?? 'bat-cse-a');
+  const [ttVersionId, setTtVersionId] = useState<string>('');
+  const [ttBatchId, setTtBatchId] = useState<string>('');
   const [ttDay, setTtDay] = useState<ClassTimetableEntry['dayOfWeek']>('Monday');
-  const [ttSubId, setTtSubId] = useState<string>(state.subjects[0]?.id ?? 'sub-dbms');
-  const [ttFacId, setTtFacId] = useState<string>(state.faculty[0]?.id ?? 'fac-1');
+  const [ttSubId, setTtSubId] = useState<string>('');
+  const [ttFacId, setTtFacId] = useState<string>('');
   const [ttRoom, setTtRoom] = useState<string>('A-204');
   const [ttClassType, setTtClassType] = useState<ClassTimetableEntry['classType']>('THEORY');
   const [ttPeriods, setTtPeriods] = useState<number[]>([1]);
@@ -240,7 +457,606 @@ export default function AdminDashboardPage() {
   const [circSemesterId, setCircSemesterId] = useState('all');
   const [circBatchId, setCircBatchId] = useState('all');
 
-  const handlePublishCircular = (e: React.FormEvent) => {
+  const reloadAdminData = useCallback(async () => {
+    try {
+      const [
+        masterRes,
+        deptsRes,
+        batchesRes,
+        studentsRes,
+        facultyRes,
+        allocsRes,
+        currRes,
+        electivesRes,
+        projectsRes,
+        internshipsRes,
+        roomsRes,
+        ttPeriodsRes,
+        ttVersionsRes,
+        ttChangesRes,
+        attSessionsRes,
+        attShortagesRes,
+        attCorrectionsRes,
+        requestsRes,
+        certsRes,
+        importsRes,
+        rollCfgRes,
+        feesRes,
+        usersRes,
+        settingsRes,
+        notifsRes,
+        auditsRes,
+        asgnOverviewRes,
+        examsRes,
+      ] = await Promise.allSettled([
+        fetchMasterRefsApi(),
+        listDepartmentsApi(),
+        listBatchesApi(),
+        listStudentsAdminApi(200),
+        listFacultyAdminApi(),
+        listFacultyAllocationsAdminApi(),
+        listCurriculumStructuresApi(),
+        listElectiveOverviewApi(),
+        listMajorProjectsAdminApi(),
+        listInternshipsAdminApi(),
+        listExamRoomsApi(),
+        listTimetablePeriodsApi(),
+        listClassTimetableVersionsApi(),
+        listTimetableChangeRequestsApi(),
+        listAttendanceSessionsApi(),
+        listAttendanceShortagesAdminApi(),
+        listAttendanceCorrectionsApi(),
+        listStudentRequestsAdminApi(),
+        listAllCertificatesAdminApi(),
+        listStudentImportBatchesApi(),
+        listRollConfigsApi(),
+        listStudentFeesAdminApi(),
+        listAdminUsersApi(),
+        getInstitutionSettingsApi(),
+        fetchBackendNotificationsApi(),
+        listAuditLogsApi(),
+        getAdminAssignmentsOverviewApi(),
+        listBackendExaminationsApi(),
+      ]);
+
+      const master = masterRes.status === 'fulfilled' ? masterRes.value : null;
+      const depts = deptsRes.status === 'fulfilled' ? deptsRes.value : [];
+      const batches = batchesRes.status === 'fulfilled' ? batchesRes.value : [];
+      const studentsRaw = studentsRes.status === 'fulfilled' ? studentsRes.value.data : [];
+      const facultyRaw = facultyRes.status === 'fulfilled' ? facultyRes.value : [];
+      const allocsRaw = allocsRes.status === 'fulfilled' ? allocsRes.value : [];
+      const currRaw = currRes.status === 'fulfilled' ? currRes.value : [];
+      const electivesRaw = electivesRes.status === 'fulfilled' ? electivesRes.value : null;
+      const projectsRaw = projectsRes.status === 'fulfilled' ? projectsRes.value : [];
+      const internshipsRaw = internshipsRes.status === 'fulfilled' ? internshipsRes.value : [];
+      const roomsRaw = roomsRes.status === 'fulfilled' ? roomsRes.value : [];
+      const ttPeriodsRaw = ttPeriodsRes.status === 'fulfilled' ? ttPeriodsRes.value : [];
+      const ttVersionsRaw = ttVersionsRes.status === 'fulfilled' ? ttVersionsRes.value : [];
+      const ttChangesRaw = ttChangesRes.status === 'fulfilled' ? ttChangesRes.value : [];
+      const attSessionsRaw = attSessionsRes.status === 'fulfilled' ? attSessionsRes.value : [];
+      const attShortagesRaw = attShortagesRes.status === 'fulfilled' ? attShortagesRes.value : [];
+      const attCorrectionsRaw = attCorrectionsRes.status === 'fulfilled' ? attCorrectionsRes.value : [];
+      const requestsRaw = requestsRes.status === 'fulfilled' ? requestsRes.value : [];
+      const certsRaw = certsRes.status === 'fulfilled' ? certsRes.value : [];
+      const importsRaw = importsRes.status === 'fulfilled' ? importsRes.value : [];
+      const rollCfgRaw = rollCfgRes.status === 'fulfilled' ? rollCfgRes.value : [];
+      const feesRaw = feesRes.status === 'fulfilled' ? feesRes.value : [];
+      const usersRaw = usersRes.status === 'fulfilled' ? usersRes.value : [];
+      const settingsRaw = settingsRes.status === 'fulfilled' ? settingsRes.value : [];
+      const notifsRaw = notifsRes.status === 'fulfilled' ? notifsRes.value : [];
+      const auditsRaw = auditsRes.status === 'fulfilled' ? auditsRes.value : [];
+      const asgnOverview = asgnOverviewRes.status === 'fulfilled' ? asgnOverviewRes.value : [];
+      const examsRaw = examsRes.status === 'fulfilled' ? examsRes.value : [];
+
+      const settingMap = Object.fromEntries(settingsRaw.map((s) => [s.key, s.value]));
+      const nextSettings: InstitutionSettings = {
+        ...EMPTY_ADMIN_STATE.settings,
+        institutionName: String(settingMap.institutionName ?? EMPTY_ADMIN_STATE.settings.institutionName),
+        academicYear: master?.academicYears.find((a) => a.isCurrent)?.label ?? EMPTY_ADMIN_STATE.settings.academicYear,
+        minAttendancePct: Number(settingMap['attendance.minAttendancePct'] ?? settingMap.minAttendancePct ?? 75),
+        condonationThresholdPct: Number(settingMap['attendance.condonationMinPct'] ?? 65),
+        roundingMethod: (settingMap.roundingMethod as InstitutionSettings['roundingMethod']) ?? 'Round Nearest',
+        facultyDirectCorrection: Boolean(settingMap.facultyDirectCorrection ?? false),
+        editWindowHours: Number(settingMap.editWindowHours ?? 48),
+        overallCalculationMethod: (settingMap['attendance.overallCalculationMethod'] as 'WEIGHTED' | 'SIMPLE_AVERAGE') ?? 'WEIGHTED',
+        practicalCountingMode: (settingMap['attendance.practicalCountingMode'] as 'PERIOD_WISE' | 'SESSION_WISE') ?? 'PERIOD_WISE',
+        autoLockEnabled: Boolean(settingMap['attendance.autoLockEnabled'] ?? false),
+        autoLockAfterHours: Number(settingMap['attendance.autoLockAfterHours'] ?? 72),
+        examFeeAmount: Math.round(Number(settingMap['fees.examFeePaise'] ?? 250000) / 100),
+        condonationFeeAmount: Math.round(Number(settingMap['fees.condonationFeePaise'] ?? 150000) / 100),
+        revaluationFeeAmount: Math.round(Number(settingMap['fees.revaluationFeePaise'] ?? 150000) / 100),
+        revaluationWindowDays: Number(settingMap['exams.revaluationWindowDays'] ?? 7),
+        notificationChannels: (settingMap['notifications.channels'] as NotificationChannelsConfig) ?? { IN_APP: true, EMAIL: false, SMS: false, PUSH: false },
+        attendanceStatusConfigs: (settingMap['attendance.statusConfigs'] as AttendanceStatusConfig[]) ?? DEFAULT_ATTENDANCE_STATUS_CONFIGS,
+        gradeBands: (settingMap['grading.gradeBands'] as GradeBand[]) ?? DEFAULT_GRADE_BANDS,
+      };
+
+      const normStudents: Student[] = studentsRaw.map((s) => ({
+        id: s.id,
+        rollNumber: s.rollNumber,
+        registrationNumber: s.registrationNumber,
+        admissionNumber: s.admissionNumber ?? undefined,
+        name: s.name,
+        institutionalEmail: s.institutionalEmail,
+        personalEmail: s.personalEmail ?? '',
+        mobile: s.mobile,
+        emergencyContactName: s.emergencyContactName,
+        emergencyContactRelation: s.emergencyContactRelation,
+        emergencyContactNumber: s.emergencyContactNumber,
+        address: s.address,
+        aadhaarMasked: s.aadhaarMasked,
+        departmentId: s.departmentId,
+        courseId: s.courseId,
+        branchId: s.branchId,
+        batchId: s.batchId,
+        academicYearId: s.academicYearId,
+        semesterId: s.semesterId,
+        status: toUiStatus(s.status) as StudentLifecycleStatus,
+        enrolledSubjectIds: (s.subjectEnrolments ?? []).filter((e) => e.active).map((e) => e.subjectId),
+        profileHistory: (s.profileHistory ?? []).map((ph) => ({
+          id: ph.id,
+          field: ph.field,
+          previousValue: ph.previousValue,
+          newValue: ph.newValue,
+          modifiedBy: ph.modifiedBy,
+          modifiedAt: ph.modifiedAt,
+        })),
+        statusHistory: [],
+      }));
+
+      const normVersions: ClassTimetableVersion[] = ttVersionsRaw.map((v) => ({
+        id: v.id,
+        academicYearId: v.academicYearId,
+        courseId: v.courseId,
+        branchId: v.branchId,
+        semesterId: v.semesterId,
+        batchId: v.batchId,
+        versionNumber: v.versionNumber,
+        creationMethod: (v.creationMethod as 'MANUAL' | 'AUTO_GENERATED') ?? 'MANUAL',
+        status: toUiStatus(v.status) as ClassTimetableVersion['status'],
+        effectiveFrom: v.effectiveFrom ?? '2026-07-01',
+        effectiveTo: v.effectiveTo ?? '2026-12-20',
+        createdBy: 'Admin',
+        approvedBy: v.approvedBy ?? undefined,
+        publishedAt: v.publishedAt ?? undefined,
+      }));
+
+      const normEntries: ClassTimetableEntry[] = ttVersionsRaw.flatMap((v) =>
+        (v.entries ?? []).map((e) => ({
+          id: e.id,
+          versionId: v.id,
+          subjectId: e.subjectId,
+          facultyId: e.facultyId,
+          batchId: e.batchId ?? v.batchId,
+          roomLabel: e.roomLabel,
+          dayOfWeek: e.dayOfWeek as ClassTimetableEntry['dayOfWeek'],
+          classType: (e.classType as ClassTimetableEntry['classType']) ?? 'THEORY',
+          periodNumbers: e.periodNumbers,
+          startTime: e.startTime ?? '09:00',
+          endTime: e.endTime ?? '10:00',
+        }))
+      );
+
+      const normSessions: AttendanceSession[] = attSessionsRaw.map((sess) => ({
+        id: sess.id,
+        subjectId: sess.subjectId,
+        facultyId: '',
+        batchId: sess.batchId,
+        date: sess.date,
+        period: sess.period,
+        periodCount: sess.periodCount,
+        status: toUiStatus(sess.status) as AttendanceSession['status'],
+        records: Object.fromEntries(sess.records.map((r) => [r.studentId, toUiStatus(r.status) as 'Present' | 'Absent' | 'Late' | 'On Duty' | 'Medical Leave'])),
+      }));
+
+      const normCurrSemesters = currRaw.flatMap((cs) =>
+        cs.semesters.map((s) => ({
+          id: s.id,
+          curriculumStructureId: cs.id,
+          semesterId: s.semesterId,
+          semesterNumber: s.semesterNumber,
+          structureType: s.structureType,
+          hasCoreSubjects: s.hasCoreSubjects,
+          hasElectives: s.hasElectives,
+          hasMajorProject: s.hasMajorProject,
+          hasInternship: s.hasInternship,
+          minElectives: s.minElectives,
+          maxElectives: s.maxElectives,
+          selectionStartDate: s.selectionStartDate ?? undefined,
+          selectionEndDate: s.selectionEndDate ?? undefined,
+          changeDeadlineDate: s.changeDeadlineDate ?? undefined,
+        }))
+      );
+
+      const normElectiveGroups: ElectiveGroup[] = (electivesRaw?.groups ?? []).map((g) => ({
+        id: g.id,
+        curriculumSemesterId: '',
+        academicYearId: '',
+        courseId: '',
+        branchId: '',
+        semesterId: g.semesterId ?? '',
+        name: g.name,
+        minSelections: g.minSelections,
+        maxSelections: g.maxSelections,
+        isActive: true,
+      }));
+      const normElectiveOptions: ElectiveOption[] = (electivesRaw?.groups ?? []).flatMap((g) =>
+        g.options.map((o) => ({
+          id: o.id,
+          electiveGroupId: g.id,
+          subjectId: o.subjectId,
+          facultyId: o.faculty?.id,
+          maxCapacity: o.maxCapacity ?? undefined,
+          prerequisiteSubjectIds: [],
+          isActive: true,
+        }))
+      );
+      const normElectiveChanges: ElectiveChangeRequest[] = (electivesRaw?.changeRequests ?? []).map((r) => ({
+        id: r.id,
+        studentId: r.student?.id ?? '',
+        semesterId: '',
+        currentSubjectId: r.currentSubjectId,
+        requestedSubjectId: r.requestedSubjectId,
+        reason: r.reason,
+        status: toUiStatus(r.status) as 'Pending' | 'Approved' | 'Rejected',
+        submittedAt: r.submittedAt,
+      }));
+
+      setAssignmentOverview(asgnOverview);
+      setShortageRows(
+        attShortagesRaw.map((row) => {
+          const matchedStu = normStudents.find((s) => s.id === row.studentId);
+          return {
+            student: {
+              id: row.studentId,
+              rollNumber: row.rollNumber,
+              name: row.studentName,
+              batchId: matchedStu?.batchId ?? '',
+            },
+            subject: { id: row.subjectId, code: row.subjectCode, name: row.subjectName },
+            attended: row.attended,
+            conducted: row.conducted,
+            pct: row.percentage,
+          };
+        })
+      );
+
+      setLiveState({
+        ...EMPTY_ADMIN_STATE,
+        departments: depts.map((d) => ({ ...d, status: 'Active' as const })),
+        academicYears: master?.academicYears ?? [],
+        courses: master?.courses ?? [],
+        branches: master?.branches ?? [],
+        semesters: master?.semesters ?? [],
+        batches,
+        subjects: master?.subjects ?? [],
+        students: normStudents,
+        studentImportBatches: importsRaw.map((b) => ({
+          id: b.id,
+          fileName: b.fileName,
+          uploadedBy: b.uploadedBy,
+          uploadedAt: b.uploadedAt.slice(0, 16).replace('T', ' '),
+          totalRows: b.totalRows,
+          validCount: b.validCount,
+          failedCount: b.failedCount,
+          importedCount: b.importedCount,
+          status: b.status,
+          errors: b.errors.map((e) => ({ rowNumber: e.rowNumber, field: e.field, message: e.message })),
+        })),
+        rollNumberConfigs: rollCfgRaw.map((c): RollNumberConfig => ({
+          id: c.id,
+          academicYearId: c.academicYearId,
+          courseId: c.courseId,
+          branchId: c.branchId,
+          prefix: c.prefix,
+          yearCode: c.yearCode,
+          branchCode: c.branchCode,
+          sequenceLength: c.sequenceLength,
+          nextSequence: c.nextSequence,
+          suffix: c.suffix ?? undefined,
+          active: true,
+        })),
+        faculty: facultyRaw.map((f) => ({ ...f, status: toUiStatus(f.status) as 'Active' | 'Inactive' })),
+        facultyAllocations: allocsRaw.map((a) => ({
+          id: a.id,
+          facultyId: a.facultyId,
+          subjectId: a.subjectId,
+          courseId: '',
+          branchId: a.branchId,
+          academicYearId: '',
+          semesterId: a.semesterId,
+          batchId: a.batchId,
+          className: a.className,
+          status: 'Active',
+          effectiveFrom: '2026-07-01',
+        })),
+        curriculumStructures: currRaw.map((c) => ({
+          id: c.id,
+          academicYearId: c.academicYearId,
+          courseId: c.courseId,
+          branchId: c.branchId ?? undefined,
+          regulationName: c.regulationName,
+          name: c.name,
+          isActive: true,
+        })),
+        curriculumSemesters: normCurrSemesters,
+        electiveGroups: normElectiveGroups,
+        electiveOptions: normElectiveOptions,
+        electiveChangeRequests: normElectiveChanges,
+        majorProjects: projectsRaw.map((p) => ({
+          id: p.id,
+          studentId: p.student.id,
+          academicYearId: '',
+          semesterId: '',
+          title: p.title,
+          description: '',
+          status: toUiStatus(p.status) as 'Submitted' | 'Approved',
+          maxMarks: 100,
+          submittedAt: '',
+        })),
+        projectSupervisors: projectsRaw.flatMap((p) =>
+          p.supervisors.map((s) => ({
+            id: `${p.id}-${s.facultyId}`,
+            majorProjectId: p.id,
+            facultyId: s.facultyId,
+            assignedBy: 'Admin',
+            assignedAt: '',
+            isActive: s.isActive,
+          }))
+        ),
+        internshipRecords: internshipsRaw.map((i) => ({
+          id: i.id,
+          studentId: i.student.id,
+          academicYearId: '',
+          semesterId: '',
+          organizationName: i.organizationName,
+          roleTitle: i.roleTitle,
+          startDate: '',
+          endDate: '',
+          durationWeeks: i.durationWeeks,
+          status: toUiStatus(i.status) as 'Submitted' | 'Approved' | 'Evaluated',
+          maxMarks: 100,
+        })),
+        internshipSupervisors: internshipsRaw.flatMap((i) =>
+          i.supervisors.map((s) => ({
+            id: `${i.id}-${s.facultyId}`,
+            internshipRecordId: i.id,
+            facultyId: s.facultyId,
+            assignedBy: 'Admin',
+            assignedAt: '',
+            isActive: s.isActive,
+          }))
+        ),
+        examRooms: roomsRaw.map((r) => ({
+          id: r.id,
+          roomNumber: r.roomNumber,
+          building: r.building,
+          floor: r.floor ?? 'Floor 1',
+          rowsCount: r.rowsCount,
+          columnsCount: r.columnsCount,
+          capacity: r.capacity,
+          accessible: true,
+          status: r.status as 'Available' | 'Maintenance',
+        })),
+        timetablePeriods: ttPeriodsRaw.map((p): TimetablePeriod => ({
+          id: p.id,
+          periodNumber: p.periodNumber,
+          name: p.name ?? p.label ?? `Period ${p.periodNumber}`,
+          startTime: p.startTime,
+          endTime: p.endTime,
+          periodType: p.periodType === 'BREAK' ? 'BREAK' : 'CLASS',
+        })),
+        classTimetableVersions: normVersions,
+        classTimetableEntries: normEntries,
+        timetableChangeRequests: ttChangesRaw.map((r) => ({
+          id: r.id,
+          entryId: r.entryId,
+          requestedBy: r.entry?.subject?.code ? `${r.entry.subject.code} Faculty` : 'Faculty',
+          proposedDay: r.proposedDay as ClassTimetableEntry['dayOfWeek'],
+          proposedPeriods: r.proposedPeriods,
+          proposedRoom: r.proposedRoom,
+          reason: r.reason,
+          status: toUiStatus(r.status) as 'Pending' | 'Approved' | 'Rejected',
+        })),
+        attendanceSessions: normSessions,
+        attendanceCorrections: attCorrectionsRaw.map((c) => ({
+          id: c.id,
+          sessionId: c.sessionId,
+          studentId: c.studentId,
+          subjectId: c.subjectId ?? c.subject?.id ?? '',
+          originalStatus: toUiStatus(c.originalStatus) as 'Present' | 'Absent',
+          correctedStatus: toUiStatus(c.correctedStatus) as 'Present' | 'Absent',
+          reason: c.reason,
+          requestedBy: c.requestedBy ?? 'Faculty',
+          requestedAt: c.requestedAt ?? c.session?.date ?? '',
+          status: toUiStatus(c.status) as 'Pending' | 'Approved' | 'Rejected',
+        })),
+        studentRequests: requestsRaw.map((r) => ({
+          id: r.id,
+          studentId: r.studentId,
+          type: r.type === 'CONDONATION' ? 'Condonation' : 'Elective Change',
+          examId: r.examId ?? undefined,
+          currentSubjectId: undefined,
+          requestedSubjectId: undefined,
+          reason: r.reason,
+          status: toUiStatus(r.status) as 'Pending' | 'Approved' | 'Rejected',
+          submittedAt: r.submittedAt.slice(0, 10),
+        })),
+        certificates: certsRaw.map((c) => ({
+          id: c.id,
+          studentId: c.studentId,
+          title: c.title,
+          type: c.type,
+          certificateNo: c.certificateNo,
+          issuedAt: c.issuedAt,
+          source: (c.source as 'Template' | 'Uploaded') ?? 'Template',
+          fileName: c.fileName,
+          signedUrl: c.signedUrl ?? undefined,
+        })),
+        studentFeeRecords: feesRaw.map((f) => ({
+          id: f.id,
+          studentId: f.studentId,
+          feeStructureId: f.feeStructureId,
+          feeName: f.feeName,
+          category: (toUiStatus(f.category) as 'Semester Fee') ?? 'Semester Fee',
+          academicYearId: '',
+          semesterId: '',
+          assignedAmount: Math.round(f.assignedPaise / 100),
+          paidAmount: Math.round(f.paidPaise / 100),
+          outstandingAmount: Math.round(f.outstandingPaise / 100),
+          dueDate: f.dueDate,
+          status: toUiStatus(f.status) as 'Paid' | 'Unpaid' | 'Partial',
+          createdAt: '',
+        })),
+        users: usersRaw.map((u) => ({
+          id: u.id,
+          email: u.email,
+          name: u.name,
+          role: (u.role === 'COLLEGE_ADMIN' || u.role === 'SUPER_ADMIN'
+            ? 'admin'
+            : u.role === 'EXAMINATION'
+            ? 'exam'
+            : u.role === 'ACCOUNTS'
+            ? 'accounts'
+            : u.role === 'FACULTY'
+            ? 'faculty'
+            : 'student') as Role,
+          password: '',
+          refId: u.id,
+          active: u.active,
+          permissions: u.permissions ?? [],
+        })),
+        settings: nextSettings,
+        notifications: notifsRaw.map((n): NotificationItem => ({
+          id: n.id,
+          title: n.title,
+          message: n.message,
+          type: (toUiStatus(n.type) as NotificationItem['type']) || 'General',
+          targetRoles: ['admin'],
+          createdBy: n.createdBy,
+          createdAt: n.createdAt.slice(0, 16).replace('T', ' '),
+          readBy: n.read && currentUser ? [currentUser.id] : [],
+        })),
+        auditLogs: auditsRaw.map((a): AuditLog => ({
+          id: a.id,
+          timestamp: a.timestamp.slice(0, 16).replace('T', ' '),
+          actor: a.actorName,
+          role: a.role,
+          action: a.action,
+          module: a.module,
+          details: a.details,
+        })),
+        examinations: examsRaw.map((e) => ({
+          id: e.id,
+          name: e.name,
+          type: (e.type === 'SUPPLEMENTARY' ? 'Supplementary' : 'Regular') as 'Regular' | 'Supplementary',
+          academicYearId: e.academicYearId,
+          semesterId: e.semesterId,
+          courseId: e.courseId,
+          branchId: e.branchId,
+          subjectIds: (e.subjects ?? []).map((s) => s.subjectId),
+          regStart: e.regStart,
+          regEnd: e.regEnd,
+          examStart: e.examStart,
+          examEnd: e.examEnd,
+          shifts: ['Morning (09:30 - 12:30)'],
+          minAttendancePct: e.minAttendancePct ?? 75,
+          condonationAllowed: e.condonationAllowed ?? true,
+          condonationFeeAmount: Math.round((e.condonationFeePaise ?? 0) / 100),
+          examFeeAmount: Math.round((e.examFeePaise ?? 0) / 100),
+          status: toUiStatus(e.status) as 'Draft' | 'Registration Open' | 'Completed',
+        })),
+      });
+
+      setMinAtt(nextSettings.minAttendancePct);
+      setCondPct(nextSettings.condonationThresholdPct);
+      setRounding(nextSettings.roundingMethod);
+      setDirectCorr(nextSettings.facultyDirectCorrection);
+      setEditWinHours(nextSettings.editWindowHours ?? 48);
+      setOverallCalc(nextSettings.overallCalculationMethod ?? 'WEIGHTED');
+      setPracticalMode(nextSettings.practicalCountingMode ?? 'PERIOD_WISE');
+      setAutoLockOn(nextSettings.autoLockEnabled ?? false);
+      setAutoLockHrs(nextSettings.autoLockAfterHours ?? 72);
+      setStatusConfigs(nextSettings.attendanceStatusConfigs ?? DEFAULT_ATTENDANCE_STATUS_CONFIGS);
+      setExamFeeAmt(nextSettings.examFeeAmount ?? 2500);
+      setCondFeeAmt(nextSettings.condonationFeeAmount ?? 1500);
+      setRevalFeeAmt(nextSettings.revaluationFeeAmount ?? 1500);
+      setRevalWindowDays(nextSettings.revaluationWindowDays ?? 7);
+      setChannelCfg(nextSettings.notificationChannels ?? { IN_APP: true, EMAIL: false, SMS: false, PUSH: false });
+      setBandsText(JSON.stringify(nextSettings.gradeBands ?? DEFAULT_GRADE_BANDS, null, 2));
+
+      if (rollCfgRaw[0]) {
+        setCfgPrefix(rollCfgRaw[0].prefix);
+        setCfgYear(rollCfgRaw[0].yearCode);
+        setCfgBranch(rollCfgRaw[0].branchCode);
+        setCfgSeqLen(rollCfgRaw[0].sequenceLength);
+        setCfgNextSeq(rollCfgRaw[0].nextSequence);
+        setCfgSuffix(rollCfgRaw[0].suffix ?? '');
+      }
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Unable to load admin workspace from backend.');
+    }
+  }, [currentUser]);
+
+  useEffect(() => {
+    void reloadAdminData();
+  }, [reloadAdminData]);
+
+  useEffect(() => {
+    if (!newStuBranchId && state.branches[0]) setNewStuBranchId(state.branches[0].id);
+    if (!enrolStuId && state.students[0]) setEnrolStuId(state.students[0].id);
+    if (!enrolSemId && state.semesters[0]) setEnrolSemId(state.semesters[0].id);
+    if (!enrolBatchId && state.batches[0]) setEnrolBatchId(state.batches[0].id);
+    if (!certStudentId && state.students[0]) setCertStudentId(state.students[0].id);
+    if (!newFacDeptId && state.departments[0]) setNewFacDeptId(state.departments[0].id);
+    if (!newSubSemId && (state.semesters.find((s) => s.number === 5) ?? state.semesters[0])) {
+      setNewSubSemId((state.semesters.find((s) => s.number === 5) ?? state.semesters[0]).id);
+    }
+    const elecSem = (state.curriculumSemesters ?? []).find((cs) => cs.hasElectives);
+    if (!newGrpCurSemId && elecSem) setNewGrpCurSemId(elecSem.id);
+    if (!newOptGroupId && (state.electiveGroups ?? [])[0]) setNewOptGroupId((state.electiveGroups ?? [])[0].id);
+    const elecSub = state.subjects.find((s) => s.isElective) ?? state.subjects[0];
+    if (!newOptSubId && elecSub) setNewOptSubId(elecSub.id);
+    if (!newOptFacId && state.faculty[0]) setNewOptFacId(state.faculty[0].id);
+    if (!allocFacId && state.faculty[0]) setAllocFacId(state.faculty[0].id);
+    if (!allocSubId && state.subjects[0]) setAllocSubId(state.subjects[0].id);
+    if (!allocBatchId && state.batches[0]) setAllocBatchId(state.batches[0].id);
+    if (!ttVersionId && state.classTimetableVersions[0]) setTtVersionId(state.classTimetableVersions[0].id);
+    if (!ttBatchId && state.batches[0]) setTtBatchId(state.batches[0].id);
+    if (!ttSubId && state.subjects[0]) setTtSubId(state.subjects[0].id);
+    if (!ttFacId && state.faculty[0]) setTtFacId(state.faculty[0].id);
+  }, [
+    state.branches,
+    state.students,
+    state.semesters,
+    state.batches,
+    state.departments,
+    state.curriculumSemesters,
+    state.electiveGroups,
+    state.subjects,
+    state.faculty,
+    state.classTimetableVersions,
+    newStuBranchId,
+    enrolStuId,
+    enrolSemId,
+    enrolBatchId,
+    certStudentId,
+    newFacDeptId,
+    newSubSemId,
+    newGrpCurSemId,
+    newOptGroupId,
+    newOptSubId,
+    newOptFacId,
+    allocFacId,
+    allocSubId,
+    allocBatchId,
+    ttVersionId,
+    ttBatchId,
+    ttSubId,
+    ttFacId,
+  ]);
+
+  const handlePublishCircular = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!circTitle.trim() || !circMessage.trim()) {
       setToast('Circular title and message are required.');
@@ -250,62 +1066,44 @@ export default function AdminDashboardPage() {
       setToast('Select at least one target role.');
       return;
     }
-    const circular: NotificationItem = {
-      id: uid('notif'),
-      type: circType,
-      title: circTitle.trim(),
-      message: circMessage.trim(),
-      createdBy: currentUser?.name ?? 'Admin',
-      createdAt: new Date().toISOString(),
-      readBy: [],
-      targetRoles: circRoles,
-      ...(circCourseId !== 'all' ? { targetCourseId: circCourseId } : {}),
-      ...(circBranchId !== 'all' ? { targetBranchId: circBranchId } : {}),
-      ...(circSemesterId !== 'all' ? { targetSemesterId: circSemesterId } : {}),
-      ...(circBatchId !== 'all' ? { targetBatchId: circBatchId } : {}),
-    };
-    updateState((prev) => ({
-      ...prev,
-      notifications: [circular, ...prev.notifications],
-      auditLogs: [
-        {
-          id: uid('aud'),
-          timestamp: new Date().toISOString(),
-          actor: currentUser?.name ?? 'Admin',
-          role: 'admin',
-          action: 'PUBLISH_CIRCULAR',
-          module: 'Notifications',
-          details: `"${circular.title}" → roles [${circRoles.join(', ')}]` +
-            (circCourseId !== 'all' || circBranchId !== 'all' || circSemesterId !== 'all' || circBatchId !== 'all'
-              ? ' with academic scope'
-              : ' (institution-wide)'),
-        },
-        ...prev.auditLogs,
-      ],
-    }));
-    setCircTitle('');
-    setCircMessage('');
-    setCircType('General');
-    setCircRoles(['student']);
-    setCircCourseId('all');
-    setCircBranchId('all');
-    setCircSemesterId('all');
-    setCircBatchId('all');
-    const delivery = dispatchNotification(circular.id);
-    setToast(`Circular published to ${circRoles.join(', ')}${circCourseId !== 'all' || circBranchId !== 'all' || circSemesterId !== 'all' || circBatchId !== 'all' ? ' (scoped audience)' : ''} — ${delivery.delivered} in-app delivery(ies) recorded, ${delivery.skipped} skipped (no external providers).`);
+    try {
+      const typeMap: Record<NotificationItem['type'], 'GENERAL' | 'EXAM' | 'FEE' | 'ATTENDANCE' | 'DOCUMENT'> = {
+        General: 'GENERAL',
+        Exam: 'EXAM',
+        Fee: 'FEE',
+        Attendance: 'ATTENDANCE',
+        Document: 'DOCUMENT',
+        Certificate: 'DOCUMENT',
+      };
+      const res = (await createCircularApi({
+        title: circTitle.trim(),
+        message: circMessage.trim(),
+        type: typeMap[circType] ?? 'GENERAL',
+        targetRoles: circRoles.map(toBackendRole),
+        ...(circCourseId !== 'all' ? { targetCourseId: circCourseId } : {}),
+        ...(circBranchId !== 'all' ? { targetBranchId: circBranchId } : {}),
+        ...(circSemesterId !== 'all' ? { targetSemesterId: circSemesterId } : {}),
+        ...(circBatchId !== 'all' ? { targetBatchId: circBatchId } : {}),
+      })) as { delivery?: { delivered?: number; skipped?: number } };
+      setCircTitle('');
+      setCircMessage('');
+      setCircType('General');
+      setCircRoles(['student']);
+      setCircCourseId('all');
+      setCircBranchId('all');
+      setCircSemesterId('all');
+      setCircBatchId('all');
+      await reloadAdminData();
+      setToast(
+        `Circular published & persisted (${res?.delivery?.delivered ?? 0} in-app delivery(ies), ${res?.delivery?.skipped ?? 0} external channel(s) skipped).`
+      );
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to publish circular.');
+    }
   };
 
-  // Attendance shortages computed across active students
-  const shortageList = state.students
-    .filter((s) => s.status === 'Active')
-    .flatMap((st) =>
-      st.enrolledSubjectIds.map((subId) => {
-        const sub = state.subjects.find((x) => x.id === subId);
-        const att = getStudentSubjectAttendance(st.id, subId);
-        return { student: st, subject: sub, ...att };
-      })
-    )
-    .filter((row) => row.conducted > 0 && row.pct < state.settings.minAttendancePct);
+  // Attendance shortages computed from backend AttendanceService
+  const shortageList = shortageRows;
 
   const pendingCorrections = state.attendanceCorrections.filter((c) => c.status === 'Pending');
   const pendingRequests = state.studentRequests.filter((r) => r.status === 'Pending');
@@ -345,7 +1143,7 @@ export default function AdminDashboardPage() {
     { id: 'academic', label: 'Academic Configuration', icon: <BookOpen className="h-4 w-4" /> },
     { id: 'calendar', label: 'Academic Calendar & Exams', icon: <Calendar className="h-4 w-4" /> },
     { id: 'timetables', label: 'Class Timetables', icon: <Calendar className="h-4 w-4" />, badge: pendingTtRequests.length },
-    { id: 'assignments', label: 'Assignment Oversight', icon: <FileCheck2 className="h-4 w-4" />, badge: (state.assignments ?? []).length },
+    { id: 'assignments', label: 'Assignment Oversight', icon: <FileCheck2 className="h-4 w-4" />, badge: assignmentOverview.length },
     { id: 'allocations', label: 'Faculty Allocation', icon: <UserCheck className="h-4 w-4" /> },
     { id: 'attendance', label: 'Attendance Monitoring', icon: <ClipboardCheck className="h-4 w-4" />, badge: pendingCorrections.length },
     { id: 'requests', label: 'Student Requests', icon: <Inbox className="h-4 w-4" />, badge: pendingRequests.length },
@@ -355,14 +1153,14 @@ export default function AdminDashboardPage() {
     { id: 'settings', label: 'System Settings', icon: <Settings className="h-4 w-4" /> },
   ];
 
-  const handleRegisterStudent = (e: React.FormEvent) => {
+  const handleRegisterStudent = async (e: React.FormEvent) => {
     e.preventDefault();
     const branch = state.branches.find((b) => b.id === newStuBranchId) ?? state.branches[0];
     const course = state.courses.find((c) => c.id === branch?.courseId) ?? state.courses[0];
     const ay = state.academicYears.find((a) => a.isCurrent) ?? state.academicYears[0];
     const targetSemNum = newStuEntryType === 'LATERAL' ? 3 : 1;
     const joiningSem = state.semesters.find((s) => s.number === targetSemNum) ?? state.semesters[0];
-    const semId = joiningSem?.id ?? (newStuEntryType === 'LATERAL' ? 'sem-3' : 'sem-1');
+    const semId = joiningSem?.id ?? '';
     const batch =
       state.batches.find((bt) => bt.branchId === branch?.id && bt.semesterId === semId) ?? state.batches[0];
 
@@ -371,43 +1169,65 @@ export default function AdminDashboardPage() {
       return;
     }
 
-    const res = registerStudentsBatch([
-      {
-        name: newStuName,
-        institutionalEmail: newStuEmail,
-        mobile: newStuMobile,
+    const check = validateStudentRegistrationFields({ name: newStuName, email: newStuEmail, mobile: newStuMobile });
+    if (!check.valid) {
+      setToast(check.message ?? 'Invalid student registration fields.');
+      return;
+    }
+
+    try {
+      await createStudentAdminApi({
+        name: newStuName.trim(),
+        institutionalEmail: newStuEmail.trim().toLowerCase(),
+        mobile: newStuMobile.trim(),
         dateOfBirth: newStuDob,
         gender: newStuGender,
-        admissionNumber: newStuAdmissionNo || undefined,
+        admissionNumber: newStuAdmissionNo.trim() || undefined,
         admissionCategory: newStuEntryType === 'LATERAL' ? 'Lateral Entry' : 'Regular',
-        guardianName: newStuGuardian || undefined,
-        guardianMobile: newStuGuardianMobile || undefined,
-        previousQualification: newStuPrevQual || undefined,
+        guardianName: newStuGuardian.trim() || undefined,
+        guardianMobile: newStuGuardianMobile.trim() || undefined,
+        previousQualification: newStuPrevQual.trim() || undefined,
         departmentId: branch.departmentId,
         courseId: course.id,
         branchId: branch.id,
         batchId: batch.id,
         academicYearId: ay.id,
         semesterId: semId,
-      },
-    ]);
-    if (!res.ok) {
-      setToast(res.message);
-      return;
+        provisionAccount: true,
+      });
+      setNewStuName('');
+      setNewStuEmail('');
+      setNewStuMobile('');
+      setNewStuAdmissionNo('');
+      await reloadAdminData();
+      setToast(`Registered student & provisioned login (Initial password: ${DEFAULT_INITIAL_PASSWORD}).`);
+      setStuView('directory');
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Student registration failed.');
     }
-    setNewStuName('');
-    setNewStuEmail('');
-    setNewStuMobile('');
-    setNewStuAdmissionNo('');
-    setToast(res.message);
-    setStuView('directory');
+  };
+
+  type ValidatedStudentRow = {
+    name: string;
+    institutionalEmail: string;
+    mobile: string;
+    gender?: string;
+    admissionNumber?: string;
+    admissionCategory?: string;
+    departmentId: string;
+    courseId: string;
+    branchId: string;
+    batchId: string;
+    academicYearId: string;
+    semesterId: string;
+    provisionAccount: boolean;
   };
 
   const evaluateStagedStudentRows = (rows: StagedBulkRow[]) => {
     const existingEmails = new Set(state.students.map((s) => s.institutionalEmail.toLowerCase()));
     const seenEmails = new Set<string>();
     const ay = state.academicYears.find((a) => a.isCurrent) ?? state.academicYears[0];
-    const validRows: Parameters<typeof registerStudentsBatch>[0] = [];
+    const validRows: ValidatedStudentRow[] = [];
     const errors: { rowNumber: number; field: string; message: string; name?: string; email?: string }[] = [];
     const rowStatus = new Map<number, { valid: boolean; error?: string }>();
 
@@ -448,6 +1268,7 @@ export default function AdminDashboardPage() {
         batchId: bat.id,
         academicYearId: ay.id,
         semesterId: sem.id,
+        provisionAccount: true,
       });
     });
 
@@ -492,23 +1313,30 @@ export default function AdminDashboardPage() {
     }
   };
 
-  const handleConfirmBulkStudentImport = () => {
+  const handleConfirmBulkStudentImport = async () => {
     if (!stuBulkPreview) return;
     const evaluated = evaluateStagedStudentRows(stuBulkPreview.rows);
     if (evaluated.validRows.length === 0) {
       setToast('No valid student rows to approve. Fix errors in the staging table or remove invalid rows.');
       return;
     }
-    const res = registerStudentsBatch(evaluated.validRows, {
-      fileName: stuBulkPreview.fileName,
-      totalRows: stuBulkPreview.rows.length,
-      preErrors: evaluated.errors,
-    });
-    setStuBulkPreview(null);
-    setToast(res.message);
+    try {
+      const validated = await validateStudentImportApi({
+        fileName: stuBulkPreview.fileName,
+        rows: evaluated.validRows,
+      });
+      const confirmed = await confirmStudentImportApi(validated.batch.id, validated.validRows);
+      setStuBulkPreview(null);
+      await reloadAdminData();
+      setToast(
+        `Bulk import confirmed: ${confirmed.batch.importedCount} student(s) provisioned in PostgreSQL (${confirmed.batch.failedCount} failed).`
+      );
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Bulk student import failed.');
+    }
   };
 
-  const handleSaveRollNumberConfig = (e: React.FormEvent) => {
+  const handleSaveRollNumberConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!cfgPrefix.trim() || !cfgBranch.trim() || cfgSeqLen < 1 || cfgNextSeq < 1) {
       setToast('Provide valid roll number prefix, branch code, and positive sequence numbers.');
@@ -519,34 +1347,31 @@ export default function AdminDashboardPage() {
     const crs = state.courses.find((c) => c.id === br?.courseId) ?? state.courses[0];
     if (!br || !ay || !crs) return;
 
-    updateState((prev) => ({
-      ...prev,
-      rollNumberConfigs: [
-        {
-          id: defaultRollCfg?.id ?? uid('rnc'),
-          academicYearId: ay.id,
-          courseId: crs.id,
-          branchId: br.id,
-          prefix: cfgPrefix.trim().toUpperCase(),
-          yearCode: cfgYear.trim(),
-          branchCode: cfgBranch.trim().toUpperCase(),
-          sequenceLength: Number(cfgSeqLen),
-          nextSequence: Number(cfgNextSeq),
-          suffix: cfgSuffix.trim() || undefined,
-          active: true,
-        },
-        ...(prev.rollNumberConfigs ?? []).filter((c) => c.id !== defaultRollCfg?.id),
-      ],
-    }));
-    setToast(
-      `Roll number rule saved. Next generated ID: ${formatRollNumberFromConfig(
-        { prefix: cfgPrefix.trim().toUpperCase(), yearCode: cfgYear.trim(), branchCode: cfgBranch.trim().toUpperCase(), sequenceLength: Number(cfgSeqLen), suffix: cfgSuffix.trim() || undefined },
-        Number(cfgNextSeq)
-      )}`
-    );
+    try {
+      await upsertRollConfigApi({
+        academicYearId: ay.id,
+        courseId: crs.id,
+        branchId: br.id,
+        prefix: cfgPrefix.trim().toUpperCase(),
+        yearCode: cfgYear.trim(),
+        branchCode: cfgBranch.trim().toUpperCase(),
+        sequenceLength: Number(cfgSeqLen),
+        nextSequence: Number(cfgNextSeq),
+        suffix: cfgSuffix.trim() || undefined,
+      });
+      await reloadAdminData();
+      setToast(
+        `Roll number rule saved. Next generated ID: ${formatRollNumberFromConfig(
+          { prefix: cfgPrefix.trim().toUpperCase(), yearCode: cfgYear.trim(), branchCode: cfgBranch.trim().toUpperCase(), sequenceLength: Number(cfgSeqLen), suffix: cfgSuffix.trim() || undefined },
+          Number(cfgNextSeq)
+        )}`
+      );
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to save roll number configuration.');
+    }
   };
 
-  const handleEnrolOrProgressStudent = (e: React.FormEvent) => {
+  const handleEnrolOrProgressStudent = async (e: React.FormEvent) => {
     e.preventDefault();
     const stu = state.students.find((s) => s.id === enrolStuId);
     if (!stu) return;
@@ -558,166 +1383,70 @@ export default function AdminDashboardPage() {
       .filter((s) => s.branchId === stu.branchId && s.semesterId === enrolSemId && !s.isElective)
       .map((s) => s.id);
     const semLabel = state.semesters.find((x) => x.id === enrolSemId)?.label ?? enrolSemId;
-    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
 
-    updateState((prev) => ({
-      ...prev,
-      students: prev.students.map((s) =>
-        s.id === stu.id
-          ? {
-              ...s,
-              semesterId: enrolSemId,
-              batchId: enrolBatchId,
-              enrolledSubjectIds: Array.from(new Set([...s.enrolledSubjectIds, ...coreSubs])),
-              profileHistory: [
-                {
-                  id: uid('ph'),
-                  field: 'Semester Enrolment',
-                  previousValue: prev.semesters.find((x) => x.id === s.semesterId)?.label ?? s.semesterId,
-                  newValue: semLabel,
-                  modifiedBy: currentUser?.name ?? 'Admin',
-                  modifiedAt: ts,
-                },
-                ...s.profileHistory,
-              ],
-            }
-          : s
-      ),
-      auditLogs: [
-        {
-          id: uid('aud'),
-          actor: currentUser?.name ?? 'Admin',
-          role: 'admin',
-          action: 'ACADEMIC_ENROLMENT_UPDATE',
-          module: 'Student Management',
-          details: `Progressed/enrolled ${stu.rollNumber} to ${semLabel}`,
-          timestamp: ts,
-        },
-        ...prev.auditLogs,
-      ],
-    }));
-    setToast(`Updated academic enrolment for ${stu.name} (${semLabel}). Previous academic history preserved.`);
+    try {
+      await enrolStudentAcademicApi(stu.id, {
+        academicYearId: stu.academicYearId,
+        courseId: stu.courseId,
+        branchId: stu.branchId,
+        batchId: enrolBatchId,
+        semesterId: enrolSemId,
+        subjectIds: coreSubs,
+      });
+      await reloadAdminData();
+      setToast(`Updated academic enrolment for ${stu.name} (${semLabel}). Previous academic history preserved.`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to update academic enrolment.');
+    }
   };
 
-  const handleAdminEditStudentDetails = (e: React.FormEvent) => {
+  const handleAdminEditStudentDetails = async (e: React.FormEvent) => {
     e.preventDefault();
     const stu = state.students.find((s) => s.id === inspectStudentId);
     if (!stu) return;
-    if (!editStuName.trim() || !editStuEmail.trim() || !editStuMobile.trim()) {
-      setToast('Name, institutional email, and mobile cannot be empty.');
+    if (!editStuName.trim() || !editStuMobile.trim()) {
+      setToast('Name and mobile cannot be empty.');
       return;
     }
-    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-    const actor = currentUser?.name ?? 'Admin';
     const nextBranch = state.branches.find((b) => b.id === editStuBranchId);
-    const changes: Student['profileHistory'] = [];
-    const recordChange = (field: string, previousValue: string, newValue: string) => {
-      if (previousValue !== newValue) {
-        changes.push({ id: uid('ph'), field, previousValue, newValue, modifiedBy: actor, modifiedAt: ts });
-      }
-    };
-    recordChange('name', stu.name, editStuName.trim());
-    recordChange('institutionalEmail', stu.institutionalEmail, editStuEmail.trim());
-    recordChange('mobile', stu.mobile, editStuMobile.trim());
-    recordChange('guardianName', stu.guardianName ?? '', editStuGuardian.trim());
-    recordChange('branchId', stu.branchId, editStuBranchId);
-    recordChange('semesterId', stu.semesterId, editStuSemId);
-    recordChange('batchId', stu.batchId, editStuBatchId);
-
-    if (changes.length === 0) {
-      setToast('No changes detected on student profile.');
-      return;
+    try {
+      await updateStudentAdminApi(stu.id, {
+        name: editStuName.trim(),
+        mobile: editStuMobile.trim(),
+        branchId: editStuBranchId,
+        courseId: nextBranch?.courseId ?? stu.courseId,
+        departmentId: nextBranch?.departmentId ?? stu.departmentId,
+        semesterId: editStuSemId,
+        batchId: editStuBatchId,
+      });
+      await reloadAdminData();
+      setToast(`Updated student details for ${stu.rollNumber}.`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to update student profile.');
     }
-
-    updateState((prev) => ({
-      ...prev,
-      students: prev.students.map((s) =>
-        s.id === stu.id
-          ? {
-              ...s,
-              name: editStuName.trim(),
-              institutionalEmail: editStuEmail.trim(),
-              mobile: editStuMobile.trim(),
-              guardianName: editStuGuardian.trim() || s.guardianName,
-              branchId: editStuBranchId,
-              courseId: nextBranch?.courseId ?? s.courseId,
-              departmentId: nextBranch?.departmentId ?? s.departmentId,
-              semesterId: editStuSemId,
-              batchId: editStuBatchId,
-              profileHistory: [...changes, ...s.profileHistory],
-            }
-          : s
-      ),
-      users: prev.users.map((u) =>
-        u.refId === stu.id ? { ...u, name: editStuName.trim(), email: editStuEmail.trim() } : u
-      ),
-      auditLogs: [
-        {
-          id: uid('aud'),
-          actor,
-          role: 'admin',
-          action: 'ADMIN_MODIFY_STUDENT_PROFILE',
-          module: 'Students',
-          details: `Updated ${changes.map((c) => c.field).join(', ')} for ${stu.rollNumber}`,
-          timestamp: ts,
-        },
-        ...prev.auditLogs,
-      ],
-    }));
-    setToast(`Updated student details for ${stu.rollNumber} (${changes.length} change(s) audited).`);
   };
 
-  const handleTransitionStudentLifecycle = (e: React.FormEvent) => {
+  const handleTransitionStudentLifecycle = async (e: React.FormEvent) => {
     e.preventDefault();
     const stu = state.students.find((s) => s.id === inspectStudentId);
     if (!stu || !lifecycleReason.trim()) {
       setToast('Mandatory audit reason is required for status transitions.');
       return;
     }
-    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-    const effDate = ts.slice(0, 10);
-    updateState((prev) => ({
-      ...prev,
-      students: prev.students.map((s) =>
-        s.id === stu.id
-          ? {
-              ...s,
-              status: lifecycleNextStatus,
-              statusReason: lifecycleReason.trim(),
-              statusEffectiveDate: effDate,
-              statusHistory: [
-                {
-                  id: uid('sh'),
-                  previousStatus: s.status,
-                  newStatus: lifecycleNextStatus,
-                  effectiveDate: effDate,
-                  reason: lifecycleReason.trim(),
-                  changedBy: currentUser?.name ?? 'Admin',
-                  changedAt: ts,
-                },
-                ...(s.statusHistory ?? []),
-              ],
-            }
-          : s
-      ),
-      auditLogs: [
-        {
-          id: uid('aud'),
-          actor: currentUser?.name ?? 'Admin',
-          role: 'admin',
-          action: 'STUDENT_LIFECYCLE_CHANGE',
-          module: 'Student Management',
-          details: `${stu.rollNumber}: ${stu.status} -> ${lifecycleNextStatus} (${lifecycleReason.trim()})`,
-          timestamp: ts,
-        },
-        ...prev.auditLogs,
-      ],
-    }));
-    setLifecycleReason('');
-    setToast(`Updated ${stu.name} lifecycle status to ${lifecycleNextStatus}. Historical records preserved.`);
+    try {
+      await updateStudentLifecycleStatusApi(stu.id, {
+        status: toBackendLifecycleStatus(lifecycleNextStatus),
+        reason: lifecycleReason.trim(),
+      });
+      setLifecycleReason('');
+      await reloadAdminData();
+      setToast(`Updated ${stu.name} lifecycle status to ${lifecycleNextStatus}. Historical records preserved.`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to update lifecycle status.');
+    }
   };
 
-  const handleIssueCertificate = (e: React.FormEvent) => {
+  const handleIssueCertificate = async (e: React.FormEvent) => {
     e.preventDefault();
     const st = state.students.find((s) => s.id === certStudentId);
     if (!st || !certTitle.trim()) return;
@@ -725,148 +1454,74 @@ export default function AdminDashboardPage() {
       setToast('Provide the certificate PDF/image filename when uploading an existing certificate.');
       return;
     }
-    const certNo = `ASH-CERT-2026-${Math.floor(1000 + Math.random() * 8999)}`;
-    const ts = new Date().toISOString().slice(0, 10);
-    updateState((prev) => ({
-      ...prev,
-      certificates: [
-        {
-          id: uid('cert'),
-          studentId: st.id,
-          title: certTitle.trim(),
-          type: 'Official',
-          certificateNo: certNo,
-          issuedAt: ts,
-          source: certMethod,
-          fileName: certMethod === 'Uploaded' ? certFileName.trim() : `${certNo.toLowerCase()}.pdf`,
-        },
-        ...prev.certificates,
-      ],
-      notifications: [
-        {
-          id: uid('notif'),
-          title: `Certificate Issued: ${certTitle.trim()}`,
-          message: `Certificate ${certNo} (${certMethod}) is now available in your Certificates section.`,
-          type: 'Certificate',
-          targetRoles: ['student'],
-          targetStudentId: st.id,
-          createdBy: currentUser?.name ?? 'Admin',
-          createdAt: ts,
-          readBy: [],
-        },
-        ...prev.notifications,
-      ],
-    }));
-    setCertFileName('');
-    setToast(`${certMethod === 'Uploaded' ? 'Uploaded' : 'Generated'} certificate ${certNo} for ${st.name}.`);
+    try {
+      const created = await issueCertificateAdminApi({
+        studentId: st.id,
+        title: certTitle.trim(),
+        type: 'Official',
+        source: certMethod,
+      });
+      setCertFileName('');
+      await reloadAdminData();
+      setToast(`Issued certificate ${created.certificateNo} (${created.fileName}) for ${st.name}.`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to issue certificate.');
+    }
   };
 
-  const handleAllocateFaculty = (e: React.FormEvent) => {
+  const handleAllocateFaculty = async (e: React.FormEvent) => {
     e.preventDefault();
-    const duplicate = state.facultyAllocations.some(
-      (a) => a.facultyId === allocFacId && a.subjectId === allocSubId && a.batchId === allocBatchId && a.status === 'Active'
-    );
-    if (duplicate) {
-      setToast('Allocation conflict: This faculty is already allocated to this subject and batch.');
+    const batch = state.batches.find((b) => b.id === allocBatchId) ?? state.batches[0];
+    const sub = state.subjects.find((s) => s.id === allocSubId) ?? state.subjects[0];
+    const br = state.branches.find((b) => b.id === (sub?.branchId || batch?.branchId)) ?? state.branches[0];
+    const ay = state.academicYears.find((a) => a.isCurrent) ?? state.academicYears[0];
+    if (!allocFacId || !sub || !batch || !br || !ay) {
+      setToast('Select a valid faculty, subject, and batch.');
       return;
     }
-    const ts = new Date().toISOString().slice(0, 10);
-    updateState((prev) => ({
-      ...prev,
-      facultyAllocations: [
-        {
-          id: uid('alloc'),
-          facultyId: allocFacId,
-          subjectId: allocSubId,
-          courseId: 'crs-btech',
-          branchId: 'br-cse',
-          academicYearId: 'ay-26',
-          semesterId: 'sem-3',
-          batchId: allocBatchId,
-          className: 'CSE-3A',
-          status: 'Active',
-          effectiveFrom: ts,
-        },
-        ...prev.facultyAllocations,
-      ],
-    }));
-    setToast('Faculty allocated successfully. Faculty Dashboard updated.');
+    try {
+      await createFacultyAllocationAdminApi({
+        facultyId: allocFacId,
+        subjectId: sub.id,
+        courseId: br.courseId,
+        branchId: br.id,
+        academicYearId: ay.id,
+        semesterId: sub.semesterId || batch.semesterId,
+        batchId: batch.id,
+        className: batch.name,
+      });
+      await reloadAdminData();
+      setToast('Faculty allocated successfully. Faculty Dashboard updated.');
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to allocate faculty.');
+    }
   };
 
-  const handleReviewCorrection = (corrId: string, decision: 'Approved' | 'Rejected') => {
-    const corr = state.attendanceCorrections.find((c) => c.id === corrId);
-    if (!corr) return;
-    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-    updateState((prev) => ({
-      ...prev,
-      attendanceCorrections: prev.attendanceCorrections.map((c) =>
-        c.id === corrId ? { ...c, status: decision, reviewedBy: currentUser?.name, reviewedAt: ts } : c
-      ),
-      attendanceSessions:
-        decision === 'Approved'
-          ? prev.attendanceSessions.map((s) =>
-              s.id === corr.sessionId
-                ? { ...s, records: { ...s.records, [corr.studentId]: corr.correctedStatus } }
-                : s
-            )
-          : prev.attendanceSessions,
-      auditLogs: [
-        {
-          id: uid('aud'),
-          actor: currentUser?.name ?? 'Admin',
-          role: 'admin',
-          action: `ATTENDANCE_CORRECTION_${decision.toUpperCase()}`,
-          module: 'Attendance Monitoring',
-          details: `Correction ${corrId}: ${corr.originalStatus} → ${corr.correctedStatus} (${decision})`,
-          timestamp: ts,
-        },
-        ...prev.auditLogs,
-      ],
-    }));
-    setToast(`Attendance correction ${decision.toLowerCase()}. Student & Eligibility views updated.`);
+  const handleReviewCorrection = async (corrId: string, decision: 'Approved' | 'Rejected') => {
+    try {
+      await reviewAttendanceCorrectionApi(corrId, decision === 'Approved' ? 'APPROVED' : 'REJECTED');
+      await reloadAdminData();
+      setToast(`Attendance correction ${decision.toLowerCase()}. Student & Eligibility views updated.`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to review attendance correction.');
+    }
   };
 
-  const handleReviewStudentRequest = (reqId: string, decision: 'Approved' | 'Rejected') => {
-    const req = state.studentRequests.find((r) => r.id === reqId);
-    if (!req) return;
-    const remarks = reqRemarks[reqId] ?? (decision === 'Approved' ? 'Approved with effective date; historical attendance preserved.' : 'Rejected by Academic Committee.');
-    const ts = new Date().toISOString().slice(0, 10);
-
-    updateState((prev) => ({
-      ...prev,
-      studentRequests: prev.studentRequests.map((r) =>
-        r.id === reqId ? { ...r, status: decision, reviewedBy: currentUser?.name, reviewedAt: ts, remarks } : r
-      ),
-      students:
-        decision === 'Approved' && req.type === 'Elective Change' && req.currentSubjectId && req.requestedSubjectId
-          ? prev.students.map((st) =>
-              st.id === req.studentId
-                ? {
-                    ...st,
-                    enrolledSubjectIds: [
-                      ...st.enrolledSubjectIds.filter((id) => id !== req.currentSubjectId),
-                      req.requestedSubjectId!,
-                    ],
-                  }
-                : st
-            )
-          : prev.students,
-      notifications: [
-        {
-          id: uid('notif'),
-          title: `${req.type} Request ${decision}`,
-          message: remarks,
-          type: 'General',
-          targetRoles: ['student'],
-          targetStudentId: req.studentId,
-          createdBy: currentUser?.name ?? 'Admin',
-          createdAt: ts,
-          readBy: [],
-        },
-        ...prev.notifications,
-      ],
-    }));
-    setToast(`Student request ${decision.toLowerCase()}. Historical attendance preserved on original elective.`);
+  const handleReviewStudentRequest = async (reqId: string, decision: 'Approved' | 'Rejected') => {
+    const remarks =
+      reqRemarks[reqId] ??
+      (decision === 'Approved' ? 'Approved by Administration.' : 'Rejected by Academic Committee.');
+    try {
+      if (decision === 'Approved') {
+        await approveStudentRequestAdminApi(reqId, remarks);
+      } else {
+        await rejectStudentRequestAdminApi(reqId, remarks);
+      }
+      await reloadAdminData();
+      setToast(`Student request ${decision.toLowerCase()} in PostgreSQL.`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to review student request.');
+    }
   };
 
   const totalAssignedFees = state.studentFeeRecords.reduce((a, f) => a + f.assignedAmount, 0);
@@ -984,9 +1639,16 @@ export default function AdminDashboardPage() {
             </div>
 
             <NotificationTimeline
-              items={state.notifications.filter((n) => n.targetRoles.includes('admin'))}
+              items={state.notifications}
               userId={currentUser?.id ?? ''}
-              onMarkRead={markNotificationRead}
+              onMarkRead={async (notifId) => {
+                try {
+                  await markBackendNotificationReadApi(notifId);
+                  await reloadAdminData();
+                } catch (err) {
+                  setToast(err instanceof Error ? err.message : 'Unable to mark notification read.');
+                }
+              }}
               onViewAll={() => setTab('settings')}
             />
           </div>
@@ -1105,9 +1767,14 @@ export default function AdminDashboardPage() {
                         {mine.length === 0 ? (
                           <button
                             type="button"
-                            onClick={() => {
-                              const res = dispatchNotification(n.id);
-                              setToast(res.message);
+                            onClick={async () => {
+                              try {
+                                const res = await dispatchNotificationApi(n.id);
+                                await reloadAdminData();
+                                setToast(`Dispatched (${res.delivered} delivered, ${res.skipped} skipped).`);
+                              } catch (err) {
+                                setToast(err instanceof Error ? err.message : 'Dispatch failed.');
+                              }
                             }}
                             className="rounded-lg bg-[#14233C] px-3 py-1.5 text-[11px] font-semibold text-white hover:opacity-90"
                           >
@@ -1620,64 +2287,29 @@ export default function AdminDashboardPage() {
           <SectionHeader title="Faculty Management" description="Manage faculty profiles, departments, and account status." />
           <Card title="Add Faculty Member" topAccent="blue">
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
                 if (!newFacName.trim() || !newFacEmail.trim()) return;
                 const email = newFacEmail.trim().toLowerCase();
-                if (state.users.some((u) => u.email.toLowerCase() === email)) {
-                  setToast(`An account with email ${email} already exists.`);
+                const selectedDept = state.departments.find((d) => d.id === newFacDeptId) ?? state.departments[0];
+                if (!selectedDept) {
+                  setToast('Configure a department first.');
                   return;
                 }
-                const selectedDept = state.departments.find((d) => d.id === newFacDeptId) ?? state.departments[0];
-                const deptCode = selectedDept?.code ?? 'GEN';
-                const facId = uid('fac');
-                const code = `FAC-${deptCode}-${String(state.faculty.length + 1).padStart(2, '0')}`;
-                const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-                updateState((prev) => ({
-                  ...prev,
-                  faculty: [
-                    ...prev.faculty,
-                    {
-                      id: facId,
-                      facultyCode: code,
-                      name: newFacName.trim(),
-                      institutionalEmail: email,
-                      mobile: '+91 99100 00000',
-                      departmentId: selectedDept?.id ?? 'dept-cse',
-                      designation: newFacDesig,
-                      status: 'Active',
-                    },
-                  ],
-                  users: [
-                    ...prev.users,
-                    {
-                      id: uid('usr'),
-                      email,
-                      password: DEFAULT_INITIAL_PASSWORD,
-                      mustResetPassword: true,
-                      name: newFacName.trim(),
-                      role: 'faculty',
-                      refId: facId,
-                      active: true,
-                      permissions: ['faculty.self.view', 'attendance.mark', 'attendance.correction.request', 'documents.review'],
-                    },
-                  ],
-                  auditLogs: [
-                    {
-                      id: uid('aud'),
-                      actor: currentUser?.name ?? 'Admin',
-                      role: 'admin',
-                      action: 'CREATE_FACULTY_WITH_LOGIN',
-                      module: 'Faculty Management',
-                      details: `Added ${newFacName.trim()} (${code}, ${selectedDept?.name ?? deptCode}) with initial password`,
-                      timestamp: ts,
-                    },
-                    ...prev.auditLogs,
-                  ],
-                }));
-                setNewFacName('');
-                setNewFacEmail('');
-                setToast(`Added faculty ${code} (${selectedDept?.name ?? deptCode}) & created login (${email} / Initial password: ${DEFAULT_INITIAL_PASSWORD}).`);
+                try {
+                  const created = (await createFacultyAdminApi({
+                    name: newFacName.trim(),
+                    institutionalEmail: email,
+                    departmentId: selectedDept.id,
+                    designation: newFacDesig,
+                  })) as { facultyCode?: string };
+                  setNewFacName('');
+                  setNewFacEmail('');
+                  await reloadAdminData();
+                  setToast(`Added faculty ${created.facultyCode ?? ''} (${selectedDept.name}) & created login (${email} / Initial password: ${DEFAULT_INITIAL_PASSWORD}).`);
+                } catch (err) {
+                  setToast(err instanceof Error ? err.message : 'Failed to create faculty.');
+                }
               }}
               className="grid grid-cols-1 sm:grid-cols-5 gap-3"
             >
@@ -1738,16 +2370,21 @@ export default function AdminDashboardPage() {
           <SectionHeader title="Departments" description="Organizational units linking courses, branches, faculty, and subjects." />
           <Card title="Add Department" topAccent="blue">
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
                 if (!newDeptCode.trim() || !newDeptName.trim()) return;
-                updateState((prev) => ({
-                  ...prev,
-                  departments: [...prev.departments, { id: uid('dept'), code: newDeptCode.trim().toUpperCase(), name: newDeptName.trim(), status: 'Active' }],
-                }));
-                setNewDeptCode('');
-                setNewDeptName('');
-                setToast('Department added.');
+                try {
+                  await createDepartmentApi({
+                    code: newDeptCode.trim().toUpperCase(),
+                    name: newDeptName.trim(),
+                  });
+                  setNewDeptCode('');
+                  setNewDeptName('');
+                  await reloadAdminData();
+                  setToast('Department created and saved to PostgreSQL.');
+                } catch (err) {
+                  setToast(err instanceof Error ? err.message : 'Failed to create department.');
+                }
               }}
               className="flex flex-wrap gap-3"
             >
@@ -1801,18 +2438,23 @@ export default function AdminDashboardPage() {
                       <td className="px-4 py-2.5">
                         <select
                           value={cs.structureType}
-                          onChange={(e) => {
+                          onChange={async (e) => {
                             const nextType = e.target.value as 'REGULAR' | 'ELECTIVE' | 'FINAL_YEAR';
-                            updateCurriculumSemester(cs.id, {
-                              structureType: nextType,
-                              hasCoreSubjects: nextType !== 'FINAL_YEAR',
-                              hasElectives: nextType === 'ELECTIVE',
-                              hasMajorProject: nextType === 'FINAL_YEAR',
-                              hasInternship: nextType === 'FINAL_YEAR',
-                              minElectives: nextType === 'ELECTIVE' ? Math.max(1, cs.minElectives || 1) : 0,
-                              maxElectives: nextType === 'ELECTIVE' ? Math.max(1, cs.maxElectives || 2) : 0,
-                            });
-                            setToast(`Semester ${cs.semesterNumber} structure updated to ${nextType}.`);
+                            try {
+                              await updateCurriculumSemesterApi(cs.id, {
+                                structureType: nextType,
+                                hasCoreSubjects: nextType !== 'FINAL_YEAR',
+                                hasElectives: nextType === 'ELECTIVE',
+                                hasMajorProject: nextType === 'FINAL_YEAR',
+                                hasInternship: nextType === 'FINAL_YEAR',
+                                minElectives: nextType === 'ELECTIVE' ? Math.max(1, cs.minElectives || 1) : 0,
+                                maxElectives: nextType === 'ELECTIVE' ? Math.max(1, cs.maxElectives || 2) : 0,
+                              });
+                              await reloadAdminData();
+                              setToast(`Semester ${cs.semesterNumber} structure updated to ${nextType}.`);
+                            } catch (err) {
+                              setToast(err instanceof Error ? err.message : 'Failed to update curriculum semester.');
+                            }
                           }}
                           className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
                         >
@@ -1845,7 +2487,7 @@ export default function AdminDashboardPage() {
 
           <Card title="Add Subject or Elective" subtitle="Electives are restricted to semesters configured for Elective structure (Semesters 5–7)." topAccent="blue">
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
                 if (!newSubCode.trim() || !newSubName.trim()) return;
                 const curSem = (state.curriculumSemesters ?? []).find((cs) => cs.semesterId === newSubSemId);
@@ -1853,25 +2495,28 @@ export default function AdminDashboardPage() {
                   setToast(`Semester ${curSem.semesterNumber} is configured as ${curSem.structureType}. Electives are only permitted in Semesters 5–7.`);
                   return;
                 }
-                updateState((prev) => ({
-                  ...prev,
-                  subjects: [
-                    ...prev.subjects,
-                    {
-                      id: uid('sub'),
-                      code: newSubCode.trim().toUpperCase(),
-                      name: newSubName.trim(),
-                      credits: 3,
-                      branchId: 'br-cse',
-                      semesterId: newSubSemId,
-                      isElective: newSubElective,
-                      maxMarks: 100,
-                    },
-                  ],
-                }));
-                setNewSubCode('');
-                setNewSubName('');
-                setToast('Master subject added to Academic Configuration.');
+                const targetBranch = state.branches[0];
+                if (!targetBranch || !newSubSemId) {
+                  setToast('Configure branches and semesters first.');
+                  return;
+                }
+                try {
+                  await createSubjectApi({
+                    code: newSubCode.trim().toUpperCase(),
+                    name: newSubName.trim(),
+                    credits: 3,
+                    branchId: targetBranch.id,
+                    semesterId: newSubSemId,
+                    isElective: newSubElective,
+                    maxMarks: 100,
+                  });
+                  setNewSubCode('');
+                  setNewSubName('');
+                  await reloadAdminData();
+                  setToast('Master subject saved to PostgreSQL.');
+                } catch (err) {
+                  setToast(err instanceof Error ? err.message : 'Failed to create subject.');
+                }
               }}
               className="flex flex-wrap items-center gap-3"
             >
@@ -1894,7 +2539,15 @@ export default function AdminDashboardPage() {
             action={
               <button
                 type="button"
-                onClick={() => setToast(confirmElectiveSelections().message)}
+                onClick={async () => {
+                  try {
+                    const res = await confirmElectiveSelectionsApi();
+                    await reloadAdminData();
+                    setToast(`Confirmed ${res.confirmed} pending elective selection(s) in PostgreSQL.`);
+                  } catch (err) {
+                    setToast(err instanceof Error ? err.message : 'Failed to confirm elective selections.');
+                  }
+                }}
                 className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
               >
                 Confirm All Pending Selections
@@ -1903,17 +2556,22 @@ export default function AdminDashboardPage() {
           >
             <div className="space-y-4">
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
-                  if (!newGrpName.trim()) return;
-                  const res = createElectiveGroup({
-                    curriculumSemesterId: newGrpCurSemId,
-                    name: newGrpName,
-                    minSelections: Number(newGrpMin) || 1,
-                    maxSelections: Number(newGrpMax) || 1,
-                  });
-                  setToast(res.message);
-                  if (res.ok) setNewGrpName('');
+                  if (!newGrpName.trim() || !newGrpCurSemId) return;
+                  try {
+                    await createElectiveGroupApi({
+                      curriculumSemesterId: newGrpCurSemId,
+                      name: newGrpName.trim(),
+                      minSelections: Number(newGrpMin) || 1,
+                      maxSelections: Number(newGrpMax) || 1,
+                    });
+                    setNewGrpName('');
+                    await reloadAdminData();
+                    setToast('Elective group created.');
+                  } catch (err) {
+                    setToast(err instanceof Error ? err.message : 'Failed to create elective group.');
+                  }
                 }}
                 className="grid grid-cols-1 sm:grid-cols-5 gap-2 text-xs"
               >
@@ -1934,15 +2592,20 @@ export default function AdminDashboardPage() {
               </form>
 
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
-                  const res = addElectiveOption({
-                    electiveGroupId: newOptGroupId,
-                    subjectId: newOptSubId,
-                    facultyId: newOptFacId,
-                    maxCapacity: Number(newOptCap) || 40,
-                  });
-                  setToast(res.message);
+                  if (!newOptGroupId || !newOptSubId) return;
+                  try {
+                    await addElectiveOptionApi(newOptGroupId, {
+                      subjectId: newOptSubId,
+                      facultyId: newOptFacId || undefined,
+                      maxCapacity: Number(newOptCap) || 40,
+                    });
+                    await reloadAdminData();
+                    setToast('Elective option mapped in PostgreSQL.');
+                  } catch (err) {
+                    setToast(err instanceof Error ? err.message : 'Failed to map elective option.');
+                  }
                 }}
                 className="grid grid-cols-1 sm:grid-cols-5 gap-2 text-xs"
               >
@@ -1979,7 +2642,15 @@ export default function AdminDashboardPage() {
                         </div>
                         <button
                           type="button"
-                          onClick={() => setToast(confirmElectiveSelections(grp.id).message)}
+                          onClick={async () => {
+                            try {
+                              const res = await confirmElectiveSelectionsApi(grp.id);
+                              await reloadAdminData();
+                              setToast(`Confirmed ${res.confirmed} selection(s) in group.`);
+                            } catch (err) {
+                              setToast(err instanceof Error ? err.message : 'Failed to confirm group selections.');
+                            }
+                          }}
                           className="rounded bg-[#0061F2] px-2.5 py-1 text-[11px] font-semibold text-white"
                         >
                           Confirm Group
@@ -2022,8 +2693,36 @@ export default function AdminDashboardPage() {
                             <strong>{stu?.rollNumber} ({stu?.name})</strong>: {cur?.code} → <strong>{req?.code}</strong> ({r.reason})
                           </span>
                           <div className="flex gap-2">
-                            <button type="button" onClick={() => setToast(reviewElectiveChangeRequest(r.id, true).message)} className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white">Approve</button>
-                            <button type="button" onClick={() => setToast(reviewElectiveChangeRequest(r.id, false).message)} className="rounded bg-rose-600 px-2.5 py-1 font-semibold text-white">Reject</button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await reviewElectiveChangeApi(r.id, { approve: true });
+                                  await reloadAdminData();
+                                  setToast('Approved elective change request.');
+                                } catch (err) {
+                                  setToast(err instanceof Error ? err.message : 'Failed to approve elective change.');
+                                }
+                              }}
+                              className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white"
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await reviewElectiveChangeApi(r.id, { approve: false });
+                                  await reloadAdminData();
+                                  setToast('Rejected elective change request.');
+                                } catch (err) {
+                                  setToast(err instanceof Error ? err.message : 'Failed to reject elective change.');
+                                }
+                              }}
+                              className="rounded bg-rose-600 px-2.5 py-1 font-semibold text-white"
+                            >
+                              Reject
+                            </button>
                           </div>
                         </div>
                       );
@@ -2056,7 +2755,21 @@ export default function AdminDashboardPage() {
                           <select value={chosenFac} onChange={(e) => setProjSupMap((p) => ({ ...p, [proj.id]: e.target.value }))} className="flex-1 rounded border border-slate-300 bg-white px-2 py-1">
                             {state.faculty.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
                           </select>
-                          <button type="button" onClick={() => setToast(assignProjectSupervisor(proj.id, chosenFac).message)} className="rounded bg-[#0061F2] px-3 py-1 font-semibold text-white">Assign Supervisor</button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await assignProjectSupervisorAdminApi(proj.id, chosenFac);
+                                await reloadAdminData();
+                                setToast('Project supervisor assigned in PostgreSQL.');
+                              } catch (err) {
+                                setToast(err instanceof Error ? err.message : 'Failed to assign supervisor.');
+                              }
+                            }}
+                            className="rounded bg-[#0061F2] px-3 py-1 font-semibold text-white"
+                          >
+                            Assign Supervisor
+                          </button>
                         </div>
                       </div>
                     );
@@ -2085,7 +2798,21 @@ export default function AdminDashboardPage() {
                           <select value={chosenFac} onChange={(e) => setInternSupMap((p) => ({ ...p, [rec.id]: e.target.value }))} className="flex-1 rounded border border-slate-300 bg-white px-2 py-1">
                             {state.faculty.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
                           </select>
-                          <button type="button" onClick={() => setToast(verifyInternshipRecord(rec.id, true, chosenFac).message)} className="rounded bg-emerald-600 px-3 py-1 font-semibold text-white">Verify &amp; Assign</button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await verifyInternshipAdminApi(rec.id, true, chosenFac || undefined);
+                                await reloadAdminData();
+                                setToast('Internship verified & coordinator assigned.');
+                              } catch (err) {
+                                setToast(err instanceof Error ? err.message : 'Failed to verify internship.');
+                              }
+                            }}
+                            className="rounded bg-emerald-600 px-3 py-1 font-semibold text-white"
+                          >
+                            Verify &amp; Assign
+                          </button>
                         </div>
                       </div>
                     );
@@ -2125,34 +2852,26 @@ export default function AdminDashboardPage() {
 
           <Card title="Institutional Examination Rooms (Used by Examination Seating)" topAccent="amber" subtitle="Admin manages room geometry (Rows x Columns), usable capacity, and maintenance availability.">
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
                 if (!newRoomNum.trim()) return;
-                const duplicate = state.examRooms.some((r) => r.roomNumber.toUpperCase() === newRoomNum.trim().toUpperCase());
-                if (duplicate) {
-                  setToast(`Room ${newRoomNum.trim()} already exists.`);
-                  return;
-                }
                 const cap = Math.max(1, Number(newRoomRows)) * Math.max(1, Number(newRoomCols));
-                updateState((prev) => ({
-                  ...prev,
-                  examRooms: [
-                    ...prev.examRooms,
-                    {
-                      id: uid('room'),
-                      roomNumber: newRoomNum.trim().toUpperCase(),
-                      building: newRoomBldg.trim() || 'Academic Block A',
-                      floor: newRoomFloor.trim() || 'Floor 1',
-                      rowsCount: Math.max(1, Number(newRoomRows)),
-                      columnsCount: Math.max(1, Number(newRoomCols)),
-                      capacity: cap,
-                      accessible: true,
-                      status: 'Available',
-                    },
-                  ],
-                }));
-                setNewRoomNum('');
-                setToast(`Added room ${newRoomNum.trim().toUpperCase()} (${newRoomRows}x${newRoomCols} = ${cap} seats).`);
+                try {
+                  await createExamRoomApi({
+                    roomNumber: newRoomNum.trim().toUpperCase(),
+                    building: newRoomBldg.trim() || 'Academic Block A',
+                    floor: newRoomFloor.trim() || 'Floor 1',
+                    rowsCount: Math.max(1, Number(newRoomRows)),
+                    columnsCount: Math.max(1, Number(newRoomCols)),
+                    capacity: cap,
+                    status: 'Available',
+                  });
+                  setNewRoomNum('');
+                  await reloadAdminData();
+                  setToast(`Added room ${newRoomNum.trim().toUpperCase()} (${newRoomRows}x${newRoomCols} = ${cap} seats).`);
+                } catch (err) {
+                  setToast(err instanceof Error ? err.message : 'Failed to create exam room.');
+                }
               }}
               className="grid grid-cols-2 sm:grid-cols-6 gap-2 mb-4 text-xs"
             >
@@ -2187,14 +2906,17 @@ export default function AdminDashboardPage() {
                     <td className="px-4 py-2 text-right">
                       <button
                         type="button"
-                        onClick={() =>
-                          updateState((prev) => ({
-                            ...prev,
-                            examRooms: prev.examRooms.map((rm) =>
-                              rm.id === r.id ? { ...rm, status: rm.status === 'Available' ? 'Maintenance' : 'Available' } : rm
-                            ),
-                          }))
-                        }
+                        onClick={async () => {
+                          try {
+                            await updateExamRoomApi(r.id, {
+                              status: r.status === 'Available' ? 'Maintenance' : 'Available',
+                            });
+                            await reloadAdminData();
+                            setToast(`Updated ${r.roomNumber} status.`);
+                          } catch (err) {
+                            setToast(err instanceof Error ? err.message : 'Failed to update exam room.');
+                          }
+                        }}
                         className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold hover:bg-slate-50"
                       >
                         Set {r.status === 'Available' ? 'Maintenance' : 'Available'}
@@ -2224,7 +2946,7 @@ export default function AdminDashboardPage() {
         );
         const days: ClassTimetableEntry['dayOfWeek'][] = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
-        const handleCreateVersion = (method: 'MANUAL' | 'AUTO_GENERATED') => {
+        const handleCreateVersion = async (method: 'MANUAL' | 'AUTO_GENERATED') => {
           const batch = state.batches.find((b) => b.id === ttBatchId) ?? state.batches[0];
           const branch = state.branches.find((b) => b.id === batch?.branchId) ?? state.branches[0];
           const ay = state.academicYears.find((a) => a.isCurrent) ?? state.academicYears[0];
@@ -2232,153 +2954,55 @@ export default function AdminDashboardPage() {
             setToast('Configure Academic Year, Branch, and Batch first.');
             return;
           }
-          const nextNum =
-            versions.filter((v) => v.batchId === batch.id).reduce((max, v) => Math.max(max, v.versionNumber), 0) + 1;
-          const newVerId = uid('ctv');
-          const generatedEntries: ClassTimetableEntry[] = [];
-
-          if (method === 'AUTO_GENERATED') {
-            const allocs = state.facultyAllocations.filter((a) => a.batchId === batch.id && a.status === 'Active');
-            const publishedOtherBatchIds = new Set(versions.filter((v) => v.status === 'Published' && v.batchId !== batch.id).map((v) => v.id));
-            const pool = allEntries.filter((e) => publishedOtherBatchIds.has(e.versionId));
-            const roomChoices = ['A-204', 'A-205', ...state.examRooms.filter((r) => r.status === 'Available').map((r) => r.roomNumber)];
-            let slotIdx = 0;
-
-            allocs.forEach((alloc) => {
-              const sub = state.subjects.find((s) => s.id === alloc.subjectId);
-              const isLab = sub?.name.toLowerCase().includes('lab') || sub?.code.toLowerCase().includes('l');
-              let placed = false;
-              for (let attempt = 0; attempt < days.length * classPeriods.length && !placed; attempt++) {
-                const day = days[(slotIdx + attempt) % days.length];
-                const pStartIdx = Math.floor((slotIdx + attempt) / days.length) % classPeriods.length;
-                const pStart = classPeriods[pStartIdx];
-                if (!pStart) continue;
-                const candidatePeriods = isLab
-                  ? classPeriods[pStartIdx + 1]?.periodNumber === pStart.periodNumber + 1
-                    ? [pStart.periodNumber, classPeriods[pStartIdx + 1].periodNumber]
-                    : []
-                  : [pStart.periodNumber];
-                if (candidatePeriods.length === 0) continue;
-                const firstP = periods.find((p) => p.periodNumber === candidatePeriods[0]);
-                const lastP = periods.find((p) => p.periodNumber === candidatePeriods[candidatePeriods.length - 1]);
-                const room = isLab ? 'CSE-Lab-1' : roomChoices[attempt % roomChoices.length] ?? 'A-204';
-                const candidate: ClassTimetableEntry = {
-                  id: uid('cte'),
-                  versionId: newVerId,
-                  subjectId: alloc.subjectId,
-                  facultyId: alloc.facultyId,
-                  batchId: batch.id,
-                  roomLabel: room,
-                  dayOfWeek: day,
-                  classType: isLab ? 'LAB' : 'THEORY',
-                  periodNumbers: candidatePeriods,
-                  startTime: firstP?.startTime ?? '09:00',
-                  endTime: lastP?.endTime ?? '10:00',
-                };
-                if (detectClassTimetableConflicts([...pool, ...generatedEntries, candidate]).length === 0) {
-                  generatedEntries.push(candidate);
-                  slotIdx++;
-                  placed = true;
-                }
-              }
+          try {
+            const ver = await createClassTimetableVersionApi({
+              academicYearId: ay.id,
+              courseId: branch.courseId,
+              branchId: branch.id,
+              semesterId: batch.semesterId,
+              batchId: batch.id,
+              effectiveFrom: '2026-07-01',
+              effectiveTo: '2026-12-20',
+              creationMethod: method,
             });
+            if (method === 'AUTO_GENERATED') {
+              await autoGenerateClassTimetableApi(ver.id);
+            }
+            setTtVersionId(ver.id);
+            await reloadAdminData();
+            setToast(
+              method === 'AUTO_GENERATED'
+                ? `Auto-generated Draft timetable for ${batch.name}. Review before publishing.`
+                : `Created Manual Draft timetable for ${batch.name}.`
+            );
+          } catch (err) {
+            setToast(err instanceof Error ? err.message : 'Failed to create timetable draft.');
           }
-
-          updateState((prev) => ({
-            ...prev,
-            classTimetableVersions: [
-              {
-                id: newVerId,
-                academicYearId: ay.id,
-                courseId: branch.courseId,
-                branchId: branch.id,
-                semesterId: batch.semesterId,
-                batchId: batch.id,
-                versionNumber: nextNum,
-                creationMethod: method,
-                status: 'Draft',
-                effectiveFrom: '2026-07-01',
-                effectiveTo: '2026-12-20',
-                createdBy: currentUser?.name ?? 'Admin',
-              },
-              ...(prev.classTimetableVersions ?? []),
-            ],
-            classTimetableEntries: [...(prev.classTimetableEntries ?? []), ...generatedEntries],
-            auditLogs: [
-              {
-                id: uid('aud'),
-                actor: currentUser?.name ?? 'Admin',
-                role: 'Admin',
-                action: method === 'AUTO_GENERATED' ? 'AUTO_GENERATE_TIMETABLE_DRAFT' : 'CREATE_TIMETABLE_DRAFT',
-                module: 'Timetables',
-                details: `Created ${method} v${nextNum} draft for ${batch.name} with ${generatedEntries.length} slots`,
-                timestamp: new Date().toISOString().slice(0, 16).replace('T', ' '),
-              },
-              ...prev.auditLogs,
-            ],
-          }));
-          setTtVersionId(newVerId);
-          setToast(
-            method === 'AUTO_GENERATED'
-              ? `Auto-generated Draft v${nextNum} (${generatedEntries.length} conflict-free classes). Review before publishing.`
-              : `Created Manual Draft v${nextNum} for ${batch.name}.`
-          );
         };
 
-        const handleVersionTransition = (nextStatus: 'Under Review' | 'Approved' | 'Published') => {
+        const handleVersionTransition = async (nextStatus: 'Under Review' | 'Approved' | 'Published') => {
           if (!activeVer) return;
           if (nextStatus === 'Published' && activeConflicts.length > 0) {
             setToast(`Cannot publish: ${activeConflicts.length} timetable conflict(s) must be resolved first.`);
             return;
           }
-          const batchName = state.batches.find((b) => b.id === activeVer.batchId)?.name ?? activeVer.batchId;
-          updateState((prev) => ({
-            ...prev,
-            classTimetableVersions: (prev.classTimetableVersions ?? []).map((v) =>
-              v.id === activeVer.id
-                ? {
-                    ...v,
-                    status: nextStatus,
-                    approvedBy: nextStatus === 'Approved' || nextStatus === 'Published' ? currentUser?.name ?? 'Admin' : v.approvedBy,
-                    publishedAt: nextStatus === 'Published' ? new Date().toISOString() : v.publishedAt,
-                  }
-                : nextStatus === 'Published' && v.batchId === activeVer.batchId && v.status === 'Published'
-                  ? { ...v, status: 'Approved' }
-                  : v
-            ),
-            notifications:
-              nextStatus === 'Published'
-                ? [
-                    {
-                      id: uid('not'),
-                      title: `Class Timetable Published — ${batchName}`,
-                      message: `Version v${activeVer.versionNumber} for ${batchName} is now live on Student and Faculty dashboards.`,
-                      type: 'General',
-                      targetRoles: ['student', 'faculty'],
-                      createdBy: currentUser?.name ?? 'Admin',
-                      createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
-                      readBy: [],
-                    },
-                    ...prev.notifications,
-                  ]
-                : prev.notifications,
-            auditLogs: [
-              {
-                id: uid('aud'),
-                actor: currentUser?.name ?? 'Admin',
-                role: 'Admin',
-                action: `TIMETABLE_${nextStatus.toUpperCase().replace(/\s+/g, '_')}`,
-                module: 'Timetables',
-                details: `${batchName} v${activeVer.versionNumber} -> ${nextStatus}`,
-                timestamp: new Date().toISOString().slice(0, 16).replace('T', ' '),
-              },
-              ...prev.auditLogs,
-            ],
-          }));
-          setToast(`Timetable v${activeVer.versionNumber} marked as ${nextStatus}.`);
+          try {
+            await validateClassTimetableVersionApi(activeVer.id);
+            if (nextStatus === 'Under Review') {
+              await submitClassTimetableApi(activeVer.id);
+            } else if (nextStatus === 'Approved') {
+              await approveClassTimetableApi(activeVer.id);
+            } else {
+              await publishClassTimetableVersionApi(activeVer.id);
+            }
+            await reloadAdminData();
+            setToast(`Timetable v${activeVer.versionNumber} marked as ${nextStatus}.`);
+          } catch (err) {
+            setToast(err instanceof Error ? err.message : 'Failed to update timetable version status.');
+          }
         };
 
-        const handleAddManualSlot = (e: React.FormEvent) => {
+        const handleAddManualSlot = async (e: React.FormEvent) => {
           e.preventDefault();
           if (!activeVer) return;
           if (activeVer.status === 'Published') {
@@ -2392,82 +3016,37 @@ export default function AdminDashboardPage() {
           }
           const firstP = periods.find((p) => p.periodNumber === sortedPeriods[0]);
           const lastP = periods.find((p) => p.periodNumber === sortedPeriods[sortedPeriods.length - 1]);
-          const candidate: ClassTimetableEntry = {
-            id: uid('cte'),
-            versionId: activeVer.id,
-            subjectId: ttSubId,
-            facultyId: ttFacId,
-            batchId: activeVer.batchId,
-            roomLabel: ttRoom.trim() || 'A-204',
-            dayOfWeek: ttDay,
-            classType: ttClassType,
-            periodNumbers: sortedPeriods,
-            startTime: firstP?.startTime ?? '09:00',
-            endTime: lastP?.endTime ?? '10:00',
-          };
-          const conflicts = detectClassTimetableConflicts([...verEntries, ...otherPublishedEntries, candidate]);
-          if (conflicts.length > 0) {
-            setToast(conflicts[0].description);
-            return;
+          try {
+            await addClassTimetableEntryApi(activeVer.id, {
+              subjectId: ttSubId,
+              facultyId: ttFacId,
+              batchId: activeVer.batchId,
+              roomLabel: ttRoom.trim() || 'A-204',
+              dayOfWeek: ttDay,
+              classType: ttClassType,
+              periodNumbers: sortedPeriods,
+              startTime: firstP?.startTime ?? '09:00',
+              endTime: lastP?.endTime ?? '10:00',
+            });
+            await reloadAdminData();
+            setToast(`Added ${ttClassType} class on ${ttDay} (P${sortedPeriods.join(', P')}).`);
+          } catch (err) {
+            setToast(err instanceof Error ? err.message : 'Failed to add timetable slot.');
           }
-          updateState((prev) => ({
-            ...prev,
-            classTimetableEntries: [...(prev.classTimetableEntries ?? []), candidate],
-          }));
-          setToast(`Added ${ttClassType} class on ${ttDay} (P${sortedPeriods.join(', P')}).`);
         };
 
-        const handleReviewChangeRequest = (reqId: string, decision: 'Approved' | 'Rejected') => {
-          const req = (state.timetableChangeRequests ?? []).find((r) => r.id === reqId);
-          if (!req) return;
-          const entry = allEntries.find((e) => e.id === req.entryId);
-          if (decision === 'Approved' && entry) {
-            const firstP = periods.find((p) => p.periodNumber === req.proposedPeriods[0]);
-            const lastP = periods.find((p) => p.periodNumber === req.proposedPeriods[req.proposedPeriods.length - 1]);
-            const updatedEntry: ClassTimetableEntry = {
-              ...entry,
-              dayOfWeek: req.proposedDay,
-              periodNumbers: req.proposedPeriods,
-              roomLabel: req.proposedRoom,
-              startTime: firstP?.startTime ?? entry.startTime,
-              endTime: lastP?.endTime ?? entry.endTime,
-            };
-            const otherEntries = allEntries.filter((e) => e.id !== entry.id);
-            const conflicts = detectClassTimetableConflicts([...otherEntries, updatedEntry]);
-            if (conflicts.length > 0) {
-              setToast(`Cannot approve request: ${conflicts[0].description}`);
-              return;
+        const handleReviewChangeRequest = async (reqId: string, decision: 'Approved' | 'Rejected') => {
+          try {
+            if (decision === 'Approved') {
+              await approveTimetableChangeRequestApi(reqId);
+            } else {
+              await rejectTimetableChangeRequestApi(reqId);
             }
-            updateState((prev) => ({
-              ...prev,
-              classTimetableEntries: (prev.classTimetableEntries ?? []).map((e) => (e.id === entry.id ? updatedEntry : e)),
-              timetableChangeRequests: (prev.timetableChangeRequests ?? []).map((r) =>
-                r.id === reqId ? { ...r, status: 'Approved', reviewedBy: currentUser?.name ?? 'Admin' } : r
-              ),
-              notifications: [
-                {
-                  id: uid('not'),
-                  title: 'Timetable Slot Updated',
-                  message: `Class moved to ${req.proposedDay} P${req.proposedPeriods.join(',')} (${req.proposedRoom}) after Admin approval.`,
-                  type: 'General',
-                  targetRoles: ['student', 'faculty'],
-                  createdBy: currentUser?.name ?? 'Admin',
-                  createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
-                  readBy: [],
-                },
-                ...prev.notifications,
-              ],
-            }));
-            setToast('Change request approved and timetable updated.');
-            return;
+            await reloadAdminData();
+            setToast(`Timetable change request ${decision.toLowerCase()}.`);
+          } catch (err) {
+            setToast(err instanceof Error ? err.message : 'Failed to review timetable change request.');
           }
-          updateState((prev) => ({
-            ...prev,
-            timetableChangeRequests: (prev.timetableChangeRequests ?? []).map((r) =>
-              r.id === reqId ? { ...r, status: 'Rejected', reviewedBy: currentUser?.name ?? 'Admin' } : r
-            ),
-          }));
-          setToast('Timetable change request rejected.');
         };
 
         return (
@@ -2649,12 +3228,15 @@ export default function AdminDashboardPage() {
                                   {activeVer?.status !== 'Published' ? (
                                     <button
                                       type="button"
-                                      onClick={() =>
-                                        updateState((prev) => ({
-                                          ...prev,
-                                          classTimetableEntries: (prev.classTimetableEntries ?? []).filter((x) => x.id !== entry.id),
-                                        }))
-                                      }
+                                      onClick={async () => {
+                                        try {
+                                          await removeClassTimetableEntryApi(entry.id);
+                                          await reloadAdminData();
+                                          setToast('Removed timetable slot.');
+                                        } catch (err) {
+                                          setToast(err instanceof Error ? err.message : 'Failed to remove timetable entry.');
+                                        }
+                                      }}
                                       className="rounded border border-rose-200 px-2 py-0.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
                                     >
                                       Remove
@@ -2725,17 +3307,15 @@ export default function AdminDashboardPage() {
 
       {/* ASSIGNMENT OVERSIGHT */}
       {tab === 'assignments' && (() => {
-        const asgns = state.assignments ?? [];
-        const recs = state.assignmentRecipients ?? [];
-        const evals = state.assignmentEvaluations ?? [];
-        const exts = state.assignmentExtensions ?? [];
+        const totalSubs = assignmentOverview.reduce((s, a) => s + a.submittedCount, 0);
+        const totalExts = assignmentOverview.reduce((s, a) => s + a.extensionCount, 0);
         return (
           <div className="space-y-6">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
-              <StatCard tag="Total" label="Assignments Created" value={asgns.length} accent="blue" icon={<FileCheck2 className="h-5 w-5" />} />
-              <StatCard tag="Published" label="Active Assignments" value={asgns.filter((a) => a.status === 'Published').length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
-              <StatCard tag="Submissions" label="Student Submissions" value={recs.filter((r) => r.submissionStatus !== 'Assigned' && r.submissionStatus !== 'Missing').length} accent="cyan" icon={<ClipboardCheck className="h-5 w-5" />} />
-              <StatCard tag="Extensions" label="Individual Extensions" value={exts.length} accent="amber" icon={<Calendar className="h-5 w-5" />} />
+              <StatCard tag="Total" label="Assignments Created" value={assignmentOverview.length} accent="blue" icon={<FileCheck2 className="h-5 w-5" />} />
+              <StatCard tag="Published" label="Active Assignments" value={assignmentOverview.filter((a) => a.status === 'PUBLISHED').length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
+              <StatCard tag="Submissions" label="Student Submissions" value={totalSubs} accent="cyan" icon={<ClipboardCheck className="h-5 w-5" />} />
+              <StatCard tag="Extensions" label="Individual Extensions" value={totalExts} accent="amber" icon={<Calendar className="h-5 w-5" />} />
             </div>
             <SectionHeader
               title="Assignment Activity & Internal Marks Oversight"
@@ -2746,15 +3326,17 @@ export default function AdminDashboardPage() {
                   onClick={() =>
                     downloadCsv(
                       'assignments_oversight_report.csv',
-                      ['Title', 'Subject', 'Faculty', 'Due Date', 'Max Marks', 'Assigned', 'Submitted', 'Published Evaluations'],
-                      asgns.map((a) => {
-                        const sb = state.subjects.find((s) => s.id === a.subjectId);
-                        const fc = state.faculty.find((f) => f.id === a.facultyId);
-                        const aRecs = recs.filter((r) => r.assignmentId === a.id);
-                        const aPub = evals.filter((e) => e.assignmentId === a.id && e.evaluationStatus === 'Published').length;
-                        const subCount = aRecs.filter((r) => r.submissionStatus !== 'Assigned' && r.submissionStatus !== 'Missing').length;
-                        return [a.title, sb?.code ?? '', fc?.name ?? '', a.dueDate, a.maxMarks, aRecs.length, subCount, aPub];
-                      })
+                      ['Title', 'Subject', 'Faculty', 'Due Date', 'Max Marks', 'Assigned', 'Submitted', 'Evaluated'],
+                      assignmentOverview.map((a) => [
+                        a.title,
+                        a.subject.code,
+                        a.faculty.name,
+                        a.dueDate,
+                        a.maxMarks,
+                        a.recipientCount,
+                        a.submittedCount,
+                        a.evaluatedCount,
+                      ])
                     )
                   }
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
@@ -2764,7 +3346,7 @@ export default function AdminDashboardPage() {
               }
             />
             <Card title="All Assignments Overview" topAccent="blue">
-              {asgns.length === 0 ? (
+              {assignmentOverview.length === 0 ? (
                 <EmptyState title="No assignments created yet" description="Faculty assignments and grading completion appear here." />
               ) : (
                 <TableWrap>
@@ -2774,28 +3356,21 @@ export default function AdminDashboardPage() {
                       <th className="px-4 py-2.5">Subject & Faculty</th>
                       <th className="px-4 py-2.5">Due Date</th>
                       <th className="px-4 py-2.5 text-right">Submitted / Assigned</th>
-                      <th className="px-4 py-2.5 text-right">Published Marks</th>
+                      <th className="px-4 py-2.5 text-right">Evaluated</th>
                       <th className="px-4 py-2.5">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
-                    {asgns.map((a) => {
-                      const sb = state.subjects.find((s) => s.id === a.subjectId);
-                      const fc = state.faculty.find((f) => f.id === a.facultyId);
-                      const aRecs = recs.filter((r) => r.assignmentId === a.id);
-                      const subCount = aRecs.filter((r) => r.submissionStatus !== 'Assigned' && r.submissionStatus !== 'Missing').length;
-                      const pubCount = evals.filter((e) => e.assignmentId === a.id && e.evaluationStatus === 'Published').length;
-                      return (
-                        <tr key={a.id}>
-                          <td className="px-4 py-2.5 font-medium">{a.title} ({a.maxMarks} marks)</td>
-                          <td className="px-4 py-2.5">{sb?.code} · {fc?.name}</td>
-                          <td className="px-4 py-2.5 font-mono">{a.dueDate}</td>
-                          <td className="px-4 py-2.5 text-right">{subCount} / {aRecs.length}</td>
-                          <td className="px-4 py-2.5 text-right font-semibold text-emerald-700">{pubCount}</td>
-                          <td className="px-4 py-2.5"><Badge tone={a.status === 'Published' ? 'green' : 'amber'}>{a.status}</Badge></td>
-                        </tr>
-                      );
-                    })}
+                    {assignmentOverview.map((a) => (
+                      <tr key={a.id}>
+                        <td className="px-4 py-2.5 font-medium">{a.title} ({a.maxMarks} marks)</td>
+                        <td className="px-4 py-2.5">{a.subject.code} · {a.faculty.name}</td>
+                        <td className="px-4 py-2.5 font-mono">{a.dueDate}</td>
+                        <td className="px-4 py-2.5 text-right">{a.submittedCount} / {a.recipientCount}</td>
+                        <td className="px-4 py-2.5 text-right font-semibold text-emerald-700">{a.evaluatedCount}</td>
+                        <td className="px-4 py-2.5"><Badge tone={a.status === 'PUBLISHED' ? 'green' : 'amber'}>{toUiStatus(a.status)}</Badge></td>
+                      </tr>
+                    ))}
                   </tbody>
                 </TableWrap>
               )}
@@ -2969,25 +3544,19 @@ export default function AdminDashboardPage() {
             action={
               <button
                 type="button"
-                onClick={() => {
-                  if (!autoLockOn) {
-                    setToast('Auto-lock deadline is disabled. Enable it under System Settings → Attendance Policy.');
-                    return;
+                onClick={async () => {
+                  try {
+                    const res = await autoLockAttendanceSessionsApi();
+                    await reloadAdminData();
+                    setToast(
+                      res.message ??
+                        (res.lockedCount > 0
+                          ? `Auto-locked ${res.lockedCount} expired submitted session(s).`
+                          : 'No submitted sessions exceeded the auto-lock deadline yet.')
+                    );
+                  } catch (err) {
+                    setToast(err instanceof Error ? err.message : 'Auto-lock check failed.');
                   }
-                  const cutoffMs = (autoLockHrs || 72) * 3600 * 1000;
-                  const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-                  let count = 0;
-                  updateState((prev) => ({
-                    ...prev,
-                    attendanceSessions: prev.attendanceSessions.map((x) => {
-                      if (x.status !== 'Submitted' || !x.submittedAt) return x;
-                      const subMs = Date.parse(x.submittedAt.replace(' ', 'T'));
-                      if (!Number.isFinite(subMs) || Date.now() - subMs < cutoffMs) return x;
-                      count++;
-                      return { ...x, status: 'Locked', lockedAt: ts, lockedBy: currentUser?.name ?? 'Admin (Auto-Lock)', lockReason: `Auto-locked after ${autoLockHrs}h deadline` };
-                    }),
-                  }));
-                  setToast(count > 0 ? `Auto-locked ${count} expired submitted session(s).` : 'No submitted sessions exceeded the auto-lock deadline yet.');
                 }}
                 className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
               >
@@ -3021,15 +3590,14 @@ export default function AdminDashboardPage() {
                         {sess.status === 'Submitted' && (
                           <button
                             type="button"
-                            onClick={() => {
-                              const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-                              updateState((prev) => ({
-                                ...prev,
-                                attendanceSessions: prev.attendanceSessions.map((x) =>
-                                  x.id === sess.id ? { ...x, status: 'Locked', lockedAt: ts, lockedBy: currentUser?.name ?? 'Admin', lockReason: 'Locked after Admin review' } : x
-                                ),
-                              }));
-                              setToast(`Locked attendance session ${sess.date} (${sub?.code}). Direct Faculty edits disabled.`);
+                            onClick={async () => {
+                              try {
+                                await lockAttendanceSessionApi(sess.id, 'Locked after Admin review');
+                                await reloadAdminData();
+                                setToast(`Locked attendance session ${sess.date} (${sub?.code}). Direct Faculty edits disabled.`);
+                              } catch (err) {
+                                setToast(err instanceof Error ? err.message : 'Failed to lock session.');
+                              }
                             }}
                             className="inline-flex items-center gap-1 rounded bg-[#14233C] px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-800"
                           >
@@ -3179,17 +3747,16 @@ export default function AdminDashboardPage() {
                   downloadCsv(
                     'institutional_attendance_summary.csv',
                     ['Roll No', 'Student', 'Subject', 'Attended', 'Conducted', 'Percentage'],
-                    state.students
-                      .filter((s) => s.status === 'Active')
-                      .flatMap((st) =>
-                        st.enrolledSubjectIds.map((sid) => {
-                          const sub = state.subjects.find((x) => x.id === sid);
-                          const att = getStudentSubjectAttendance(st.id, sid);
-                          return [st.rollNumber, st.name, sub?.code ?? sid, att.attended, att.conducted, `${att.pct}%`];
-                        })
-                      )
+                    shortageList.map((r) => [
+                      r.student.rollNumber,
+                      r.student.name,
+                      r.subject?.code ?? '',
+                      r.attended,
+                      r.conducted,
+                      `${r.pct}%`,
+                    ])
                   );
-                  setToast('Institutional attendance report downloaded.');
+                  setToast('Institutional attendance shortage report downloaded.');
                 }}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]"
               >
@@ -3439,12 +4006,14 @@ export default function AdminDashboardPage() {
                       {u.id !== currentUser?.id && (
                         <button
                           type="button"
-                          onClick={() => {
-                            updateState((prev) => ({
-                              ...prev,
-                              users: prev.users.map((x) => (x.id === u.id ? { ...x, active: !x.active } : x)),
-                            }));
-                            setToast(`Updated status for ${u.email}.`);
+                          onClick={async () => {
+                            try {
+                              await updateAdminUserApi(u.id, { active: !u.active });
+                              await reloadAdminData();
+                              setToast(`Updated active status for ${u.email} in PostgreSQL.`);
+                            } catch (err) {
+                              setToast(err instanceof Error ? err.message : 'Failed to update user.');
+                            }
                           }}
                           className="text-[#0061F2] font-semibold hover:underline"
                         >
@@ -3471,7 +4040,7 @@ export default function AdminDashboardPage() {
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <Card title="Configurable Policy Rules" topAccent="blue">
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
                   const computed = computeAttendancePct(3, 4, rounding);
                   let gradeBands: GradeBand[];
@@ -3485,29 +4054,31 @@ export default function AdminDashboardPage() {
                     setToast('Grade bands must be a JSON array of { minPct, grade, passed } objects.');
                     return;
                   }
-                  updateState((prev) => ({
-                    ...prev,
-                    settings: {
-                      ...prev.settings,
-                      minAttendancePct: Number(minAtt),
-                      condonationThresholdPct: Number(condPct),
-                      roundingMethod: rounding,
-                      facultyDirectCorrection: directCorr,
-                      editWindowHours: Number(editWinHours) || 48,
-                      overallCalculationMethod: overallCalc,
-                      practicalCountingMode: practicalMode,
-                      autoLockEnabled: autoLockOn,
-                      autoLockAfterHours: Number(autoLockHrs) || 72,
-                      attendanceStatusConfigs: statusConfigs,
-                      examFeeAmount: Number(examFeeAmt) || 0,
-                      condonationFeeAmount: Number(condFeeAmt) || 0,
-                      revaluationFeeAmount: Number(revalFeeAmt) || 0,
-                      revaluationWindowDays: Number(revalWindowDays) || 7,
-                      notificationChannels: channelCfg,
-                      gradeBands,
-                    },
-                  }));
-                  setToast(`Global policy saved (e.g. 3/4 rounds to ${computed}%, Exam fee ₹${Number(examFeeAmt) || 0}, revaluation fee ₹${Number(revalFeeAmt) || 0}, top band ${gradeBands[0]?.grade ?? '—'}).`);
+                  try {
+                    await Promise.all([
+                      putInstitutionSettingApi('attendance.minAttendancePct', Number(minAtt)),
+                      putInstitutionSettingApi('minAttendancePct', Number(minAtt)),
+                      putInstitutionSettingApi('attendance.condonationMinPct', Number(condPct)),
+                      putInstitutionSettingApi('roundingMethod', rounding),
+                      putInstitutionSettingApi('facultyDirectCorrection', directCorr),
+                      putInstitutionSettingApi('editWindowHours', Number(editWinHours) || 48),
+                      putInstitutionSettingApi('attendance.overallCalculationMethod', overallCalc),
+                      putInstitutionSettingApi('attendance.practicalCountingMode', practicalMode),
+                      putInstitutionSettingApi('attendance.autoLockEnabled', autoLockOn),
+                      putInstitutionSettingApi('attendance.autoLockAfterHours', Number(autoLockHrs) || 72),
+                      putInstitutionSettingApi('attendance.statusConfigs', statusConfigs),
+                      putInstitutionSettingApi('fees.examFeePaise', Math.round((Number(examFeeAmt) || 0) * 100)),
+                      putInstitutionSettingApi('fees.condonationFeePaise', Math.round((Number(condFeeAmt) || 0) * 100)),
+                      putInstitutionSettingApi('fees.revaluationFeePaise', Math.round((Number(revalFeeAmt) || 0) * 100)),
+                      putInstitutionSettingApi('exams.revaluationWindowDays', Number(revalWindowDays) || 7),
+                      putInstitutionSettingApi('notifications.channels', channelCfg),
+                      putInstitutionSettingApi('grading.gradeBands', gradeBands),
+                    ]);
+                    await reloadAdminData();
+                    setToast(`Global policy persisted to PostgreSQL (e.g. 3/4 rounds to ${computed}%, Exam fee ₹${Number(examFeeAmt) || 0}, revaluation fee ₹${Number(revalFeeAmt) || 0}, top band ${gradeBands[0]?.grade ?? '—'}).`);
+                  } catch (err) {
+                    setToast(err instanceof Error ? err.message : 'Failed to save settings.');
+                  }
                 }}
                 className="space-y-3 text-xs"
               >

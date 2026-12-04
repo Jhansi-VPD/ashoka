@@ -180,17 +180,54 @@ export class PortalSyncService {
             }
       );
     }
+    const filterOwn = <T extends { studentId?: string }>(rows: unknown) =>
+      Array.isArray(rows) ? (rows as T[]).filter((r) => stuMatches(r.studentId)) : rows;
     if (Array.isArray(clean.studentFeeRecords)) {
-      clean.studentFeeRecords = clean.studentFeeRecords.filter((f: any) => stuMatches(f.studentId));
+      clean.studentFeeRecords = filterOwn(clean.studentFeeRecords);
     }
     if (Array.isArray(clean.transactions)) {
-      clean.transactions = clean.transactions.filter((t: any) => stuMatches(t.studentId));
+      clean.transactions = filterOwn(clean.transactions);
     }
     if (Array.isArray(clean.receipts)) {
-      clean.receipts = clean.receipts.filter((r: any) => stuMatches(r.studentId));
+      clean.receipts = filterOwn(clean.receipts);
     }
     if (Array.isArray(clean.paymentOrders)) {
-      clean.paymentOrders = clean.paymentOrders.filter((o: any) => stuMatches(o.studentId));
+      clean.paymentOrders = filterOwn(clean.paymentOrders);
+    }
+    if (Array.isArray(clean.examRegistrations)) {
+      clean.examRegistrations = filterOwn(clean.examRegistrations);
+    }
+    if (Array.isArray(clean.eligibilityRecords)) {
+      clean.eligibilityRecords = filterOwn(clean.eligibilityRecords);
+    }
+    if (Array.isArray(clean.hallTickets)) {
+      clean.hallTickets = filterOwn(clean.hallTickets);
+    }
+    if (Array.isArray(clean.studentRequests)) {
+      clean.studentRequests = filterOwn(clean.studentRequests);
+    }
+    if (Array.isArray(clean.electiveChangeRequests)) {
+      clean.electiveChangeRequests = filterOwn(clean.electiveChangeRequests);
+    }
+    if (Array.isArray(clean.documentSubmissions)) {
+      clean.documentSubmissions = filterOwn(clean.documentSubmissions);
+    }
+    if (Array.isArray(clean.assignmentSubmissions)) {
+      clean.assignmentSubmissions = filterOwn(clean.assignmentSubmissions);
+    }
+    if (Array.isArray(clean.revaluationRequests)) {
+      clean.revaluationRequests = filterOwn(clean.revaluationRequests);
+    }
+    if (Array.isArray(clean.attendanceSessions)) {
+      clean.attendanceSessions = clean.attendanceSessions.map((sess: any) => ({
+        ...sess,
+        records: Array.isArray(sess.records)
+          ? sess.records.filter((rec: any) => stuMatches(rec.studentId))
+          : [],
+      }));
+    }
+    if (Array.isArray(clean.auditLogs)) {
+      clean.auditLogs = [];
     }
     if (Array.isArray(clean.marksRecords)) {
       clean.marksRecords = clean.marksRecords.filter((m: any) => stuMatches(m.studentId) && m.status === 'Published');
@@ -228,6 +265,18 @@ export class PortalSyncService {
     }
 
     const baseState = snapshot.stateJson as Record<string, any>;
+    const readStates = (this.prisma as any).notificationReadState?.findMany
+      ? await this.prisma.notificationReadState.findMany({
+          where: { notificationId: { in: notifications.map((n) => n.id) } },
+          select: { notificationId: true, userId: true },
+        })
+      : [];
+    const readByNotifId = new Map<string, string[]>();
+    for (const rs of readStates) {
+      const list = readByNotifId.get(rs.notificationId) ?? [];
+      list.push(rs.userId);
+      readByNotifId.set(rs.notificationId, list);
+    }
     // Overlay backend notifications so backend-triggered notices always appear in dashboards
     const existingNotifIds = new Set<string>();
     for (const n of baseState.notifications ?? []) {
@@ -251,7 +300,7 @@ export class PortalSyncService {
         targetExamId: n.targetExamId ?? undefined,
         createdBy: n.createdBy,
         createdAt: n.createdAt.toISOString().slice(0, 16).replace('T', ' '),
-        readByUserIds: [],
+        readByUserIds: readByNotifId.get(n.id) ?? [],
       }));
 
     const merged = {
@@ -377,20 +426,15 @@ export class PortalSyncService {
         const mergedReads = Array.from(new Set([...(n.readByUserIds ?? []), ...inc.readByUserIds]));
         return { ...n, readByUserIds: mergedReads };
       });
+      // Student updates via portal/state cannot write financial or examination records.
       merged = {
         ...existingState,
         students: updatedStudents,
-        studentFeeRecords: mergeOwn(existingState.studentFeeRecords, incoming.studentFeeRecords),
-        transactions: mergeOwn(existingState.transactions, incoming.transactions),
-        receipts: mergeOwn(existingState.receipts, incoming.receipts),
-        paymentOrders: mergeOwn(existingState.paymentOrders, incoming.paymentOrders),
-        examRegistrations: mergeOwn(existingState.examRegistrations, incoming.examRegistrations),
         studentRequests: mergeOwn(existingState.studentRequests, incoming.studentRequests),
         electiveChangeRequests: mergeOwn(existingState.electiveChangeRequests, incoming.electiveChangeRequests),
         documentSubmissions: mergeOwn(existingState.documentSubmissions, incoming.documentSubmissions),
         assignmentSubmissions: mergeOwn(existingState.assignmentSubmissions, incoming.assignmentSubmissions),
         notifications: updatedNotifications,
-        auditLogs: mergeArrayById(existingState.auditLogs, incoming.auditLogs),
       };
     } else {
       merged = existingState;
@@ -904,10 +948,9 @@ export class PortalSyncService {
         }
       }
 
-      if (perms.isAccounts || perms.isStudent) {
-        const feeRows = (state.studentFeeRecords ?? []).filter((f: any) =>
-          perms.isAccounts ? true : Boolean(user.studentId && mapId(f.studentId) === user.studentId)
-        );
+      // Financial relational writes require Accounts role only (never trust Student payload)
+      if (perms.isAccounts) {
+        const feeRows = state.studentFeeRecords ?? [];
         for (const fr of feeRows) {
           const frUuid = mapId(fr.id);
           const stuUuid = mapId(fr.studentId);
@@ -936,9 +979,7 @@ export class PortalSyncService {
           });
         }
 
-        const txRows = (state.transactions ?? []).filter((t: any) =>
-          perms.isAccounts ? true : Boolean(user.studentId && mapId(t.studentId) === user.studentId)
-        );
+        const txRows = state.transactions ?? [];
         for (const txItem of txRows) {
           await this.prisma.paymentTransaction.upsert({
             where: { gatewayTxId: txItem.gatewayTxId },

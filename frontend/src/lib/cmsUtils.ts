@@ -74,8 +74,8 @@ export function getStudentOutstandingFee(feeRecords: Pick<StudentFeeRecord, 'stu
     .reduce((sum, f) => sum + Math.max(0, f.outstandingAmount), 0);
 }
 
-export function isEligibilityPassingStatus(status: EligibilityStatus): boolean {
-  return status === 'Eligible' || status === 'Approved Override';
+export function isEligibilityPassingStatus(status: EligibilityStatus | string): boolean {
+  return status === 'Eligible' || status === 'Approved Override' || status === 'ELIGIBLE' || status === 'APPROVED_OVERRIDE';
 }
 
 export function evaluateDualEligibility(input: {
@@ -523,28 +523,7 @@ export function getUserAvatarPath(
   return FEMALE_FIRST_NAMES.has(firstWord) ? '/avatars/female.svg' : '/avatars/male.svg';
 }
 
-// ---- Razorpay dummy-scanner helpers ------------------------------------
-
-const DUMMY_RZP_SECRET = 'dummy_scanner_secret_ashoka_cms';
-
-export function hashStringHex(input: string): string {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x01000193;
-  for (let i = 0; i < input.length; i++) {
-    const c = input.charCodeAt(i);
-    h1 = Math.imul(h1 ^ c, 2654435761) >>> 0;
-    h2 = Math.imul(h2 ^ (c + i), 2246822519) >>> 0;
-  }
-  return (
-    h1.toString(16).padStart(8, '0') +
-    h2.toString(16).padStart(8, '0') +
-    input.length.toString(16).padStart(4, '0')
-  );
-}
-
-export function dummyRazorpaySignature(orderId: string, paymentId: string): string {
-  return `sig_${hashStringHex(`${orderId}|${paymentId}|${DUMMY_RZP_SECRET}`)}`;
-}
+// ---- Razorpay sandbox QR display helpers (no verification secret in client bundle) ----
 
 export function toUpiUri(orderId: string, amountRupees: number, payeeName = 'Ashoka University'): string {
   const params = new URLSearchParams({
@@ -816,3 +795,18 @@ export function isNotificationVisibleToUser(
 
   return true;
 }
+
+export function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read selected file'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export const formatPaiseInr = (paise: number) => formatCurrency(Math.round((paise ?? 0) / 100));

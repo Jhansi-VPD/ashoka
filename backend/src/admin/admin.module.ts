@@ -138,11 +138,12 @@ export class AdminController {
     return saved;
   }
 
-  @Roles(UserRole.SUPER_ADMIN, UserRole.COLLEGE_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.COLLEGE_ADMIN, UserRole.ACCOUNTS)
   @Get('audit-logs')
-  auditLogs(@Query('module') mod?: string) {
+  auditLogs(@CurrentUser() user: AuthUser, @Query('module') mod?: string) {
+    const scopedMod = user.role === UserRole.ACCOUNTS ? 'Accounts' : mod;
     return this.prisma.auditLog.findMany({
-      where: { ...(mod ? { module: mod } : {}) },
+      where: { ...(scopedMod ? { module: scopedMod } : {}) },
       orderBy: { timestamp: 'desc' },
       take: 100,
     });

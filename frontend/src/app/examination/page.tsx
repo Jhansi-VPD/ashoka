@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -40,21 +40,69 @@ import {
   Toast,
   WelcomeBanner,
 } from '@/components/ui/SharedUI';
-import { createMarksEntry, useCms } from '@/context/CmsContext';
+import { useCms } from '@/context/CmsContext';
 import {
-  computeEffectiveSeatingCapacity,
+  adminPublishResultsApi,
+  approveExamCondonationApi,
+  approveExamSeatingApi,
+  approveExamTimetableSlotsApi,
+  approveStudentRequestAdminApi,
+  bulkImportExamMarksApi,
+  completeRevaluationAdminApi,
+  correctPublishedMarkApi,
+  createCircularApi,
+  createIaComponentApi,
+  createPlannedExamApi,
+  fetchBackendNotificationsApi,
+  fetchMasterRefsApi,
+  generateExamSeatingApi,
+  generateHallTicketsLegacyApi,
+  generateOneClickScheduleApi,
+  getSubjectIaComponentsApi,
+  getSubjectIaResultsApi,
+  importIaAssignmentMarkApi,
+  listBackendExaminationsApi,
+  listBatchesApi,
+  listExamDayAttendanceApi,
+  listExamEligibilityApi,
+  listExamHallTicketsApi,
+  listExamMarksApi,
+  listExamRegistrationsApi,
+  listExamRoomsApi,
+  listExamSeatingApi,
+  listExamTimetableSlotsApi,
+  listRevaluationsAdminApi,
+  listStudentRequestsAdminApi,
+  listStudentsAdminApi,
+  listSupplementaryExamsAdminApi,
+  markBackendNotificationReadApi,
+  publishExamNotificationApi,
+  publishHallTicketsBatchApi,
+  reassignExamSeatApi,
+  recordExamDayAttendanceApi,
+  rejectStudentRequestAdminApi,
+  reviewExamMarksBatchApi,
+  reviewRevaluationAdminApi,
+  revokeHallTicketApi,
+  runEligibilityCheckApi,
+  submitExamMarksBatchApi,
+  updateExamTimetableSlotApi,
+  updatePlannedExamApi,
+  upsertExamMarkApi,
+  verifyAndSubmitResultsApi,
+  verifyHallTicketApi,
+} from '@/lib/apiClient';
+import {
   computeGrade,
   computeRoomGridSeat,
-  detectExamScheduleClashes,
-  downloadCsv,
-  evaluateDualEligibility,
+  DEFAULT_ATTENDANCE_STATUS_CONFIGS,
+  DEFAULT_GRADE_BANDS,
   formatCurrency,
-  getStudentOutstandingFee,
   isEligibilityPassingStatus,
-  packExamSchedule,
-  uid,
+  downloadCsv,
 } from '@/lib/cmsUtils';
 import {
+  CmsState,
   Examination,
   ExamStatus,
   HallTicket,
@@ -63,7 +111,138 @@ import {
   ResultCase,
   SeatingPolicy,
   Student,
+  StudentLifecycleStatus,
 } from '@/types/cms';
+
+const EXAM_STATUS_LABEL: Record<string, string> = {
+  DRAFT: 'Draft',
+  PUBLISHED: 'Registration Open',
+  REGISTRATION_OPEN: 'Registration Open',
+  REGISTRATION_CLOSED: 'Registration Closed',
+  ELIGIBILITY_EVALUATED: 'Eligibility Evaluated',
+  TIMETABLE_SEATING_APPROVED: 'Timetable & Seating Approved',
+  COMPLETED: 'Completed',
+  RESULTS_PUBLISHED: 'Results Published',
+  CONFIRMED: 'Confirmed',
+  PENDING: 'Pending',
+  PAID: 'Paid',
+  APPROVED: 'Approved',
+  REJECTED: 'Rejected',
+  WITHDRAWN: 'Withdrawn',
+  ELIGIBLE: 'Eligible',
+  APPROVED_OVERRIDE: 'Approved Override',
+  ATTENDANCE_SHORTAGE: 'Attendance Shortage',
+  FEE_PENDING: 'Fee Pending',
+  ATTENDANCE_AND_FEE_BLOCK: 'Attendance & Fee Block',
+  REVIEW_REQUIRED: 'Review Required',
+  SUBMITTED: 'Submitted',
+  REVIEWED: 'Reviewed',
+  PRESENT: 'Present',
+  ABSENT: 'Absent',
+  MALPRACTICE: 'Malpractice',
+  WITHHELD: 'Withheld',
+  EXEMPTED: 'Exempted',
+  ACTIVE: 'Active',
+  PASSED_OUT: 'Passed Out',
+  DISCONTINUED: 'Discontinued',
+  SUSPENDED: 'Suspended',
+  DETAINED: 'Detained',
+  NONE: 'None',
+  REQUESTED: 'Requested',
+  APPROVED_AND_PAID: 'Approved & Paid',
+};
+
+const toExamUiStatus = (s?: string | null): string => {
+  if (!s) return '';
+  return EXAM_STATUS_LABEL[s] ?? s;
+};
+
+const toBackendExamStatus = (s: ExamStatus): string => {
+  if (s === 'Draft') return 'DRAFT';
+  if (s === 'Registration Open') return 'REGISTRATION_OPEN';
+  if (s === 'Registration Closed') return 'REGISTRATION_CLOSED';
+  if (s === 'Eligibility Evaluated') return 'ELIGIBILITY_EVALUATED';
+  if (s === 'Timetable & Seating Approved') return 'TIMETABLE_SEATING_APPROVED';
+  if (s === 'Results Published') return 'RESULTS_PUBLISHED';
+  return 'COMPLETED';
+};
+
+const EMPTY_EXAM_STATE: CmsState = {
+  users: [],
+  departments: [],
+  academicYears: [],
+  courses: [],
+  branches: [],
+  semesters: [],
+  batches: [],
+  subjects: [],
+  curriculumStructures: [],
+  curriculumSemesters: [],
+  electiveGroups: [],
+  electiveOptions: [],
+  studentElectiveSelections: [],
+  electiveChangeRequests: [],
+  majorProjects: [],
+  projectSupervisors: [],
+  internshipRecords: [],
+  internshipSupervisors: [],
+  internalAssessmentComponents: [],
+  internalAssessmentResults: [],
+  assignments: [],
+  assignmentRecipients: [],
+  assignmentSubmissions: [],
+  assignmentEvaluations: [],
+  assignmentExtensions: [],
+  students: [],
+  studentImportBatches: [],
+  rollNumberConfigs: [],
+  faculty: [],
+  facultyAllocations: [],
+  timetablePeriods: [],
+  classTimetableVersions: [],
+  classTimetableEntries: [],
+  timetableChangeRequests: [],
+  attendanceSessions: [],
+  attendanceCorrections: [],
+  documentRequests: [],
+  documentSubmissions: [],
+  certificates: [],
+  feeStructures: [],
+  studentFeeRecords: [],
+  paymentTransactions: [],
+  receipts: [],
+  examinations: [],
+  examRegistrations: [],
+  eligibilityRecords: [],
+  examRooms: [],
+  timetableSlots: [],
+  seatingAllocations: [],
+  examDayAttendance: [],
+  hallTickets: [],
+  marksRecords: [],
+  revaluationRequests: [],
+  notifications: [],
+  notificationDeliveries: [],
+  studentRequests: [],
+  auditLogs: [],
+  settings: {
+    institutionName: 'Ashoka Institute of Technology',
+    academicYear: '2026-2027',
+    minAttendancePct: 75,
+    condonationThresholdPct: 65,
+    roundingMethod: 'Round Nearest',
+    facultyDirectCorrection: false,
+    editWindowHours: 48,
+    examFeeAmount: 2500,
+    condonationFeeAmount: 1500,
+    revaluationFeeAmount: 1500,
+    revaluationWindowDays: 7,
+    resultApprovalRequired: true,
+    notificationChannels: { IN_APP: true, EMAIL: false, SMS: false, PUSH: false },
+    attendanceStatusConfigs: DEFAULT_ATTENDANCE_STATUS_CONFIGS,
+    gradeBands: DEFAULT_GRADE_BANDS,
+  },
+};
 
 const LIFECYCLE_STEPS: ExamStatus[] = [
   'Draft',
@@ -76,20 +255,12 @@ const LIFECYCLE_STEPS: ExamStatus[] = [
 ];
 
 export default function ExaminationDashboardPage() {
-  const {
-    state,
-    currentUser,
-    updateState,
-    runEligibilityForExam,
-    evaluateStudentExamEligibility,
-    syncInternalComponentEntry,
-    markNotificationRead,
-    reviewRevaluation,
-    completeRevaluation,
-  } = useCms();
+  const { currentUser } = useCms();
+  const [liveState, setLiveState] = useState<CmsState>(EMPTY_EXAM_STATE);
+  const state = liveState;
   const [tab, setTab] = useState('overview');
   const [toast, setToast] = useState<string | null>(null);
-  const [selectedExamId, setSelectedExamId] = useState('exam-sem3');
+  const [selectedExamId, setSelectedExamId] = useState('');
   const [eligFilter, setEligFilter] = useState<'ALL' | 'ELIGIBLE' | 'BLOCKED'>('ALL');
   const [seatingPolicy, setSeatingPolicy] = useState<SeatingPolicy>('CONSECUTIVE');
   const [seatingSlotScope, setSeatingSlotScope] = useState<string>('ALL');
@@ -110,8 +281,8 @@ export default function ExaminationDashboardPage() {
   // New exam form
   const [newExamName, setNewExamName] = useState('');
   const [newExamType, setNewExamType] = useState<Examination['type']>('Regular');
-  const [newExamBranchId, setNewExamBranchId] = useState(state.branches[0]?.id ?? 'br-cse');
-  const [newExamSem, setNewExamSem] = useState('sem-3');
+  const [newExamBranchId, setNewExamBranchId] = useState('');
+  const [newExamSem, setNewExamSem] = useState('');
   const [newExamRegEnd, setNewExamRegEnd] = useState('2026-12-10');
   const [newExamStart, setNewExamStart] = useState('2026-12-18');
   const [newExamFee, setNewExamFee] = useState<number | ''>('');
@@ -124,8 +295,8 @@ export default function ExaminationDashboardPage() {
   const [notifIncludeFaculty, setNotifIncludeFaculty] = useState(true);
 
   // Individual marks form
-  const [markStudentId, setMarkStudentId] = useState('stu-3');
-  const [markSubjectId, setMarkSubjectId] = useState('sub-dbms');
+  const [markStudentId, setMarkStudentId] = useState('');
+  const [markSubjectId, setMarkSubjectId] = useState('');
   const [markValue, setMarkValue] = useState('78');
   const [markResultCase, setMarkResultCase] = useState<ResultCase>('Present');
 
@@ -150,15 +321,319 @@ export default function ExaminationDashboardPage() {
   const [draftShortfalls, setDraftShortfalls] = useState<Record<string, Array<{ subjectId: string; shortfall: number }>>>({});
 
   // Internal Assessment state
-  const [iaSubId, setIaSubId] = useState(state.subjects[0]?.id ?? 'sub-dbms');
-  const [iaSemId, setIaSemId] = useState('sem-3');
+  const [iaSubId, setIaSubId] = useState('');
+  const [iaSemId, setIaSemId] = useState('');
   const [iaCompName, setIaCompName] = useState('');
   const [iaCompType, setIaCompType] = useState<'ASSIGNMENT' | 'TEST' | 'PRACTICAL' | 'OTHER'>('TEST');
   const [iaCompMax, setIaCompMax] = useState(30);
-  const [iaStuId, setIaStuId] = useState(state.students[0]?.id ?? 'stu-1');
-  const [iaEntryCompId, setIaEntryCompId] = useState((state.internalAssessmentComponents ?? [])[1]?.id ?? '');
+  const [iaStuId, setIaStuId] = useState('');
+  const [iaEntryCompId, setIaEntryCompId] = useState('');
   const [iaEntryMarks, setIaEntryMarks] = useState('24');
   const [iaEntryRemarks, setIaEntryRemarks] = useState('Mid-Sem Internal Test');
+
+  const loadExamPortalData = useCallback(async (overrideExamId?: string) => {
+    try {
+      const [masterRes, batchesRes, studentsRes, examsRes, roomsRes, reqsRes, revalsRes, notifsRes, suppRes] =
+        await Promise.allSettled([
+          fetchMasterRefsApi(),
+          listBatchesApi(),
+          listStudentsAdminApi(200),
+          listBackendExaminationsApi(),
+          listExamRoomsApi(),
+          listStudentRequestsAdminApi('CONDONATION'),
+          listRevaluationsAdminApi(),
+          fetchBackendNotificationsApi(),
+          listSupplementaryExamsAdminApi(),
+        ]);
+
+      const master = masterRes.status === 'fulfilled' ? masterRes.value : null;
+      const batches = batchesRes.status === 'fulfilled' ? batchesRes.value : [];
+      const studentsRaw = studentsRes.status === 'fulfilled' ? studentsRes.value.data : [];
+      const examsRaw = examsRes.status === 'fulfilled' ? examsRes.value : [];
+      const roomsRaw = roomsRes.status === 'fulfilled' ? roomsRes.value : [];
+      const reqsRaw = reqsRes.status === 'fulfilled' ? reqsRes.value : [];
+      const revalsRaw = revalsRes.status === 'fulfilled' ? revalsRes.value : [];
+      const notifsRaw = notifsRes.status === 'fulfilled' ? notifsRes.value : [];
+      const suppRaw = suppRes.status === 'fulfilled' ? suppRes.value : [];
+
+      const activeId =
+        overrideExamId ||
+        (examsRaw.some((e) => e.id === selectedExamId) ? selectedExamId : examsRaw[0]?.id ?? '');
+
+      if (activeId && activeId !== selectedExamId) {
+        setSelectedExamId(activeId);
+      }
+
+      const [regsRes, eligRes, slotsRes, seatRes, examDayRes, ticketsRes, marksRes] = activeId
+        ? await Promise.allSettled([
+            listExamRegistrationsApi(activeId),
+            listExamEligibilityApi(activeId),
+            listExamTimetableSlotsApi(activeId),
+            listExamSeatingApi(activeId),
+            listExamDayAttendanceApi(activeId),
+            listExamHallTicketsApi(activeId),
+            listExamMarksApi(activeId),
+          ])
+        : (Array(7).fill({ status: 'fulfilled', value: [] }) as Array<PromiseSettledResult<never[]>>);
+
+      const regsRaw = regsRes.status === 'fulfilled' ? regsRes.value : [];
+      const eligRaw = eligRes.status === 'fulfilled' ? eligRes.value : [];
+      const slotsRaw = slotsRes.status === 'fulfilled' ? slotsRes.value : [];
+      const seatRaw = seatRes.status === 'fulfilled' ? seatRes.value : [];
+      const examDayRaw = examDayRes.status === 'fulfilled' ? examDayRes.value : [];
+      const ticketsRaw = ticketsRes.status === 'fulfilled' ? ticketsRes.value : [];
+      const marksRaw = marksRes.status === 'fulfilled' ? marksRes.value : [];
+
+      const activeIaSub = iaSubId || master?.subjects[0]?.id || '';
+      const activeIaSem = iaSemId || master?.semesters[0]?.id || '';
+      const [iaCompsRes, iaResultsRes] = activeIaSub
+        ? await Promise.allSettled([
+            getSubjectIaComponentsApi(activeIaSub, activeIaSem || undefined),
+            getSubjectIaResultsApi(activeIaSub, activeIaSem || undefined),
+          ])
+        : (Array(2).fill({ status: 'fulfilled', value: [] }) as Array<PromiseSettledResult<never[]>>);
+
+      const iaCompsRaw = iaCompsRes.status === 'fulfilled' ? iaCompsRes.value : [];
+      const iaResultsRaw = iaResultsRes.status === 'fulfilled' ? iaResultsRes.value : [];
+
+      const allExamRows = [
+        ...examsRaw,
+        ...suppRaw.filter((se) => !examsRaw.some((e) => e.id === se.id)),
+      ];
+
+      setLiveState({
+        ...EMPTY_EXAM_STATE,
+        academicYears: master?.academicYears ?? [],
+        courses: master?.courses ?? [],
+        branches: master?.branches ?? [],
+        semesters: master?.semesters ?? [],
+        batches,
+        subjects: master?.subjects ?? [],
+        students: studentsRaw.map((s) => ({
+          id: s.id,
+          rollNumber: s.rollNumber,
+          registrationNumber: s.registrationNumber,
+          admissionNumber: s.admissionNumber ?? undefined,
+          name: s.name,
+          institutionalEmail: s.institutionalEmail,
+          personalEmail: s.personalEmail ?? '',
+          mobile: s.mobile,
+          emergencyContactName: s.emergencyContactName,
+          emergencyContactRelation: s.emergencyContactRelation,
+          emergencyContactNumber: s.emergencyContactNumber,
+          address: s.address,
+          aadhaarMasked: s.aadhaarMasked,
+          departmentId: s.departmentId,
+          courseId: s.courseId,
+          branchId: s.branchId,
+          batchId: s.batchId,
+          academicYearId: s.academicYearId,
+          semesterId: s.semesterId,
+          status: toExamUiStatus(s.status) as StudentLifecycleStatus,
+          enrolledSubjectIds: (s.subjectEnrolments ?? []).filter((e) => e.active).map((e) => e.subjectId),
+          profileHistory: [],
+        })),
+        examinations: allExamRows.map((e) => ({
+          id: e.id,
+          name: e.name,
+          type: (e.type === 'SUPPLEMENTARY' ? 'Supplementary' : 'Regular') as 'Regular' | 'Supplementary',
+          academicYearId: e.academicYearId ?? '',
+          semesterId: e.semesterId,
+          courseId: e.courseId,
+          branchId: e.branchId,
+          subjectIds: (e.subjects ?? []).map((s) => s.subjectId),
+          regStart: e.regStart,
+          regEnd: e.regEnd,
+          examStart: e.examStart,
+          examEnd: e.examEnd,
+          shifts: ['Morning (09:30 - 12:30)', 'Afternoon (14:00 - 17:00)'],
+          minAttendancePct: e.minAttendancePct ?? 75,
+          condonationAllowed: e.condonationAllowed ?? true,
+          condonationFeeAmount: Math.round((e.condonationFeePaise ?? 150000) / 100),
+          examFeeAmount: Math.round((e.examFeePaise ?? 250000) / 100),
+          status: toExamUiStatus(e.status) as ExamStatus,
+        })),
+        examRegistrations: regsRaw
+          .filter((r) => toExamUiStatus(r.status) !== 'Withdrawn')
+          .map((r) => ({
+            id: r.id,
+            examId: activeId,
+            studentId: r.studentId,
+            applicationNo: r.applicationNo,
+            registeredAt: '',
+            subjectIds: (r as { subjectIds?: string[] }).subjectIds ?? [],
+            feePaid: r.feePaid,
+            status: (toExamUiStatus(r.status) === 'Pending Payment' ? 'Pending Payment' : 'Confirmed') as 'Pending Payment' | 'Confirmed',
+          })),
+        eligibilityRecords: eligRaw.map((el) => ({
+          id: el.id,
+          examId: activeId,
+          studentId: el.studentId,
+          subjectId: el.subjectId,
+          attendedClasses: 0,
+          conductedClasses: 0,
+          attendancePct: el.attendancePct,
+          requiredPct: (el as { requiredPct?: number }).requiredPct ?? 75,
+          feeCleared: el.feeCleared,
+          status: toExamUiStatus(el.status) as 'Eligible' | 'Attendance Shortage' | 'Fee Pending' | 'Approved Override',
+          condonationStatus: (toExamUiStatus(el.condonationStatus) as 'None' | 'Requested' | 'Approved & Paid' | 'Rejected') || 'None',
+          outstandingFeeAmount: Math.round(((el as { outstandingFeePaise?: number }).outstandingFeePaise ?? 0) / 100),
+          reasonCode: '',
+          evaluatedAt: '',
+        })),
+        examRooms: roomsRaw.map((r) => ({
+          id: r.id,
+          roomNumber: r.roomNumber,
+          building: r.building,
+          floor: r.floor ?? 'Floor 1',
+          rowsCount: r.rowsCount,
+          columnsCount: r.columnsCount,
+          capacity: r.capacity,
+          accessible: true,
+          status: r.status as 'Available' | 'Maintenance',
+        })),
+        timetableSlots: slotsRaw.map((s) => ({
+          id: s.id,
+          examId: s.examId,
+          subjectId: s.subjectId,
+          date: s.date,
+          shift: s.shift as 'Morning (09:30 - 12:30)' | 'Afternoon (14:00 - 17:00)',
+          approved: s.approved,
+        })),
+        seatingAllocations: seatRaw.map((a) => ({
+          id: a.id,
+          examId: a.examId,
+          slotId: a.slotId,
+          roomId: a.roomId,
+          studentId: a.studentId,
+          seatNumber: a.seatNumber,
+          rowLabel: a.rowLabel ?? undefined,
+          colNumber: a.colNumber ?? undefined,
+          approved: a.approved,
+        })),
+        examDayAttendance: examDayRaw.map((d) => ({
+          id: d.id,
+          examId: d.examId,
+          slotId: d.slotId,
+          roomId: d.roomId,
+          studentId: d.studentId,
+          status: (toExamUiStatus(d.status) as 'Present' | 'Absent' | 'Malpractice') || 'Present',
+          incidentNote: d.incidentNote ?? undefined,
+          recordedBy: d.recordedBy,
+          recordedAt: d.recordedAt,
+        })),
+        hallTickets: ticketsRaw.map((t) => ({
+          id: t.id,
+          examId: t.examId,
+          studentId: t.studentId,
+          ticketNumber: t.ticketNumber,
+          generatedAt: t.generatedAt.slice(0, 10),
+          status: t.status as HallTicket['status'],
+          verifiedBy: t.verifiedBy ?? undefined,
+          revokeReason: t.revokeReason ?? undefined,
+          version: 1,
+        })),
+        marksRecords: marksRaw.map((m) => ({
+          id: m.id,
+          examId: m.examId,
+          studentId: m.studentId,
+          subjectId: m.subjectId,
+          internalMarks: m.internalMarks ?? undefined,
+          externalMarks: m.externalMarks ?? undefined,
+          marksObtained: m.marksObtained,
+          maxMarks: m.maxMarks,
+          grade: m.grade,
+          resultCase: (toExamUiStatus(m.resultCase) as ResultCase) || 'Present',
+          status: (toExamUiStatus(m.status) as MarksRecord['status']) || 'Draft',
+          originalMarks: m.originalMarks ?? undefined,
+          correctionReason: m.correctionReason ?? undefined,
+          enteredBy: '',
+          enteredAt: '',
+        })),
+        revaluationRequests: revalsRaw.map((r) => ({
+          id: r.id,
+          studentId: r.studentId,
+          examId: r.examId,
+          subjectId: r.subjectId,
+          marksRecordId: undefined,
+          type: r.type,
+          originalMarks: r.originalMarks,
+          revisedMarks: r.revisedMarks ?? undefined,
+          feeAmount: 1500,
+          feePaid: r.feePaid,
+          status: (toExamUiStatus(r.status) as 'Pending' | 'Paid' | 'Approved' | 'Rejected' | 'Completed') || 'Pending',
+          reason: '',
+          requestedAt: '',
+        })),
+        studentRequests: reqsRaw.map((r) => ({
+          id: r.id,
+          studentId: r.studentId,
+          type: 'Condonation',
+          examId: r.examId ?? undefined,
+          reason: r.reason,
+          status: (toExamUiStatus(r.status) as 'Pending' | 'Approved' | 'Rejected') || 'Pending',
+          submittedAt: r.submittedAt.slice(0, 10),
+        })),
+        internalAssessmentComponents: iaCompsRaw.map((c) => ({
+          id: c.id,
+          subjectId: c.subjectId ?? activeIaSub,
+          semesterId: c.semesterId ?? activeIaSem,
+          name: c.name,
+          componentType: c.componentType as 'ASSIGNMENT' | 'TEST' | 'PRACTICAL' | 'OTHER',
+          maxMarks: c.maxMarks,
+          weightagePct: c.weightagePct ?? 100,
+          createdBy: 'Exam Controller',
+        })),
+        internalAssessmentResults: iaResultsRaw.map((r) => ({
+          id: r.id,
+          studentId: r.studentId,
+          subjectId: r.subjectId,
+          semesterId: r.semesterId,
+          totalMarks: r.totalMarks,
+          maxMarks: r.maxMarks,
+          breakdown: (r.breakdown ?? []).map((b) => ({
+            componentId: b.componentId ?? b.name,
+            name: b.name,
+            componentType: b.componentType ?? 'TEST',
+            maxMarks: b.maxMarks,
+            marksAwarded: b.marksAwarded,
+          })),
+          calculatedAt: r.calculatedAt.slice(0, 16).replace('T', ' '),
+        })),
+        notifications: notifsRaw.map((n): NotificationItem => ({
+          id: n.id,
+          title: n.title,
+          message: n.message,
+          type: (toExamUiStatus(n.type) as NotificationItem['type']) || 'Exam',
+          targetRoles: ['exam'],
+          targetExamId: n.targetExamId ?? undefined,
+          createdBy: n.createdBy,
+          createdAt: n.createdAt.slice(0, 16).replace('T', ' '),
+          readBy: n.read && currentUser ? [currentUser.id] : [],
+        })),
+      });
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Unable to load examination portal data.');
+    }
+  }, [selectedExamId, iaSubId, iaSemId, currentUser]);
+
+  useEffect(() => {
+    void loadExamPortalData();
+  }, [loadExamPortalData]);
+
+  useEffect(() => {
+    if (!newExamBranchId && state.branches[0]) setNewExamBranchId(state.branches[0].id);
+    if (!newExamSem && (state.semesters.find((s) => s.number === 3) ?? state.semesters[0])) {
+      setNewExamSem((state.semesters.find((s) => s.number === 3) ?? state.semesters[0]).id);
+    }
+    if (!markStudentId && state.students[0]) setMarkStudentId(state.students[0].id);
+    if (!markSubjectId && state.subjects[0]) setMarkSubjectId(state.subjects[0].id);
+    if (!iaSubId && state.subjects[0]) setIaSubId(state.subjects[0].id);
+    if (!iaSemId && (state.semesters.find((s) => s.number === 3) ?? state.semesters[0])) {
+      setIaSemId((state.semesters.find((s) => s.number === 3) ?? state.semesters[0]).id);
+    }
+    if (!iaStuId && state.students[0]) setIaStuId(state.students[0].id);
+  }, [state.branches, state.semesters, state.students, state.subjects, newExamBranchId, newExamSem, markStudentId, markSubjectId, iaSubId, iaSemId, iaStuId]);
 
   const exam = state.examinations.find((e) => e.id === selectedExamId) ?? state.examinations[0];
   const examRegs = state.examRegistrations.filter((r) => r.examId === exam?.id);
@@ -191,28 +666,7 @@ export default function ExaminationDashboardPage() {
     { id: 'reports', label: 'Exam Reports', icon: <BarChart3 className="h-4 w-4" /> },
   ];
 
-  const buildExamAnnouncementNotification = (targetExam: Examination, heading = 'Registration Open'): NotificationItem => {
-    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-    const semLabel = state.semesters.find((s) => s.id === targetExam.semesterId)?.label ?? targetExam.semesterId;
-    const branchObj = state.branches.find((b) => b.id === targetExam.branchId);
-    const branchLabel = branchObj?.name ?? targetExam.branchId;
-    return {
-      id: uid('notif'),
-      title: `${targetExam.name} — ${heading}`,
-      message: `${targetExam.type} Examination (${branchLabel} · ${semLabel}) · Exam Dates: ${targetExam.examStart} to ${targetExam.examEnd} · Registration closes ${targetExam.regEnd} · Exam Fee: ${formatCurrency(targetExam.examFeeAmount)}.`,
-      type: 'Exam',
-      targetRoles: ['student', 'faculty', 'exam'],
-      targetExamId: targetExam.id,
-      targetCourseId: targetExam.courseId,
-      targetBranchId: targetExam.branchId,
-      targetSemesterId: targetExam.semesterId,
-      createdBy: currentUser?.name ?? 'Examination Cell',
-      createdAt: ts,
-      readBy: [],
-    };
-  };
-
-  const handleCreateExam = (e: React.FormEvent) => {
+  const handleCreateExam = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newExamName.trim()) {
       setToast('Enter an examination name.');
@@ -220,8 +674,13 @@ export default function ExaminationDashboardPage() {
     }
     const todayIso = new Date().toISOString().slice(0, 10);
     const branchObj = state.branches.find((b) => b.id === newExamBranchId) ?? state.branches[0];
-    const resolvedBranchId = branchObj?.id ?? 'br-cse';
-    const resolvedCourseId = branchObj?.courseId ?? 'crs-btech';
+    const resolvedBranchId = branchObj?.id ?? '';
+    const resolvedCourseId = branchObj?.courseId ?? state.courses[0]?.id ?? '';
+    const ay = state.academicYears.find((y) => y.isCurrent) ?? state.academicYears[0];
+    if (!resolvedBranchId || !resolvedCourseId || !ay || !newExamSem) {
+      setToast('Academic year, course, branch, and semester are required.');
+      return;
+    }
     const branchSubs = state.subjects.filter(
       (s) => s.semesterId === newExamSem && s.branchId === resolvedBranchId,
     );
@@ -230,408 +689,168 @@ export default function ExaminationDashboardPage() {
     ).map((s) => s.id);
     const parsedStart = new Date(`${newExamStart}T00:00:00Z`);
     const computedEnd = Number.isNaN(parsedStart.getTime())
-      ? '2026-12-29'
+      ? newExamStart
       : new Date(parsedStart.getTime() + 8 * 86400000).toISOString().slice(0, 10);
-    const created: Examination = {
-      id: uid('exam'),
-      name: newExamName.trim(),
-      type: newExamType,
-      academicYearId: state.academicYears.find((y) => y.isCurrent)?.id ?? 'ay-26',
-      semesterId: newExamSem,
-      courseId: resolvedCourseId,
-      branchId: resolvedBranchId,
-      subjectIds: semSubs,
-      regStart: todayIso <= newExamRegEnd ? todayIso : newExamRegEnd,
-      regEnd: newExamRegEnd,
-      examStart: newExamStart,
-      examEnd: computedEnd >= newExamStart ? computedEnd : newExamStart,
-      shifts: ['Morning (09:30 - 12:30)', 'Afternoon (14:00 - 17:00)'],
-      minAttendancePct: newExamType === 'Supplementary' ? 0 : state.settings.minAttendancePct,
-      condonationAllowed: newExamType === 'Regular',
-      condonationFeeAmount: state.settings.condonationFeeAmount ?? 1500,
-      examFeeAmount: newExamFee === '' ? (state.settings.examFeeAmount ?? 2500) : Math.max(0, Number(newExamFee)),
-      status: 'Registration Open',
-    };
-    const announcement = buildExamAnnouncementNotification(created, 'Registration Open');
-    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-    updateState((prev) => ({
-      ...prev,
-      examinations: [created, ...prev.examinations],
-      notifications: [announcement, ...prev.notifications],
-      auditLogs: [
-        {
-          id: uid('aud'),
-          actor: currentUser?.name ?? 'Exam Controller',
-          role: currentUser?.role ?? 'exam',
-          action: 'CREATE_EXAM_AND_NOTIFY',
-          module: 'Examinations',
-          details: `Published "${created.name}" (${branchObj?.code ?? resolvedBranchId}, Fee ₹${created.examFeeAmount}) and notified students & faculty`,
-          timestamp: ts,
-        },
-        ...prev.auditLogs,
-      ],
-    }));
-    setSelectedExamId(created.id);
-    setNewExamName('');
-    setNewExamFee('');
-    setToast(`Created & opened "${created.name}" and notified respective students & faculty.`);
+    const feeRupees = newExamFee === '' ? (state.settings.examFeeAmount ?? 2500) : Math.max(0, Number(newExamFee));
+    try {
+      const created = (await createPlannedExamApi({
+        name: newExamName.trim(),
+        type: newExamType === 'Supplementary' ? 'SUPPLEMENTARY' : 'REGULAR',
+        academicYearId: ay.id,
+        semesterId: newExamSem,
+        courseId: resolvedCourseId,
+        branchId: resolvedBranchId,
+        subjectIds: semSubs,
+        regStart: todayIso <= newExamRegEnd ? todayIso : newExamRegEnd,
+        regEnd: newExamRegEnd,
+        examStart: newExamStart,
+        examEnd: computedEnd >= newExamStart ? computedEnd : newExamStart,
+        minAttendancePct: newExamType === 'Supplementary' ? 0 : state.settings.minAttendancePct,
+        condonationAllowed: newExamType === 'Regular',
+        condonationFeePaise: (state.settings.condonationFeeAmount ?? 1500) * 100,
+        examFeePaise: feeRupees * 100,
+        outsideCalendarOverride: true,
+        overrideJustification: 'Created via Examination Configuration panel',
+      })) as { id: string; name: string };
+      await updatePlannedExamApi(created.id, { status: 'REGISTRATION_OPEN' });
+      await publishExamNotificationApi(
+        created.id,
+        `${created.name} — Registration Open`,
+        `${newExamType} Examination registration is now open until ${newExamRegEnd}. Fee: ₹${feeRupees}.`,
+      );
+      setNewExamName('');
+      setNewExamFee('');
+      await loadExamPortalData(created.id);
+      setToast(`Created & opened "${created.name}" in PostgreSQL and notified students & faculty.`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to create examination.');
+    }
   };
 
-  const handleSetExamStatus = (status: ExamStatus) => {
-    const shouldNotifyOpen =
-      status === 'Registration Open' &&
-      exam.status !== 'Registration Open' &&
-      !state.notifications.some((n) => n.targetExamId === exam.id);
-    updateState((prev) => ({
-      ...prev,
-      examinations: prev.examinations.map((e) => (e.id === exam.id ? { ...e, status } : e)),
-      notifications: shouldNotifyOpen
-        ? [buildExamAnnouncementNotification({ ...exam, status }, 'Registration Open'), ...prev.notifications]
-        : prev.notifications,
-    }));
-    setToast(
-      shouldNotifyOpen
-        ? `Examination opened for registration and respective students & faculty notified.`
-        : `Examination status updated to ${status}.`,
-    );
+  const handleSetExamStatus = async (status: ExamStatus) => {
+    if (!exam) return;
+    try {
+      await updatePlannedExamApi(exam.id, { status: toBackendExamStatus(status) });
+      if (status === 'Registration Open' && exam.status !== 'Registration Open') {
+        await publishExamNotificationApi(
+          exam.id,
+          `${exam.name} — Registration Open`,
+          `Registration is now open (${exam.regStart} to ${exam.regEnd}).`,
+        ).catch(() => undefined);
+      }
+      await loadExamPortalData();
+      setToast(`Examination status updated to ${status} in PostgreSQL.`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to update examination status.');
+    }
   };
 
-  const handlePublishExamNotification = (e: React.FormEvent) => {
+  const handlePublishExamNotification = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!notifTitle.trim() || !notifMsg.trim()) return;
-    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
     const targetBranch = notifBranchId === 'all' ? undefined : state.branches.find((b) => b.id === notifBranchId);
-    updateState((prev) => ({
-      ...prev,
-      notifications: [
-        {
-          id: uid('notif'),
-          title: notifTitle.trim(),
-          message: notifMsg.trim(),
-          type: 'Exam',
-          targetRoles: notifIncludeFaculty ? ['student', 'faculty', 'exam'] : ['student', 'exam'],
-          targetCourseId: targetBranch?.courseId,
-          targetBranchId: targetBranch?.id,
-          targetSemesterId: notifSemId === 'all' ? undefined : notifSemId,
-          createdBy: currentUser?.name ?? 'Exam Admin',
-          createdAt: ts,
-          readBy: [],
-        },
-        ...prev.notifications,
-      ],
-    }));
-    setNotifTitle('');
-    setNotifMsg('');
-    setToast(
-      notifIncludeFaculty
-        ? 'Examination notification published to respective Students & Faculty.'
-        : 'Examination notification published to Student Dashboard.',
-    );
-  };
-
-  const handleApproveCondonation = (eligId: string) => {
-    const rec = examElig.find((e) => e.id === eligId);
-    if (!rec) return;
-    const ts = new Date().toISOString().slice(0, 10);
-    // Check if student already paid condonation fee or needs fee due created in Accounts
-    const existingCondFee = state.studentFeeRecords.find(
-      (f) => f.studentId === rec.studentId && f.category === 'Condonation Fee'
-    );
-    const alreadyPaid = existingCondFee?.status === 'Paid';
-
-    updateState((prev) => ({
-      ...prev,
-      studentFeeRecords:
-        !existingCondFee && exam.condonationFeeAmount > 0
-          ? [
-              ...prev.studentFeeRecords,
-              {
-                id: uid('sfr'),
-                studentId: rec.studentId,
-                feeStructureId: 'fs-cond3',
-                feeName: `Attendance Condonation Fee — ${exam.name}`,
-                category: 'Condonation Fee',
-                academicYearId: exam.academicYearId,
-                semesterId: exam.semesterId,
-                assignedAmount: exam.condonationFeeAmount,
-                paidAmount: 0,
-                outstandingAmount: exam.condonationFeeAmount,
-                dueDate: exam.examStart,
-                status: 'Unpaid',
-                createdAt: ts,
-              },
-            ]
-          : prev.studentFeeRecords,
-      eligibilityRecords: prev.eligibilityRecords.map((e) => {
-        if (e.id !== eligId) return e;
-        const nextCondStatus = alreadyPaid || exam.condonationFeeAmount === 0 ? ('Approved & Paid' as const) : ('Requested' as const);
-        const outstanding = getStudentOutstandingFee(prev.studentFeeRecords, e.studentId) + (alreadyPaid || existingCondFee ? 0 : exam.condonationFeeAmount);
-        const res = evaluateDualEligibility({
-          attendancePct: e.attendancePct,
-          requiredPct: e.requiredPct,
-          outstandingFeeAmount: outstanding,
-          isOverridePaid: nextCondStatus === 'Approved & Paid',
-        });
-        return {
-          ...e,
-          status: res.status,
-          condonationStatus: nextCondStatus,
-          feeCleared: res.feeCleared,
-          outstandingFeeAmount: outstanding,
-          reasonCode: nextCondStatus === 'Requested' ? 'AWAITING_CONDONATION_FEE' : res.reasonCode,
-          approvedBy: currentUser?.name,
-        };
-      }),
-    }));
-    setToast(
-      alreadyPaid || exam.condonationFeeAmount === 0
-        ? 'Condonation approved and override granted.'
-        : 'Condonation approved & Condonation Fee assigned in Accounts. Student becomes eligible once paid.'
-    );
-  };
-
-  const handleReviewCondonationRequest = (reqId: string, decision: 'Approved' | 'Rejected') => {
-    const req = state.studentRequests.find((r) => r.id === reqId);
-    if (!req || !req.examId) {
-      setToast('Request has no examination context.');
-      return;
-    }
-    const ts = new Date().toISOString().slice(0, 10);
-    updateState((prev) => {
-      const existingCondFee = prev.studentFeeRecords.find(
-        (f) => f.studentId === req.studentId && f.category === 'Condonation Fee'
+    try {
+      await createCircularApi({
+        title: notifTitle.trim(),
+        message: notifMsg.trim(),
+        type: 'EXAM',
+        targetRoles: notifIncludeFaculty ? ['STUDENT', 'FACULTY', 'EXAMINATION'] : ['STUDENT', 'EXAMINATION'],
+        ...(targetBranch ? { targetCourseId: targetBranch.courseId, targetBranchId: targetBranch.id } : {}),
+        ...(notifSemId !== 'all' ? { targetSemesterId: notifSemId } : {}),
+      });
+      setNotifTitle('');
+      setNotifMsg('');
+      await loadExamPortalData();
+      setToast(
+        notifIncludeFaculty
+          ? 'Examination notification published to respective Students & Faculty.'
+          : 'Examination notification published to Student Dashboard.',
       );
-      const alreadyPaid = existingCondFee?.status === 'Paid';
-      const needFee = decision === 'Approved' && !existingCondFee && exam.condonationFeeAmount > 0;
-      const nextFeeRecords = needFee
-        ? [
-            ...prev.studentFeeRecords,
-            {
-              id: uid('sfr'),
-              studentId: req.studentId,
-              feeStructureId: 'fs-cond3',
-              feeName: `Attendance Condonation Fee — ${exam.name}`,
-              category: 'Condonation Fee' as const,
-              academicYearId: exam.academicYearId,
-              semesterId: exam.semesterId,
-              assignedAmount: exam.condonationFeeAmount,
-              paidAmount: 0,
-              outstandingAmount: exam.condonationFeeAmount,
-              dueDate: exam.examStart,
-              status: 'Unpaid' as const,
-              createdAt: ts,
-            },
-          ]
-        : prev.studentFeeRecords;
-      const outstandingAfter = getStudentOutstandingFee(nextFeeRecords, req.studentId);
-      const paid = alreadyPaid || exam.condonationFeeAmount === 0;
-
-      let updatedCount = 0;
-      const nextEligibility = prev.eligibilityRecords.map((e) => {
-        if (e.examId !== req.examId || e.studentId !== req.studentId) return e;
-        if (!(e.attendancePct < e.requiredPct)) return e;
-        if (e.condonationStatus === 'Approved & Paid') return e;
-        updatedCount++;
-        if (decision === 'Approved') {
-          return {
-            ...e,
-            status: paid && outstandingAfter <= 0 ? ('Approved Override' as const) : ('Review Required' as const),
-            condonationStatus: paid ? ('Approved & Paid' as const) : ('Requested' as const),
-            feeCleared: outstandingAfter <= 0,
-            outstandingFeeAmount: outstandingAfter,
-            reasonCode: paid ? 'CONDONATION_PAID_AND_APPROVED' : 'AWAITING_CONDONATION_FEE',
-            approvedBy: currentUser?.name,
-          };
-        }
-        return {
-          ...e,
-          condonationStatus: 'Rejected' as const,
-          status: outstandingAfter <= 0 ? ('Attendance Shortage' as const) : ('Attendance & Fee Block' as const),
-          reasonCode: 'CONDONATION_REJECTED_BY_EXAM_CELL',
-          approvedBy: currentUser?.name,
-        };
-      });
-
-      return {
-        ...prev,
-        studentFeeRecords: nextFeeRecords,
-        eligibilityRecords: nextEligibility,
-        studentRequests: prev.studentRequests.map((r) =>
-          r.id === reqId
-            ? {
-                ...r,
-                status: decision,
-                reviewedBy: currentUser?.name,
-                reviewedAt: ts,
-                remarks:
-                  decision === 'Approved'
-                    ? `Condonation approved for ${updatedCount} subject record(s); ${
-                        paid ? 'override granted.' : 'condonation fee assigned in Accounts.'
-                      }`
-                    : req.remarks ?? 'Condonation request rejected.',
-              }
-            : r
-        ),
-        notifications: [
-          {
-            id: uid('notif'),
-            title: `Condonation ${decision} — ${exam.name}`,
-            message:
-              decision === 'Approved'
-                ? paid
-                  ? 'Your condonation override is active; hall-ticket eligibility is unlocked for the covered subject(s).'
-                  : 'Your condonation was approved. Pay the Condonation Fee in Fees & Payments to unlock eligibility.'
-                : 'Your condonation request was rejected by the Examination Branch.',
-            type: 'Exam' as const,
-            targetRoles: ['student' as const],
-            targetStudentId: req.studentId,
-            createdBy: currentUser?.name ?? 'Examination Branch',
-            createdAt: ts,
-            readBy: [],
-          },
-          ...prev.notifications,
-        ],
-        auditLogs: [
-          {
-            id: uid('aud'),
-            actor: currentUser?.name ?? 'Exam Admin',
-            role: currentUser?.role ?? 'exam',
-            action: decision === 'Approved' ? 'APPROVE_CONDONATION_REQUEST' : 'REJECT_CONDONATION_REQUEST',
-            module: 'Examinations',
-            details: `Student condonation request ${decision.toLowerCase()} for ${req.studentId} (${exam.name}); ${updatedCount} eligibility record(s) updated`,
-            timestamp: ts,
-          },
-          ...prev.auditLogs,
-        ],
-      };
-    });
-    setToast(
-      decision === 'Approved'
-        ? 'Condonation request approved; eligibility records updated and fee assignment synced.'
-        : 'Condonation request rejected; shortage records reverted.'
-    );
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to publish exam notification.');
+    }
   };
 
-  const handleGenerateHallTickets = () => {
-    // Stage 3 critical revalidation: re-evaluate BOTH subject attendance & Accounts fee clearance live
-    runEligibilityForExam(exam.id);
-    const ts = new Date().toISOString().slice(0, 10);
-    let generatedCount = 0;
-    let blockedCount = 0;
-
-    updateState((prev) => {
-      const confirmedRegs = prev.examRegistrations.filter((r) => r.examId === exam.id && r.status === 'Confirmed');
-      const newTickets: HallTicket[] = [];
-      const blockedReasons: Record<string, string> = {};
-
-      confirmedRegs.forEach((reg) => {
-        const liveCheck = evaluateStudentExamEligibility(exam.id, reg.studentId, reg.subjectIds);
-        if (!liveCheck.overallEligible) {
-          blockedCount++;
-          blockedReasons[reg.studentId] = liveCheck.blockedReason;
-          return;
-        }
-        const exists = prev.hallTickets.find(
-          (t) => t.examId === exam.id && t.studentId === reg.studentId && t.status !== 'Revoked' && t.status !== 'Blocked'
-        );
-        if (!exists) {
-          generatedCount++;
-          newTickets.push({
-            id: uid('ht'),
-            examId: exam.id,
-            studentId: reg.studentId,
-            ticketNumber: `HT-2026-${Math.floor(10000 + Math.random() * 89999)}`,
-            generatedAt: ts,
-            status: 'Generated',
-            version: 1,
-          });
-        }
-      });
-
-      // Automatically block previously issued tickets if student became ineligible (attendance/fee change)
-      const updatedExisting = prev.hallTickets.map((t) => {
-        if (t.examId !== exam.id || t.status === 'Revoked') return t;
-        const reason = blockedReasons[t.studentId];
-        return reason ? { ...t, status: 'Blocked' as const, revokeReason: reason } : t;
-      });
-
-      return {
-        ...prev,
-        hallTickets: [...newTickets, ...updatedExisting],
-      };
-    });
-
-    setToast(`Dual-condition revalidation complete: generated ${generatedCount} hall ticket(s); blocked ${blockedCount} ineligible student(s).`);
+  const handleApproveCondonation = async (eligId: string) => {
+    if (!exam) return;
+    try {
+      await approveExamCondonationApi(exam.id, eligId);
+      await loadExamPortalData();
+      setToast('Condonation approved & Accounts fee synced in PostgreSQL.');
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to approve condonation.');
+    }
   };
 
-  const handleVerifyHallTicket = (ticketId: string) => {
-    updateState((prev) => ({
-      ...prev,
-      hallTickets: prev.hallTickets.map((t) =>
-        t.id === ticketId && t.status === 'Generated'
-          ? { ...t, status: 'Verified', verifiedBy: currentUser?.name ?? 'Exam Controller' }
-          : t
-      ),
-    }));
-    setToast('Hall ticket verified and ready for student publication.');
+  const handleReviewCondonationRequest = async (reqId: string, decision: 'Approved' | 'Rejected') => {
+    try {
+      if (decision === 'Approved') {
+        await approveStudentRequestAdminApi(reqId, 'Condonation approved by Examination Controller.');
+      } else {
+        await rejectStudentRequestAdminApi(reqId, 'Condonation rejected by Examination Controller.');
+      }
+      await loadExamPortalData();
+      setToast(
+        decision === 'Approved'
+          ? 'Condonation request approved; eligibility records updated and fee assignment synced.'
+          : 'Condonation request rejected; shortage records reverted.',
+      );
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to review condonation request.');
+    }
   };
 
-  const handleConfirmRevokeTicket = (e: React.FormEvent) => {
+  const handleGenerateHallTickets = async () => {
+    if (!exam) return;
+    try {
+      await runEligibilityCheckApi(exam.id);
+      const res = await generateHallTicketsLegacyApi(exam.id);
+      await loadExamPortalData();
+      setToast(
+        `Dual-condition revalidation complete: generated ${res.generated ?? 0} hall ticket(s); blocked ${res.blocked ?? 0} ineligible student(s).`,
+      );
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Hall ticket generation failed.');
+    }
+  };
+
+  const handleVerifyHallTicket = async (ticketId: string) => {
+    if (!exam) return;
+    try {
+      await verifyHallTicketApi(exam.id, ticketId);
+      await loadExamPortalData();
+      setToast('Hall ticket verified and ready for student publication.');
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to verify hall ticket.');
+    }
+  };
+
+  const handleConfirmRevokeTicket = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!revokeModal || !revokeModal.reason.trim()) {
+    if (!exam || !revokeModal || !revokeModal.reason.trim()) {
       setToast('Revocation reason is mandatory.');
       return;
     }
-    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
     const { ticket, reason } = revokeModal;
-    updateState((prev) => ({
-      ...prev,
-      hallTickets: prev.hallTickets.map((t) =>
-        t.id === ticket.id ? { ...t, status: 'Revoked', revokeReason: reason.trim() } : t
-      ),
-      notifications: [
-        {
-          id: uid('notif'),
-          title: `Hall Ticket Revoked — ${exam.name}`,
-          message: `Ticket ${ticket.ticketNumber} was revoked: ${reason.trim()}.`,
-          type: 'Exam',
-          targetRoles: ['student', 'exam'],
-          targetStudentId: ticket.studentId,
-          createdBy: currentUser?.name ?? 'Examination Controller',
-          createdAt: ts,
-          readBy: [],
-        },
-        ...prev.notifications,
-      ],
-    }));
-    setRevokeModal(null);
-    setToast(`Revoked hall ticket ${ticket.ticketNumber} and notified student.`);
+    try {
+      await revokeHallTicketApi(exam.id, ticket.id, reason.trim());
+      setRevokeModal(null);
+      await loadExamPortalData();
+      setToast(`Revoked hall ticket ${ticket.ticketNumber} and notified student.`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to revoke hall ticket.');
+    }
   };
 
-  const handlePublishHallTickets = () => {
-    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-    updateState((prev) => ({
-      ...prev,
-      hallTickets: prev.hallTickets.map((t) =>
-        t.examId === exam.id && (t.status === 'Generated' || t.status === 'Verified')
-          ? { ...t, status: 'Published' }
-          : t
-      ),
-      notifications: [
-        {
-          id: uid('notif'),
-          title: `Hall Tickets Released — ${exam.name}`,
-          message: 'Eligible students can now view and download their examination hall ticket from Examinations.',
-          type: 'Exam',
-          targetRoles: ['student'],
-          createdBy: currentUser?.name ?? 'Examination Branch',
-          createdAt: ts,
-          readBy: [],
-        },
-        ...prev.notifications,
-      ],
-    }));
-    setToast('Verified/Generated hall tickets published to Student Dashboard!');
+  const handlePublishHallTickets = async () => {
+    if (!exam) return;
+    try {
+      const res = await publishHallTicketsBatchApi(exam.id);
+      await loadExamPortalData();
+      setToast(`Published ${res.count ?? 0} hall ticket(s) to Student Dashboard!`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to publish hall tickets.');
+    }
   };
 
   const detectTimetableClashes = () => {
@@ -642,7 +861,7 @@ export default function ExaminationDashboardPage() {
         const b = examSlots[j];
         if (a.date === b.date && a.shift === b.shift) {
           const shared = examRegs.filter(
-            (r) => r.subjectIds.includes(a.subjectId) && r.subjectIds.includes(b.subjectId)
+            (r) => r.subjectIds.includes(a.subjectId) && r.subjectIds.includes(b.subjectId),
           );
           if (shared.length > 0) {
             clashes.push(`Clash on ${a.date} (${a.shift}) for ${shared.length} student(s).`);
@@ -653,198 +872,49 @@ export default function ExaminationDashboardPage() {
     return clashes;
   };
 
-  const handleGenerateDraftSchedule = () => {
-    // PRD §3.3: one action packs subjects into day/shift cells, detects candidate clashes
-    // during generation, and seats confirmed candidates for capacity-feasible slots.
-    const confirmedRegs = examRegs.filter((r) => r.status === 'Confirmed');
-    const rooms = state.examRooms.filter((r) => r.status === 'Available');
-    if (exam.subjectIds.length === 0) {
-      setToast('No subjects attached to this examination.');
-      return;
+  const handleGenerateDraftSchedule = async () => {
+    if (!exam) return;
+    try {
+      const res = (await generateOneClickScheduleApi(exam.id, seatingPolicy)) as {
+        capacityShortfalls?: Array<{ subjectId: string; shortfall: number }>;
+        message?: string;
+      };
+      setDraftShortfalls((p) => ({ ...p, [exam.id]: res.capacityShortfalls ?? [] }));
+      await loadExamPortalData();
+      setToast(res.message ?? 'Draft timetable & seating plan generated in PostgreSQL.');
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to generate draft schedule.');
     }
-
-    const cells = packExamSchedule(exam.subjectIds, exam.examStart, exam.shifts);
-    const clashes = detectExamScheduleClashes(cells, confirmedRegs);
-    if (clashes.length > 0) {
-      setToast(`Draft blocked by clash: ${clashes[0].description}`);
-      return;
-    }
-
-    const policy = seatingPolicy;
-    const step = policy === 'ALTERNATE' ? 2 : 1;
-    const capacity = computeEffectiveSeatingCapacity(rooms, step);
-    const shortfalls = cells
-      .map((cell) => {
-        const candidates = confirmedRegs.filter((r) => r.subjectIds.includes(cell.subjectId)).length;
-        return { subjectId: cell.subjectId, shortfall: Math.max(0, candidates - capacity) };
-      })
-      .filter((x) => x.shortfall > 0);
-    const seatableSubjectIds = new Set(
-      cells.filter((c) => !shortfalls.some((f) => f.subjectId === c.subjectId)).map((c) => c.subjectId)
-    );
-
-    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-    const nextPlanVersion = Math.max(0, ...examSeating.map((a) => a.planVersion ?? 1)) + 1;
-
-    const slots = cells.map((c) => ({
-      id: uid('slot'),
-      examId: exam.id,
-      subjectId: c.subjectId,
-      date: c.date,
-      shift: c.shift as 'Morning (09:30 - 12:30)' | 'Afternoon (14:00 - 17:00)',
-      approved: false,
-    }));
-
-    const allocations: typeof state.seatingAllocations = [];
-    for (const slot of slots.filter((s) => seatableSubjectIds.has(s.subjectId))) {
-      let candidates = confirmedRegs.filter((r) => r.subjectIds.includes(slot.subjectId));
-      if (policy === 'RANDOM') {
-        candidates = [...candidates].sort(() => Math.random() - 0.5);
-      } else if (policy === 'INTERLEAVED') {
-        candidates = [...candidates].sort((a, b) => b.studentId.localeCompare(a.studentId));
-      } else {
-        candidates = [...candidates].sort((a, b) => a.studentId.localeCompare(b.studentId));
-      }
-      let roomIdx = 0;
-      let seatCounter = 1;
-      for (const reg of candidates) {
-        while (roomIdx < rooms.length && seatCounter > rooms[roomIdx].capacity) {
-          roomIdx++;
-          seatCounter = 1;
-        }
-        const room = rooms[roomIdx];
-        if (!room) break;
-        const grid = computeRoomGridSeat(seatCounter, room.columnsCount ?? 6);
-        allocations.push({
-          id: uid('seat'),
-          examId: exam.id,
-          slotId: slot.id,
-          roomId: room.id,
-          studentId: reg.studentId,
-          seatNumber: `${room.roomNumber}-${grid.seatCode}`,
-          rowLabel: grid.rowLabel,
-          colNumber: grid.colNumber,
-          planVersion: nextPlanVersion,
-          policy,
-          approved: false,
-        });
-        seatCounter += step;
-      }
-    }
-
-    updateState((prev) => ({
-      ...prev,
-      timetableSlots: [...prev.timetableSlots.filter((t) => t.examId !== exam.id), ...slots],
-      seatingAllocations: [
-        ...prev.seatingAllocations.filter((s) => s.examId !== exam.id),
-        ...allocations,
-      ],
-      auditLogs: [
-        {
-          id: uid('aud'),
-          actor: currentUser?.name ?? 'Exam Admin',
-          role: currentUser?.role ?? 'exam',
-          action: 'GENERATE_DRAFT_SCHEDULE',
-          module: 'Examinations',
-          details: `Single-action draft for ${exam.name}: ${slots.length} slot(s), plan v${nextPlanVersion} with ${allocations.length} seat(s), ${shortfalls.length} capacity shortfall(s)`,
-          timestamp: ts,
-        },
-        ...prev.auditLogs,
-      ],
-    }));
-
-    setDraftShortfalls((p) => ({ ...p, [exam.id]: shortfalls }));
-    setToast(
-      shortfalls.length
-        ? `Draft schedule generated: ${slots.length} slot(s), plan v${nextPlanVersion} with ${allocations.length} seat(s). ${shortfalls.length} subject(s) exceed room capacity (${capacity} effective seats) and remain unseated — add rooms or change the seating policy before approval.`
-        : `Draft schedule generated in one action: ${slots.length} slot(s), ${policy.toLowerCase()} seating plan v${nextPlanVersion} with ${allocations.length} seat(s).`
-    );
   };
 
-  const handleApproveTimetable = () => {
-    const clashes = detectTimetableClashes();
-    if (clashes.length > 0) {
-      setToast(`Cannot approve timetable: ${clashes[0]}`);
-      return;
+  const handleApproveTimetable = async () => {
+    if (!exam) return;
+    try {
+      await approveExamTimetableSlotsApi(exam.id);
+      setDraftShortfalls((p) => ({ ...p, [exam.id]: [] }));
+      await loadExamPortalData();
+      setToast('Timetable approved and published to Student Dashboard.');
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Timetable approval blocked.');
     }
-    updateState((prev) => ({
-      ...prev,
-      timetableSlots: prev.timetableSlots.map((t) => (t.examId === exam.id ? { ...t, approved: true } : t)),
-    }));
-    setDraftShortfalls((p) => ({ ...p, [exam.id]: [] }));
-    setToast('Timetable approved and published to Student Dashboard.');
   };
 
-  const handleGenerateSeating = () => {
-    const rooms = state.examRooms.filter((r) => r.status === 'Available');
-    const targetSlots = seatingSlotScope === 'ALL' ? examSlots : examSlots.filter((s) => s.id === seatingSlotScope);
-    if (rooms.length === 0 || targetSlots.length === 0) {
-      setToast('Ensure timetable slots and available rooms exist first.');
-      return;
-    }
-    const step = seatingPolicy === 'ALTERNATE' ? 2 : 1;
-    const totalEffectiveSeats = rooms.reduce((sum, r) => sum + Math.floor((r.capacity + step - 1) / step), 0);
-    const nextPlanVersion = Math.max(0, ...examSeating.map((a) => a.planVersion ?? 1)) + 1;
-
-    const allocations: typeof state.seatingAllocations = [];
-    for (const slot of targetSlots) {
-      let candidates = examRegs.filter(
-        (r) =>
-          r.status === 'Confirmed' &&
-          r.subjectIds.includes(slot.subjectId) &&
-          evaluateStudentExamEligibility(exam.id, r.studentId, [slot.subjectId]).overallEligible
-      );
-      if (candidates.length > totalEffectiveSeats) {
-        const sub = state.subjects.find((s) => s.id === slot.subjectId);
-        setToast(
-          `Capacity overflow blocked for ${sub?.code ?? slot.subjectId}: ${candidates.length} eligible student(s), only ${totalEffectiveSeats} effective seat(s) under ${seatingPolicy} policy.`
-        );
-        return;
-      }
-      if (seatingPolicy === 'RANDOM') {
-        candidates = [...candidates].sort(() => Math.random() - 0.5);
-      } else if (seatingPolicy === 'INTERLEAVED') {
-        candidates = [...candidates].sort((a, b) => a.studentId.localeCompare(b.studentId)).reverse();
-      }
-      let roomIdx = 0;
-      let seatCounter = 1;
-      candidates.forEach((reg) => {
-        while (roomIdx < rooms.length && seatCounter > rooms[roomIdx].capacity) {
-          roomIdx++;
-          seatCounter = 1;
-        }
-        const room = rooms[roomIdx];
-        if (!room) return;
-        const grid = computeRoomGridSeat(seatCounter, room.columnsCount ?? 6);
-        allocations.push({
-          id: uid('seat'),
-          examId: exam.id,
-          slotId: slot.id,
-          roomId: room.id,
-          studentId: reg.studentId,
-          seatNumber: `${room.roomNumber}-${grid.seatCode}`,
-          rowLabel: grid.rowLabel,
-          colNumber: grid.colNumber,
-          planVersion: nextPlanVersion,
-          policy: seatingPolicy,
-          approved: false,
-        });
-        seatCounter += step;
+  const handleGenerateSeating = async () => {
+    if (!exam) return;
+    try {
+      await generateExamSeatingApi(exam.id, {
+        ...(seatingSlotScope !== 'ALL' ? { slotId: seatingSlotScope } : {}),
+        policy: seatingPolicy,
       });
+      await loadExamPortalData();
+      setToast(`Generated Seating Plan using ${seatingPolicy} policy in PostgreSQL.`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Seating generation blocked.');
     }
-
-    const replacedSlotIds = new Set(targetSlots.map((s) => s.id));
-    updateState((prev) => ({
-      ...prev,
-      seatingAllocations: [
-        ...prev.seatingAllocations.filter((s) => !(s.examId === exam.id && replacedSlotIds.has(s.slotId))),
-        ...allocations,
-      ],
-    }));
-    setToast(`Generated Seating Plan v${nextPlanVersion}: allocated ${allocations.length} seat(s) using ${seatingPolicy} policy.`);
   };
 
-  const handleManualReassignSeat = (allocationId: string, nextRoomId: string) => {
+  const handleManualReassignSeat = async (allocationId: string, nextRoomId: string) => {
+    if (!exam) return;
     const target = state.seatingAllocations.find((a) => a.id === allocationId);
     const room = state.examRooms.find((r) => r.id === nextRoomId);
     if (!target || !room || room.status !== 'Available') {
@@ -852,7 +922,7 @@ export default function ExaminationDashboardPage() {
       return;
     }
     const occupiedInRoom = state.seatingAllocations.filter(
-      (a) => a.slotId === target.slotId && a.roomId === room.id && a.id !== target.id
+      (a) => a.slotId === target.slotId && a.roomId === room.id && a.id !== target.id,
     );
     if (occupiedInRoom.length >= room.capacity) {
       setToast(`Room ${room.roomNumber} is at full capacity (${room.capacity}).`);
@@ -861,100 +931,79 @@ export default function ExaminationDashboardPage() {
     const usedSeats = new Set(occupiedInRoom.map((a) => a.seatNumber));
     let seatCounter = 1;
     let candidateSeat = `${room.roomNumber}-${computeRoomGridSeat(seatCounter, room.columnsCount ?? 6).seatCode}`;
-    let grid = computeRoomGridSeat(seatCounter, room.columnsCount ?? 6);
     while (usedSeats.has(candidateSeat) && seatCounter <= room.capacity) {
       seatCounter++;
-      grid = computeRoomGridSeat(seatCounter, room.columnsCount ?? 6);
-      candidateSeat = `${room.roomNumber}-${grid.seatCode}`;
+      candidateSeat = `${room.roomNumber}-${computeRoomGridSeat(seatCounter, room.columnsCount ?? 6).seatCode}`;
     }
-    updateState((prev) => ({
-      ...prev,
-      seatingAllocations: prev.seatingAllocations.map((a) =>
-        a.id === allocationId
-          ? { ...a, roomId: room.id, seatNumber: candidateSeat, rowLabel: grid.rowLabel, colNumber: grid.colNumber, approved: false }
-          : a
-      ),
-    }));
-    setToast(`Moved student to ${candidateSeat} (re-approval required before publishing).`);
+    try {
+      await reassignExamSeatApi(exam.id, allocationId, { roomId: room.id, seatNumber: candidateSeat });
+      await loadExamPortalData();
+      setToast(`Moved student to ${candidateSeat} (re-approval required before publishing).`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to reassign seat.');
+    }
   };
 
-  const handleApproveSeating = () => {
-    updateState((prev) => ({
-      ...prev,
-      seatingAllocations: prev.seatingAllocations.map((s) => (s.examId === exam.id ? { ...s, approved: true } : s)),
-      examinations: prev.examinations.map((e) =>
-        e.id === exam.id ? { ...e, status: 'Timetable & Seating Approved' } : e
-      ),
-    }));
-    setToast('Room & Seating allocations approved and synced to Hall Tickets.');
+  const handleApproveSeating = async () => {
+    if (!exam) return;
+    try {
+      await approveExamSeatingApi(exam.id);
+      await loadExamPortalData();
+      setToast('Room & Seating allocations approved and synced to Hall Tickets.');
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Seating approval blocked.');
+    }
   };
 
-  const handleSaveExamDayAttendance = () => {
+  const handleSaveExamDayAttendance = async () => {
+    if (!exam) return;
     const activeSlotId = examDaySlotId || examSlots[0]?.id;
     const activeRoomId = examDayRoomId || state.examRooms[0]?.id;
     if (!activeSlotId || !activeRoomId) {
       setToast('Select a valid examination timetable slot and room.');
       return;
     }
-    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
     const roomAllocations = examSeating.filter((s) => s.slotId === activeSlotId && s.roomId === activeRoomId);
     const slotObj = examSlots.find((t) => t.id === activeSlotId);
-    const candidateIds =
+    const candidateRows =
       roomAllocations.length > 0
-        ? roomAllocations.map((a) => a.studentId)
-        : examRegs.filter((r) => slotObj && r.subjectIds.includes(slotObj.subjectId)).map((r) => r.studentId);
+        ? roomAllocations.map((a) => ({ studentId: a.studentId, seatNumber: a.seatNumber }))
+        : examRegs
+            .filter((r) => slotObj && r.subjectIds.includes(slotObj.subjectId))
+            .map((r, idx) => ({ studentId: r.studentId, seatNumber: `UNASSIGNED-${idx + 1}` }));
 
-    if (candidateIds.length === 0) {
+    if (candidateRows.length === 0) {
       setToast('No candidates scheduled in this slot/room.');
       return;
     }
 
-    const entries = candidateIds.map((studentId) => {
-      const draft = examDayDraft[studentId];
-      return {
-        id: uid('exatt'),
-        examId: exam.id,
-        slotId: activeSlotId,
-        roomId: activeRoomId,
-        studentId,
-        status: draft?.status ?? 'Present',
-        incidentNote: draft?.note?.trim() || undefined,
-        recordedBy: currentUser?.name ?? 'Exam Invigilator',
-        recordedAt: ts,
-      };
-    });
-    const malpracticeCount = entries.filter((e) => e.status === 'Malpractice').length;
-
-    updateState((prev) => ({
-      ...prev,
-      examDayAttendance: [
-        ...(prev.examDayAttendance ?? []).filter(
-          (d) => !(d.examId === exam.id && d.slotId === activeSlotId && d.roomId === activeRoomId)
-        ),
-        ...entries,
-      ],
-      notifications:
-        malpracticeCount > 0
-          ? [
-              {
-                id: uid('notif'),
-                title: `Exam-Day Malpractice Incident Flagged (${exam.name})`,
-                message: `${malpracticeCount} malpractice incident(s) logged in room ${state.examRooms.find((r) => r.id === activeRoomId)?.roomNumber ?? activeRoomId}. Classroom attendance unaffected.`,
-                type: 'Exam',
-                targetRoles: ['exam', 'admin'],
-                createdBy: currentUser?.name ?? 'Exam Invigilator',
-                createdAt: ts,
-                readBy: [],
-              },
-              ...prev.notifications,
-            ]
-          : prev.notifications,
-    }));
-    setToast(`Saved exam-day attendance for ${entries.length} candidate(s) (separate from classroom 75% attendance).`);
+    try {
+      await Promise.all(
+        candidateRows.map((row) => {
+          const draft = examDayDraft[row.studentId];
+          const rawStatus = draft?.status ?? 'Present';
+          const status =
+            rawStatus === 'Malpractice' ? 'MALPRACTICE' : rawStatus === 'Absent' ? 'ABSENT' : 'PRESENT';
+          return recordExamDayAttendanceApi(exam.id, {
+            slotId: activeSlotId,
+            roomId: activeRoomId,
+            studentId: row.studentId,
+            seatNumber: row.seatNumber,
+            status,
+            incidentNote: draft?.note?.trim() || undefined,
+          });
+        }),
+      );
+      await loadExamPortalData();
+      setToast(`Saved exam-day attendance for ${candidateRows.length} candidate(s) in PostgreSQL.`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to save exam-day attendance.');
+    }
   };
 
-  const handleSaveIndividualMark = (e: React.FormEvent) => {
+  const handleSaveIndividualMark = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!exam || !markStudentId || !markSubjectId) return;
     const sub = state.subjects.find((s) => s.id === markSubjectId);
     const max = sub?.maxMarks ?? 100;
     const val = markResultCase === 'Present' ? Number(markValue) : 0;
@@ -962,47 +1011,27 @@ export default function ExaminationDashboardPage() {
       setToast(`Invalid marks: must be between 0 and ${max}.`);
       return;
     }
-    const existing = state.marksRecords.find(
-      (m) => m.examId === exam.id && m.studentId === markStudentId && m.subjectId === markSubjectId
-    );
-    if (existing && existing.status !== 'Draft') {
-      setToast(`Marks already locked in ${existing.status} stage. Return to Draft or use Controlled Published Correction.`);
-      return;
-    }
-    const grade =
+    const caseCode =
       markResultCase === 'Absent'
-        ? 'AB'
+        ? 'ABSENT'
         : markResultCase === 'Withheld'
-        ? 'WH'
+        ? 'WITHHELD'
         : markResultCase === 'Exempted'
-        ? 'EX'
-        : computeGrade(val, max, state.settings.gradeBands).grade;
-
-    updateState((prev) => {
-      if (existing) {
-        return {
-          ...prev,
-          marksRecords: prev.marksRecords.map((m) =>
-            m.id === existing.id
-              ? { ...m, marksObtained: val, grade, resultCase: markResultCase, status: 'Draft' }
-              : m
-          ),
-        };
-      }
-      return {
-        ...prev,
-        marksRecords: [
-          {
-            ...createMarksEntry(exam.id, markStudentId, markSubjectId, val, max, 'Draft', undefined, state.settings.gradeBands),
-            grade,
-            resultCase: markResultCase,
-            memoVersion: 1,
-          },
-          ...prev.marksRecords,
-        ],
-      };
-    });
-    setToast(`Saved draft ${markResultCase} entry.`);
+        ? 'EXEMPTED'
+        : 'PRESENT';
+    try {
+      await upsertExamMarkApi(exam.id, {
+        studentId: markStudentId,
+        subjectId: markSubjectId,
+        marksObtained: val,
+        maxMarks: max,
+        resultCase: caseCode,
+      });
+      await loadExamPortalData();
+      setToast(`Saved draft ${markResultCase} entry in PostgreSQL.`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to save mark entry.');
+    }
   };
 
   const handlePreviewCsv = () => {
@@ -1022,45 +1051,29 @@ export default function ExaminationDashboardPage() {
     setImportPreview(parsed);
   };
 
-  const handleConfirmCsvImport = () => {
-    if (!importPreview) return;
-    const validRows = importPreview.filter((r) => r.valid && r.studentId && r.subjectId);
-    const batchId = uid('batch');
-    let skippedLocked = 0;
-    let importedCount = 0;
-
-    updateState((prev) => {
-      let next = [...prev.marksRecords];
-      validRows.forEach((row) => {
-        const existing = next.find(
-          (m) => m.examId === exam.id && m.studentId === row.studentId && m.subjectId === row.subjectId
-        );
-        if (existing && existing.status !== 'Draft') {
-          skippedLocked++;
-          return;
-        }
-        next = next.filter(
-          (m) => !(m.examId === exam.id && m.studentId === row.studentId && m.subjectId === row.subjectId)
-        );
-        importedCount++;
-        next.unshift({
-          ...createMarksEntry(exam.id, row.studentId!, row.subjectId!, row.marks, row.maxMarks ?? 100, 'Submitted', batchId, state.settings.gradeBands),
-          resultCase: 'Present',
-          memoVersion: 1,
-        });
-      });
-      return { ...prev, marksRecords: next };
-    });
-    setImportPreview(null);
-    setToast(
-      `Imported ${importedCount} record(s) under ${batchId}.${skippedLocked > 0 ? ` Skipped ${skippedLocked} locked record(s).` : ''}`
-    );
+  const handleConfirmCsvImport = async () => {
+    if (!exam || !importPreview) return;
+    const validRows = importPreview
+      .filter((r) => r.valid && r.studentId && r.subjectId)
+      .map((r) => ({ rollNumber: r.roll, subjectCode: r.code, marksObtained: Math.round(r.marks) }));
+    if (validRows.length === 0) {
+      setToast('No valid rows to import.');
+      return;
+    }
+    try {
+      const res = await bulkImportExamMarksApi(exam.id, validRows);
+      setImportPreview(null);
+      await loadExamPortalData();
+      setToast(`Imported ${res.imported} record(s) under ${res.batchId}.${res.errors.length > 0 ? ` ${res.errors.length} error(s).` : ''}`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Bulk CSV marks import failed.');
+    }
   };
 
-  const handleCorrectPublishedMark = (e: React.FormEvent) => {
+  const handleCorrectPublishedMark = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!correctionModal) return;
-    const val = Number(correctionModal.newMarks);
+    if (!exam || !correctionModal) return;
+    const val = Math.round(Number(correctionModal.newMarks));
     const { mark, reason } = correctionModal;
     if (!reason.trim()) {
       setToast('Mandatory audit reason is required for post-publication correction.');
@@ -1070,93 +1083,48 @@ export default function ExaminationDashboardPage() {
       setToast(`Marks must be between 0 and ${mark.maxMarks}.`);
       return;
     }
-    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-    const { grade } = computeGrade(val, mark.maxMarks, state.settings.gradeBands);
-    const nextMemoVer = (mark.memoVersion ?? 1) + 1;
-    const sub = state.subjects.find((s) => s.id === mark.subjectId);
-
-    updateState((prev) => ({
-      ...prev,
-      marksRecords: prev.marksRecords.map((m) =>
-        m.id === mark.id
-          ? {
-              ...m,
-              originalMarks: m.originalMarks ?? m.marksObtained,
-              marksObtained: val,
-              grade,
-              resultCase: 'Present',
-              correctionReason: reason.trim(),
-              memoVersion: nextMemoVer,
-              correctedBy: currentUser?.name ?? 'Controller of Examinations',
-              correctedAt: ts,
-            }
-          : m
-      ),
-      notifications: [
-        {
-          id: uid('notif'),
-          title: `Revised Marks Memo v${nextMemoVer} Issued (${exam.name})`,
-          message: `Corrected ${sub?.code ?? mark.subjectId} marks to ${val}/${mark.maxMarks} (Grade ${grade}). Reason: ${reason.trim()}.`,
-          type: 'Exam',
-          targetRoles: ['student', 'exam'],
-          targetStudentId: mark.studentId,
-          createdBy: currentUser?.name ?? 'Result Approver',
-          createdAt: ts,
-          readBy: [],
-        },
-        ...prev.notifications,
-      ],
-      auditLogs: [
-        {
-          id: uid('aud'),
-          actor: currentUser?.name ?? 'Result Approver',
-          role: currentUser?.role ?? 'exam',
-          action: 'POST_PUBLICATION_CORRECTION',
-          module: 'Results',
-          details: `Corrected ${mark.id} (${sub?.code}): ${mark.marksObtained} -> ${val}, Memo v${nextMemoVer}. Reason: ${reason.trim()}`,
-          timestamp: ts,
-        },
-        ...prev.auditLogs,
-      ],
-    }));
-    setCorrectionModal(null);
-    setToast(`Published marks corrected safely. Original preserved & Memo v${nextMemoVer} notified.`);
+    try {
+      await correctPublishedMarkApi(exam.id, {
+        studentId: mark.studentId,
+        subjectId: mark.subjectId,
+        correctedMarks: val,
+        reason: reason.trim(),
+      });
+      setCorrectionModal(null);
+      await loadExamPortalData();
+      setToast('Published marks corrected safely in PostgreSQL. Original preserved & Memo notified.');
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to correct published mark.');
+    }
   };
 
-  const handleMarksWorkflow = (nextStatus: 'Submitted' | 'Reviewed' | 'Approved' | 'Draft' | 'Published') => {
-    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-    updateState((prev) => ({
-      ...prev,
-      marksRecords: prev.marksRecords.map((m) => (m.examId === exam.id ? { ...m, status: nextStatus } : m)),
-      examinations:
+  const handleMarksWorkflow = async (nextStatus: 'Submitted' | 'Reviewed' | 'Approved' | 'Draft' | 'Published') => {
+    if (!exam) return;
+    try {
+      if (nextStatus === 'Submitted') {
+        await submitExamMarksBatchApi(exam.id);
+      } else if (nextStatus === 'Reviewed') {
+        await reviewExamMarksBatchApi(exam.id);
+      } else if (nextStatus === 'Approved') {
+        await verifyAndSubmitResultsApi(exam.id);
+      } else if (nextStatus === 'Published') {
+        await adminPublishResultsApi(exam.id);
+      }
+      await loadExamPortalData();
+      setToast(
         nextStatus === 'Published'
-          ? prev.examinations.map((e) => (e.id === exam.id ? { ...e, status: 'Results Published' } : e))
-          : prev.examinations,
-      notifications:
-        nextStatus === 'Published'
-          ? [
-              {
-                id: uid('notif'),
-                title: `Official Results Published — ${exam.name}`,
-                message: 'Your official results and downloadable Marks Memo are now available in Results & Marks Memos.',
-                type: 'Exam',
-                targetRoles: ['student', 'exam'],
-                createdBy: currentUser?.name ?? 'Result Approver',
-                createdAt: ts,
-                readBy: [],
-              },
-              ...prev.notifications,
-            ]
-          : prev.notifications,
-    }));
-    setToast(
-      nextStatus === 'Published'
-        ? 'Results officially published & Marks Memos released to Student Dashboard!'
-        : `Result batch moved to ${nextStatus}.`
-    );
+          ? 'Results officially published & Marks Memos released!'
+          : nextStatus === 'Approved'
+          ? 'Results verified and submitted for Admin approval.'
+          : `Result batch moved to ${nextStatus}.`,
+      );
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Result workflow action failed.');
+    }
   };
 
   const handleExportReport = () => {
+    if (!exam) return;
     if (reportType === 'registrations') {
       downloadCsv(
         `${exam.id}_registrations.csv`,
@@ -1164,7 +1132,7 @@ export default function ExaminationDashboardPage() {
         examRegs.map((r) => {
           const st = state.students.find((s) => s.id === r.studentId);
           return [r.applicationNo, st?.rollNumber ?? '', st?.name ?? '', r.subjectIds.length, r.feePaid ? 'Yes' : 'No', r.status];
-        })
+        }),
       );
     } else if (reportType === 'eligibility') {
       downloadCsv(
@@ -1174,7 +1142,7 @@ export default function ExaminationDashboardPage() {
           const st = state.students.find((s) => s.id === e.studentId);
           const sub = state.subjects.find((s) => s.id === e.subjectId);
           return [st?.rollNumber ?? '', st?.name ?? '', sub?.code ?? '', `${e.attendancePct}%`, e.status, e.condonationStatus];
-        })
+        }),
       );
     } else {
       downloadCsv(
@@ -1184,21 +1152,20 @@ export default function ExaminationDashboardPage() {
           const st = state.students.find((s) => s.id === m.studentId);
           const sub = state.subjects.find((s) => s.id === m.subjectId);
           return [st?.rollNumber ?? '', st?.name ?? '', sub?.code ?? '', m.marksObtained, m.maxMarks, m.grade, m.status];
-        })
+        }),
       );
     }
     setToast('Report exported as CSV.');
   };
 
-  if (!exam) return null;
-  const clashes = detectTimetableClashes();
+  const clashes = exam ? detectTimetableClashes() : [];
 
   return (
     <DashboardShell role="exam" navItems={navItems} activeTab={tab} onSelectTab={setTab}>
       <Toast message={toast} onClear={() => setToast(null)} />
 
       {/* Active Examination Selector Bar (shown on operational tabs; on overview KPIs come first) */}
-      {tab !== 'overview' && tab !== 'planning' && tab !== 'timetable_versions' && (
+      {exam && tab !== 'overview' && tab !== 'planning' && tab !== 'timetable_versions' && (
         <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-xs">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-semibold text-slate-600 uppercase tracking-wide">Active Examination:</span>
@@ -1286,7 +1253,7 @@ export default function ExaminationDashboardPage() {
               tag="Results"
               label="Marks Records"
               value={examMarks.length}
-              subtext={exam.status}
+              subtext={exam?.status ?? 'Loading'}
               progress={
                 examMarks.length > 0
                   ? Math.round((examMarks.filter((m) => m.status === 'Published').length / examMarks.length) * 100)
@@ -1300,13 +1267,19 @@ export default function ExaminationDashboardPage() {
 
           <WelcomeBanner
             name={currentUser?.name ?? 'Examination Controller'}
-            subtitle={`Active Examination: ${exam.name} (${exam.type})`}
-            meta={`Status: ${exam.status} · Reg Window: ${exam.regStart} to ${exam.regEnd} · Min Attendance: ${exam.minAttendancePct}%`}
+            subtitle={exam ? `Active Examination: ${exam.name} (${exam.type})` : 'No examinations loaded yet'}
+            meta={exam ? `Status: ${exam.status} · Reg Window: ${exam.regStart} to ${exam.regEnd} · Min Attendance: ${exam.minAttendancePct}%` : 'Create an examination under Examination Planning'}
             ctaLabel="Run Eligibility Check"
-            onCtaClick={() => {
-              const c = runEligibilityForExam(exam.id);
-              setToast(`Evaluated ${c} subject eligibility record(s) from latest attendance.`);
-              setTab('eligibility');
+            onCtaClick={async () => {
+              if (!exam) return;
+              try {
+                await runEligibilityCheckApi(exam.id);
+                await loadExamPortalData();
+                setToast('Evaluated subject eligibility from live attendance & fees.');
+                setTab('eligibility');
+              } catch (err) {
+                setToast(err instanceof Error ? err.message : 'Eligibility check failed.');
+              }
             }}
           />
 
@@ -1326,15 +1299,15 @@ export default function ExaminationDashboardPage() {
               </select>
             </div>
             <div className="flex items-center gap-2">
-              <Badge>{exam.type}</Badge>
-              <Badge>{exam.status}</Badge>
+              <Badge>{exam?.type ?? '—'}</Badge>
+              <Badge>{exam?.status ?? 'Draft'}</Badge>
             </div>
           </div>
 
           <Card title="Examination Lifecycle Tracker" topAccent="blue" subtitle="Strict stage progression for the selected examination">
             <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
               {LIFECYCLE_STEPS.map((step, idx) => {
-                const currentIdx = LIFECYCLE_STEPS.indexOf(exam.status);
+                const currentIdx = exam ? LIFECYCLE_STEPS.indexOf(exam.status) : -1;
                 const done = idx <= currentIdx;
                 return (
                   <div
@@ -1389,9 +1362,16 @@ export default function ExaminationDashboardPage() {
             </div>
 
             <NotificationTimeline
-              items={state.notifications.filter((n) => n.targetRoles.includes('exam'))}
+              items={state.notifications}
               userId={currentUser?.id ?? ''}
-              onMarkRead={markNotificationRead}
+              onMarkRead={async (notifId) => {
+                try {
+                  await markBackendNotificationReadApi(notifId);
+                  await loadExamPortalData();
+                } catch (err) {
+                  setToast(err instanceof Error ? err.message : 'Unable to mark notification read.');
+                }
+              }}
               onViewAll={() => setTab('notifications')}
             />
           </div>
@@ -1459,10 +1439,10 @@ export default function ExaminationDashboardPage() {
 
             <Card title="Selected Examination Settings & Lifecycle Control" topAccent="amber">
               <dl className="space-y-2.5 text-xs mb-4">
-                <div className="flex justify-between"><dt className="text-slate-500">Registration Window</dt><dd className="font-medium">{exam.regStart} → {exam.regEnd}</dd></div>
-                <div className="flex justify-between"><dt className="text-slate-500">Examination Window</dt><dd className="font-medium">{exam.examStart} → {exam.examEnd}</dd></div>
-                <div className="flex justify-between"><dt className="text-slate-500">Min Attendance Threshold</dt><dd className="font-semibold">{exam.minAttendancePct}%</dd></div>
-                <div className="flex justify-between"><dt className="text-slate-500">Exam Fee / Condonation Fee</dt><dd className="font-semibold">{formatCurrency(exam.examFeeAmount)} / {formatCurrency(exam.condonationFeeAmount)}</dd></div>
+                <div className="flex justify-between"><dt className="text-slate-500">Registration Window</dt><dd className="font-medium">{exam?.regStart ?? '—'} → {exam?.regEnd ?? '—'}</dd></div>
+                <div className="flex justify-between"><dt className="text-slate-500">Examination Window</dt><dd className="font-medium">{exam?.examStart ?? '—'} → {exam?.examEnd ?? '—'}</dd></div>
+                <div className="flex justify-between"><dt className="text-slate-500">Min Attendance Threshold</dt><dd className="font-semibold">{exam?.minAttendancePct ?? 75}%</dd></div>
+                <div className="flex justify-between"><dt className="text-slate-500">Exam Fee / Condonation Fee</dt><dd className="font-semibold">{formatCurrency(exam?.examFeeAmount ?? 0)} / {formatCurrency(exam?.condonationFeeAmount ?? 0)}</dd></div>
               </dl>
               <p className="text-xs font-semibold text-slate-700 mb-2">Update Examination State</p>
               <div className="flex flex-wrap gap-2">
@@ -1472,7 +1452,7 @@ export default function ExaminationDashboardPage() {
                     type="button"
                     onClick={() => handleSetExamStatus(st)}
                     className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
-                      exam.status === st ? 'border-[#0061F2] bg-[#0061F2] text-white' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      exam?.status === st ? 'border-[#0061F2] bg-[#0061F2] text-white' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                     }`}
                   >
                     {st}
@@ -1601,9 +1581,15 @@ export default function ExaminationDashboardPage() {
                 ))}
                 <button
                   type="button"
-                  onClick={() => {
-                    const count = runEligibilityForExam(exam.id);
-                    setToast(`Dual-condition check evaluated ${count} record(s) from Attendance & Accounts.`);
+                  onClick={async () => {
+                    if (!exam) return;
+                    try {
+                      await runEligibilityCheckApi(exam.id);
+                      await loadExamPortalData();
+                      setToast('Dual-condition check evaluated from live Attendance & Accounts.');
+                    } catch (err) {
+                      setToast(err instanceof Error ? err.message : 'Eligibility check failed.');
+                    }
                   }}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]"
                 >
@@ -1691,7 +1677,7 @@ export default function ExaminationDashboardPage() {
                     .map((e) => {
                       const st = state.students.find((s) => s.id === e.studentId);
                       const sub = state.subjects.find((s) => s.id === e.subjectId);
-                      const liveFeeDue = e.outstandingFeeAmount ?? getStudentOutstandingFee(state.studentFeeRecords, e.studentId);
+                      const liveFeeDue = e.outstandingFeeAmount ?? 0;
                       const feeCleared = e.feeCleared ?? liveFeeDue <= 0;
                       const attShort = e.attendancePct < e.requiredPct;
                       return (
@@ -1709,7 +1695,7 @@ export default function ExaminationDashboardPage() {
                           </td>
                           <td className="px-4 py-2.5 text-slate-600">{e.reasonCode} · {e.condonationStatus}</td>
                           <td className="px-4 py-2.5 text-right">
-                            {attShort && exam.condonationAllowed && e.condonationStatus === 'None' && (
+                            {attShort && exam?.condonationAllowed && e.condonationStatus === 'None' && (
                               <button
                                 type="button"
                                 onClick={() => handleApproveCondonation(e.id)}
@@ -1854,7 +1840,7 @@ export default function ExaminationDashboardPage() {
               {clashes.join(' ')}
             </div>
           )}
-          {(draftShortfalls[exam.id] ?? []).length > 0 && (
+          {exam && (draftShortfalls[exam.id] ?? []).length > 0 && (
             <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
               <p className="font-semibold">Capacity shortfall(s) — these slots were generated without seating:</p>
               <p>
@@ -1885,30 +1871,30 @@ export default function ExaminationDashboardPage() {
                         <input
                           type="date"
                           value={slot.date}
-                          onChange={(e) =>
-                            updateState((prev) => ({
-                              ...prev,
-                              timetableSlots: prev.timetableSlots.map((t) =>
-                                t.id === slot.id ? { ...t, date: e.target.value, approved: false } : t
-                              ),
-                            }))
-                          }
+                          onChange={async (e) => {
+                            if (!exam) return;
+                            try {
+                              await updateExamTimetableSlotApi(exam.id, slot.id, { date: e.target.value });
+                              await loadExamPortalData();
+                            } catch (err) {
+                              setToast(err instanceof Error ? err.message : 'Failed to update slot date.');
+                            }
+                          }}
                           className="rounded border border-slate-300 px-2 py-1 text-xs"
                         />
                       </td>
                       <td className="px-4 py-2.5">
                         <select
                           value={slot.shift}
-                          onChange={(e) =>
-                            updateState((prev) => ({
-                              ...prev,
-                              timetableSlots: prev.timetableSlots.map((t) =>
-                                t.id === slot.id
-                                  ? { ...t, shift: e.target.value as typeof slot.shift, approved: false }
-                                  : t
-                              ),
-                            }))
-                          }
+                          onChange={async (e) => {
+                            if (!exam) return;
+                            try {
+                              await updateExamTimetableSlotApi(exam.id, slot.id, { shift: e.target.value });
+                              await loadExamPortalData();
+                            } catch (err) {
+                              setToast(err instanceof Error ? err.message : 'Failed to update slot shift.');
+                            }
+                          }}
                           className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
                         >
                           <option value="Morning (09:30 - 12:30)">Morning (09:30 - 12:30)</option>
@@ -2244,7 +2230,7 @@ export default function ExaminationDashboardPage() {
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Subject</label>
                     <select value={markSubjectId} onChange={(e) => setMarkSubjectId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
-                      {exam.subjectIds.map((sid) => {
+                      {(exam?.subjectIds ?? []).map((sid) => {
                         const sub = state.subjects.find((s) => s.id === sid);
                         return <option key={sid} value={sid}>{sub?.code} — {sub?.name}</option>;
                       })}
@@ -2502,9 +2488,14 @@ export default function ExaminationDashboardPage() {
                               <>
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    const res = reviewRevaluation(r.id, 'Approved');
-                                    setToast(res.message);
+                                  onClick={async () => {
+                                    try {
+                                      await reviewRevaluationAdminApi(r.id, 'Approved');
+                                      await loadExamPortalData();
+                                      setToast('Revaluation approved.');
+                                    } catch (err) {
+                                      setToast(err instanceof Error ? err.message : 'Failed to approve revaluation.');
+                                    }
                                   }}
                                   className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
                                 >
@@ -2512,9 +2503,14 @@ export default function ExaminationDashboardPage() {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    const res = reviewRevaluation(r.id, 'Rejected', 'Rejected by Exam Cell');
-                                    setToast(res.message);
+                                  onClick={async () => {
+                                    try {
+                                      await reviewRevaluationAdminApi(r.id, 'Rejected', 'Rejected by Exam Cell');
+                                      await loadExamPortalData();
+                                      setToast('Revaluation rejected.');
+                                    } catch (err) {
+                                      setToast(err instanceof Error ? err.message : 'Failed to reject revaluation.');
+                                    }
                                   }}
                                   className="rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
                                 >
@@ -2645,7 +2641,7 @@ export default function ExaminationDashboardPage() {
           />
           <Card title={`Report Preview: ${reportType.toUpperCase()}`} topAccent="blue">
             <p className="text-xs text-slate-600 mb-3">
-              Active exam: <strong>{exam.name}</strong> · Registrations: {examRegs.length} · Eligibility rows: {examElig.length} · Hall tickets: {examTickets.length} · Marks rows: {examMarks.length}.
+              Active exam: <strong>{exam?.name ?? 'None'}</strong> · Registrations: {examRegs.length} · Eligibility rows: {examElig.length} · Hall tickets: {examTickets.length} · Marks rows: {examMarks.length}.
             </p>
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
@@ -2680,31 +2676,33 @@ export default function ExaminationDashboardPage() {
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
               <Card title="Configure Assessment Component" topAccent="blue">
                 <form
-                  onSubmit={(e) => {
+                  onSubmit={async (e) => {
                     e.preventDefault();
                     if (!iaCompName.trim() || iaCompMax <= 0) {
                       setToast('Enter a component name and positive maximum marks.');
                       return;
                     }
-                    const id = uid('iac');
-                    updateState((prev) => ({
-                      ...prev,
-                      internalAssessmentComponents: [
-                        ...(prev.internalAssessmentComponents ?? []),
-                        {
-                          id,
-                          subjectId: iaSubId,
-                          semesterId: iaSemId,
-                          name: iaCompName.trim(),
-                          componentType: iaCompType,
-                          maxMarks: Number(iaCompMax),
-                          weightagePct: 100,
-                          createdBy: currentUser?.name ?? 'Exam Controller',
-                        },
-                      ],
-                    }));
-                    setIaCompName('');
-                    setToast(`Added component (${iaCompType}, max ${iaCompMax} marks).`);
+                    const ay = state.academicYears.find((a) => a.isCurrent) ?? state.academicYears[0];
+                    if (!ay || !iaSubId || !iaSemId) {
+                      setToast('Select subject and semester first.');
+                      return;
+                    }
+                    try {
+                      await createIaComponentApi({
+                        subjectId: iaSubId,
+                        semesterId: iaSemId,
+                        academicYearId: ay.id,
+                        name: iaCompName.trim(),
+                        componentType: iaCompType,
+                        maxMarks: Number(iaCompMax),
+                        weightagePct: 100,
+                      });
+                      setIaCompName('');
+                      await loadExamPortalData();
+                      setToast(`Saved component (${iaCompType}, max ${iaCompMax} marks) to PostgreSQL.`);
+                    } catch (err) {
+                      setToast(err instanceof Error ? err.message : 'Failed to create IA component.');
+                    }
                   }}
                   className="space-y-3 text-xs"
                 >
@@ -2736,7 +2734,7 @@ export default function ExaminationDashboardPage() {
 
               <Card title="Enter Internal Test / Practical Marks" topAccent="amber">
                 <form
-                  onSubmit={(e) => {
+                  onSubmit={async (e) => {
                     e.preventDefault();
                     const comp = comps.find((c) => c.id === (iaEntryCompId || subComps[0]?.id));
                     if (!comp) {
@@ -2748,17 +2746,21 @@ export default function ExaminationDashboardPage() {
                       setToast(`Marks must be between 0 and ${comp.maxMarks}.`);
                       return;
                     }
-                    syncInternalComponentEntry({
-                      componentId: comp.id,
-                      studentId: iaStuId,
-                      subjectId: comp.subjectId,
-                      semesterId: comp.semesterId,
-                      maxMarks: comp.maxMarks,
-                      marksAwarded: marks,
-                      remarks: iaEntryRemarks.trim() || comp.name,
-                      actorName: currentUser?.name ?? 'Exam Controller',
-                    });
-                    setToast(`Updated ${comp.name} marks (${marks}/${comp.maxMarks}) & recalculated internal total.`);
+                    try {
+                      await importIaAssignmentMarkApi({
+                        componentId: comp.id,
+                        studentId: iaStuId,
+                        subjectId: comp.subjectId,
+                        semesterId: comp.semesterId,
+                        maxMarks: comp.maxMarks,
+                        marksAwarded: marks,
+                        remarks: iaEntryRemarks.trim() || comp.name,
+                      });
+                      await loadExamPortalData();
+                      setToast(`Updated ${comp.name} marks (${marks}/${comp.maxMarks}) & recalculated internal total in PostgreSQL.`);
+                    } catch (err) {
+                      setToast(err instanceof Error ? err.message : 'Failed to sync IA marks.');
+                    }
                   }}
                   className="space-y-3 text-xs"
                 >
@@ -2826,10 +2828,10 @@ export default function ExaminationDashboardPage() {
 
       {/* PREVIEW MODALS */}
       <Modal open={!!ticketPreview} onClose={() => setTicketPreview(null)} title="Hall Ticket Preview" maxWidth="max-w-2xl">
-        {ticketPreview && <HallTicketView state={state} student={ticketPreview.student} exam={exam} ticket={ticketPreview.ticket} />}
+        {ticketPreview && exam && <HallTicketView state={state} student={ticketPreview.student} exam={exam} ticket={ticketPreview.ticket} />}
       </Modal>
       <Modal open={!!memoPreviewStudent} onClose={() => setMemoPreviewStudent(null)} title="Marks Memo Preview" maxWidth="max-w-2xl">
-        {memoPreviewStudent && <MarksMemoView state={state} student={memoPreviewStudent} exam={exam} />}
+        {memoPreviewStudent && exam && <MarksMemoView state={state} student={memoPreviewStudent} exam={exam} />}
       </Modal>
       <Modal open={!!revokeModal} onClose={() => setRevokeModal(null)} title="Revoke Hall Ticket (Mandatory Audit Reason)">
         {revokeModal && (
@@ -2912,13 +2914,16 @@ export default function ExaminationDashboardPage() {
           return (
             <form
               className="space-y-4"
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                const res = completeRevaluation(req.id, Number(revalMarksInput));
-                setToast(res.message);
-                if (res.ok) {
+                try {
+                  await completeRevaluationAdminApi(req.id, Number(revalMarksInput));
                   setRevalCompleteId(null);
                   setRevalMarksInput('');
+                  await loadExamPortalData();
+                  setToast('Completed revaluation & bumped Marks Memo in PostgreSQL.');
+                } catch (err) {
+                  setToast(err instanceof Error ? err.message : 'Failed to complete revaluation.');
                 }
               }}
             >

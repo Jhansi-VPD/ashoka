@@ -3,6 +3,7 @@ import {
   Body,
   ConflictException,
   Controller,
+  ForbiddenException,
   Get,
   Injectable,
   Module,
@@ -144,6 +145,11 @@ class GenerateScheduleDto {
 class ReassignSeatDto {
   @IsString() roomId!: string;
   @IsString() seatNumber!: string;
+}
+
+class UpdateSlotDto {
+  @IsOptional() @IsString() date?: string;
+  @IsOptional() @IsString() shift?: string;
 }
 
 class RevokeTicketDto {
@@ -528,8 +534,14 @@ export class ExaminationsController {
       include: { subjects: true },
     });
     if (!exam) throw new NotFoundException('Examination not found');
+    const todayIst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
     if (exam.status !== ExamStatus.REGISTRATION_OPEN) {
       throw new ConflictException('Registration window is not open');
+    }
+    if ((exam.regStart && todayIst < exam.regStart) || (exam.regEnd && todayIst > exam.regEnd)) {
+      throw new ConflictException(
+        `Registration window (${exam.regStart} to ${exam.regEnd}) is closed (today: ${todayIst})`
+      );
     }
     const student = await this.prisma.student.findUnique({
       where: { id: user.studentId },
@@ -540,6 +552,14 @@ export class ExaminationsController {
     }
     // PRD §3.5: supplementary exams serve backlog repeaters AND passed-out candidates on their permanent student id
     const isSupplementary = exam.type === ExamType.SUPPLEMENTARY;
+    if (
+      !isSupplementary &&
+      (student.courseId !== exam.courseId ||
+        student.branchId !== exam.branchId ||
+        student.semesterId !== exam.semesterId)
+    ) {
+      throw new ForbiddenException('You are not enrolled in the course, branch, and semester for this examination');
+    }
     const allowedStatuses: StudentStatus[] = isSupplementary
       ? [StudentStatus.ACTIVE, StudentStatus.PASSED_OUT]
       : [StudentStatus.ACTIVE];
@@ -776,6 +796,17 @@ export class ExaminationsController {
     });
   }
 
+  @Roles(UserRole.STUDENT)
+  @Get('exam-registrations/me')
+  myRegistrations(@CurrentUser() user: AuthUser) {
+    if (!user.studentId) throw new NotFoundException('Student profile not linked');
+    return this.prisma.examRegistration.findMany({
+      where: { studentId: user.studentId },
+      include: { exam: true },
+      orderBy: { registeredAt: 'desc' },
+    });
+  }
+
   /**
    * Dual-condition Eligibility Engine:
    * 1. Subject-wise approved attendance >= configured minAttendancePct (default 75%)
@@ -963,6 +994,30 @@ export class ExaminationsController {
       slots.push(created);
     }
     return slots;
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Get('examinations/:id/timetable-slots')
+  listTimetableSlots(@Param('id') examId: string) {
+    return this.prisma.examTimetableSlot.findMany({
+      where: { examId },
+      include: { subject: true },
+      orderBy: [{ date: 'asc' }, { shift: 'asc' }],
+    });
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Patch('examinations/:id/timetable-slots/:slotId')
+  updateTimetableSlot(@Param('slotId') slotId: string, @Body() dto: UpdateSlotDto) {
+    return this.prisma.examTimetableSlot.update({
+      where: { id: slotId },
+      data: {
+        ...(dto.date ? { date: dto.date } : {}),
+        ...(dto.shift ? { shift: dto.shift } : {}),
+        approved: false,
+      },
+      include: { subject: true },
+    });
   }
 
   @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
@@ -1248,6 +1303,20 @@ export class ExaminationsController {
     return this.prisma.seatingAllocation.update({
       where: { id: allocationId },
       data: { roomId: dto.roomId, seatNumber: dto.seatNumber, rowLabel: parsed.rowLabel, colNumber: parsed.colNumber },
+    });
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Get('examinations/:id/seating')
+  listExamSeating(@Param('id') examId: string) {
+    return this.prisma.seatingAllocation.findMany({
+      where: { examId },
+      include: {
+        student: { select: { id: true, rollNumber: true, name: true } },
+        room: true,
+        slot: { include: { subject: { select: { id: true, code: true, name: true } } } },
+      },
+      orderBy: [{ seatNumber: 'asc' }],
     });
   }
 
@@ -1805,6 +1874,35 @@ export class ExaminationsController {
     });
   }
 
+  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Get('examinations/:id/hall-tickets')
+  listExamHallTickets(@Param('id') examId: string) {
+    return this.prisma.hallTicket.findMany({
+      where: { examId },
+      include: { student: { select: { id: true, rollNumber: true, name: true } } },
+      orderBy: { generatedAt: 'desc' },
+    });
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Post('examinations/:id/hall-tickets/:ticketId/verify')
+  async verifyHallTicket(@CurrentUser() user: AuthUser, @Param('ticketId') ticketId: string) {
+    const updated = await this.prisma.hallTicket.update({
+      where: { id: ticketId },
+      data: { status: 'Verified' },
+    });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'VERIFY_HALL_TICKET',
+      module: 'Examinations',
+      entityId: ticketId,
+      details: `Verified ${updated.ticketNumber}`,
+    });
+    return updated;
+  }
+
   @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Post('examinations/:id/hall-tickets/:ticketId/revoke')
   async revokeHallTicket(@CurrentUser() user: AuthUser, @Param('ticketId') ticketId: string, @Body() dto: RevokeTicketDto) {
@@ -1858,11 +1956,41 @@ export class ExaminationsController {
     });
   }
 
+  @Roles(UserRole.EXAMINATION, UserRole.EXAM_ADMIN, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.FACULTY)
   @Get('supplementary-examinations')
   listSupplementary() {
     return this.prisma.examination.findMany({
       where: { type: ExamType.SUPPLEMENTARY },
-      include: { registrations: { include: { student: { select: { id: true, rollNumber: true, name: true, status: true } } } } },
+      include: {
+        semester: true,
+        branch: true,
+        course: true,
+        subjects: { include: { subject: true } },
+        registrations: { include: { student: { select: { id: true, rollNumber: true, name: true, status: true } } } },
+      },
+    });
+  }
+
+  @Roles(UserRole.STUDENT)
+  @Get('supplementary-examinations/me')
+  async mySupplementary(@CurrentUser() user: AuthUser) {
+    if (!user.studentId) throw new NotFoundException('Student profile not linked');
+    const student = await this.prisma.student.findUnique({ where: { id: user.studentId } });
+    if (!student) throw new NotFoundException('Student profile not found');
+    return this.prisma.examination.findMany({
+      where: {
+        type: ExamType.SUPPLEMENTARY,
+        status: { not: ExamStatus.DRAFT },
+        courseId: student.courseId,
+        branchId: student.branchId,
+      },
+      include: {
+        semester: true,
+        subjects: { include: { subject: true } },
+        registrations: { where: { studentId: user.studentId } },
+        hallTickets: { where: { studentId: user.studentId, status: 'Published' } },
+      },
+      orderBy: { examStart: 'desc' },
     });
   }
 }

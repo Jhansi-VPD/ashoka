@@ -4,6 +4,9 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { INITIAL_CMS_STATE } from '@/data/seed';
 import {
   authLoginApi,
+  authLogoutApi,
+  authMeApi,
+  authRefreshApi,
   getPortalStateApi,
   getStoredApiToken,
   mapBackendRoleToFrontend,
@@ -18,7 +21,6 @@ import {
   DEFAULT_ATTENDANCE_STATUS_CONFIGS,
   DEFAULT_INITIAL_PASSWORD,
   defaultCurriculumSemesterType,
-  dummyRazorpaySignature,
   evaluateDualEligibility,
   formatRollNumberFromConfig,
   getStudentOutstandingFee,
@@ -38,7 +40,6 @@ import {
   MarksRecord,
   NotificationChannelsConfig,
   NotificationDelivery,
-  PaymentOrder,
   RevaluationRequest,
   RevaluationType,
   Role,
@@ -86,16 +87,6 @@ interface CmsContextValue {
       reasonCode: string;
     }>;
   };
-  processPayment: (feeRecordId: string, outcome: 'Successful' | 'Pending' | 'Failed') => string;
-  createRazorpayOrder: (feeRecordId: string, feeOverride?: StudentFeeRecord) => { ok: boolean; message?: string; order?: PaymentOrder };
-  simulateQrScan: (
-    orderId: string
-  ) => {
-    ok: boolean;
-    message?: string;
-    payment?: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string; upiRef: string };
-  };
-  verifyRazorpayPayment: (orderId: string, paymentId: string, signature: string) => { ok: boolean; message: string; receiptNumber?: string };
   refundPayment: (orderId: string, amount?: number, reason?: string) => { ok: boolean; message: string };
   requestRevaluation: (input: { examId: string; subjectId: string; type: RevaluationType; reason?: string }) => { ok: boolean; message: string };
   reviewRevaluation: (id: string, decision: 'Approved' | 'Rejected', remarks?: string) => { ok: boolean; message: string };
@@ -334,23 +325,81 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
           // Ignore
         }
         const storedToken = getStoredApiToken();
-        if (storedToken) setApiToken(storedToken);
-        const rawUser = sessionStorage.getItem(USER_KEY);
-        if (rawUser) {
-          const parsedUser = JSON.parse(rawUser) as UserAccount;
-          const activeAccount = loadedUsers.find(
-            (u) =>
-              (u.id === parsedUser.id || u.email.toLowerCase() === parsedUser.email.toLowerCase()) &&
-              u.active,
-          );
-          if (storedToken) {
+        if (storedToken) {
+          setApiToken(storedToken);
+          const rawUser = sessionStorage.getItem(USER_KEY);
+          if (rawUser) {
+            const parsedUser = JSON.parse(rawUser) as UserAccount;
             setCurrentUser({ ...parsedUser, password: '' });
-            void hydrateFromBackend(storedToken, parsedUser.role === 'admin', loadedState);
-          } else if (activeAccount) {
-            setCurrentUser({ ...activeAccount, password: '' });
-          } else {
-            sessionStorage.removeItem(USER_KEY);
           }
+          // Validate & refresh backend identity and token on hydration
+          void (async () => {
+            try {
+              const me = await authMeApi(storedToken);
+              const refreshedToken = getStoredApiToken() ?? storedToken;
+              setApiToken(refreshedToken);
+              const role = mapBackendRoleToFrontend(me.role);
+              const validatedUser: UserAccount = {
+                id: me.id,
+                email: me.email,
+                password: '',
+                name: me.name,
+                role,
+                refId:
+                  role === 'student'
+                    ? me.studentId ?? me.id
+                    : role === 'faculty'
+                      ? me.facultyId ?? me.id
+                      : me.id,
+                active: true,
+                permissions: me.permissions,
+              };
+              setCurrentUser(validatedUser);
+              try {
+                sessionStorage.setItem(USER_KEY, JSON.stringify(validatedUser));
+              } catch {
+                // Ignore
+              }
+              await hydrateFromBackend(refreshedToken, role === 'admin', loadedState);
+            } catch {
+              try {
+                const refreshed = await authRefreshApi();
+                setStoredApiToken(refreshed.accessToken);
+                setApiToken(refreshed.accessToken);
+                const role = mapBackendRoleToFrontend(refreshed.user.role);
+                const validatedUser: UserAccount = {
+                  id: refreshed.user.id,
+                  email: refreshed.user.email,
+                  password: '',
+                  mustResetPassword: refreshed.user.mustResetPassword,
+                  name: refreshed.user.name,
+                  role,
+                  refId:
+                    role === 'student'
+                      ? refreshed.user.studentId ?? refreshed.user.id
+                      : role === 'faculty'
+                        ? refreshed.user.facultyId ?? refreshed.user.id
+                        : refreshed.user.id,
+                  active: true,
+                  permissions: refreshed.user.permissions,
+                };
+                setCurrentUser(validatedUser);
+                await hydrateFromBackend(refreshed.accessToken, role === 'admin', loadedState);
+              } catch {
+                setStoredApiToken(null);
+                setApiToken(null);
+                setCurrentUser(null);
+                try {
+                  sessionStorage.removeItem(USER_KEY);
+                } catch {
+                  // Ignore
+                }
+              }
+            }
+          })();
+        } else {
+          // Never create an authenticated-looking session without a valid backend token
+          sessionStorage.removeItem(USER_KEY);
         }
       } catch {
         // Fallback to initial seed on storage parse failure
@@ -504,7 +553,12 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         mustResetPassword: authRes.user.mustResetPassword,
         name: authRes.user.name,
         role,
-        refId: linkedStu?.id ?? linkedFac?.id ?? authRes.user.studentId ?? authRes.user.facultyId ?? authRes.user.id,
+        refId:
+          role === 'student'
+            ? authRes.user.studentId ?? linkedStu?.id ?? authRes.user.id
+            : role === 'faculty'
+              ? authRes.user.facultyId ?? linkedFac?.id ?? authRes.user.id
+              : authRes.user.id,
         active: true,
         permissions: authRes.user.permissions,
       };
@@ -517,27 +571,24 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       return { ok: true, user: sessionUser };
     } catch (err) {
       const status = (err as { status?: number })?.status;
+      setStoredApiToken(null);
+      setApiToken(null);
+      setCurrentUser(null);
       if (status === 401 || status === 403 || status === 429) {
-        // Check if account was provisioned locally (e.g. demo student/faculty not yet created on backend)
-        const localFallback = login(email, password);
-        if (localFallback.ok) {
-          setStoredApiToken(null);
-          setApiToken(null);
-          return localFallback;
-        }
         return { ok: false, error: (err as Error).message || 'Invalid credentials or inactive account.' };
       }
-      // Network offline fallback
-      const offline = login(email, password);
-      if (offline.ok) {
-        setStoredApiToken(null);
-        setApiToken(null);
-      }
-      return offline;
+      return {
+        ok: false,
+        error:
+          (err as Error).message && !(err as Error).message.includes('Failed to fetch')
+            ? (err as Error).message
+            : 'Unable to reach Ashoka backend server. Verify the API server is running.',
+      };
     }
   };
 
   const logout = () => {
+    void authLogoutApi().catch(() => {});
     setCurrentUser(null);
     setApiToken(null);
     setStoredApiToken(null);
@@ -782,310 +833,6 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         ? { ...r, feePaid: true, feeRecordId: r.feeRecordId ?? fee.id, transactionId: txId, status: 'Confirmed' as const }
         : r;
     });
-  };
-
-  const processPayment = (feeRecordId: string, outcome: 'Successful' | 'Pending' | 'Failed') => {
-    const fee = state.studentFeeRecords.find((f) => f.id === feeRecordId);
-    if (!fee) return 'Fee record not found.';
-    const txId = uid('tx');
-    const gwId = `GW-PAY-${Math.floor(100000 + Math.random() * 900000)}`;
-    const evtId = `EVT-${Math.floor(100000 + Math.random() * 900000)}`;
-    const receiptNo = outcome === 'Successful' ? `RCP-2026-${String(state.receipts.length + 1).padStart(4, '0')}` : undefined;
-    const ts = nowStr();
-
-    updateState((prev) => {
-      const nextTransactions = [
-        {
-          id: txId,
-          studentFeeRecordId: fee.id,
-          studentId: fee.studentId,
-          gatewayTxId: gwId,
-          amount: fee.outstandingAmount,
-          status: outcome,
-          initiatedAt: ts,
-          completedAt: outcome === 'Pending' ? undefined : ts,
-          gatewayEventId: evtId,
-          receiptNumber: receiptNo,
-          reconciliationNote: outcome === 'Pending' ? 'Awaiting gateway settlement confirmation.' : undefined,
-        },
-        ...prev.transactions,
-      ];
-
-      const nextFeeRecords =
-        outcome === 'Successful'
-          ? prev.studentFeeRecords.map((f) =>
-              f.id === fee.id
-                ? { ...f, paidAmount: f.assignedAmount, outstandingAmount: 0, status: 'Paid' as const }
-                : f
-            )
-          : prev.studentFeeRecords;
-
-      const nextReceipts =
-        outcome === 'Successful' && receiptNo
-          ? [
-              {
-                id: uid('rcp'),
-                receiptNumber: receiptNo,
-                transactionId: txId,
-                studentId: fee.studentId,
-                feeName: fee.feeName,
-                category: fee.category,
-                amount: fee.outstandingAmount,
-                issuedAt: ts.slice(0, 10),
-              },
-              ...prev.receipts,
-            ]
-          : prev.receipts;
-
-      // Sync verified payment status to Examination registrations & Condonation if applicable
-      const nextRegistrations =
-        outcome === 'Successful'
-          ? confirmExamRegistrationsForFee(prev.examRegistrations, fee, txId)
-          : prev.examRegistrations;
-
-      const nextEligibility =
-        outcome === 'Successful'
-          ? syncStudentEligibilityWithFees(
-              prev.eligibilityRecords,
-              nextFeeRecords,
-              fee.studentId,
-              fee.category === 'Condonation Fee'
-            )
-          : prev.eligibilityRecords;
-
-      return {
-        ...prev,
-        transactions: nextTransactions,
-        studentFeeRecords: nextFeeRecords,
-        receipts: nextReceipts,
-        examRegistrations: nextRegistrations,
-        eligibilityRecords: nextEligibility,
-        revaluationRequests:
-          outcome === 'Successful'
-            ? (prev.revaluationRequests ?? []).map((r) =>
-                r.feeRecordId === fee.id && r.status === 'Pending' ? { ...r, feePaid: true, status: 'Paid' as const } : r
-              )
-            : (prev.revaluationRequests ?? []),
-        notifications: [
-          {
-            id: uid('notif'),
-            title: outcome === 'Successful' ? `Payment Receipt ${receiptNo}` : `Payment ${outcome}`,
-            message:
-              outcome === 'Successful'
-                ? `Payment of ₹${fee.outstandingAmount} for ${fee.feeName} verified (${gwId}).`
-                : `Payment attempt (${gwId}) for ${fee.feeName} is currently ${outcome}.`,
-            type: 'Fee',
-            targetRoles: ['student', 'accounts'],
-            targetStudentId: fee.studentId,
-            createdBy: 'Accounts Payment Verification',
-            createdAt: ts,
-            readBy: [],
-          },
-          ...prev.notifications,
-        ],
-        auditLogs: [
-          {
-            id: uid('aud'),
-            actor: currentUser?.name ?? 'Student',
-            role: currentUser?.role ?? 'student',
-            action: `PAYMENT_${outcome.toUpperCase()}`,
-            module: 'Accounts',
-            details: `${gwId} for ${fee.feeName} (₹${fee.outstandingAmount}) -> ${outcome}`,
-            timestamp: ts,
-          },
-          ...prev.auditLogs,
-        ],
-      };
-    });
-
-    return outcome === 'Successful'
-      ? `Payment verified (${gwId}). Receipt ${receiptNo} generated.`
-      : outcome === 'Pending'
-      ? `Payment is Pending (${gwId}). Accounts Reconciliation can verify settlement.`
-      : `Payment Failed (${gwId}). No amount deducted; please retry.`;
-  };
-
-  const createRazorpayOrder = (
-    feeRecordId: string,
-    feeOverride?: StudentFeeRecord,
-  ): { ok: boolean; message?: string; order?: PaymentOrder } => {
-    const fee = feeOverride ?? state.studentFeeRecords.find((f) => f.id === feeRecordId);
-    if (!fee) return { ok: false, message: 'Fee record not found.' };
-    if (fee.outstandingAmount <= 0) return { ok: false, message: 'Fee already cleared.' };
-    const ts = nowStr();
-    const txId = uid('tx');
-    const gwId = `GW-PAY-${Math.floor(100000 + Math.random() * 900000)}`;
-    const order: PaymentOrder = {
-      id: uid('ord'),
-      orderId: `order_dummy_${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 10)}`,
-      transactionId: txId,
-      studentId: fee.studentId,
-      studentFeeRecordId: fee.id,
-      amount: fee.outstandingAmount,
-      currency: 'INR',
-      mode: 'dummy',
-      status: 'Created',
-      createdAt: ts,
-      feeName: fee.feeName,
-    };
-    updateState((prev) => ({
-      ...prev,
-      transactions: [
-        {
-          id: txId,
-          studentFeeRecordId: fee.id,
-          studentId: fee.studentId,
-          gatewayTxId: gwId,
-          amount: fee.outstandingAmount,
-          status: 'Initiated' as const,
-          initiatedAt: ts,
-        },
-        ...prev.transactions,
-      ],
-      paymentOrders: [order, ...(prev.paymentOrders ?? [])],
-    }));
-    return { ok: true, order };
-  };
-
-  const simulateQrScan = (
-    orderId: string
-  ): {
-    ok: boolean;
-    message?: string;
-    payment?: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string; upiRef: string };
-  } => {
-    const order = (state.paymentOrders ?? []).find((o) => o.orderId === orderId);
-    if (!order) return { ok: false, message: 'Payment order not found.' };
-    if (order.status === 'Paid') return { ok: false, message: 'Order already paid.' };
-    const paymentId = `pay_dummy_${Math.random().toString(36).slice(2, 12)}${Math.random().toString(36).slice(2, 8)}`;
-    const signature = dummyRazorpaySignature(order.orderId, paymentId);
-    updateState((prev) => ({
-      ...prev,
-      paymentOrders: (prev.paymentOrders ?? []).map((o) =>
-        o.orderId === orderId ? { ...o, paymentId, signature, status: 'Scanned' as const } : o
-      ),
-      transactions: prev.transactions.map((t) =>
-        t.id === order.transactionId ? { ...t, status: 'Gateway Processing' as const } : t
-      ),
-    }));
-    return {
-      ok: true,
-      payment: {
-        razorpayOrderId: order.orderId,
-        razorpayPaymentId: paymentId,
-        razorpaySignature: signature,
-        upiRef: `UPI/${Math.floor(100000 + Math.random() * 900000)}`,
-      },
-    };
-  };
-
-  const verifyRazorpayPayment = (orderId: string, paymentId: string, signature: string) => {
-    const order = (state.paymentOrders ?? []).find((o) => o.orderId === orderId);
-    if (!order) return { ok: false, message: 'Payment order not found.' };
-    if (order.status === 'Paid') return { ok: true, message: 'Payment already verified.' };
-    const fee = state.studentFeeRecords.find((f) => f.id === order.studentFeeRecordId);
-    if (!fee) return { ok: false, message: 'Fee record not found.' };
-    const ts = nowStr();
-
-    if (dummyRazorpaySignature(order.orderId, paymentId) !== signature) {
-      updateState((prev) => ({
-        ...prev,
-        paymentOrders: (prev.paymentOrders ?? []).map((o) => (o.orderId === orderId ? { ...o, status: 'Failed' as const } : o)),
-        transactions: prev.transactions.map((t) =>
-          t.id === order.transactionId
-            ? { ...t, status: 'Failed' as const, completedAt: ts, reconciliationNote: 'Razorpay signature verification failed' }
-            : t
-        ),
-        auditLogs: [
-          {
-            id: uid('aud'),
-            actor: currentUser?.name ?? 'Student',
-            role: currentUser?.role ?? 'student',
-            action: 'RAZORPAY_VERIFY_FAILED',
-            module: 'Accounts',
-            details: `Signature mismatch for ${order.orderId} / ${paymentId}`,
-            timestamp: ts,
-          },
-          ...prev.auditLogs,
-        ],
-      }));
-      return { ok: false, message: 'Signature verification failed. No amount was deducted.' };
-    }
-
-    const receiptNo = `RCP-2026-${String(state.receipts.length + 1).padStart(4, '0')}`;
-    updateState((prev) => {
-      const nextFeeRecords = prev.studentFeeRecords.map((f) =>
-        f.id === fee.id ? { ...f, paidAmount: f.assignedAmount, outstandingAmount: 0, status: 'Paid' as const } : f
-      );
-      return {
-        ...prev,
-        studentFeeRecords: nextFeeRecords,
-        receipts: [
-          {
-            id: uid('rcp'),
-            receiptNumber: receiptNo,
-            transactionId: order.transactionId,
-            studentId: fee.studentId,
-            feeName: fee.feeName,
-            category: fee.category,
-            amount: order.amount,
-            issuedAt: ts.slice(0, 10),
-          },
-          ...prev.receipts,
-        ],
-        transactions: prev.transactions.map((t) =>
-          t.id === order.transactionId
-            ? {
-                ...t,
-                status: 'Successful' as const,
-                completedAt: ts,
-                receiptNumber: receiptNo,
-                reconciliationNote: undefined,
-              }
-            : t
-        ),
-        paymentOrders: (prev.paymentOrders ?? []).map((o) =>
-          o.orderId === orderId ? { ...o, status: 'Paid' as const, paidAt: ts, paymentId, signature } : o
-        ),
-        examRegistrations: confirmExamRegistrationsForFee(prev.examRegistrations, fee, order.transactionId),
-        eligibilityRecords: syncStudentEligibilityWithFees(
-          prev.eligibilityRecords,
-          nextFeeRecords,
-          fee.studentId,
-          fee.category === 'Condonation Fee'
-        ),
-        revaluationRequests: (prev.revaluationRequests ?? []).map((r) =>
-          r.feeRecordId === fee.id && r.status === 'Pending' ? { ...r, feePaid: true, status: 'Paid' as const } : r
-        ),
-        notifications: [
-          {
-            id: uid('notif'),
-            title: `Payment Receipt ${receiptNo}`,
-            message: `Razorpay payment of ₹${order.amount} for ${fee.feeName} verified (${order.orderId} / ${paymentId}).`,
-            type: 'Fee',
-            targetRoles: ['student', 'accounts'],
-            targetStudentId: fee.studentId,
-            createdBy: 'Razorpay Checkout Verification',
-            createdAt: ts,
-            readBy: [],
-          },
-          ...prev.notifications,
-        ],
-        auditLogs: [
-          {
-            id: uid('aud'),
-            actor: currentUser?.name ?? 'Student',
-            role: currentUser?.role ?? 'student',
-            action: 'RAZORPAY_VERIFY_SUCCESS',
-            module: 'Accounts',
-            details: `${order.orderId} / ${paymentId} settled ₹${order.amount} for ${fee.feeName}`,
-            timestamp: ts,
-          },
-          ...prev.auditLogs,
-        ],
-      };
-    });
-    return { ok: true, message: `Payment verified. Receipt ${receiptNo} generated.`, receiptNumber: receiptNo };
   };
 
   const reconcileTransaction = (txId: string, note = 'Verified settlement via Accounts reconciliation') => {
@@ -2615,10 +2362,6 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         getStudentSubjectAttendance,
         getStudentFeeSummary,
         evaluateStudentExamEligibility,
-        processPayment,
-        createRazorpayOrder,
-        simulateQrScan,
-        verifyRazorpayPayment,
         refundPayment,
         requestRevaluation,
         reviewRevaluation,

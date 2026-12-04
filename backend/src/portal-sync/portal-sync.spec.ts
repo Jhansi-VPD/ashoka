@@ -481,6 +481,9 @@ describe('PortalSyncService cross-portal DB persistence & scoping', () => {
           { id: 'stu-1', institutionalEmail: 'student@ashoka.edu', mobile: '9999900000' },
           { id: 'stu-2', institutionalEmail: 'priya@ashoka.edu', mobile: 'HIJACKED' },
         ],
+        studentFeeRecords: [
+          { id: 'fee-hack', studentId: 'stu-1', assignedAmount: 5000, paidAmount: 5000, outstandingAmount: 0, status: 'Paid' },
+        ],
         examRegistrations: [
           { id: 'reg-own', studentId: 'stu-1', examId: 'ex-1' },
           { id: 'reg-other', studentId: 'stu-2', examId: 'ex-1' },
@@ -495,7 +498,9 @@ describe('PortalSyncService cross-portal DB persistence & scoping', () => {
     const snapshot = mock.db.portalWorkspaceStates[0].stateJson;
     expect(snapshot.students.find((s: any) => s.id === 'stu-2').mobile).toBe('9111111111');
     expect(snapshot.students.find((s: any) => s.id === 'stu-1').mobile).toBe('9999900000');
-    expect(snapshot.examRegistrations.map((r: any) => r.id)).toEqual(['reg-own']);
+    // Students cannot inject or mutate financial/examination records via /portal/state
+    expect(snapshot.examRegistrations ?? []).toEqual([]);
+    expect(snapshot.studentFeeRecords ?? []).toEqual([]);
     expect(snapshot.notifications.map((n: any) => n.id)).toEqual(['n-official']);
     expect(snapshot.notifications[0].readByUserIds).toContain('u-stu-1');
   });

@@ -24,6 +24,7 @@ import {
 import { IsBoolean, IsEnum, IsInt, IsOptional, IsString } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
+import { buildPdfDocument } from '../common/pdf.util';
 import { StorageService } from '../common/storage.module';
 import { CondonationService, ExaminationsModule } from '../examinations/examinations.module';
 import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
@@ -58,7 +59,9 @@ class CreateDocRequestDto {
 
 class SubmitDocDto {
   @IsString() fileName!: string;
-  @IsInt() fileSizeKb!: number;
+  @IsOptional() @IsInt() fileSizeKb?: number;
+  @IsOptional() @IsString() fileType?: string;
+  @IsString() contentBase64!: string;
 }
 
 class ReviewDocDto {
@@ -366,8 +369,20 @@ export class RequestsController {
   // Document Requests & Submissions
   @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Post('document-requests')
-  createDocRequest(@CurrentUser() user: AuthUser, @Body() dto: CreateDocRequestDto) {
-    return this.prisma.documentRequest.create({ data: { ...dto, createdBy: user.name } });
+  async createDocRequest(@CurrentUser() user: AuthUser, @Body() dto: CreateDocRequestDto) {
+    const req = await this.prisma.documentRequest.create({ data: { ...dto, createdBy: user.name } });
+    const notif = await this.prisma.notification.create({
+      data: {
+        title: `Document Submission Required: ${req.title}`,
+        message: `${req.description} (Deadline: ${req.deadline}, Allowed: ${req.allowedFormats})`,
+        type: NotificationType.DOCUMENT,
+        targetRoles: [UserRole.STUDENT],
+        targetBatchId: dto.targetBatchId ?? null,
+        createdBy: user.name,
+      },
+    });
+    await this.dispatcher.dispatch(notif.id);
+    return req;
   }
 
   @Get('document-requests')
@@ -379,10 +394,29 @@ export class RequestsController {
   @Post('document-requests/:id/submit')
   async submitDoc(@CurrentUser() user: AuthUser, @Param('id') requestId: string, @Body() dto: SubmitDocDto) {
     if (!user.studentId) throw new NotFoundException('Student profile not linked');
+    const docReq = await this.prisma.documentRequest.findUnique({ where: { id: requestId } });
+    if (!docReq) throw new NotFoundException('Document request not found');
     const existing = await this.prisma.studentDocumentSubmission.findUnique({
       where: { requestId_studentId: { requestId, studentId: user.studentId } },
     });
-    const storageUri = this.storage.buildPrivateUri('student-documents', user.studentId, dto.fileName);
+    if (existing && !existing.allowResubmit) {
+      throw new ConflictException('Resubmission is disabled for this document request');
+    }
+
+    const allowedExts = docReq.allowedFormats
+      .split(/[,/\s]+/)
+      .map((s) => s.replace(/^\./, '').trim().toLowerCase())
+      .filter(Boolean);
+    const uploaded = await this.storage.uploadValidatedBase64({
+      folder: 'student-documents',
+      ownerId: user.studentId,
+      fileName: dto.fileName,
+      contentBase64: dto.contentBase64,
+      mimeType: dto.fileType,
+      maxSizeMb: docReq.maxSizeMb,
+      allowedExtensions: allowedExts,
+    });
+    const fileSizeKb = Math.max(1, Math.ceil(uploaded.byteLength / 1024));
     const nextHistory = existing
       ? [
           ...(Array.isArray(existing.reviewHistory) ? (existing.reviewHistory as object[]) : []),
@@ -395,19 +429,38 @@ export class RequestsController {
           },
         ]
       : [];
-    return this.prisma.studentDocumentSubmission.upsert({
+    const saved = await this.prisma.studentDocumentSubmission.upsert({
       where: { requestId_studentId: { requestId, studentId: user.studentId } },
       update: {
         fileName: dto.fileName,
-        fileSizeKb: dto.fileSizeKb,
-        storageUri,
+        fileSizeKb,
+        storageUri: uploaded.storageUri,
         version: (existing?.version ?? 1) + 1,
         reviewHistory: nextHistory,
         status: DocumentSubmissionStatus.SUBMITTED,
         submittedAt: new Date(),
       },
-      create: { requestId, studentId: user.studentId, fileName: dto.fileName, fileSizeKb: dto.fileSizeKb, storageUri },
+      create: {
+        requestId,
+        studentId: user.studentId,
+        fileName: dto.fileName,
+        fileSizeKb,
+        storageUri: uploaded.storageUri,
+      },
     });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'SUBMIT_STUDENT_DOCUMENT',
+      module: 'Requests',
+      entityId: saved.id,
+      details: `${dto.fileName} (${fileSizeKb} KB) uploaded for ${docReq.title}`,
+    });
+    return {
+      ...saved,
+      signedUrl: await this.storage.getSignedUrl(saved.storageUri),
+    };
   }
 
   @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.STUDENT)
@@ -428,24 +481,90 @@ export class RequestsController {
 
   @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Patch('student-documents/:id/review')
-  reviewDoc(@Param('id') id: string, @Body() dto: ReviewDocDto) {
-    return this.prisma.studentDocumentSubmission.update({
+  async reviewDoc(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReviewDocDto) {
+    const updated = await this.prisma.studentDocumentSubmission.update({
       where: { id },
       data: {
         status: dto.status,
         remarks: dto.remarks,
         ...(dto.allowResubmit !== undefined ? { allowResubmit: dto.allowResubmit } : {}),
       },
+      include: { request: true },
     });
+    const notif = await this.prisma.notification.create({
+      data: {
+        title: `Document ${dto.status}: ${updated.request.title}`,
+        message: `${updated.fileName} was marked ${dto.status}.${dto.remarks ? ` Remarks: ${dto.remarks}` : ''}`,
+        type: NotificationType.DOCUMENT,
+        targetRoles: [UserRole.STUDENT],
+        targetStudentId: updated.studentId,
+        createdBy: user.name,
+      },
+    });
+    await this.dispatcher.dispatch(notif.id);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'REVIEW_STUDENT_DOCUMENT',
+      module: 'Requests',
+      entityId: id,
+      details: `${updated.fileName} -> ${dto.status}`,
+    });
+    return updated;
   }
 
   // Certificates
   @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Get('certificates')
+  async listCertificates() {
+    const certs = await this.prisma.certificate.findMany({
+      include: { student: { select: { id: true, rollNumber: true, name: true } } },
+      orderBy: { issuedAt: 'desc' },
+    });
+    return Promise.all(
+      certs.map(async (c) => ({
+        ...c,
+        signedUrl: c.storageUri ? await this.storage.getSignedUrl(c.storageUri) : null,
+      }))
+    );
+  }
+
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Post('certificates')
   async issueCertificate(@CurrentUser() user: AuthUser, @Body() dto: IssueCertificateDto) {
+    const stu = await this.prisma.student.findUnique({
+      where: { id: dto.studentId },
+      include: { course: true, branch: true, semester: true, academicYear: true },
+    });
+    if (!stu) throw new NotFoundException('Student not found');
     const certNo = `ASH-CERT-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 8999)}`;
     const fileName = `${certNo.toLowerCase()}.pdf`;
     const storageUri = this.storage.buildPrivateUri('certificates', dto.studentId, fileName);
+    const issuedDate = new Date().toISOString().slice(0, 10);
+    const pdf = buildPdfDocument({
+      title: dto.title,
+      subtitle: `${dto.type} Certificate`,
+      metaRows: [
+        { label: 'Certificate No', value: certNo },
+        { label: 'Student Name', value: stu.name },
+        { label: 'Roll Number', value: stu.rollNumber },
+        { label: 'Program / Branch', value: `${stu.course.name} - ${stu.branch.name}` },
+        { label: 'Academic Year / Sem', value: `${stu.academicYear.label} / ${stu.semester.label}` },
+        { label: 'Issued Date', value: issuedDate },
+      ],
+      sections: [
+        {
+          heading: 'Certification',
+          paragraphs: [
+            `This is to certify that ${stu.name} (Roll No: ${stu.rollNumber}) is a bona fide student enrolled in ${stu.course.name} (${stu.branch.name}), ${stu.semester.label}.`,
+            `Issued for: ${dto.title} (${dto.type}). Authorized by ${user.name}.`,
+          ],
+        },
+      ],
+      footerNote: `System-verified institutional certificate ${certNo}.`,
+    });
+    await this.storage.putObject(storageUri, pdf, 'application/pdf');
     const cert = await this.prisma.certificate.create({
       data: {
         studentId: dto.studentId,
@@ -457,6 +576,17 @@ export class RequestsController {
         storageUri,
       },
     });
+    const notif = await this.prisma.notification.create({
+      data: {
+        title: `Certificate Issued: ${dto.title}`,
+        message: `Certificate ${certNo} is now available in your Documents & Certificates portal.`,
+        type: NotificationType.DOCUMENT,
+        targetRoles: [UserRole.STUDENT],
+        targetStudentId: dto.studentId,
+        createdBy: user.name,
+      },
+    });
+    await this.dispatcher.dispatch(notif.id);
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
@@ -466,7 +596,10 @@ export class RequestsController {
       entityId: cert.id,
       details: `Issued ${certNo} to student ${dto.studentId}`,
     });
-    return cert;
+    return {
+      ...cert,
+      signedUrl: await this.storage.getSignedUrl(storageUri),
+    };
   }
 
   @Roles(UserRole.STUDENT)
