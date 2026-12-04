@@ -486,6 +486,7 @@ export interface ExamRoom {
   rowsCount?: number;
   columnsCount?: number;
   capacity: number;
+  unavailableSeats?: string[];
   accessible: boolean;
   status: 'Available' | 'Maintenance';
 }

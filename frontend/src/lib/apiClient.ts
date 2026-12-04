@@ -2480,9 +2480,24 @@ export const listExamRegistrationsApi = (examId: string) =>
   );
 
 export const listExamEligibilityApi = (examId: string) =>
-  apiRequest<Array<{ id: string; studentId: string; subjectId: string; attendancePct: number; feeCleared: boolean; status: string; condonationStatus: string; student: { rollNumber: string; name: string }; subject: { code: string; name: string } }>>(
-    `/examinations/${examId}/eligibility`,
-  );
+  apiRequest<
+    Array<{
+      id: string;
+      studentId: string;
+      subjectId: string;
+      attendedClasses?: number;
+      conductedClasses?: number;
+      attendancePct: number;
+      requiredPct?: number;
+      outstandingFeePaise?: number;
+      feeCleared: boolean;
+      status: string;
+      reasonCode?: string;
+      condonationStatus: string;
+      student: { rollNumber: string; name: string };
+      subject: { code: string; name: string };
+    }>
+  >(`/examinations/${examId}/eligibility`);
 
 export const listRevaluationsAdminApi = (examId?: string) =>
   apiRequest<
@@ -2491,11 +2506,16 @@ export const listRevaluationsAdminApi = (examId?: string) =>
       studentId: string;
       examId: string;
       subjectId: string;
+      marksRecordId?: string;
       type: 'REVALUATION' | 'RECOUNT';
       originalMarks: number;
       revisedMarks?: number | null;
+      revisedGrade?: string | null;
       feePaid: boolean;
       status: string;
+      reason?: string | null;
+      reviewRemarks?: string | null;
+      requestedAt?: string;
       student: { rollNumber: string; name: string };
       subject: { code: string; name: string };
       examination: { name: string };
@@ -2563,9 +2583,20 @@ export const submitSem8InternshipDocumentApi = (internshipId: string, payload: {
   apiRequest(`/sem8/internships/${internshipId}/submissions`, { method: 'POST', body: JSON.stringify(payload) });
 
 export const listSupplementaryExamsAdminApi = () =>
-  apiRequest<Array<StudentExaminationItemApi & { registrations: Array<{ id: string; status: string; student: { id: string; rollNumber: string; name: string } }> }>>(
-    '/supplementary-examinations',
-  );
+  apiRequest<
+    Array<
+      StudentExaminationItemApi & {
+        registrations: Array<{
+          id: string;
+          applicationNo?: string;
+          subjectIds?: string[];
+          feePaid?: boolean;
+          status: string;
+          student: { id: string; rollNumber: string; name: string };
+        }>;
+      }
+    >
+  >('/supplementary-examinations');
 
 // ---- Admin Student Lifecycle, Academics, Rooms, Timetables, Attendance, Users & Settings ----
 
@@ -2671,6 +2702,7 @@ export const listExamRoomsApi = () =>
       rowsCount: number;
       columnsCount: number;
       capacity: number;
+      unavailableSeats?: string[];
       status: string;
     }>
   >('/exam-rooms');
@@ -2917,6 +2949,7 @@ export const listExamHallTicketsApi = (examId: string) =>
       examId: string;
       studentId: string;
       ticketNumber: string;
+      version?: number;
       status: string;
       verifiedBy?: string | null;
       revokeReason?: string | null;

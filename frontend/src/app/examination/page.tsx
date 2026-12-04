@@ -460,32 +460,48 @@ export default function ExaminationDashboardPage() {
           examFeeAmount: Math.round((e.examFeePaise ?? 250000) / 100),
           status: toExamUiStatus(e.status) as ExamStatus,
         })),
-        examRegistrations: regsRaw
-          .filter((r) => toExamUiStatus(r.status) !== 'Withdrawn')
-          .map((r) => ({
-            id: r.id,
-            examId: activeId,
-            studentId: r.studentId,
-            applicationNo: r.applicationNo,
-            registeredAt: '',
-            subjectIds: (r as { subjectIds?: string[] }).subjectIds ?? [],
-            feePaid: r.feePaid,
-            status: (toExamUiStatus(r.status) === 'Pending Payment' ? 'Pending Payment' : 'Confirmed') as 'Pending Payment' | 'Confirmed',
-          })),
+        examRegistrations: [
+          ...regsRaw
+            .filter((r) => toExamUiStatus(r.status) !== 'Withdrawn')
+            .map((r) => ({
+              id: r.id,
+              examId: activeId,
+              studentId: r.studentId,
+              applicationNo: r.applicationNo,
+              registeredAt: '',
+              subjectIds: (r as { subjectIds?: string[] }).subjectIds ?? [],
+              feePaid: r.feePaid,
+              status: (toExamUiStatus(r.status) === 'Pending Payment' ? 'Pending Payment' : 'Confirmed') as 'Pending Payment' | 'Confirmed',
+            })),
+          ...suppRaw.flatMap((se) =>
+            (se.registrations ?? [])
+              .filter((r) => !regsRaw.some((existing) => existing.id === r.id) && toExamUiStatus(r.status) !== 'Withdrawn')
+              .map((r) => ({
+                id: r.id,
+                examId: se.id,
+                studentId: (r as { studentId?: string }).studentId ?? r.student.id,
+                applicationNo: r.applicationNo ?? `SUP-${r.id.slice(0, 6).toUpperCase()}`,
+                registeredAt: '',
+                subjectIds: r.subjectIds ?? [],
+                feePaid: r.feePaid ?? toExamUiStatus(r.status) === 'Confirmed',
+                status: (toExamUiStatus(r.status) === 'Pending Payment' ? 'Pending Payment' : 'Confirmed') as 'Pending Payment' | 'Confirmed',
+              })),
+          ),
+        ],
         eligibilityRecords: eligRaw.map((el) => ({
           id: el.id,
           examId: activeId,
           studentId: el.studentId,
           subjectId: el.subjectId,
-          attendedClasses: 0,
-          conductedClasses: 0,
+          attendedClasses: el.attendedClasses ?? 0,
+          conductedClasses: el.conductedClasses ?? 0,
           attendancePct: el.attendancePct,
-          requiredPct: (el as { requiredPct?: number }).requiredPct ?? 75,
+          requiredPct: el.requiredPct ?? 75,
           feeCleared: el.feeCleared,
           status: toExamUiStatus(el.status) as 'Eligible' | 'Attendance Shortage' | 'Fee Due' | 'Approved Override',
           condonationStatus: (toExamUiStatus(el.condonationStatus) as 'None' | 'Requested' | 'Approved & Paid' | 'Rejected') || 'None',
-          outstandingFeeAmount: Math.round(((el as { outstandingFeePaise?: number }).outstandingFeePaise ?? 0) / 100),
-          reasonCode: '',
+          outstandingFeeAmount: Math.round((el.outstandingFeePaise ?? 0) / 100),
+          reasonCode: el.reasonCode ?? '',
           evaluatedAt: '',
         })),
         examRooms: roomsRaw.map((r) => ({
@@ -496,6 +512,7 @@ export default function ExaminationDashboardPage() {
           rowsCount: r.rowsCount,
           columnsCount: r.columnsCount,
           capacity: r.capacity,
+          unavailableSeats: r.unavailableSeats ?? [],
           accessible: true,
           status: r.status as 'Available' | 'Maintenance',
         })),
@@ -538,7 +555,7 @@ export default function ExaminationDashboardPage() {
           status: t.status as HallTicket['status'],
           verifiedBy: t.verifiedBy ?? undefined,
           revokeReason: t.revokeReason ?? undefined,
-          version: 1,
+          version: t.version ?? 1,
         })),
         marksRecords: marksRaw.map((m) => ({
           id: m.id,
@@ -562,15 +579,17 @@ export default function ExaminationDashboardPage() {
           studentId: r.studentId,
           examId: r.examId,
           subjectId: r.subjectId,
-          marksRecordId: undefined,
+          marksRecordId: r.marksRecordId,
           type: r.type,
           originalMarks: r.originalMarks,
           revisedMarks: r.revisedMarks ?? undefined,
+          revisedGrade: r.revisedGrade ?? undefined,
           feeAmount: 1500,
           feePaid: r.feePaid,
           status: (toExamUiStatus(r.status) as 'Pending' | 'Paid' | 'Approved' | 'Rejected' | 'Completed') || 'Pending',
-          reason: '',
-          requestedAt: '',
+          reason: r.reason ?? '',
+          reviewRemarks: r.reviewRemarks ?? undefined,
+          requestedAt: r.requestedAt ? r.requestedAt.slice(0, 10) : '',
         })),
         studentRequests: reqsRaw.map((r) => ({
           id: r.id,
@@ -956,7 +975,7 @@ export default function ExaminationDashboardPage() {
     }
   };
 
-  const handleManualReassignSeat = async (allocationId: string, nextRoomId: string) => {
+  const handleManualReassignSeat = async (allocationId: string, nextRoomId: string, explicitSeatNumber?: string) => {
     if (!exam) return;
     const target = state.seatingAllocations.find((a) => a.id === allocationId);
     const room = state.examRooms.find((r) => r.id === nextRoomId);
@@ -964,24 +983,58 @@ export default function ExaminationDashboardPage() {
       setToast('Selected destination room is not available.');
       return;
     }
-    const occupiedInRoom = state.seatingAllocations.filter(
-      (a) => a.slotId === target.slotId && a.roomId === room.id && a.id !== target.id,
+    const targetSlot = state.timetableSlots.find((s) => s.id === target.slotId);
+    const sameSessionSlotIds = new Set(
+      targetSlot
+        ? state.timetableSlots
+            .filter((s) => s.examId === exam.id && s.date === targetSlot.date && s.shift === targetSlot.shift)
+            .map((s) => s.id)
+        : [target.slotId],
     );
-    if (occupiedInRoom.length >= room.capacity) {
-      setToast(`Room ${room.roomNumber} is at full capacity (${room.capacity}).`);
+    const occupiedInRoom = state.seatingAllocations.filter(
+      (a) => sameSessionSlotIds.has(a.slotId) && a.roomId === room.id && a.id !== target.id,
+    );
+    const cols = room.columnsCount ?? 6;
+    const rows = room.rowsCount ?? 5;
+    const unavailable = new Set((room.unavailableSeats ?? []).map((s) => s.toUpperCase()));
+    const usableCap = Math.max(0, room.capacity - unavailable.size);
+    if (!explicitSeatNumber && occupiedInRoom.length >= usableCap) {
+      setToast(`Room ${room.roomNumber} is at full usable capacity (${usableCap}).`);
       return;
     }
-    const usedSeats = new Set(occupiedInRoom.map((a) => a.seatNumber));
-    let seatCounter = 1;
-    let candidateSeat = `${room.roomNumber}-${computeRoomGridSeat(seatCounter, room.columnsCount ?? 6).seatCode}`;
-    while (usedSeats.has(candidateSeat) && seatCounter <= room.capacity) {
-      seatCounter++;
-      candidateSeat = `${room.roomNumber}-${computeRoomGridSeat(seatCounter, room.columnsCount ?? 6).seatCode}`;
+
+    let chosenSeat = explicitSeatNumber;
+    if (!chosenSeat) {
+      const usedSeats = new Set(occupiedInRoom.map((a) => a.seatNumber));
+      const totalDesks = Math.max(room.capacity, rows * cols);
+      let firstFree: string | undefined;
+      for (let i = 1; i <= totalDesks; i++) {
+        const grid = computeRoomGridSeat(i, cols);
+        const fullCode = `${room.roomNumber}-${grid.seatCode}`;
+        if (usedSeats.has(fullCode)) continue;
+        if (unavailable.has(fullCode.toUpperCase()) || unavailable.has(grid.seatCode.toUpperCase())) continue;
+        if (!firstFree) firstFree = fullCode;
+        const hasHorizontalSameSubject = occupiedInRoom.some((other) => {
+          if (other.rowLabel !== grid.rowLabel) return false;
+          if (Math.abs((other.colNumber ?? 0) - grid.colNumber) !== 1) return false;
+          const otherSlot = state.timetableSlots.find((s) => s.id === other.slotId);
+          return otherSlot?.subjectId === targetSlot?.subjectId;
+        });
+        if (!hasHorizontalSameSubject) {
+          chosenSeat = fullCode;
+          break;
+        }
+      }
+      chosenSeat = chosenSeat ?? firstFree;
+    }
+    if (!chosenSeat) {
+      setToast(`No available seat found in Room ${room.roomNumber}.`);
+      return;
     }
     try {
-      await reassignExamSeatApi(exam.id, allocationId, { roomId: room.id, seatNumber: candidateSeat });
+      await reassignExamSeatApi(exam.id, allocationId, { roomId: room.id, seatNumber: chosenSeat });
       await loadExamPortalData();
-      setToast(`Moved student to ${candidateSeat} (re-approval required before publishing).`);
+      setToast(`Moved student to ${chosenSeat} (re-approval required before publishing).`);
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'Failed to reassign seat.');
     }
@@ -2170,7 +2223,10 @@ export default function ExaminationDashboardPage() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             {state.examRooms.map((r) => (
               <Card key={r.id} title={`Room ${r.roomNumber}`} topAccent="cyan" subtitle={`${r.building} · ${r.floor ?? 'Floor 1'}`} action={<Badge tone={r.status === 'Available' ? 'green' : 'red'}>{r.status}</Badge>}>
-                <p className="text-xs text-slate-600">Grid: <strong>{r.rowsCount ?? 5}×{r.columnsCount ?? 6}</strong> ({r.capacity} seats) · Accessible: {r.accessible ? 'Yes' : 'No'}</p>
+                <p className="text-xs text-slate-600">
+                  Grid: <strong>{r.rowsCount ?? 5}×{r.columnsCount ?? 6}</strong> ({r.capacity} seats) · Accessible: {r.accessible ? 'Yes' : 'No'}
+                  {(r.unavailableSeats ?? []).length > 0 ? ` · Blocked: ${(r.unavailableSeats ?? []).length}` : ''}
+                </p>
               </Card>
             ))}
           </div>
@@ -2183,6 +2239,7 @@ export default function ExaminationDashboardPage() {
                 if (!activeSlot || !activeRoom) return null;
                 const cols = activeRoom.columnsCount ?? 6;
                 const rows = activeRoom.rowsCount ?? 5;
+                const unavailableSet = new Set((activeRoom.unavailableSeats ?? []).map((s) => s.toUpperCase()));
                 const roomAllocs = examSeating.filter((a) => a.slotId === activeSlot.id && a.roomId === activeRoom.id);
                 const bySeat = new Map(roomAllocs.map((a) => [a.seatNumber, a]));
                 return (
@@ -2204,17 +2261,24 @@ export default function ExaminationDashboardPage() {
                           const seatNum = i + 1;
                           const grid = computeRoomGridSeat(seatNum, cols);
                           const fullCode = `${activeRoom.roomNumber}-${grid.seatCode}`;
+                          const isBlocked =
+                            unavailableSet.has(fullCode.toUpperCase()) ||
+                            unavailableSet.has(grid.seatCode.toUpperCase());
                           const alloc = bySeat.get(fullCode);
                           const st = alloc ? state.students.find((x) => x.id === alloc.studentId) : undefined;
                           return (
                             <div
                               key={fullCode}
                               className={`rounded border p-1.5 text-center text-[11px] ${
-                                alloc ? 'border-blue-300 bg-blue-50 text-slate-900 font-semibold' : 'border-slate-200 bg-slate-50 text-slate-400'
+                                isBlocked
+                                  ? 'border-rose-200 bg-rose-50 text-rose-500'
+                                  : alloc
+                                  ? 'border-blue-300 bg-blue-50 text-slate-900 font-semibold'
+                                  : 'border-slate-200 bg-slate-50 text-slate-400'
                               }`}
                             >
                               <div className="font-mono text-[10px]">{grid.seatCode}</div>
-                              <div className="truncate">{st ? st.rollNumber : 'Empty'}</div>
+                              <div className="truncate">{isBlocked ? 'Blocked' : st ? st.rollNumber : 'Empty'}</div>
                             </div>
                           );
                         })}
@@ -2239,7 +2303,7 @@ export default function ExaminationDashboardPage() {
                     <th className="px-4 py-2.5">Seat Grid</th>
                     <th className="px-4 py-2.5">Plan / Policy</th>
                     <th className="px-4 py-2.5">Status</th>
-                    <th className="px-4 py-2.5 text-right">Manual Room Reassign</th>
+                    <th className="px-4 py-2.5 text-right">Manual Room / Seat Reassign</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
@@ -2248,6 +2312,25 @@ export default function ExaminationDashboardPage() {
                     const slot = state.timetableSlots.find((t) => t.id === a.slotId);
                     const sub = slot ? state.subjects.find((s) => s.id === slot.subjectId) : undefined;
                     const room = state.examRooms.find((r) => r.id === a.roomId);
+                    const roomCols = room?.columnsCount ?? 6;
+                    const roomRows = room?.rowsCount ?? 5;
+                    const roomUnavailable = new Set((room?.unavailableSeats ?? []).map((s) => s.toUpperCase()));
+                    const occupiedSeatsInRoom = new Set(
+                      examSeating
+                        .filter((x) => x.slotId === a.slotId && x.roomId === a.roomId && x.id !== a.id)
+                        .map((x) => x.seatNumber),
+                    );
+                    const seatOptions = room
+                      ? Array.from({ length: Math.max(room.capacity, roomRows * roomCols) })
+                          .map((_, idx) => `${room.roomNumber}-${computeRoomGridSeat(idx + 1, roomCols).seatCode}`)
+                          .filter(
+                            (code) =>
+                              code === a.seatNumber ||
+                              (!occupiedSeatsInRoom.has(code) &&
+                                !roomUnavailable.has(code.toUpperCase()) &&
+                                !roomUnavailable.has(code.split('-').slice(1).join('-').toUpperCase())),
+                          )
+                      : [a.seatNumber];
                     return (
                       <tr key={a.id}>
                         <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
@@ -2257,15 +2340,26 @@ export default function ExaminationDashboardPage() {
                         <td className="px-4 py-2.5 text-slate-600">v{a.planVersion ?? 1} · {a.policy ?? 'CONSECUTIVE'}</td>
                         <td className="px-4 py-2.5"><Badge tone={a.approved ? 'green' : 'amber'}>{a.approved ? 'Approved' : 'Draft'}</Badge></td>
                         <td className="px-4 py-2.5 text-right">
-                          <select
-                            value={a.roomId}
-                            onChange={(e) => handleManualReassignSeat(a.id, e.target.value)}
-                            className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px]"
-                          >
-                            {state.examRooms.filter((rm) => rm.status === 'Available').map((rm) => (
-                              <option key={rm.id} value={rm.id}>Move to {rm.roomNumber}</option>
-                            ))}
-                          </select>
+                          <div className="inline-flex items-center gap-1.5">
+                            <select
+                              value={a.roomId}
+                              onChange={(e) => void handleManualReassignSeat(a.id, e.target.value)}
+                              className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px]"
+                            >
+                              {state.examRooms.filter((rm) => rm.status === 'Available').map((rm) => (
+                                <option key={rm.id} value={rm.id}>Room {rm.roomNumber}</option>
+                              ))}
+                            </select>
+                            <select
+                              value={a.seatNumber}
+                              onChange={(e) => void handleManualReassignSeat(a.id, a.roomId, e.target.value)}
+                              className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-mono"
+                            >
+                              {seatOptions.map((code) => (
+                                <option key={code} value={code}>{code}</option>
+                              ))}
+                            </select>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -3150,8 +3244,15 @@ export default function ExaminationDashboardPage() {
       >
         {(() => {
           const req = (state.revaluationRequests ?? []).find((r) => r.id === revalCompleteId);
-          const mark = req?.marksRecordId ? state.marksRecords.find((m) => m.id === req.marksRecordId) : undefined;
-          if (!req || !mark) return <p className="text-xs text-slate-500">Linked marks record not found.</p>;
+          if (!req) return <p className="text-xs text-slate-500">Revaluation request not found.</p>;
+          const mark =
+            (req.marksRecordId ? state.marksRecords.find((m) => m.id === req.marksRecordId) : undefined) ??
+            state.marksRecords.find(
+              (m) => m.examId === req.examId && m.studentId === req.studentId && m.subjectId === req.subjectId,
+            );
+          const sub = state.subjects.find((s) => s.id === req.subjectId);
+          const maxMarks = mark?.maxMarks ?? sub?.maxMarks ?? 100;
+          const origMarks = mark?.originalMarks ?? mark?.marksObtained ?? req.originalMarks;
           return (
             <form
               className="space-y-4"
@@ -3169,16 +3270,16 @@ export default function ExaminationDashboardPage() {
               }}
             >
               <p className="text-xs text-slate-600">
-                Preserves original marks (<strong>{mark.originalMarks ?? mark.marksObtained}</strong>), recomputes the grade from
+                Preserves original marks (<strong>{origMarks}</strong>), recomputes the grade from
                 institutional bands, increments the Marks Memo version, and notifies the student.
               </p>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Revised Marks (Max {mark.maxMarks})</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Revised Marks (Max {maxMarks})</label>
                 <input
                   type="number"
                   required
                   min={0}
-                  max={mark.maxMarks}
+                  max={maxMarks}
                   value={revalMarksInput}
                   onChange={(e) => setRevalMarksInput(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
