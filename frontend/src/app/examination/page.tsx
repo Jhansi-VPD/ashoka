@@ -152,6 +152,12 @@ const EXAM_STATUS_LABEL: Record<string, string> = {
   NONE: 'None',
   REQUESTED: 'Requested',
   APPROVED_AND_PAID: 'Approved & Paid',
+  EXAM: 'Exam',
+  GENERAL: 'General',
+  FEE: 'Fee',
+  ATTENDANCE: 'Attendance',
+  DOCUMENT: 'Document',
+  CERTIFICATE: 'Certificate',
 };
 
 const toExamUiStatus = (s?: string | null): string => {
@@ -443,7 +449,7 @@ export default function ExaminationDashboardPage() {
         examinations: allExamRows.map((e) => ({
           id: e.id,
           name: e.name,
-          type: (e.type === 'SUPPLEMENTARY' ? 'Supplementary' : 'Regular') as 'Regular' | 'Supplementary',
+          type: (e.type === 'SUPPLEMENTARY' ? 'Supplementary' : e.type === 'INTERNAL' ? 'Internal' : 'Regular') as Examination['type'],
           academicYearId: e.academicYearId ?? '',
           semesterId: e.semesterId,
           courseId: e.courseId,
@@ -633,6 +639,9 @@ export default function ExaminationDashboardPage() {
           type: (toExamUiStatus(n.type) as NotificationItem['type']) || 'Exam',
           targetRoles: ['exam'],
           targetExamId: n.targetExamId ?? undefined,
+          targetCourseId: n.targetCourseId ?? undefined,
+          targetBranchId: n.targetBranchId ?? undefined,
+          targetSemesterId: n.targetSemesterId ?? undefined,
           createdBy: n.createdBy,
           createdAt: n.createdAt.slice(0, 16).replace('T', ' '),
           readBy: n.read && currentUser ? [currentUser.id] : [],
@@ -712,9 +721,7 @@ export default function ExaminationDashboardPage() {
     const branchSubs = state.subjects.filter(
       (s) => s.semesterId === newExamSem && s.branchId === resolvedBranchId,
     );
-    const semSubs = (
-      branchSubs.length > 0 ? branchSubs : state.subjects.filter((s) => s.semesterId === newExamSem)
-    ).map((s) => s.id);
+    const semSubs = branchSubs.map((s) => s.id);
     const parsedStart = new Date(`${newExamStart}T00:00:00Z`);
     const computedEnd = Number.isNaN(parsedStart.getTime())
       ? newExamStart
@@ -723,7 +730,7 @@ export default function ExaminationDashboardPage() {
     try {
       const created = (await createPlannedExamApi({
         name: newExamName.trim(),
-        type: newExamType === 'Supplementary' ? 'SUPPLEMENTARY' : 'REGULAR',
+        type: newExamType === 'Supplementary' ? 'SUPPLEMENTARY' : newExamType === 'Internal' ? 'INTERNAL' : 'REGULAR',
         academicYearId: ay.id,
         semesterId: newExamSem,
         courseId: resolvedCourseId,
@@ -748,6 +755,7 @@ export default function ExaminationDashboardPage() {
       );
       setNewExamName('');
       setNewExamFee('');
+      setSelectedExamId(created.id);
       await loadExamPortalData(created.id);
       setToast(`Created & opened "${created.name}" in PostgreSQL and notified students & faculty.`);
     } catch (err) {
@@ -1663,18 +1671,33 @@ export default function ExaminationDashboardPage() {
               </form>
             </Card>
             <Card title="Published Exam Circulars" topAccent="cyan">
-              <div className="space-y-3">
-                {state.notifications
-                  .filter((n) => n.type === 'Exam')
-                  .slice(0, 5)
-                  .map((n) => (
-                    <div key={n.id} className="rounded-lg border border-slate-200 p-3 text-xs">
-                      <p className="font-semibold text-slate-900">{n.title}</p>
-                      <p className="mt-1 text-slate-600">{n.message}</p>
-                      <p className="mt-1 text-[10px] text-slate-400">{n.createdAt}</p>
-                    </div>
-                  ))}
-              </div>
+              {(() => {
+                const circulars = state.notifications.filter((n) => n.type === 'Exam' || (n.type as string) === 'EXAM');
+                if (circulars.length === 0) {
+                  return <EmptyState title="No exam circulars yet" description="Publish an examination circular or open exam registration to notify students and faculty." />;
+                }
+                return (
+                  <div className="space-y-3 max-h-96 overflow-y-auto">
+                    {circulars.slice(0, 15).map((n) => {
+                      const semLabel = n.targetSemesterId ? state.semesters.find((s) => s.id === n.targetSemesterId)?.label : null;
+                      const brCode = n.targetBranchId ? state.branches.find((b) => b.id === n.targetBranchId)?.code : null;
+                      return (
+                        <div key={n.id} className="rounded-lg border border-slate-200 p-3 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-semibold text-slate-900">{n.title}</p>
+                            <div className="flex items-center gap-1">
+                              {brCode && <Badge tone="blue">{brCode}</Badge>}
+                              {semLabel && <Badge tone="amber">{semLabel}</Badge>}
+                            </div>
+                          </div>
+                          <p className="mt-1 text-slate-600">{n.message}</p>
+                          <p className="mt-1 text-[10px] text-slate-400">{n.createdAt} · by {n.createdBy}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
             </Card>
           </div>
         </div>

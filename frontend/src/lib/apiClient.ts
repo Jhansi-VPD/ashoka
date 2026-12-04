@@ -792,6 +792,9 @@ export interface BackendNotificationApi {
   targetCalendarId?: string | null;
   targetExamId?: string | null;
   targetStudentId?: string | null;
+  targetCourseId?: string | null;
+  targetBranchId?: string | null;
+  targetSemesterId?: string | null;
   createdBy: string;
   createdAt: string;
   read: boolean;
