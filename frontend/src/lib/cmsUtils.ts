@@ -1,8 +1,15 @@
 import type {
   AttendanceRecordStatus,
   AttendanceStatusConfig,
+  Branch,
   EligibilityStatus,
+  Examination,
+  Faculty,
+  FacultyAllocation,
   InstitutionSettings,
+  NotificationItem,
+  Role,
+  Student,
   StudentFeeRecord,
 } from '../types/cms';
 
@@ -726,4 +733,86 @@ export function validateElectiveSelectionClient(input: {
     }
   }
   return { ok: true };
+}
+
+/** Match an exam's StudentFeeRecord cleanly without colliding across multiple exams in the same semester. */
+export function findExamFeeRecord(
+  feeRecords: StudentFeeRecord[],
+  studentId: string,
+  exam: Pick<Examination, 'id' | 'name'>,
+): StudentFeeRecord | undefined {
+  return feeRecords.find(
+    (f) =>
+      f.studentId === studentId &&
+      f.category === 'Examination Fee' &&
+      (f.examId === exam.id ||
+        f.feeName === `${exam.name} Fee` ||
+        (exam.id === 'exam-sem3' && f.feeStructureId === 'fs-exam3')),
+  );
+}
+
+/** Shared visibility rule for Bell dropdown, Student/Faculty dashboards, and dispatch scoping. */
+export function isNotificationVisibleToUser(
+  notification: NotificationItem,
+  ctx: {
+    role: Role;
+    currentUserRefId?: string;
+    student?: Pick<
+      Student,
+      'id' | 'courseId' | 'branchId' | 'semesterId' | 'batchId' | 'admissionDate'
+    >;
+    faculty?: Pick<Faculty, 'id' | 'departmentId'>;
+    facultyAllocations?: Pick<
+      FacultyAllocation,
+      'facultyId' | 'semesterId' | 'branchId' | 'status'
+    >[];
+    branches?: Pick<Branch, 'id' | 'departmentId'>[];
+  },
+): boolean {
+  if (!notification.targetRoles.includes(ctx.role)) return false;
+
+  if (ctx.role === 'student') {
+    const resolvedStudentId = ctx.student?.id ?? ctx.currentUserRefId;
+    if (notification.targetStudentId && notification.targetStudentId !== resolvedStudentId) return false;
+    if (ctx.student) {
+      if (ctx.student.admissionDate && notification.createdAt.slice(0, 10) < ctx.student.admissionDate) {
+        return false;
+      }
+      if (notification.targetCourseId && notification.targetCourseId !== ctx.student.courseId) return false;
+      if (notification.targetBranchId && notification.targetBranchId !== ctx.student.branchId) return false;
+      if (notification.targetSemesterId && notification.targetSemesterId !== ctx.student.semesterId) return false;
+      if (notification.targetBatchId && notification.targetBatchId !== ctx.student.batchId) return false;
+    }
+    return true;
+  }
+
+  if (ctx.role === 'faculty') {
+    const resolvedFacultyId = ctx.faculty?.id ?? ctx.currentUserRefId;
+    if (
+      notification.targetFacultyIds &&
+      notification.targetFacultyIds.length > 0 &&
+      (!resolvedFacultyId || !notification.targetFacultyIds.includes(resolvedFacultyId))
+    ) {
+      return false;
+    }
+    if ((notification.targetSemesterId || notification.targetBranchId) && ctx.faculty) {
+      const activeAllocs = (ctx.facultyAllocations ?? []).filter(
+        (a) => a.facultyId === ctx.faculty!.id && a.status === 'Active',
+      );
+      if (activeAllocs.length > 0) {
+        return activeAllocs.some(
+          (a) =>
+            (!notification.targetSemesterId || a.semesterId === notification.targetSemesterId) &&
+            (!notification.targetBranchId || a.branchId === notification.targetBranchId),
+        );
+      }
+      if (notification.targetBranchId && ctx.branches) {
+        const targetDeptId = ctx.branches.find((b) => b.id === notification.targetBranchId)?.departmentId;
+        if (targetDeptId && ctx.faculty.departmentId !== targetDeptId) return false;
+      }
+    }
+    return true;
+  }
+
+  return true;
 }

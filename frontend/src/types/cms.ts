@@ -334,6 +334,7 @@ export interface StudentFeeRecord {
   category: 'Semester Fee' | 'Examination Fee' | 'Condonation Fee' | 'Revaluation Fee';
   academicYearId: string;
   semesterId: string;
+  examId?: string;
   assignedAmount: number;
   paidAmount: number;
   outstandingAmount: number;
@@ -434,6 +435,7 @@ export interface ExamRegistration {
   applicationNo: string;
   subjectIds: string[];
   feePaid: boolean;
+  feeRecordId?: string;
   transactionId?: string;
   registeredAt: string;
   status: 'Pending Payment' | 'Confirmed';
@@ -556,6 +558,8 @@ export interface NotificationItem {
   type: 'Exam' | 'Fee' | 'Attendance' | 'Document' | 'Certificate' | 'General';
   targetRoles: Role[];
   targetStudentId?: string;
+  targetFacultyIds?: string[];
+  targetExamId?: string;
   targetCourseId?: string;
   targetBranchId?: string;
   targetSemesterId?: string;

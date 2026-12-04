@@ -2,7 +2,7 @@
 
 ## Authorization
 
-- Server-side RBAC check on **every** route handler, before any data access. Role constants: `STUDENT`, `FACULTY`, `COLLEGE_ADMIN`, `SUPER_ADMIN`, `EXAMINATION`, `ACCOUNTS`.
+- Server-side RBAC check on **every** route handler, before any data access. Role model (7 roles): `STUDENT`, `FACULTY`, `COLLEGE_ADMIN`, `SUPER_ADMIN`, `EXAMINATION` (Controller), `EXAM_ADMIN` (Examination Dept Admin, scoped), `ACCOUNTS`. No admin role holds unrestricted bypass privileges.
 - Record-level ownership checks in the service layer (e.g. `attendance.studentId === session.userId` for student reads). IDOR is the #1 risk in this domain.
 - Role/permission model lives only in `src/auth`; UI may hide controls but is never the authorization boundary.
 

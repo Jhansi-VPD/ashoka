@@ -6,7 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-### Added
+### Added / Updated (Specification v2.0 — 2026-12-03)
+
+- `docs/TECHNICAL_SPECIFICATION.md`: Added complete 20-section Technical Specification reconciling baseline PRD, implemented system stages (1–6), and extended client requirements, separating **[Confirmed]**, **[Recommended / Implemented]**, and **[Pending Client Decision]** items.
+- **7-Role RBAC & Result Governance** (`ARCHITECTURE.md`, `SECURITY.md`, `docs/adr/0004-authentication.md`, `docs/diagrams/system-context.md`, `.agent/rules/04-security.md`, `src/auth/README.md`, `src/results/README.md`): Added `EXAM_ADMIN` (Examination Department Admin for elective-change approvals), Faculty marks entry scoped to allocated subjects, Controller verification & Admin submission, and College Admin final result approval & publication authority.
+- **Consolidated Database & API Contracts** (`docs/DATA_MODEL.md`, `docs/API.md`, `docs/diagrams/data-flow.md`): Evaluated and consolidated requested entities against existing Prisma models (reusing `ExamRegistration` for supplementary exams, extending `elective_change_requests` + `ElectiveChangeRequestHistory`, adding shift config/allocation, draft generation batches/conflicts, room `unavailableSeats`, `StudentArchiveRecord`, and conditional `AttendanceAdjustment`).
+- **Module Specs & Testing** (`docs/TESTING.md`, `docs/BRIEF.md`, `README.md`, `src/{students,requests,examinations,fees}/README.md`): Documented subject-wise eligibility (Math/Physics/Chem partial checks), horizontal non-adjacent seating constraint, passed-out archival preservation, and pending client decisions (D1–D7).
+
+### Added (Initial Documentation Baseline)
 
 - Project scaffold: repository documentation set (README, ARCHITECTURE, CONTRIBUTING, SECURITY), `.env.example`, `.gitignore`, `.editorconfig`.
 - `docs/`: BRIEF (PRD summary), DATA_MODEL (entities, relationships, state machines), API contract (`/api/v1`), TESTING strategy, DEPLOYMENT guide, RUNBOOK.

@@ -32,6 +32,8 @@ import { RevaluationRequests } from '@/components/faculty/RevaluationRequests';
 import { RoomSeatingDetails } from '@/components/faculty/RoomSeatingDetails';
 import { StudentQueries } from '@/components/faculty/StudentQueries';
 import { SubjectSyllabusTab } from '@/components/faculty/SubjectSyllabusTab';
+import { PublishedScheduleAndCalendarPanel } from '@/components/calendar/PublishedScheduleAndCalendarPanel';
+import { FacultyExternalMarksPanel } from '@/components/exam/FacultyExternalMarksPanel';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
 import {
   ActionTile,
@@ -52,6 +54,7 @@ import { apiRequest } from '@/lib/apiClient';
 import {
   ASSIGNMENT_ALLOWED_FORMATS,
   downloadCsv,
+  isNotificationVisibleToUser,
   normalizeAttendanceStatusLabel,
   parseAttendanceSpreadsheetFile,
   uid,
@@ -82,8 +85,8 @@ export default function FacultyDashboardPage() {
   const [subjectsSub, setSubjectsSub] = useState<'subjects' | 'syllabus' | 'classes'>('subjects');
   const [attendanceSub, setAttendanceSub] = useState<'register' | 'history' | 'corrections'>('register');
   const [assessmentsSub, setAssessmentsSub] = useState<'manage' | 'assignments' | 'documents' | 'sem8'>('manage');
-  const [marksSub, setMarksSub] = useState<'entry' | 'evaluation' | 'revaluation'>('entry');
-  const [dutiesSub, setDutiesSub] = useState<'duties' | 'seating'>('duties');
+  const [marksSub, setMarksSub] = useState<'entry' | 'evaluation' | 'revaluation' | 'external'>('entry');
+  const [dutiesSub, setDutiesSub] = useState<'duties' | 'seating' | 'exam_schedule'>('duties');
   const [analyticsSub, setAnalyticsSub] = useState<'analytics' | 'reports'>('analytics');
   const [notificationsSub, setNotificationsSub] = useState<'alerts' | 'queries'>('alerts');
   const [profileSub, setProfileSub] = useState<'profile' | 'settings'>('profile');
@@ -199,7 +202,11 @@ export default function FacultyDashboardPage() {
     return () => window.clearTimeout(id);
   }, []);
 
-  const faculty = state.faculty.find((f) => f.id === currentUser?.refId) ?? state.faculty[0];
+  const faculty = state.faculty.find(
+    (f) =>
+      f.id === currentUser?.refId ||
+      (currentUser?.email ? f.institutionalEmail.toLowerCase() === currentUser.email.toLowerCase() : false),
+  );
   const myAllocations = state.facultyAllocations.filter(
     (a) => a.facultyId === faculty?.id && a.status === 'Active'
   );
@@ -222,7 +229,7 @@ export default function FacultyDashboardPage() {
   const [corrSessionId, setCorrSessionId] = useState(
     state.attendanceSessions.find((s) => s.facultyId === faculty?.id)?.id ?? ''
   );
-  const [corrStudentId, setCorrStudentId] = useState('stu-1');
+  const [corrStudentId, setCorrStudentId] = useState('');
   const [corrNewStatus, setCorrNewStatus] = useState<Exclude<AttendanceRecordStatus, 'Unmarked'>>('Present');
 
   // Semester 8 Major Project & Internship supervision state
@@ -289,7 +296,21 @@ export default function FacultyDashboardPage() {
     [state.students, regBatchId, regSubjectId]
   );
 
-  const myNotifs = state.notifications.filter((n) => n.targetRoles.includes('faculty'));
+  const myNotifs = useMemo(
+    () =>
+      faculty
+        ? state.notifications.filter((n) =>
+            isNotificationVisibleToUser(n, {
+              role: 'faculty',
+              currentUserRefId: currentUser?.refId,
+              faculty,
+              facultyAllocations: state.facultyAllocations,
+              branches: state.branches,
+            }),
+          )
+        : [],
+    [state.notifications, currentUser?.refId, faculty, state.facultyAllocations, state.branches],
+  );
   const mergedNotifs = useMemo(() => {
     const backendItems = (overviewSummary?.notifications ?? []).map((n) => ({
       id: n.id,
@@ -305,7 +326,16 @@ export default function FacultyDashboardPage() {
     return [...backendItems, ...myNotifs.filter((m) => !seenIds.has(m.id))];
   }, [overviewSummary?.notifications, myNotifs, currentUser?.id]);
 
-  if (!faculty) return null;
+  if (!faculty) {
+    return (
+      <DashboardShell role="faculty" navItems={[]} activeTab={tab} onSelectTab={setTab}>
+        <EmptyState
+          title="No faculty profile linked"
+          description="Your login is not linked to an active faculty record. Please sign out and contact Admin."
+        />
+      </DashboardShell>
+    );
+  }
 
   const mySessions = state.attendanceSessions.filter((s) => s.facultyId === faculty.id);
   const myCorrections = state.attendanceCorrections.filter(
@@ -718,6 +748,10 @@ export default function FacultyDashboardPage() {
   return (
     <DashboardShell role="faculty" navItems={navItems} activeTab={tab} onSelectTab={setTab}>
       <Toast message={toast} onClear={() => setToast(null)} />
+
+      {/* PUBLISHED EXAMINATION SCHEDULE & ACADEMIC CALENDAR */}
+      {tab === 'exam_schedule' && <PublishedScheduleAndCalendarPanel persona="faculty" />}
+      {tab === 'external_marks' && <FacultyExternalMarksPanel onToast={setToast} />}
 
       {/* OVERVIEW */}
       {tab === 'overview' && (
@@ -2509,6 +2543,7 @@ export default function FacultyDashboardPage() {
               { id: 'entry', label: 'Marks Entry & Gradebook', badge: overviewSummary?.badges.pendingMarksEntry ?? 0 },
               { id: 'evaluation', label: 'Script Evaluation', badge: overviewSummary?.badges.pendingScripts ?? 0 },
               { id: 'revaluation', label: 'Revaluation Requests', badge: overviewSummary?.badges.pendingRevaluations ?? 0 },
+              { id: 'external', label: 'External Examiner Marks' },
             ]}
           />
           {marksSub === 'entry' && (
@@ -2516,6 +2551,7 @@ export default function FacultyDashboardPage() {
           )}
           {marksSub === 'evaluation' && <ExaminationEvaluation onToast={setToast} />}
           {marksSub === 'revaluation' && <RevaluationRequests onToast={setToast} />}
+          {marksSub === 'external' && <FacultyExternalMarksPanel onToast={setToast} />}
         </div>
       )}
 
@@ -2528,6 +2564,7 @@ export default function FacultyDashboardPage() {
             tabs={[
               { id: 'duties', label: 'Invigilation Duties', badge: overviewSummary?.badges.dutiesAwaitingResponse ?? 0 },
               { id: 'seating', label: 'Room & Seating Details' },
+              { id: 'exam_schedule', label: 'Exam Schedule & Calendar' },
             ]}
           />
           {dutiesSub === 'duties' && (
@@ -2540,6 +2577,7 @@ export default function FacultyDashboardPage() {
             />
           )}
           {dutiesSub === 'seating' && <RoomSeatingDetails initialDutyId={seatingDutyId} onToast={setToast} />}
+          {dutiesSub === 'exam_schedule' && <PublishedScheduleAndCalendarPanel persona="faculty" />}
         </div>
       )}
 

@@ -5,6 +5,10 @@
   --foreground: #0f172a;
 }
 
+html {
+  scrollbar-gutter: stable;
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
@@ -12,8 +16,21 @@ body {
 }
 
 @media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
   .no-print {
     display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  .print-calendar-sheet {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
   }
 }
 
@@ -30,15 +47,19 @@ body {
   }
 }
 
-.sidebar-tab-active {
+.sidebar-tab {
   position: relative;
-  background-color: #f3f6fb;
-  color: #14233c;
+  z-index: 0;
+  width: 100%;
   border-radius: 9999px 0 0 9999px;
+  color: #cbd5e1;
+  transition:
+    background-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.sidebar-tab-active::before,
-.sidebar-tab-active::after {
+.sidebar-tab::before,
+.sidebar-tab::after {
   content: "";
   position: absolute;
   right: 0;
@@ -46,16 +67,36 @@ body {
   height: 18px;
   background: transparent;
   pointer-events: none;
+  transition: box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sidebar-tab::before {
+  top: -18px;
+  border-bottom-right-radius: 18px;
+  box-shadow: 6px 6px 0 6px rgba(243, 246, 251, 0);
+}
+
+.sidebar-tab::after {
+  bottom: -18px;
+  border-top-right-radius: 18px;
+  box-shadow: 6px -6px 0 6px rgba(243, 246, 251, 0);
+}
+
+.sidebar-tab:not(.sidebar-tab-active):hover {
+  background-color: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+}
+
+.sidebar-tab-active {
+  z-index: 1;
+  background-color: #f3f6fb;
+  color: #14233c;
 }
 
 .sidebar-tab-active::before {
-  top: -18px;
-  border-bottom-right-radius: 18px;
   box-shadow: 6px 6px 0 6px #f3f6fb;
 }
 
 .sidebar-tab-active::after {
-  bottom: -18px;
-  border-top-right-radius: 18px;
   box-shadow: 6px -6px 0 6px #f3f6fb;
 }

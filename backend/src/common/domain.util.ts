@@ -153,6 +153,202 @@ export function detectExamScheduleClashes(
   return clashes;
 }
 
+export function parseTimeToMinutes(hhmm: string): number | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+  return h * 60 + min;
+}
+
+export function examTimesOverlap(startA: string, endA: string, startB: string, endB: string): boolean {
+  const a1 = parseTimeToMinutes(startA);
+  const a2 = parseTimeToMinutes(endA);
+  const b1 = parseTimeToMinutes(startB);
+  const b2 = parseTimeToMinutes(endB);
+  if (a1 === null || a2 === null || b1 === null || b2 === null) return false;
+  return a1 < b2 && b1 < a2;
+}
+
+export interface ExamTimetableValidationError {
+  type:
+    | 'SUBJECT_NOT_IN_EXAM'
+    | 'DUPLICATE_SUBJECT'
+    | 'INVALID_TIME_RANGE'
+    | 'DATE_OUTSIDE_WINDOW'
+    | 'HOLIDAY_CONFLICT'
+    | 'STUDENT_OVERLAP_CONFLICT';
+  subjectId: string;
+  subjectCode?: string;
+  conflictSubjectId?: string;
+  conflictSubjectCode?: string;
+  date: string;
+  startTime?: string;
+  endTime?: string;
+  sharedStudents?: number;
+  reason: string;
+}
+
+export function validateExaminationTimetable(input: {
+  sessions: Array<{
+    subjectId: string;
+    subjectCode?: string;
+    examinationDate: string;
+    startTime: string;
+    endTime: string;
+  }>;
+  examSubjectIds: string[];
+  windowStart?: string | null;
+  windowEnd?: string | null;
+  allowOutsideWindow?: boolean;
+  holidayWindows?: Array<{ startDate: string; endDate: string; title: string }>;
+  studentSubjectSets: Array<{ studentId: string; subjectIds: string[] }>;
+}): { valid: boolean; errors: ExamTimetableValidationError[] } {
+  const errors: ExamTimetableValidationError[] = [];
+  const allowedSubjects = new Set(input.examSubjectIds);
+  const seenSubjects = new Set<string>();
+
+  for (const s of input.sessions) {
+    if (!allowedSubjects.has(s.subjectId)) {
+      errors.push({
+        type: 'SUBJECT_NOT_IN_EXAM',
+        subjectId: s.subjectId,
+        subjectCode: s.subjectCode,
+        date: s.examinationDate,
+        startTime: s.startTime,
+        endTime: s.endTime,
+        reason: `Subject ${s.subjectCode ?? s.subjectId} does not belong to the selected examination`,
+      });
+    }
+    if (seenSubjects.has(s.subjectId)) {
+      errors.push({
+        type: 'DUPLICATE_SUBJECT',
+        subjectId: s.subjectId,
+        subjectCode: s.subjectCode,
+        date: s.examinationDate,
+        startTime: s.startTime,
+        endTime: s.endTime,
+        reason: `Duplicate timetable schedule entry for subject ${s.subjectCode ?? s.subjectId}`,
+      });
+    }
+    seenSubjects.add(s.subjectId);
+
+    const startMin = parseTimeToMinutes(s.startTime);
+    const endMin = parseTimeToMinutes(s.endTime);
+    if (startMin === null || endMin === null || endMin <= startMin) {
+      errors.push({
+        type: 'INVALID_TIME_RANGE',
+        subjectId: s.subjectId,
+        subjectCode: s.subjectCode,
+        date: s.examinationDate,
+        startTime: s.startTime,
+        endTime: s.endTime,
+        reason: `End time (${s.endTime}) must be strictly later than start time (${s.startTime})`,
+      });
+    }
+
+    if (
+      !input.allowOutsideWindow &&
+      input.windowStart &&
+      input.windowEnd &&
+      (s.examinationDate < input.windowStart || s.examinationDate > input.windowEnd)
+    ) {
+      errors.push({
+        type: 'DATE_OUTSIDE_WINDOW',
+        subjectId: s.subjectId,
+        subjectCode: s.subjectCode,
+        date: s.examinationDate,
+        startTime: s.startTime,
+        endTime: s.endTime,
+        reason: `Date ${s.examinationDate} falls outside the approved examination period (${input.windowStart} to ${input.windowEnd})`,
+      });
+    }
+
+    const holiday = (input.holidayWindows ?? []).find(
+      (h) => s.examinationDate >= h.startDate && s.examinationDate <= h.endDate
+    );
+    if (holiday) {
+      errors.push({
+        type: 'HOLIDAY_CONFLICT',
+        subjectId: s.subjectId,
+        subjectCode: s.subjectCode,
+        date: s.examinationDate,
+        startTime: s.startTime,
+        endTime: s.endTime,
+        reason: `Date ${s.examinationDate} conflicts with published calendar holiday "${holiday.title}"`,
+      });
+    }
+  }
+
+  for (let i = 0; i < input.sessions.length; i++) {
+    for (let j = i + 1; j < input.sessions.length; j++) {
+      const a = input.sessions[i];
+      const b = input.sessions[j];
+      if (a.subjectId === b.subjectId) continue;
+      if (a.examinationDate !== b.examinationDate) continue;
+      if (!examTimesOverlap(a.startTime, a.endTime, b.startTime, b.endTime)) continue;
+
+      const shared = input.studentSubjectSets.filter(
+        (st) => st.subjectIds.includes(a.subjectId) && st.subjectIds.includes(b.subjectId)
+      ).length;
+      if (shared > 0) {
+        errors.push({
+          type: 'STUDENT_OVERLAP_CONFLICT',
+          subjectId: a.subjectId,
+          subjectCode: a.subjectCode,
+          conflictSubjectId: b.subjectId,
+          conflictSubjectCode: b.subjectCode,
+          date: a.examinationDate,
+          startTime: a.startTime,
+          endTime: a.endTime,
+          sharedStudents: shared,
+          reason: `${shared} enrolled student(s) have overlapping exams for ${a.subjectCode ?? a.subjectId} and ${b.subjectCode ?? b.subjectId} on ${a.examinationDate} (${a.startTime}–${a.endTime} vs ${b.startTime}–${b.endTime})`,
+        });
+      }
+    }
+  }
+
+  return { valid: errors.length === 0, errors };
+}
+
+export type PlanningStatusCode =
+  | 'UPCOMING'
+  | 'PLANNING_REQUIRED'
+  | 'EXAMINATION_CREATED'
+  | 'TIMETABLE_UNDER_PREPARATION'
+  | 'AWAITING_APPROVAL'
+  | 'PUBLISHED'
+  | 'REVISION_REQUIRED';
+
+export function derivePlanningStatus(input: {
+  eventStatus: string;
+  startDate: string;
+  todayIso?: string;
+  examinations: Array<{
+    calendarRevisionFlagged?: boolean;
+    timetableVersions?: Array<{ status: string }>;
+  }>;
+}): PlanningStatusCode {
+  if (input.eventStatus === 'REVISION_REQUIRED') return 'REVISION_REQUIRED';
+  if (input.examinations.some((e) => e.calendarRevisionFlagged)) return 'REVISION_REQUIRED';
+  const versions = input.examinations.flatMap((e) => e.timetableVersions ?? []);
+  if (versions.some((v) => v.status === 'REJECTED' || v.status === 'REVISION_REQUIRED')) {
+    return 'REVISION_REQUIRED';
+  }
+  if (versions.some((v) => v.status === 'PUBLISHED')) return 'PUBLISHED';
+  if (versions.some((v) => v.status === 'UNDER_REVIEW' || v.status === 'APPROVED')) return 'AWAITING_APPROVAL';
+  if (versions.some((v) => v.status === 'DRAFT')) return 'TIMETABLE_UNDER_PREPARATION';
+  if (input.examinations.length > 0) return 'EXAMINATION_CREATED';
+  const today = input.todayIso ?? new Date().toISOString().slice(0, 10);
+  if (input.startDate > today) {
+    // Future exam window still needs controller planning when within planning horizon, else Upcoming
+    const daysOut = Math.round((Date.parse(`${input.startDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000);
+    return daysOut > 45 ? 'UPCOMING' : 'PLANNING_REQUIRED';
+  }
+  return 'PLANNING_REQUIRED';
+}
+
 export function computeEffectiveSeatingCapacity(rooms: Array<{ capacity: number }>, step = 1): number {
   return rooms.reduce((acc, r) => acc + Math.floor((r.capacity + step - 1) / step), 0);
 }
@@ -529,4 +725,320 @@ export function validateElectiveSelectionRules(input: {
     }
   }
   return { ok: true };
+}
+
+export interface SeatingCandidateInput {
+  studentId: string;
+  slotId: string;
+  subjectId: string;
+  rollNumber: string;
+  branchId?: string;
+}
+
+export interface SeatingRoomInput {
+  id: string;
+  roomNumber: string;
+  rowsCount: number;
+  columnsCount: number;
+  capacity: number;
+  unavailableSeats?: string[];
+}
+
+export interface AllocatedSeatOutput {
+  studentId: string;
+  slotId: string;
+  subjectId: string;
+  roomId: string;
+  roomNumber: string;
+  seatNumber: string;
+  rowLabel: string;
+  colNumber: number;
+}
+
+export function parseGridSeatCode(
+  seatCodeOrNumber: string,
+  fallbackCols = 6
+): { rowLabel: string; colNumber: number } {
+  const token = seatCodeOrNumber.includes('-') ? seatCodeOrNumber.split('-').pop() ?? seatCodeOrNumber : seatCodeOrNumber;
+  const match = /^([A-Z]+)(\d+)$/i.exec(token.trim());
+  if (match) {
+    return { rowLabel: match[1].toUpperCase(), colNumber: Math.max(1, Number(match[2])) };
+  }
+  const numeric = Number(token.replace(/\D+/g, '')) || 1;
+  const g = computeGridSeat(numeric, fallbackCols);
+  return { rowLabel: g.rowLabel, colNumber: g.colNumber };
+}
+
+export function validateHorizontalSeatAdjacency(
+  assignments: Array<{ studentId: string; subjectId: string; roomId: string; rowLabel: string; colNumber: number }>,
+  mode: 'HORIZONTAL' | 'CHECKERBOARD_2D' = 'HORIZONTAL'
+): {
+  valid: boolean;
+  conflicts: Array<{ roomId: string; rowLabel: string; colA: number; colB: number; subjectId: string; axis?: 'HORIZONTAL' | 'VERTICAL' }>;
+} {
+  const byCoord = new Map<string, { studentId: string; subjectId: string }>();
+  const conflicts: Array<{ roomId: string; rowLabel: string; colA: number; colB: number; subjectId: string; axis?: 'HORIZONTAL' | 'VERTICAL' }> = [];
+  for (const item of assignments) {
+    const key = `${item.roomId}::${item.rowLabel}::${item.colNumber}`;
+    byCoord.set(key, { studentId: item.studentId, subjectId: item.subjectId });
+  }
+  const seenPairs = new Set<string>();
+  for (const item of assignments) {
+    const rightKey = `${item.roomId}::${item.rowLabel}::${item.colNumber + 1}`;
+    const right = byCoord.get(rightKey);
+    if (right && right.subjectId === item.subjectId) {
+      const pairKey = `${item.roomId}:${item.rowLabel}:${item.colNumber}-${item.colNumber + 1}`;
+      if (!seenPairs.has(pairKey)) {
+        seenPairs.add(pairKey);
+        conflicts.push({
+          roomId: item.roomId,
+          rowLabel: item.rowLabel,
+          colA: item.colNumber,
+          colB: item.colNumber + 1,
+          subjectId: item.subjectId,
+          axis: 'HORIZONTAL',
+        });
+      }
+    }
+    if (mode === 'CHECKERBOARD_2D') {
+      const nextRow = String.fromCharCode(item.rowLabel.charCodeAt(0) + 1);
+      const belowKey = `${item.roomId}::${nextRow}::${item.colNumber}`;
+      const below = byCoord.get(belowKey);
+      if (below && below.subjectId === item.subjectId) {
+        conflicts.push({
+          roomId: item.roomId,
+          rowLabel: `${item.rowLabel}->${nextRow}`,
+          colA: item.colNumber,
+          colB: item.colNumber,
+          subjectId: item.subjectId,
+          axis: 'VERTICAL',
+        });
+      }
+    }
+  }
+  return { valid: conflicts.length === 0, conflicts };
+}
+
+/**
+ * Allocates exam candidates across room grids guaranteeing that no two horizontally
+ * adjacent seats (same room & row, col ± 1) — and optionally vertical row ± 1 in
+ * CHECKERBOARD_2D mode — host candidates writing the same subject, while skipping
+ * any blocked/unavailable room seats.
+ */
+export function allocateNonAdjacentSeating(
+  candidates: SeatingCandidateInput[],
+  rooms: SeatingRoomInput[],
+  policy: 'CONSECUTIVE' | 'RANDOM' | 'ALTERNATE' | 'INTERLEAVED' = 'INTERLEAVED',
+  adjacencyMode: 'HORIZONTAL' | 'CHECKERBOARD_2D' = 'HORIZONTAL'
+): {
+  ok: boolean;
+  allocations: AllocatedSeatOutput[];
+  unplacedCount: number;
+  unplacedStudentIds: string[];
+  usableCapacity: number;
+  reason?: string;
+} {
+  const ordered = [...candidates];
+  if (policy === 'CONSECUTIVE' || policy === 'ALTERNATE') {
+    ordered.sort((a, b) => a.rollNumber.localeCompare(b.rollNumber));
+  } else if (policy === 'RANDOM') {
+    for (let i = ordered.length - 1; i > 0; i--) {
+      const j = (ordered[i].studentId.charCodeAt(0) + i) % (i + 1);
+      [ordered[i], ordered[j]] = [ordered[j], ordered[i]];
+    }
+  }
+
+  const queues = new Map<string, SeatingCandidateInput[]>();
+  for (const c of ordered) {
+    const q = queues.get(c.subjectId) ?? [];
+    q.push(c);
+    queues.set(c.subjectId, q);
+  }
+  let remaining = ordered.length;
+  const forceAlternateGap = policy === 'ALTERNATE';
+
+  const allocations: AllocatedSeatOutput[] = [];
+  const placedAt = new Map<string, string>(); // roomId::row::col -> subjectId
+  let usableCapacity = 0;
+
+  for (const room of rooms) {
+    const blockedSet = new Set((room.unavailableSeats ?? []).map((s) => s.toUpperCase()));
+    const maxSeats = Math.max(0, Math.min(room.capacity, Math.max(1, room.rowsCount) * Math.max(1, room.columnsCount)));
+    for (let seatNo = 1; seatNo <= maxSeats; seatNo++) {
+      const grid = computeGridSeat(seatNo, Math.max(1, room.columnsCount));
+      const fullCode = `${room.roomNumber}-${grid.seatCode}`.toUpperCase();
+      if (blockedSet.has(grid.seatCode.toUpperCase()) || blockedSet.has(fullCode)) {
+        continue;
+      }
+      usableCapacity++;
+      if (remaining === 0) continue;
+      if (forceAlternateGap && grid.colNumber % 2 === 0) {
+        continue;
+      }
+      const leftSubjectId = grid.colNumber > 1 ? placedAt.get(`${room.id}::${grid.rowLabel}::${grid.colNumber - 1}`) : undefined;
+      const topRow = grid.rowLabel.charCodeAt(0) > 65 ? String.fromCharCode(grid.rowLabel.charCodeAt(0) - 1) : null;
+      const topSubjectId =
+        adjacencyMode === 'CHECKERBOARD_2D' && topRow
+          ? placedAt.get(`${room.id}::${topRow}::${grid.colNumber}`)
+          : undefined;
+
+      const availableSubjectIds = Array.from(queues.entries())
+        .filter(([, q]) => q.length > 0)
+        .sort((a, b) => b[1].length - a[1].length)
+        .map(([sid]) => sid)
+        .filter((sid) => sid !== leftSubjectId && sid !== topSubjectId);
+
+      if (availableSubjectIds.length === 0) {
+        continue;
+      }
+      const chosenSubject = availableSubjectIds[0];
+      const candidate = queues.get(chosenSubject)!.shift()!;
+      remaining--;
+
+      placedAt.set(`${room.id}::${grid.rowLabel}::${grid.colNumber}`, candidate.subjectId);
+      allocations.push({
+        studentId: candidate.studentId,
+        slotId: candidate.slotId,
+        subjectId: candidate.subjectId,
+        roomId: room.id,
+        roomNumber: room.roomNumber,
+        seatNumber: `${room.roomNumber}-${grid.seatCode}`,
+        rowLabel: grid.rowLabel,
+        colNumber: grid.colNumber,
+      });
+    }
+  }
+
+  if (remaining > 0) {
+    const unplacedStudentIds = Array.from(queues.values()).flat().map((c) => c.studentId);
+    return {
+      ok: false,
+      allocations,
+      unplacedCount: remaining,
+      unplacedStudentIds,
+      usableCapacity,
+      reason: `Insufficient non-adjacent room capacity: ${remaining} of ${candidates.length} candidate(s) could not be seated without violating same-subject adjacency.`,
+    };
+  }
+  return { ok: true, allocations, unplacedCount: 0, unplacedStudentIds: [], usableCapacity };
+}
+
+export function evaluateHallTicketSubjectPolicy(
+  subjectEligibilities: Array<{ subjectId: string; eligible: boolean; reasonCode?: string }>,
+  policy: 'BLOCK_ALL' | 'PARTIAL_ELIGIBLE_SUBJECTS' = 'BLOCK_ALL'
+): {
+  issueTicket: boolean;
+  permittedSubjectIds: string[];
+  blockedSubjectIds: string[];
+  summary: string;
+} {
+  if (subjectEligibilities.length === 0) {
+    return { issueTicket: false, permittedSubjectIds: [], blockedSubjectIds: [], summary: 'No eligibility records evaluated' };
+  }
+  const permittedSubjectIds = subjectEligibilities.filter((s) => s.eligible).map((s) => s.subjectId);
+  const blockedSubjectIds = subjectEligibilities.filter((s) => !s.eligible).map((s) => s.subjectId);
+  if (blockedSubjectIds.length === 0) {
+    return { issueTicket: true, permittedSubjectIds, blockedSubjectIds: [], summary: 'Eligible for all registered subjects' };
+  }
+  if (policy === 'PARTIAL_ELIGIBLE_SUBJECTS') {
+    return {
+      issueTicket: permittedSubjectIds.length > 0,
+      permittedSubjectIds,
+      blockedSubjectIds,
+      summary:
+        permittedSubjectIds.length > 0
+          ? `Partial hall ticket permitted (${permittedSubjectIds.length} eligible, ${blockedSubjectIds.length} excluded)`
+          : 'All registered subjects ineligible',
+    };
+  }
+  return {
+    issueTicket: false,
+    permittedSubjectIds: [],
+    blockedSubjectIds,
+    summary: `Full hall ticket held (${blockedSubjectIds.length} subject(s) ineligible under strict policy)`,
+  };
+}
+
+export const DEFAULT_GRADE_POINTS: Record<string, number> = {
+  O: 10,
+  'A+': 9,
+  A: 8,
+  'B+': 7,
+  B: 6,
+  C: 5,
+  F: 0,
+  AB: 0,
+  WH: 0,
+};
+
+export function computeGradePoint(grade: string, customMap?: Record<string, number>): number {
+  const normalized = grade.trim().toUpperCase();
+  if (customMap && typeof customMap[normalized] === 'number') {
+    return customMap[normalized];
+  }
+  return DEFAULT_GRADE_POINTS[normalized] ?? 0;
+}
+
+export function computeCombinedSubjectMarks(input: {
+  internalMarks?: number | null;
+  internalMaxMarks: number;
+  externalMarks: number;
+  externalMaxMarks: number;
+  internalWeightPct: number;
+  externalWeightPct: number;
+  maxMarks: number;
+}): { combinedMarks: number; internalApplied: number | null; externalApplied: number } {
+  const extMax = Math.max(1, input.externalMaxMarks || input.maxMarks || 100);
+  const extRatio = Math.min(1, Math.max(0, input.externalMarks / extMax));
+  if (input.internalMarks == null || input.internalMaxMarks <= 0) {
+    const scaled = Math.round(extRatio * input.maxMarks);
+    return { combinedMarks: Math.min(input.maxMarks, scaled), internalApplied: null, externalApplied: input.externalMarks };
+  }
+  const intMax = Math.max(1, input.internalMaxMarks);
+  const intRatio = Math.min(1, Math.max(0, input.internalMarks / intMax));
+  const wInt = Math.max(0, input.internalWeightPct);
+  const wExt = Math.max(0, input.externalWeightPct);
+  const wSum = wInt + wExt > 0 ? wInt + wExt : 100;
+  const combinedPct = (intRatio * wInt + extRatio * wExt) / wSum;
+  const combinedMarks = Math.min(input.maxMarks, Math.round(combinedPct * input.maxMarks));
+  return {
+    combinedMarks,
+    internalApplied: Math.round(input.internalMarks * 100) / 100,
+    externalApplied: Math.round(input.externalMarks * 100) / 100,
+  };
+}
+
+export function computeWeightedSgpa(
+  records: Array<{ credits: number; grade: string; gradePoints?: number | null; passed?: boolean | null }>
+): {
+  sgpa: number;
+  totalCredits: number;
+  earnedCredits: number;
+  backlogCount: number;
+  overallPass: boolean;
+} {
+  let totalCredits = 0;
+  let earnedCredits = 0;
+  let weightedPoints = 0;
+  let backlogCount = 0;
+  for (const r of records) {
+    const credits = Math.max(0, r.credits || 0);
+    const gp = r.gradePoints != null ? r.gradePoints : computeGradePoint(r.grade);
+    const isPass = r.passed ?? (r.grade !== 'F' && r.grade !== 'AB' && r.grade !== 'WH');
+    totalCredits += credits;
+    weightedPoints += credits * gp;
+    if (isPass) {
+      earnedCredits += credits;
+    } else {
+      backlogCount += 1;
+    }
+  }
+  const sgpa = totalCredits > 0 ? Math.round((weightedPoints / totalCredits) * 100) / 100 : 0;
+  return {
+    sgpa,
+    totalCredits,
+    earnedCredits,
+    backlogCount,
+    overallPass: backlogCount === 0 && records.length > 0,
+  };
 }

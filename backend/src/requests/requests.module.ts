@@ -17,6 +17,7 @@ import {
   CondonationStatus,
   DocumentSubmissionStatus,
   EligibilityStatus,
+  NotificationType,
   StudentRequestType,
   UserRole,
 } from '@prisma/client';
@@ -25,6 +26,7 @@ import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
 import { StorageService } from '../common/storage.module';
 import { CondonationService, ExaminationsModule } from '../examinations/examinations.module';
+import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
 
 class ElectiveChangeDto {
@@ -72,6 +74,19 @@ class IssueCertificateDto {
   @IsOptional() @IsString() source?: string;
 }
 
+class CreateFeeExtensionDto {
+  @IsOptional() @IsString() examId?: string;
+  @IsOptional() @IsString() feeRecordId?: string;
+  @IsString() reason!: string;
+  @IsString() requestedPaymentDate!: string;
+}
+
+class ReviewFeeExtensionDto {
+  @IsEnum(['APPROVED', 'REJECTED']) decision!: 'APPROVED' | 'REJECTED';
+  @IsOptional() @IsString() extendedDeadline?: string;
+  @IsOptional() @IsString() remarks?: string;
+}
+
 @ApiTags('Requests, Documents & Certificates')
 @ApiBearerAuth()
 @Controller()
@@ -80,7 +95,8 @@ export class RequestsController {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly storage: StorageService,
-    private readonly condonation: CondonationService
+    private readonly condonation: CondonationService,
+    private readonly dispatcher: NotificationDispatchService
   ) {}
 
   /** Single open-shortage exam for the student; ambiguous (0 or 2+) returns null. */
@@ -134,7 +150,7 @@ export class RequestsController {
       }
     }
 
-    const openShortages = await this.prisma.eligibilityRecord.count({
+    const openShortages = await this.prisma.eligibilityRecord.findMany({
       where: {
         examId,
         studentId: user.studentId,
@@ -143,7 +159,7 @@ export class RequestsController {
         status: { in: [EligibilityStatus.ATTENDANCE_SHORTAGE, EligibilityStatus.ATTENDANCE_AND_FEE_BLOCK] },
       },
     });
-    if (openShortages === 0) {
+    if (openShortages.length === 0) {
       throw new BadRequestException('No attendance-shortage record is open for condonation in this examination');
     }
 
@@ -156,6 +172,19 @@ export class RequestsController {
         reason: dto.reason,
       },
     });
+    if (this.prisma.condonationRequest?.create) {
+      await this.prisma.condonationRequest.create({
+        data: {
+          studentId: user.studentId,
+          examId,
+          subjectId: dto.subjectId ?? null,
+          eligibilityRecordId: openShortages[0].id,
+          attendancePctAtReq: openShortages[0].attendancePct,
+          reason: dto.reason,
+          status: 'PENDING',
+        },
+      });
+    }
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
@@ -178,7 +207,7 @@ export class RequestsController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.EXAM_ADMIN)
   @Get('requests')
   listRequests(@Query('type') type?: StudentRequestType, @Query('status') status?: ApprovalStatus) {
     return this.prisma.studentRequest.findMany({
@@ -188,7 +217,7 @@ export class RequestsController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.EXAM_ADMIN)
   @Post('requests/:id/approve')
   async approve(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReviewDecisionDto) {
     const req = await this.prisma.studentRequest.findUnique({ where: { id } });
@@ -216,6 +245,33 @@ export class RequestsController {
             `Condonation approved for ${updatedEligibility.length} subject record(s); condonation fee assignment synced in Accounts.`,
         },
       });
+      if (this.prisma.condonationRequest?.findFirst) {
+        const cr = await this.prisma.condonationRequest.findFirst({
+          where: { studentId: req.studentId, examId, status: 'PENDING' },
+          orderBy: { createdAt: 'desc' },
+        });
+        if (cr) {
+          await this.prisma.condonationRequest.update({ where: { id: cr.id }, data: { status: 'APPROVED' } });
+          await this.prisma.condonationApproval.upsert({
+            where: { condonationRequestId: cr.id },
+            update: {
+              approved: true,
+              feeClearedSnapshot: updatedEligibility.every((e) => e.feeCleared),
+              approverId: user.id,
+              approverRole: user.role,
+              remarks: dto.remarks ?? null,
+            },
+            create: {
+              condonationRequestId: cr.id,
+              approved: true,
+              feeClearedSnapshot: updatedEligibility.every((e) => e.feeCleared),
+              approverId: user.id,
+              approverRole: user.role,
+              remarks: dto.remarks ?? null,
+            },
+          });
+        }
+      }
       await this.audit.log({
         actorId: user.id,
         actorName: user.name,
@@ -428,7 +484,142 @@ export class RequestsController {
       }))
     );
   }
+
+  // Stage 2: Fee Payment Extension Requests (Student -> Admin Review; approval extends deadline without falsely clearing eligibility!)
+  @Roles(UserRole.STUDENT)
+  @Post('fee-extension-requests')
+  async createFeeExtension(@CurrentUser() user: AuthUser, @Body() dto: CreateFeeExtensionDto) {
+    if (!user.studentId) throw new NotFoundException('Student profile not linked');
+    const feeRecords = await this.prisma.studentFeeRecord.findMany({
+      where: {
+        studentId: user.studentId,
+        ...(dto.feeRecordId ? { id: dto.feeRecordId } : {}),
+        outstandingPaise: { gt: 0 },
+      },
+    });
+    const outstandingPaise = feeRecords.reduce((sum, f) => sum + f.outstandingPaise, 0);
+    if (outstandingPaise <= 0) {
+      throw new BadRequestException('No outstanding fee balance requiring a payment extension');
+    }
+
+    const created = await this.prisma.feeExtensionRequest.create({
+      data: {
+        studentId: user.studentId,
+        examId: dto.examId ?? null,
+        feeRecordId: dto.feeRecordId ?? feeRecords[0]?.id ?? null,
+        outstandingPaise,
+        reason: dto.reason,
+        requestedPaymentDate: dto.requestedPaymentDate,
+        status: ApprovalStatus.PENDING,
+      },
+      include: {
+        student: { select: { id: true, rollNumber: true, name: true } },
+        examination: { select: { id: true, name: true } },
+      },
+    });
+
+    const notif = await this.prisma.notification.create({
+      data: {
+        title: 'Fee Payment Extension Request Submitted',
+        message: `${created.student.rollNumber} (${created.student.name}) requested a fee payment extension until ${dto.requestedPaymentDate} (Rs ${Math.round(outstandingPaise / 100)} outstanding).`,
+        type: NotificationType.FEE,
+        targetRoles: [UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.ACCOUNTS],
+        targetExamId: dto.examId ?? null,
+        createdBy: user.name,
+      },
+    });
+    await this.dispatcher.dispatch(notif.id);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'CREATE_FEE_EXTENSION_REQUEST',
+      module: 'Requests',
+      entityId: created.id,
+      details: `Requested payment extension to ${dto.requestedPaymentDate} for Rs ${Math.round(outstandingPaise / 100)}`,
+    });
+    return created;
+  }
+
+  @Roles(UserRole.STUDENT)
+  @Get('fee-extension-requests/me')
+  myFeeExtensions(@CurrentUser() user: AuthUser) {
+    if (!user.studentId) throw new NotFoundException('Student profile not linked');
+    return this.prisma.feeExtensionRequest.findMany({
+      where: { studentId: user.studentId },
+      include: { examination: { select: { id: true, name: true, regEnd: true } } },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.ACCOUNTS)
+  @Get('fee-extension-requests')
+  listFeeExtensions(@Query('status') status?: ApprovalStatus) {
+    return this.prisma.feeExtensionRequest.findMany({
+      where: { ...(status ? { status } : {}) },
+      include: {
+        student: { select: { id: true, rollNumber: true, name: true, branchId: true, semesterId: true } },
+        examination: { select: { id: true, name: true, regEnd: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Post('fee-extension-requests/:id/review')
+  async reviewFeeExtension(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReviewFeeExtensionDto) {
+    const req = await this.prisma.feeExtensionRequest.findUnique({ where: { id } });
+    if (!req) throw new NotFoundException('Fee extension request not found');
+    if (req.status !== ApprovalStatus.PENDING) {
+      throw new ConflictException(`Fee extension request already ${req.status.toLowerCase()}`);
+    }
+
+    const approved = dto.decision === 'APPROVED';
+    const effectiveDeadline = approved ? (dto.extendedDeadline || req.requestedPaymentDate) : null;
+    // Note: approving an extension sets an extended deadline only — fee clearance stays false until Accounts confirms full payment.
+    const updated = await this.prisma.feeExtensionRequest.update({
+      where: { id },
+      data: {
+        status: approved ? ApprovalStatus.APPROVED : ApprovalStatus.REJECTED,
+        extendedDeadline: effectiveDeadline,
+        reviewRemarks: dto.remarks ?? (approved ? `Extended deadline to ${effectiveDeadline}` : 'Rejected by Admin'),
+        reviewedBy: user.name,
+        reviewedAt: new Date(),
+      },
+      include: {
+        student: { select: { id: true, rollNumber: true, name: true } },
+        examination: { select: { id: true, name: true } },
+      },
+    });
+
+    const notif = await this.prisma.notification.create({
+      data: {
+        title: approved ? 'Fee Payment Extension Approved' : 'Fee Payment Extension Rejected',
+        message: approved
+          ? `Your fee payment extension is approved until ${effectiveDeadline}. Complete payment before final hall-ticket verification to confirm eligibility.`
+          : `Your fee payment extension request was rejected${dto.remarks ? `: ${dto.remarks}` : ''}.`,
+        type: NotificationType.FEE,
+        targetRoles: [UserRole.STUDENT],
+        targetStudentId: req.studentId,
+        targetExamId: req.examId,
+        createdBy: user.name,
+      },
+    });
+    await this.dispatcher.dispatch(notif.id);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: approved ? 'APPROVE_FEE_EXTENSION' : 'REJECT_FEE_EXTENSION',
+      module: 'Requests',
+      entityId: id,
+      details: approved
+        ? `Extended deadline to ${effectiveDeadline}; fee clearance remains pending payment`
+        : `Rejected: ${dto.remarks || 'No remarks'}`,
+    });
+    return updated;
+  }
 }
 
-@Module({ imports: [ExaminationsModule], controllers: [RequestsController] })
+@Module({ imports: [ExaminationsModule, NotificationsModule], controllers: [RequestsController] })
 export class RequestsModule {}

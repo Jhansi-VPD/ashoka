@@ -18,14 +18,25 @@ import {
   CurriculumComponentCategory,
   CurriculumSemesterType,
   ElectiveSelectionStatus,
+  ExamRegistrationStatus,
+  ExamStatus,
+  NotificationType,
   ProjectInternshipStatus,
+  SessionStatus,
   UserRole,
 } from '@prisma/client';
 import { IsArray, IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
 import { AssignmentsModule, InternalAssessmentService } from '../assignments/assignments.module';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
-import { defaultCurriculumSemesterType, validateElectiveSelectionRules } from '../common/domain.util';
+import {
+  computeWeightedSessionTotals,
+  DEFAULT_ATTENDANCE_WEIGHTS,
+  defaultCurriculumSemesterType,
+  validateElectiveSelectionRules,
+} from '../common/domain.util';
+import { getElectiveAttendanceTransitionPolicy } from '../common/settings.util';
+import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
 
 class CreateCurriculumStructureDto {
@@ -90,6 +101,12 @@ class CreateElectiveChangeRequestDto {
   @IsString() currentSubjectId!: string;
   @IsString() requestedSubjectId!: string;
   @IsString() reason!: string;
+  @IsOptional() @IsBoolean() isDraft?: boolean;
+}
+
+class ElectiveChangeStatusDto {
+  @IsEnum(['SUBMITTED', 'UNDER_REVIEW', 'CANCELLED']) status!: 'SUBMITTED' | 'UNDER_REVIEW' | 'CANCELLED';
+  @IsOptional() @IsString() remarks?: string;
 }
 
 class ReviewDecisionDto {
@@ -176,7 +193,8 @@ export class CurriculumController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
-    private readonly internalAssessment: InternalAssessmentService
+    private readonly internalAssessment: InternalAssessmentService,
+    private readonly notifier: NotificationDispatchService
   ) {}
 
   private async ensureSemester8Student(studentId: string) {
@@ -434,7 +452,7 @@ export class CurriculumController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAM_ADMIN, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Get('electives/overview')
   async electiveOverview(@Query('semesterId') semesterId?: string) {
     const groups = await this.prisma.electiveGroup.findMany({
@@ -663,6 +681,20 @@ export class CurriculumController {
     return { confirmed: targets.length };
   }
 
+  private async computeSubjectAttendanceSnapshot(studentId: string, subjectId: string) {
+    const records = await this.prisma.attendanceRecord.findMany({
+      where: {
+        studentId,
+        session: { subjectId, status: { in: [SessionStatus.SUBMITTED, SessionStatus.LOCKED] } },
+      },
+      include: { session: true },
+    });
+    return computeWeightedSessionTotals(
+      records.map((r) => ({ status: r.status, periodCount: r.session.periodCount })),
+      DEFAULT_ATTENDANCE_WEIGHTS
+    );
+  }
+
   @Roles(UserRole.STUDENT)
   @Post('students/me/electives/change-requests')
   async submitElectiveChangeRequest(@CurrentUser() user: AuthUser, @Body() dto: CreateElectiveChangeRequestDto) {
@@ -679,19 +711,172 @@ export class CurriculumController {
         throw new BadRequestException(`Elective change deadline (${group.changeDeadlineDate}) has passed`);
       }
     }
-    return this.prisma.electiveChangeRequest.create({
-      data: {
-        studentId: student.id,
-        semesterId: student.semesterId,
-        electiveGroupId: dto.electiveGroupId ?? null,
-        currentSubjectId: dto.currentSubjectId,
-        requestedSubjectId: dto.requestedSubjectId,
-        reason: dto.reason,
+    const [attSnapshot, openReg] = await Promise.all([
+      this.computeSubjectAttendanceSnapshot(student.id, dto.currentSubjectId),
+      this.prisma.examRegistration.findFirst({
+        where: {
+          studentId: student.id,
+          status: { not: ExamRegistrationStatus.WITHDRAWN },
+          exam: { semesterId: student.semesterId, status: { notIn: [ExamStatus.COMPLETED, ExamStatus.RESULTS_PUBLISHED] } },
+        },
+        include: { exam: true },
+      }),
+    ]);
+
+    const workflowStatus = dto.isDraft ? 'DRAFT' : 'SUBMITTED';
+    const created = await this.prisma.$transaction(async (tx) => {
+      const req = await tx.electiveChangeRequest.create({
+        data: {
+          studentId: student.id,
+          semesterId: student.semesterId,
+          electiveGroupId: dto.electiveGroupId ?? null,
+          currentSubjectId: dto.currentSubjectId,
+          requestedSubjectId: dto.requestedSubjectId,
+          examId: openReg?.examId ?? null,
+          reason: dto.reason,
+          attendancePctSnapshot: attSnapshot.percentage,
+          examRegistrationStatus: openReg ? `${openReg.status}${openReg.feePaid ? ' (Fee Paid)' : ' (Fee Pending)'}` : 'NOT_REGISTERED',
+          workflowStatus,
+        },
+      });
+      await tx.electiveChangeRequestHistory.create({
+        data: {
+          requestId: req.id,
+          fromStatus: null,
+          toStatus: workflowStatus,
+          actorId: user.id,
+          actorRole: user.role,
+          remarks: dto.reason,
+        },
+      });
+      return req;
+    });
+
+    if (!dto.isDraft) {
+      const notif = await this.prisma.notification.create({
+        data: {
+          title: 'New Elective Change Request Submitted',
+          message: `${student.rollNumber} (${student.name}) submitted an elective subject change request (current attendance: ${attSnapshot.percentage}%).`,
+          type: NotificationType.GENERAL,
+          targetRoles: [UserRole.EXAM_ADMIN, UserRole.COLLEGE_ADMIN],
+          targetSemesterId: student.semesterId,
+          createdBy: user.name,
+        },
+      });
+      await this.notifier.dispatch(notif.id);
+    }
+    return created;
+  }
+
+  @Roles(UserRole.STUDENT)
+  @Get('students/me/electives/change-requests')
+  myElectiveChangeRequests(@CurrentUser() user: AuthUser) {
+    if (!user.studentId) throw new ForbiddenException('Student profile not linked');
+    return this.prisma.electiveChangeRequest.findMany({
+      where: { studentId: user.studentId },
+      include: {
+        currentSubject: true,
+        requestedSubject: true,
+        semester: true,
+        history: { orderBy: { createdAt: 'asc' } },
       },
+      orderBy: { submittedAt: 'desc' },
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAM_ADMIN, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Get('electives/change-requests')
+  async listElectiveChangeRequests(@Query('status') status?: string) {
+    const rows = await this.prisma.electiveChangeRequest.findMany({
+      where: { ...(status ? { workflowStatus: status } : {}) },
+      include: {
+        student: {
+          select: {
+            id: true,
+            rollNumber: true,
+            name: true,
+            institutionalEmail: true,
+            course: true,
+            branch: true,
+            semester: true,
+            batch: true,
+          },
+        },
+        semester: true,
+        currentSubject: true,
+        requestedSubject: true,
+        history: { orderBy: { createdAt: 'asc' } },
+      },
+      orderBy: { submittedAt: 'desc' },
+    });
+
+    return Promise.all(
+      rows.map(async (r) => {
+        const [liveAtt, latestReg] = await Promise.all([
+          this.computeSubjectAttendanceSnapshot(r.studentId, r.currentSubjectId),
+          this.prisma.examRegistration.findFirst({
+            where: {
+              studentId: r.studentId,
+              status: { not: ExamRegistrationStatus.WITHDRAWN },
+              exam: { semesterId: r.semesterId },
+            },
+            include: { exam: { select: { id: true, name: true, status: true } } },
+          }),
+        ]);
+        return {
+          ...r,
+          liveAttendance: liveAtt,
+          examRegistrationContext: latestReg
+            ? {
+                examId: latestReg.examId,
+                examName: latestReg.exam.name,
+                examStatus: latestReg.exam.status,
+                registrationStatus: latestReg.status,
+                feePaid: latestReg.feePaid,
+              }
+            : null,
+        };
+      })
+    );
+  }
+
+  @Roles(UserRole.STUDENT, UserRole.EXAM_ADMIN, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Post('electives/change-requests/:id/status')
+  async transitionElectiveChangeStatus(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: ElectiveChangeStatusDto
+  ) {
+    const req = await this.prisma.electiveChangeRequest.findUnique({ where: { id } });
+    if (!req) throw new NotFoundException('Elective change request not found');
+    if (user.role === UserRole.STUDENT) {
+      if (req.studentId !== user.studentId) throw new ForbiddenException('Not your request');
+      if (dto.status === 'UNDER_REVIEW') throw new ForbiddenException('Only Examination Dept Admin can mark UNDER_REVIEW');
+      if (req.status !== ApprovalStatus.PENDING) throw new ConflictException('Processed requests cannot be modified');
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.electiveChangeRequest.update({
+        where: { id },
+        data: {
+          workflowStatus: dto.status,
+          ...(dto.status === 'CANCELLED' ? { status: ApprovalStatus.REJECTED, remarks: dto.remarks ?? 'Cancelled by student' } : {}),
+        },
+      });
+      await tx.electiveChangeRequestHistory.create({
+        data: {
+          requestId: id,
+          fromStatus: req.workflowStatus,
+          toStatus: dto.status,
+          actorId: user.id,
+          actorRole: user.role,
+          remarks: dto.remarks,
+        },
+      });
+      return updated;
+    });
+  }
+
+  @Roles(UserRole.EXAM_ADMIN, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Post('electives/change-requests/:id/review')
   async reviewElectiveChangeRequest(
     @CurrentUser() user: AuthUser,
@@ -701,6 +886,10 @@ export class CurriculumController {
     const req = await this.prisma.electiveChangeRequest.findUnique({ where: { id } });
     if (!req) throw new NotFoundException('Elective change request not found');
     if (req.status !== ApprovalStatus.PENDING) throw new ConflictException('Request already processed');
+
+    const effectiveDate = new Date().toISOString().slice(0, 10);
+    const transitionPolicy = await getElectiveAttendanceTransitionPolicy(this.prisma);
+    const nextWorkflow = dto.approve ? 'APPROVED' : 'REJECTED';
 
     const updated = await this.prisma.$transaction(async (tx) => {
       if (dto.approve) {
@@ -718,6 +907,7 @@ export class CurriculumController {
               studentId: req.studentId,
               subjectId: req.requestedSubjectId,
               enrollmentType: 'ELECTIVE',
+              effectiveFrom: new Date(),
               active: true,
             },
           });
@@ -726,17 +916,101 @@ export class CurriculumController {
           where: { studentId: req.studentId, subjectId: req.currentSubjectId },
           data: { status: ElectiveSelectionStatus.CHANGED },
         });
+
+        // Sync open non-completed examination registration subjects when permitted
+        const openRegs = await tx.examRegistration.findMany({
+          where: {
+            studentId: req.studentId,
+            status: { not: ExamRegistrationStatus.WITHDRAWN },
+            exam: { status: { notIn: [ExamStatus.COMPLETED, ExamStatus.RESULTS_PUBLISHED] } },
+          },
+        });
+        for (const reg of openRegs) {
+          if (reg.subjectIds.includes(req.currentSubjectId)) {
+            const nextSubjects = Array.from(
+              new Set(reg.subjectIds.map((sid) => (sid === req.currentSubjectId ? req.requestedSubjectId : sid)))
+            );
+            await tx.examRegistration.update({
+              where: { id: reg.id },
+              data: { subjectIds: nextSubjects },
+            });
+          }
+        }
+
+        // Only write AttendanceAdjustment if institution explicitly enabled CARRY_FORWARD policy (D2);
+        // original AttendanceRecord rows always remain untouched.
+        if (transitionPolicy === 'CARRY_FORWARD') {
+          const snap = await this.computeSubjectAttendanceSnapshot(req.studentId, req.currentSubjectId);
+          if (snap.conducted > 0) {
+            await tx.attendanceAdjustment.upsert({
+              where: {
+                electiveChangeRequestId_targetSubjectId: {
+                  electiveChangeRequestId: id,
+                  targetSubjectId: req.requestedSubjectId,
+                },
+              },
+              update: {
+                creditedWeightedSessions: snap.attended,
+                creditedConductedSessions: snap.conducted,
+              },
+              create: {
+                studentId: req.studentId,
+                semesterId: req.semesterId,
+                sourceSubjectId: req.currentSubjectId,
+                targetSubjectId: req.requestedSubjectId,
+                electiveChangeRequestId: id,
+                creditedWeightedSessions: snap.attended,
+                creditedConductedSessions: snap.conducted,
+                policyMode: 'CARRY_FORWARD',
+                approvedBy: user.name,
+              },
+            });
+          }
+        }
       }
-      return tx.electiveChangeRequest.update({
+
+      const savedReq = await tx.electiveChangeRequest.update({
         where: { id },
         data: {
           status: dto.approve ? ApprovalStatus.APPROVED : ApprovalStatus.REJECTED,
+          workflowStatus: nextWorkflow,
+          effectiveDate: dto.approve ? effectiveDate : null,
           reviewedBy: user.name,
           reviewedAt: new Date(),
-          remarks: dto.remarks ?? (dto.approve ? 'Approved; historical enrolment & attendance preserved.' : 'Rejected'),
+          remarks:
+            dto.remarks ??
+            (dto.approve
+              ? `Approved (${transitionPolicy === 'CARRY_FORWARD' ? 'carry-forward adjustment created; ' : ''}historical enrolment & raw attendance preserved).`
+              : 'Rejected'),
+        },
+        include: { history: { orderBy: { createdAt: 'asc' } } },
+      });
+      await tx.electiveChangeRequestHistory.create({
+        data: {
+          requestId: id,
+          fromStatus: req.workflowStatus,
+          toStatus: nextWorkflow,
+          actorId: user.id,
+          actorRole: user.role,
+          remarks: dto.remarks ?? (dto.approve ? 'Approved' : 'Rejected'),
         },
       });
+      return savedReq;
     });
+
+    const stuNotif = await this.prisma.notification.create({
+      data: {
+        title: `Elective Change Request ${dto.approve ? 'Approved' : 'Rejected'}`,
+        message: dto.approve
+          ? `Your elective change request was approved effective ${effectiveDate}. Your enrolment and exam registration have been updated.`
+          : `Your elective change request was rejected${dto.remarks ? `: ${dto.remarks}` : ''}.`,
+        type: NotificationType.GENERAL,
+        targetRoles: [UserRole.STUDENT],
+        targetStudentId: req.studentId,
+        createdBy: user.name,
+      },
+    });
+    await this.notifier.dispatch(stuNotif.id);
 
     await this.audit.log({
       actorId: user.id,
@@ -745,7 +1019,7 @@ export class CurriculumController {
       action: dto.approve ? 'APPROVE_ELECTIVE_CHANGE' : 'REJECT_ELECTIVE_CHANGE',
       module: 'Electives',
       entityId: id,
-      details: `Elective change for ${req.studentId}: ${req.currentSubjectId} -> ${req.requestedSubjectId}`,
+      details: `Elective change (${user.role}) for ${req.studentId}: ${req.currentSubjectId} -> ${req.requestedSubjectId} [policy=${transitionPolicy}]`,
     });
     return updated;
   }
@@ -1140,7 +1414,7 @@ export class CurriculumController {
 }
 
 @Module({
-  imports: [AssignmentsModule],
+  imports: [AssignmentsModule, NotificationsModule],
   controllers: [CurriculumController],
 })
 export class CurriculumModule {}

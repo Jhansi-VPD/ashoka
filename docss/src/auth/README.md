@@ -3,7 +3,7 @@
 ## Owns
 
 - Authentication: login/logout, session lifecycle (httpOnly cookies for web; access/refresh token exchange for the student mobile app), Argon2id password hashing (PRD §6, ADR-0004).
-- The RBAC model: roles (`STUDENT`, `FACULTY`, `COLLEGE_ADMIN`, `SUPER_ADMIN`, `EXAMINATION`, `ACCOUNTS`), permission sets, and the `requireSession`/authorization helpers every route handler uses.
+- The RBAC model: **7 roles** (`STUDENT`, `FACULTY`, `EXAMINATION` Controller, `EXAM_ADMIN` Examination Dept Admin, `ACCOUNTS`, `COLLEGE_ADMIN`, `SUPER_ADMIN`), explicit permission sets (no unrestricted admin wildcards), and server-side route/ownership guards (`RolesGuard` + service ownership checks).
 - Login auditing and rate limiting of authentication endpoints.
 
 ## Does NOT own

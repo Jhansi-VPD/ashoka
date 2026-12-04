@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { AcademicsModule } from './academics/academics.module';
+import { AcademicCalendarModule } from './academic-calendar/academic-calendar.module';
 import { AdminModule } from './admin/admin.module';
 import { AssessmentsModule } from './assessments/assessments.module';
 import { AssignmentsModule } from './assignments/assignments.module';
@@ -20,6 +21,7 @@ import { FeesModule } from './fees/fees.module';
 import { HealthController } from './health/health.controller';
 import { InvigilationModule } from './invigilation/invigilation.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { PortalSyncModule } from './portal-sync/portal-sync.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { QueriesModule } from './queries/queries.module';
 import { ReportsModule } from './reports/reports.module';
@@ -37,6 +39,7 @@ import { TimetablesModule } from './timetables/timetables.module';
     AuthModule,
     StudentsModule,
     AcademicsModule,
+    AcademicCalendarModule,
     FacultyModule,
     AttendanceModule,
     RequestsModule,
@@ -53,6 +56,7 @@ import { TimetablesModule } from './timetables/timetables.module';
     EvaluationModule,
     InvigilationModule,
     QueriesModule,
+    PortalSyncModule,
   ],
   controllers: [HealthController],
   providers: [

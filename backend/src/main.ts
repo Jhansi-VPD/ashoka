@@ -22,6 +22,7 @@ function resolvePublicDir(): string | undefined {
 async function bootstrap() {
   // rawBody is required for Razorpay webhook HMAC verification over the exact bytes sent by the gateway
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
+  app.useBodyParser('json', { limit: '10mb' });
   const publicDir = resolvePublicDir();
   if (publicDir) {
     app.useStaticAssets(publicDir);
@@ -38,7 +39,7 @@ async function bootstrap() {
     .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean);
   app.enableCors({
-    origin: allowedOrigins.length === 1 ? allowedOrigins[0] : allowedOrigins,
+    origin: [...allowedOrigins, /^http:\/\/localhost:\d+$/, /^http:\/\/127\.0\.0\.1:\d+$/],
     credentials: true,
   });
   app.useGlobalPipes(

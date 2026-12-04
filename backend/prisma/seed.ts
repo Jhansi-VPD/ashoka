@@ -33,6 +33,8 @@ async function main() {
     { key: 'fees.examFeePaise', value: 250000 },
     { key: 'fees.condonationFeePaise', value: 150000 },
     { key: 'exams.revaluationDiffThreshold', value: 5 },
+    { key: 'academics.regulations', value: ['R23', 'R24', 'R26'] },
+    { key: 'academics.holidayTypes', value: ['National', 'State', 'Festival', 'Institutional'] },
     {
       key: 'grading.gradeBands',
       value: [
@@ -134,6 +136,11 @@ async function main() {
     create: { code: 'EEE', name: 'Electrical & Electronics Engineering', courseId: courseBtech.id, departmentId: deptEee.id },
   });
 
+  const sem1 = await prisma.semester.upsert({
+    where: { number: 1 },
+    update: {},
+    create: { number: 1, label: 'Semester 1' },
+  });
   const sem2 = await prisma.semester.upsert({
     where: { number: 2 },
     update: {},
@@ -144,6 +151,23 @@ async function main() {
     update: {},
     create: { number: 3, label: 'Semester 3' },
   });
+  const sem4 = await prisma.semester.upsert({
+    where: { number: 4 },
+    update: {},
+    create: { number: 4, label: 'Semester 4' },
+  });
+  const sem5 = await prisma.semester.upsert({
+    where: { number: 5 },
+    update: {},
+    create: { number: 5, label: 'Semester 5' },
+  });
+  for (const n of [6, 7, 8]) {
+    await prisma.semester.upsert({
+      where: { number: n },
+      update: {},
+      create: { number: n, label: `Semester ${n}` },
+    });
+  }
 
   const batchA = await prisma.batch.upsert({
     where: {
@@ -183,6 +207,21 @@ async function main() {
     update: {},
     create: { code: 'CS305E', name: 'Cloud Architecture (Elective)', credits: 3, branchId: branchCse.id, semesterId: sem3.id, isElective: true },
   });
+  const subSem5Cn = await prisma.subject.upsert({
+    where: { code: 'CS501' },
+    update: {},
+    create: { code: 'CS501', name: 'Computer Networks & Security', credits: 4, branchId: branchCse.id, semesterId: sem5.id, isElective: false },
+  });
+  const subSem5Cloud = await prisma.subject.upsert({
+    where: { code: 'CS501E' },
+    update: {},
+    create: { code: 'CS501E', name: 'Cloud Computing', credits: 3, branchId: branchCse.id, semesterId: sem5.id, isElective: true },
+  });
+  await prisma.subject.upsert({
+    where: { code: 'CS502E' },
+    update: {},
+    create: { code: 'CS502E', name: 'Cyber Security', credits: 3, branchId: branchCse.id, semesterId: sem5.id, isElective: true },
+  });
 
   // 3. Users (5 PRD roles)
   const usersSeed = [
@@ -212,7 +251,14 @@ async function main() {
       pass: 'Exam@123',
       name: 'Prof. Rajesh Verma',
       role: UserRole.EXAMINATION,
-      permissions: ['exam.configure', 'exam.eligibility', 'exam.schedule', 'exam.hallticket', 'marks.manage', 'results.approve', 'results.publish'],
+      permissions: ['exam.configure', 'exam.eligibility', 'exam.schedule', 'exam.hallticket', 'marks.manage', 'results.verify', 'results.submit'],
+    },
+    {
+      email: 'examadmin@ashoka.edu',
+      pass: 'ExamAdmin@123',
+      name: 'Anjali Sharma',
+      role: UserRole.EXAM_ADMIN,
+      permissions: ['electives.change.review', 'exam.admin.view', 'student.archive.view'],
     },
     {
       email: 'accounts@ashoka.edu',
@@ -226,7 +272,7 @@ async function main() {
       pass: 'Admin@123',
       name: 'Vikram Desai',
       role: UserRole.SUPER_ADMIN,
-      permissions: ['student.view', 'student.create', 'faculty.manage', 'faculty.allocate', 'academic.configure', 'attendance.monitor', 'attendance.approve', 'request.approve', 'fee.oversight', 'user.manage', 'system.manage'],
+      permissions: ['student.view', 'student.create', 'student.sensitive.read', 'faculty.manage', 'faculty.allocate', 'academic.configure', 'attendance.monitor', 'attendance.approve', 'request.approve', 'results.approve', 'results.publish', 'fee.oversight', 'user.manage', 'system.manage'],
     },
   ];
 
@@ -1203,9 +1249,101 @@ async function main() {
     });
   }
 
+  const existingCal = await prisma.academicCalendar.findFirst({
+    where: { name: 'Academic Calendar 2026-2027 (B.Tech CSE)' },
+  });
+  if (!existingCal) {
+    await prisma.academicCalendar.create({
+      data: {
+        name: 'Academic Calendar 2026-2027 (B.Tech CSE)',
+        academicYearId: ay26.id,
+        courseId: courseBtech.id,
+        branchId: branchCse.id,
+        startDate: '2026-07-01',
+        endDate: '2027-01-05',
+        description: 'Official institutional calendar covering Semesters 3 and 5 timelines, internal assessments, practicals, and end-semester exam windows.',
+        status: 'PUBLISHED',
+        createdBy: 'Vikram Desai',
+        publishedBy: 'Vikram Desai',
+        publishedAt: new Date(),
+        events: {
+          create: [
+            {
+              title: 'Semester 5 Commences',
+              eventType: 'SEMESTER_START',
+              courseId: courseBtech.id,
+              branchId: branchCse.id,
+              semesterId: sem5.id,
+              startDate: '2026-07-01',
+              endDate: '2026-07-01',
+              description: 'Classes commence for B.Tech CSE Semester 5.',
+              status: 'PUBLISHED',
+            },
+            {
+              title: 'Internal Assessment 1',
+              eventType: 'INTERNAL_ASSESSMENT',
+              courseId: courseBtech.id,
+              branchId: branchCse.id,
+              semesterId: sem5.id,
+              startDate: '2026-09-05',
+              endDate: '2026-09-10',
+              description: 'First Mid-Semester Internal Assessment window.',
+              status: 'PUBLISHED',
+            },
+            {
+              title: 'Practical Examination Period',
+              eventType: 'PRACTICAL_EXAMINATION',
+              courseId: courseBtech.id,
+              branchId: branchCse.id,
+              semesterId: sem5.id,
+              startDate: '2026-11-20',
+              endDate: '2026-11-25',
+              description: 'Laboratory and practical viva-voce examinations.',
+              status: 'PUBLISHED',
+            },
+            {
+              title: 'Semester 5 — Semester-End Examination Period',
+              eventType: 'SEMESTER_END_EXAMINATION',
+              courseId: courseBtech.id,
+              branchId: branchCse.id,
+              semesterId: sem5.id,
+              startDate: '2026-12-10',
+              endDate: '2026-12-20',
+              description: 'Approved Semester-End Examination window for B.Tech CSE Semester 5.',
+              instructions: 'Carry Hall Ticket and Institute ID card 30 minutes prior to shift start.',
+              status: 'PUBLISHED',
+            },
+            {
+              title: 'Semester Break',
+              eventType: 'HOLIDAY',
+              courseId: courseBtech.id,
+              branchId: branchCse.id,
+              startDate: '2026-12-21',
+              endDate: '2027-01-05',
+              description: 'Winter semester break.',
+              status: 'PUBLISHED',
+            },
+          ],
+        },
+        history: {
+          create: {
+            action: 'PUBLISH_CALENDAR',
+            actorName: 'Vikram Desai',
+            previousStatus: 'DRAFT',
+            newStatus: 'PUBLISHED',
+            notes: 'Initial published Academic Calendar for AY 2026-2027',
+          },
+        },
+      },
+    });
+  }
+
   console.log('Seed complete.');
   void ay25;
+  void sem1;
   void sem2;
+  void subSem5Cn;
+  void subSem5Cloud;
   void MarksWorkflowStatus;
 }
 

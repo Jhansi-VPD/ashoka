@@ -1,51 +1,42 @@
 # Project Brief — College Management System
 
-Source of truth: `College_Management_System_Functional_Scope_Revised.md` (the PRD). One page; details live in `ARCHITECTURE.md`, `docs/DATA_MODEL.md`, `docs/API.md`.
+Source of truth: `College_Management_System_Functional_Scope_Revised.md` (the PRD) and `docs/TECHNICAL_SPECIFICATION.md` (extended technical specification incorporating latest client requirements). One-page summary; canonical architecture, schema, API, and RBAC details live in `docs/TECHNICAL_SPECIFICATION.md`, `ARCHITECTURE.md`, `docs/DATA_MODEL.md`, and `docs/API.md`.
 
 ## Purpose (PRD §1)
 
 A centralized platform digitizing and connecting the institution's academic, student, faculty, examination, results and fee activities. Each authorized user gets access to the information and operations relevant to their role, backed by one consistent, secure institutional data source. A dedicated student mobile application mirrors the Student Dashboard (academic info, notifications, attendance, examination updates, results, fee services).
 
-## Users & dashboards (PRD §2, §9)
+## Portals & roles (PRD §2, §6, §9 — updated)
 
-| Dashboard | Core responsibilities |
+The system serves **five integrated web portals** (plus the Student mobile app) and **seven explicit RBAC roles**:
+
+| Portal / Role | Core responsibilities |
 |---|---|
-| **Student** (web + mobile) | Profile & academic info; timetable; subject-wise attendance + percentages + eligibility status; exam notifications, schedules (dates, shift, venue, seating); exam registration & elective-change requests; released marks memos (read-only); circulars; fee dues, history, receipts |
-| **Faculty** | Assigned subjects/classes/batches; select class+batch → attendance register; mark & submit attendance (date, period, subject, batch); review records (permissioned); controlled corrections with reason + audit trail |
-| **Admin** (College Admin + Super Admin via permission levels) | Student/faculty/academic configuration management; attendance monitoring + shortage lists; request processing (elective changes); attendance threshold configuration; users, roles, permissions; institution-wide settings; Super Admin adds system-wide monitoring and global configuration |
-| **Examination & Results** | Exam notifications; registration windows; eligibility checks; hall tickets; timetable/shift/seating automation; marks entry/import/validation; result review → approval → official release; supplementary exams |
-| **Accounts** | Fee categories (semester, examination, condonation); dues & payment status; gateway payments; receipts; transaction tracking incl. pending/failed + reconciliation; collection & dues reports |
+| **Student** (web + mobile) (`STUDENT`) | Personal profile & Aadhaar/emergency contacts (masked), class timetable, subject-wise attendance + percentages + eligibility status, elective selection & elective-change requests (status tracking), exam timetable, registration, hall tickets, seating arrangement, fee dues/online payments/receipts, assignments, published results & marks memos (read-only), passed-out read-only history |
+| **Faculty** (`FACULTY`) | Allocated subjects/classes/batches only; attendance register (subject-wise, batch-scoped) & audited corrections; assignment management & submission evaluation; authorized marks entry/submission for assigned subjects; view relevant published results |
+| **Examination & Results** (`EXAMINATION` — Controller; `EXAM_ADMIN` — Examination Dept Admin) | **Examination Controller**: create exams, registration windows, draft/auto timetable, shift generation, room/non-adjacent seating, eligibility verification, hall tickets, verify marks & submit results for Admin approval, supplementary exams. **Examination Dept Admin**: receive & approve/reject authorized elective-change requests (with attendance/exam/request context) and assigned exam admin operations |
+| **Admin** (`COLLEGE_ADMIN`, `SUPER_ADMIN`) | **College Admin**: student/faculty/academic structures, passed-out archival oversight, attendance review, institution approvals (incl. fee extensions/configured exceptions), **final approval & publication of examination results**. **Super Admin**: global configuration, role & permission matrix management, system-wide monitoring & audit trail access |
+| **Fee Management / Accounts** (`ACCOUNTS`) | Configure fee categories (semester, exam, condonation, other institution fees), student dues, verify payments, manage pending/failed gateway transactions, generate receipts, gateway reconciliation, collection & outstanding reports |
 
-Governance constraint (PRD §2.4): the student-facing results area is **read-only**; result-entry and publication permissions are restricted to designated examination roles; faculty/general admin get no result-editing rights unless explicitly authorized.
+Governance constraint (updated): the student-facing results area is **read-only**. Faculty submit authorized marks for allocated subjects; Examination Controller verifies completeness and submits results to Admin; **College Admin** approves and publishes official results. Passing a condonation fee payment alone never automatically clears attendance eligibility without separate authorized approval and audit logging.
 
-## Key integrated workflows (PRD §3)
+## Key integrated workflows (PRD §3 — extended)
 
-1. **Attendance → hall-ticket eligibility** — subject-wise attendance → percentages → threshold comparison → eligibility check at registration and re-check at hall-ticket generation → flagged students with reasons → condonation/exception path where permitted. Recommended: eligibility checked **subject-wise**; all parameters configurable.
-2. **Elective subject change** — student request → admin verification (window, availability, prerequisites) → approval updates enrolment with effective date + audit record → historical attendance **preserved under the original subject**; new-subject attendance counts from the effective date (default; configurable transition rule).
-3. **Exam timetable, shift & seating automation** — single-action draft generation from registrations, enrolments, dates, room capacities and rules → staff review/adjust → approval → publication. No overlapping exams/conflicting shifts; unique seat per session.
-4. **Result publication** — marks entry/import → validation → review & approval → official release → student marks memo + circular + in-portal notification.
-5. **Supplementary/supply exams** — notifications, registration (incl. eligible former students), fee-validation before confirmation, hall tickets/schedules/seating, results retained in history.
+1. **Attendance → subject-wise hall-ticket eligibility** — faculty marks subject-wise attendance → percentages update → eligibility engine evaluates **each subject separately** against configurable threshold (currently 75%) + fee clearance from Accounts + academic/exam enrolment at registration AND re-checks at hall-ticket generation → snapshots with reasons, rule versions, and timestamps recorded. Whether a single subject shortage blocks the entire hall ticket or permits subject-filtered issuance remains a **pending institutional policy**.
+2. **Elective subject change** — student submits change request → routed to **Examination Department Admin** with student profile, attendance, registration status, and history → approval updates active elective enrolment with effective date + audit log + exam registration/eligibility sync + notification. Attendance transition rule (**Carry-Forward via authorized adjustment vs Separate Attendance History**) is marked **Pending Client Confirmation**.
+3. **One-click exam timetable, shift & seating automation** — coordinated draft engine consumes calendar windows, subject durations, shifts, enrolments, room capacity, and unavailable seats → generates draft timetable + shifts + rooms + seat allocations + conflict/capacity reports → enforces **"same-subject students must not sit side by side"** and no student shift overlaps → Controller reviews/adjusts and re-validates before publication. Vertical adjacency scope remains **Pending Client Decision**.
+4. **Result processing & publication** — Faculty submits authorized marks → Examination Controller verifies completeness, calculates weighted SGPA, and submits to Admin → College Admin approves & officially publishes → immutable read-only `MarksMemo` + circular + in-portal notifications to students and faculty.
+5. **Supplementary/supply & passed-out records** — reuses core exam/eligibility/seating/results engines (`ExamType = SUPPLEMENTARY`) for active backlog and passed-out students; validates attempt rules and Accounts fee clearance; retains complete historical student records (never deleting/overwriting on graduation).
+6. **Fee & condonation integration** — semester, examination, condonation, and custom fee categories; online gateway payment + webhook verification + receipt; only verified successful payments count as cleared.
 
-## Supporting capabilities
+## Open items — require institutional confirmation (PRD §8 & client extensions)
 
-- **Notifications & circulars** (§4): exam, timetable/hall-ticket, result, fee and academic announcements; targeted by role, course, branch, semester, batch or individual student.
-- **Reports** (§5): attendance/shortages; student/faculty/course/branch/batch/semester; exam registration & eligibility; timetable/room/seating; results & supplementary; fee collection/dues/transactions.
-- **Security** (§6): role-based access control; secure auth & sessions; Aadhaar + emergency-contact protection (restricted access, encryption/masking); audit logs (attendance changes, elective approvals, hall-ticket overrides, marks updates, result publication); approval workflows; backups/recovery.
-- **Core data areas** (§7): student records; academic structure; faculty allocation; attendance; examinations; results; fees; requests & approvals; communications.
+Implementation treats all institutional policy values below as **configurable settings; none are hardcoded**:
 
-## Open items — require institutional confirmation (PRD §8)
-
-Implementation treats all of the below as **configurable settings; none are hardcoded**:
-
-- Minimum attendance % (may differ by course/semester/subject); subject-wise vs overall requirement; rounding.
-- Condonation, medical/approved leave, relaxation, fees, authorized overrides.
-- Elective change deadline + exact attendance treatment across the change.
-- Scheduling constraints: shifts, room capacities, invigilators, accommodations, clash rules.
-- Marks entry format, grading scheme, approval roles, revaluation/recounting, memo format.
-- Supplementary eligibility, registration rules, fee categories, passed-out candidates.
-- Payment gateway, methods, refunds, reconciliation.
-- SMS/email/push channels beyond in-portal + mobile notifications.
-
-## Expected outcome (PRD §10)
-
-One connected system for student administration, faculty attendance, examination operations, result publication and fee collection; students get a single place for academic information and updates; staff work through role-based dashboards; automated validation and scheduling reduce repetitive manual work.
+- Subject-wise shortage impact on hall ticket: full hold vs partial hall ticket excluding ineligible subjects (**pending confirmation**).
+- Elective change attendance rule: Carry-Forward via authorized `attendance_adjustments` vs Separate Attendance History (**pending confirmation**).
+- Seating same-subject constraint axis: horizontal side-by-side (confirmed) vs vertical front/back adjacency (**pending decision**).
+- Examination shift structure (counts, timings, breaks, branch sharing) and practical/viva scheduling rules.
+- Supplementary attempt limits, maximum backlogs per sitting, and per-subject fee policy.
+- Minimum attendance % by course/semester/subject (currently 75% default), rounding method, medical/OD leave weightage.
+- Grading scheme, internal/external weighting, revaluation/recounting rules, and SMS/email/push channels.

@@ -14,8 +14,16 @@ import {
   X,
 } from 'lucide-react';
 import { roleDashboardPath, useCms } from '@/context/CmsContext';
-import { DEFAULT_INITIAL_PASSWORD, getUserAvatarPath } from '@/lib/cmsUtils';
-import { Role } from '@/types/cms';
+import {
+  fetchBackendNotificationsApi,
+  markBackendNotificationReadApi,
+} from '@/lib/apiClient';
+import {
+  DEFAULT_INITIAL_PASSWORD,
+  getUserAvatarPath,
+  isNotificationVisibleToUser,
+} from '@/lib/cmsUtils';
+import { NotificationItem, Role } from '@/types/cms';
 
 export interface NavItem {
   id: string;
@@ -46,10 +54,21 @@ export function DashboardShell({
   onSelectTab: (id: string) => void;
   children: React.ReactNode;
 }) {
-  const { state, currentUser, theme, hydrated, logout, changePassword, markNotificationRead } = useCms();
+  const { state, currentUser, theme, apiToken, hydrated, logout, changePassword, markNotificationRead, setFocusedCalendarId } = useCms();
   const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [backendNotifs, setBackendNotifs] = useState<Array<{
+    id: string;
+    title: string;
+    message: string;
+    type: string;
+    targetCalendarId?: string | null;
+    targetExamId?: string | null;
+    createdBy: string;
+    createdAt: string;
+    read: boolean;
+  }>>([]);
   const [profileOpen, setProfileOpen] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
   const [curPw, setCurPw] = useState('');
@@ -69,6 +88,21 @@ export function DashboardShell({
     }
   }, [hydrated, currentUser, role, router]);
 
+  useEffect(() => {
+    if (!hydrated || !apiToken || !currentUser) return;
+    let cancelled = false;
+    fetchBackendNotificationsApi()
+      .then((items) => {
+        if (!cancelled) setBackendNotifs(items);
+      })
+      .catch(() => {
+        // Ignore transient network errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated, apiToken, currentUser, activeTab, notifOpen]);
+
   if (!hydrated || !currentUser || currentUser.role !== role) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#F3F6FB] text-sm text-slate-500">
@@ -77,19 +111,53 @@ export function DashboardShell({
     );
   }
 
-  const linkedStudent = role === 'student' ? state.students.find((s) => s.id === currentUser.refId) : undefined;
-  // PRD §4: circulars may be scoped to course/branch/semester/batch audiences.
-  const myNotifs = state.notifications.filter((n) => {
-    if (!n.targetRoles.includes(role)) return false;
-    if (role === 'student' && n.targetStudentId && n.targetStudentId !== currentUser.refId) return false;
-    if (role === 'student' && linkedStudent) {
-      if (n.targetCourseId && n.targetCourseId !== linkedStudent.courseId) return false;
-      if (n.targetBranchId && n.targetBranchId !== linkedStudent.branchId) return false;
-      if (n.targetSemesterId && n.targetSemesterId !== linkedStudent.semesterId) return false;
-      if (n.targetBatchId && n.targetBatchId !== linkedStudent.batchId) return false;
-    }
-    return true;
-  });
+  const linkedStudent =
+    role === 'student'
+      ? state.students.find(
+          (s) =>
+            s.id === currentUser.refId ||
+            s.institutionalEmail.toLowerCase() === currentUser.email.toLowerCase(),
+        )
+      : undefined;
+  const linkedFaculty =
+    role === 'faculty'
+      ? state.faculty.find(
+          (f) =>
+            f.id === currentUser.refId ||
+            f.institutionalEmail.toLowerCase() === currentUser.email.toLowerCase(),
+        )
+      : undefined;
+  // PRD §4: circulars are scoped to respective students/faculty (semester, branch, course, admission date).
+  const localNotifs = state.notifications.filter((n) =>
+    isNotificationVisibleToUser(n, {
+      role,
+      currentUserRefId: currentUser.refId,
+      student: linkedStudent,
+      faculty: linkedFaculty,
+      facultyAllocations: state.facultyAllocations,
+      branches: state.branches,
+    }),
+  );
+  const calendarTargetTabByRole: Record<Role, string> = {
+    admin: 'calendar',
+    exam: 'planning',
+    faculty: 'exam_schedule',
+    student: 'exams',
+    accounts: 'calendar',
+  };
+
+  const backendMapped: Array<NotificationItem & { targetCalendarId?: string | null }> = backendNotifs.map((b) => ({
+    id: `be-${b.id}`,
+    title: b.title,
+    message: b.message,
+    type: 'Exam',
+    targetRoles: [role],
+    targetCalendarId: b.targetCalendarId ?? undefined,
+    createdBy: b.createdBy,
+    createdAt: b.createdAt.slice(0, 16).replace('T', ' '),
+    readBy: b.read ? [currentUser.id] : [],
+  }));
+  const myNotifs = [...backendMapped, ...localNotifs];
   const unreadCount = myNotifs.filter((n) => !n.readBy.includes(currentUser.id)).length;
   const activeNav = navItems.find((i) => i.id === activeTab);
   const avatarSrc = getUserAvatarPath(currentUser, linkedStudent?.gender);
@@ -159,22 +227,27 @@ export function DashboardShell({
                 onClick={() => {
                   onSelectTab(item.id);
                   setSidebarOpen(false);
+                  if (typeof window !== 'undefined' && window.scrollY > 0) {
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }
                 }}
-                className={`flex items-center justify-between gap-2.5 pl-4 pr-3 py-2 text-left text-xs sm:text-[13px] transition-colors ${
-                  active
-                    ? 'w-full sidebar-tab-active font-semibold'
-                    : 'w-[calc(100%-0.75rem)] mr-3 rounded-full font-medium text-slate-300 hover:bg-white/10 hover:text-white'
+                className={`group sidebar-tab flex items-center justify-between gap-2.5 pl-4 pr-6 py-2 text-left text-xs sm:text-[13px] font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 focus-visible:ring-inset ${
+                  active ? 'sidebar-tab-active' : ''
                 }`}
               >
                 <span className="flex items-center gap-2.5 min-w-0">
-                  <span className={`shrink-0 ${active ? 'text-[#0061F2]' : 'text-slate-400'}`}>
+                  <span
+                    className={`shrink-0 transition-colors duration-200 ${
+                      active ? 'text-[#0061F2]' : 'text-slate-400 group-hover:text-white'
+                    }`}
+                  >
                     {item.icon}
                   </span>
                   <span className="truncate">{item.label}</span>
                 </span>
                 {item.badge !== undefined && Number(item.badge) > 0 && (
                   <span
-                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold transition-colors duration-200 ${
                       active ? 'bg-[#0061F2] text-white' : 'bg-[#FFA800] text-slate-950'
                     }`}
                   >
@@ -318,13 +391,29 @@ export function DashboardShell({
                     {myNotifs.length === 0 ? (
                       <p className="p-4 text-xs text-slate-500 text-center">No notifications yet.</p>
                     ) : (
-                      myNotifs.slice(0, 8).map((n) => {
+                      myNotifs.slice(0, 10).map((n) => {
                         const unread = !n.readBy.includes(currentUser.id);
+                        const calTargetId = (n as NotificationItem & { targetCalendarId?: string | null }).targetCalendarId;
                         return (
                           <button
                             key={n.id}
                             type="button"
-                            onClick={() => markNotificationRead(n.id)}
+                            onClick={() => {
+                              if (n.id.startsWith('be-')) {
+                                const rawId = n.id.slice(3);
+                                setBackendNotifs((prev) =>
+                                  prev.map((x) => (x.id === rawId ? { ...x, read: true } : x)),
+                                );
+                                markBackendNotificationReadApi(rawId).catch(() => {});
+                              } else {
+                                markNotificationRead(n.id);
+                              }
+                              if (calTargetId) {
+                                setFocusedCalendarId(calTargetId);
+                                onSelectTab(calendarTargetTabByRole[role]);
+                                setNotifOpen(false);
+                              }
+                            }}
                             className={`w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors ${
                               unread ? 'bg-blue-50/40' : ''
                             }`}
@@ -334,7 +423,14 @@ export function DashboardShell({
                               {unread && <span className="h-2 w-2 shrink-0 rounded-full bg-[#0061F2]" />}
                             </div>
                             <p className="mt-1 text-xs text-slate-600 line-clamp-2">{n.message}</p>
-                            <p className="mt-1 text-[10px] text-slate-400">{n.createdAt}</p>
+                            <div className="mt-1 flex items-center justify-between gap-2">
+                              <p className="text-[10px] text-slate-400">{n.createdAt}</p>
+                              {calTargetId && (
+                                <span className="text-[10px] font-semibold text-[#0061F2]">
+                                  Open Academic Calendar →
+                                </span>
+                              )}
+                            </div>
                           </button>
                         );
                       })
