@@ -300,6 +300,7 @@ export class PortalSyncService {
         targetExamId: n.targetExamId ?? undefined,
         createdBy: n.createdBy,
         createdAt: n.createdAt.toISOString().slice(0, 16).replace('T', ' '),
+        readBy: readByNotifId.get(n.id) ?? [],
         readByUserIds: readByNotifId.get(n.id) ?? [],
       }));
 

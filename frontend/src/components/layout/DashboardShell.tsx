@@ -116,7 +116,8 @@ export function DashboardShell({
       ? state.students.find(
           (s) =>
             s.id === currentUser.refId ||
-            s.institutionalEmail.toLowerCase() === currentUser.email.toLowerCase(),
+            s.institutionalEmail.toLowerCase() === currentUser.email.toLowerCase() ||
+            (currentUser.name ? s.name.toLowerCase() === currentUser.name.toLowerCase() : false),
         )
       : undefined;
   const linkedFaculty =
@@ -124,7 +125,8 @@ export function DashboardShell({
       ? state.faculty.find(
           (f) =>
             f.id === currentUser.refId ||
-            f.institutionalEmail.toLowerCase() === currentUser.email.toLowerCase(),
+            f.institutionalEmail.toLowerCase() === currentUser.email.toLowerCase() ||
+            (currentUser.name ? f.name.toLowerCase() === currentUser.name.toLowerCase() : false),
         )
       : undefined;
   // PRD §4: circulars are scoped to respective students/faculty (semester, branch, course, admission date).
@@ -158,7 +160,7 @@ export function DashboardShell({
     readBy: b.read ? [currentUser.id] : [],
   }));
   const myNotifs = [...backendMapped, ...localNotifs];
-  const unreadCount = myNotifs.filter((n) => !n.readBy.includes(currentUser.id)).length;
+  const unreadCount = myNotifs.filter((n) => !(n.readBy ?? []).includes(currentUser.id)).length;
   const activeNav = navItems.find((i) => i.id === activeTab);
   const avatarSrc = getUserAvatarPath(currentUser, linkedStudent?.gender);
   const hasProfileTab = navItems.some((item) => item.id === 'profile');
@@ -392,7 +394,7 @@ export function DashboardShell({
                       <p className="p-4 text-xs text-slate-500 text-center">No notifications yet.</p>
                     ) : (
                       myNotifs.slice(0, 10).map((n) => {
-                        const unread = !n.readBy.includes(currentUser.id);
+                        const unread = !(n.readBy ?? []).includes(currentUser.id);
                         const calTargetId = (n as NotificationItem & { targetCalendarId?: string | null }).targetCalendarId;
                         return (
                           <button

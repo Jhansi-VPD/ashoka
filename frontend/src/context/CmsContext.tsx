@@ -262,9 +262,16 @@ function mergeParsedCmsState(parsed: Partial<CmsState>): CmsState {
     internshipSupervisors: parsed.internshipSupervisors ?? INITIAL_CMS_STATE.internshipSupervisors,
     internshipSubmissions: parsed.internshipSubmissions ?? INITIAL_CMS_STATE.internshipSubmissions,
     internshipEvaluations: parsed.internshipEvaluations ?? INITIAL_CMS_STATE.internshipEvaluations,
-    notifications: (parsed.notifications ?? INITIAL_CMS_STATE.notifications).map((n) =>
-      n.id === 'notif-1' && !n.targetSemesterId ? { ...n, targetSemesterId: 'sem-3' } : n,
-    ),
+    notifications: (parsed.notifications ?? INITIAL_CMS_STATE.notifications).map((n) => {
+      const legacyReadBy = (n as unknown as { readByUserIds?: string[] }).readByUserIds;
+      const normalized = {
+        ...n,
+        readBy: Array.isArray(n.readBy) ? n.readBy : Array.isArray(legacyReadBy) ? legacyReadBy : [],
+      };
+      return normalized.id === 'notif-1' && !normalized.targetSemesterId
+        ? { ...normalized, targetSemesterId: 'sem-3' }
+        : normalized;
+    }),
     notificationDeliveries: parsed.notificationDeliveries ?? INITIAL_CMS_STATE.notificationDeliveries,
     revaluationRequests: parsed.revaluationRequests ?? INITIAL_CMS_STATE.revaluationRequests,
     settings: { ...INITIAL_CMS_STATE.settings, ...(parsed.settings ?? {}) },
@@ -701,8 +708,8 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     updateState((prev) => ({
       ...prev,
       notifications: prev.notifications.map((n) =>
-        n.id === notifId && !n.readBy.includes(currentUser.id)
-          ? { ...n, readBy: [...n.readBy, currentUser.id] }
+        n.id === notifId && !(n.readBy ?? []).includes(currentUser.id)
+          ? { ...n, readBy: [...(n.readBy ?? []), currentUser.id] }
           : n
       ),
     }));
