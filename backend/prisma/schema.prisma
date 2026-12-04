@@ -137,7 +137,9 @@ enum CondonationStatus {
 enum MarksWorkflowStatus {
   DRAFT
   SUBMITTED
+  HOD_VERIFIED
   REVIEWED
+  SENT_BACK
   APPROVED
   PUBLISHED
 }
@@ -262,6 +264,8 @@ model User {
   auditLogs             AuditLog[]
   notificationReadState NotificationReadState[]
   refreshTokens         RefreshToken[]
+  preference            UserPreference?
+  queryReplies          QueryReply[]
 }
 
 model Department {
@@ -275,6 +279,7 @@ model Department {
   branches Branch[]
   students Student[]
   faculty  Faculty[]
+  resultVerificationLogs ResultVerificationLog[]
 }
 
 model AcademicYear {
@@ -397,6 +402,10 @@ model Batch {
   classTimetables    ClassTimetableVersion[]
   timetableEntries   ClassTimetableEntry[]
   assignments        Assignment[]
+  assessments               Assessment[]
+  examFacultyAuthorizations ExamFacultyAuthorization[]
+  resultVerificationLogs    ResultVerificationLog[]
+  marksRecords              MarksRecord[]
 
   @@unique([name, branchId, semesterId, academicYearId])
 }
@@ -436,6 +445,14 @@ model Subject {
   electiveChangeCurrent          ElectiveChangeRequest[] @relation("ElectiveChangeCurrentSubject")
   electiveChangeRequested        ElectiveChangeRequest[] @relation("ElectiveChangeRequestedSubject")
   examTimetableSessions          ExaminationTimetableSession[]
+  assessments                    Assessment[]
+  syllabusUnits                  SyllabusUnit[]
+  evaluationBatches              EvaluationBatch[]
+  invigilationDuties             InvigilationDuty[]
+  studentQueries                 StudentQuery[]
+  examFacultyAuthorizations      ExamFacultyAuthorization[]
+  marksCorrectionRequests        MarksCorrectionRequest[]
+  resultVerificationLogs         ResultVerificationLog[]
 }
 
 model Student {
@@ -522,6 +539,9 @@ model Student {
   attendanceAdjustments    AttendanceAdjustment[]
   archiveRecord            StudentArchiveRecord?
   condonationRequests      CondonationRequest[]
+  assessmentMarks          AssessmentMark[]
+  studentQueries           StudentQuery[]
+  marksCorrectionRequests  MarksCorrectionRequest[]
 }
 
 model StudentProfileHistory {
@@ -656,19 +676,34 @@ model Faculty {
   mobile             String
   departmentId       String     @db.Uuid
   designation        String
+  isDepartmentHead   Boolean    @default(false)
   status             String     @default("Active")
   createdAt          DateTime   @default(now()) @db.Timestamptz(6)
   user               User?      @relation(fields: [userId], references: [id])
   department         Department @relation(fields: [departmentId], references: [id])
 
-  allocations            FacultyAllocation[]
-  attendanceSessions     AttendanceSession[]
-  timetableEntries       ClassTimetableEntry[]
-  assignments            Assignment[]
-  electiveOptions        ElectiveOption[]
-  projectSupervisions    ProjectSupervisorAssignment[]
-  projectReviews         ProjectReview[]
-  internshipSupervisions InternshipSupervisorAssignment[]
+  allocations               FacultyAllocation[]
+  attendanceSessions        AttendanceSession[]
+  timetableEntries          ClassTimetableEntry[]
+  assignments               Assignment[]
+  electiveOptions           ElectiveOption[]
+  projectSupervisions       ProjectSupervisorAssignment[]
+  projectReviews            ProjectReview[]
+  internshipSupervisions    InternshipSupervisorAssignment[]
+  assessments               Assessment[]
+  syllabusUnits             SyllabusUnit[]
+  evaluationBatches         EvaluationBatch[]
+  invigilationDuties        InvigilationDuty[]
+  dutySwapRequestsFrom      DutySwapRequest[]          @relation("SwapFromFaculty")
+  dutySwapRequestsTo        DutySwapRequest[]          @relation("SwapToFaculty")
+  revaluationAssignments    RevaluationRequest[]       @relation("RevalAssignedFaculty")
+  studentQueries            StudentQuery[]
+  cannedReplies             CannedReply[]
+  examAuthorizations        ExamFacultyAuthorization[]
+  marksCorrectionRequests   MarksCorrectionRequest[]
+  hallAttendanceSubmissions HallAttendanceSubmission[]
+  resultVerificationLogs    ResultVerificationLog[]
+  reportHistories           ReportHistory[]
 }
 
 model FacultyAllocation {
@@ -1121,10 +1156,16 @@ model Examination {
   revaluationRequests  RevaluationRequest[]
   examDayAttendance    ExamCandidateAttendance[]
   feeExtensionRequests FeeExtensionRequest[]
-  shiftAllocations     ExaminationShiftAllocation[]
-  generationBatches    ExaminationGenerationBatch[]
-  condonationRequests  CondonationRequest[]
-  auditLogs            ExaminationAuditLog[]
+  shiftAllocations          ExaminationShiftAllocation[]
+  generationBatches         ExaminationGenerationBatch[]
+  condonationRequests       CondonationRequest[]
+  auditLogs                 ExaminationAuditLog[]
+  evaluationBatches         EvaluationBatch[]
+  invigilationDuties        InvigilationDuty[]
+  hallAttendanceSubmissions HallAttendanceSubmission[]
+  facultyAuthorizations     ExamFacultyAuthorization[]
+  marksCorrectionRequests   MarksCorrectionRequest[]
+  resultVerificationLogs    ResultVerificationLog[]
 
   @@index([academicCalendarEventId])
   @@index([academicYearId, semesterId, branchId])
@@ -1223,14 +1264,17 @@ model ExamTimetableSlot {
   exam      Examination @relation(fields: [examId], references: [id])
   subject   Subject     @relation(fields: [subjectId], references: [id])
 
-  seatingAllocations SeatingAllocation[]
-  examDayAttendance  ExamCandidateAttendance[]
+  seatingAllocations        SeatingAllocation[]
+  examDayAttendance         ExamCandidateAttendance[]
+  invigilationDuties        InvigilationDuty[]
+  hallAttendanceSubmissions HallAttendanceSubmission[]
 
   @@unique([examId, subjectId])
 }
 
 model ExamRoom {
   id           String  @id @default(uuid()) @db.Uuid
+  centreId     String? @db.Uuid
   roomNumber   String  @unique
   building     String
   floor        String  @default("Floor 1")
@@ -1241,9 +1285,12 @@ model ExamRoom {
   accessible       Boolean  @default(true)
   status           String   @default("Available")
 
-  seatingAllocations SeatingAllocation[]
-  examDayAttendance  ExamCandidateAttendance[]
-  classTimetableEntries ClassTimetableEntry[]
+  centre                    ExamCentre?                @relation(fields: [centreId], references: [id])
+  seatingAllocations        SeatingAllocation[]
+  examDayAttendance         ExamCandidateAttendance[]
+  classTimetableEntries     ClassTimetableEntry[]
+  invigilationDuties        InvigilationDuty[]
+  hallAttendanceSubmissions HallAttendanceSubmission[]
 }
 
 model SeatingPlan {
@@ -1346,6 +1393,8 @@ model MarksRecord {
   examId              String               @db.Uuid
   studentId           String               @db.Uuid
   subjectId           String               @db.Uuid
+  batchId             String?              @db.Uuid
+  enteredByFacultyId  String?              @db.Uuid
   maxMarks            Int                  @default(100)
   internalMarks       Float?
   externalMarks       Float?
@@ -1356,6 +1405,8 @@ model MarksRecord {
   credits             Int?
   passed              Boolean?
   resultCase          String               @default("PRESENT")
+  malpracticeFlag     Boolean              @default(false)
+  withheldFlag        Boolean              @default(false)
   status              MarksWorkflowStatus  @default(DRAFT)
   importBatchId       String?
   enteredById         String?
@@ -1363,11 +1414,17 @@ model MarksRecord {
   verifiedBy          String?
   approvedBy          String?
   publishedBy         String?
+  hodVerifiedBy       String?
+  hodVerifiedAt       DateTime?            @db.Timestamptz(6)
+  hodRemarks          String?
+  correctionStatus    String?              @default("NONE")
+  requestedMarks      Int?
   remarks             String?
   correctionReason    String?
   exam                Examination          @relation(fields: [examId], references: [id])
   student             Student              @relation(fields: [studentId], references: [id])
   subject             Subject              @relation(fields: [subjectId], references: [id])
+  batch               Batch?               @relation(fields: [batchId], references: [id])
   revaluationRequests RevaluationRequest[]
 
   @@unique([examId, studentId, subjectId])
@@ -1414,29 +1471,35 @@ model ResultApproval {
 }
 
 model RevaluationRequest {
-  id             String          @id @default(uuid()) @db.Uuid
-  studentId      String          @db.Uuid
-  examId         String          @db.Uuid
-  subjectId      String          @db.Uuid
-  marksRecordId  String?         @db.Uuid
-  type           RevaluationType @default(REVALUATION)
-  status         String          @default("Pending")
-  originalMarks  Int
-  revisedMarks   Int?
-  revisedGrade   String?
-  feeAmountPaise Int             @default(0)
-  feePaid        Boolean         @default(false)
-  feeRecordId    String?         @db.Uuid
-  reason         String?
-  reviewRemarks  String?
-  reviewedBy     String?
-  requestedAt    DateTime        @default(now()) @db.Timestamptz(6)
-  completedAt    DateTime?       @db.Timestamptz(6)
-  student        Student         @relation(fields: [studentId], references: [id])
-  examination    Examination     @relation(fields: [examId], references: [id])
-  subject        Subject         @relation(fields: [subjectId], references: [id])
-  marksRecord    MarksRecord?    @relation(fields: [marksRecordId], references: [id])
-  feeRecord      StudentFeeRecord? @relation(fields: [feeRecordId], references: [id])
+  id                  String            @id @default(uuid()) @db.Uuid
+  studentId           String            @db.Uuid
+  examId              String            @db.Uuid
+  subjectId           String            @db.Uuid
+  marksRecordId       String?           @db.Uuid
+  assignedFacultyId   String?           @db.Uuid
+  assignedAt          DateTime?         @db.Timestamptz(6)
+  revaluationDeadline String?
+  questionBreakdown   Json?
+  marksDiffAlert      Boolean           @default(false)
+  type                RevaluationType   @default(REVALUATION)
+  status              String            @default("Pending")
+  originalMarks       Int
+  revisedMarks        Int?
+  revisedGrade        String?
+  feeAmountPaise      Int               @default(0)
+  feePaid             Boolean           @default(false)
+  feeRecordId         String?           @db.Uuid
+  reason              String?
+  reviewRemarks       String?
+  reviewedBy          String?
+  requestedAt         DateTime          @default(now()) @db.Timestamptz(6)
+  completedAt         DateTime?         @db.Timestamptz(6)
+  student             Student           @relation(fields: [studentId], references: [id])
+  examination         Examination       @relation(fields: [examId], references: [id])
+  subject             Subject           @relation(fields: [subjectId], references: [id])
+  marksRecord         MarksRecord?      @relation(fields: [marksRecordId], references: [id])
+  feeRecord           StudentFeeRecord? @relation(fields: [feeRecordId], references: [id])
+  assignedFaculty     Faculty?          @relation("RevalAssignedFaculty", fields: [assignedFacultyId], references: [id])
 
   @@unique([studentId, examId, subjectId, type])
 }
@@ -1494,6 +1557,8 @@ model RefreshToken {
   tokenHash String    @unique
   expiresAt DateTime  @db.Timestamptz(6)
   revokedAt DateTime? @db.Timestamptz(6)
+  userAgent String?
+  ipAddress String?
   createdAt DateTime  @default(now()) @db.Timestamptz(6)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -1510,6 +1575,9 @@ model AuditLog {
   module    String
   entityId  String?
   details   String
+  oldValue  String?
+  newValue  String?
+  ipAddress String?
   timestamp DateTime @default(now()) @db.Timestamptz(6)
   actor     User?    @relation(fields: [actorId], references: [id])
 }
@@ -2573,4 +2641,354 @@ model PortalWorkspaceState {
   updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(6)
 
   @@map("portal_workspace_states")
+}
+
+// =====================================================
+// FACULTY EXAMINATION, EVALUATION, SYLLABUS & QUERIES
+// =====================================================
+
+model ExamCentre {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique
+  name      String
+  address   String
+  city      String   @default("Gurugram")
+  status    String   @default("Active")
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  rooms              ExamRoom[]
+  invigilationDuties InvigilationDuty[]
+
+  @@map("exam_centres")
+}
+
+model ExamFacultyAuthorization {
+  id           String      @id @default(uuid()) @db.Uuid
+  examId       String      @db.Uuid
+  subjectId    String      @db.Uuid
+  batchId      String?     @db.Uuid
+  facultyId    String      @db.Uuid
+  authorizedBy String
+  createdAt    DateTime    @default(now()) @db.Timestamptz(6)
+  exam         Examination @relation(fields: [examId], references: [id], onDelete: Cascade)
+  subject      Subject     @relation(fields: [subjectId], references: [id])
+  batch        Batch?      @relation(fields: [batchId], references: [id])
+  faculty      Faculty     @relation(fields: [facultyId], references: [id])
+
+  @@unique([examId, subjectId, facultyId])
+  @@map("exam_faculty_authorizations")
+}
+
+model Assessment {
+  id               String   @id @default(uuid()) @db.Uuid
+  title            String
+  type             String
+  facultyId        String   @db.Uuid
+  subjectId        String   @db.Uuid
+  batchId          String   @db.Uuid
+  maxMarks         Int      @default(25)
+  passMarks        Int      @default(10)
+  weightagePct     Float    @default(20)
+  date             String
+  durationMinutes  Int      @default(60)
+  syllabusCoverage String   @default("")
+  status           String   @default("DRAFT")
+  createdAt        DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @db.Timestamptz(6)
+  faculty          Faculty  @relation(fields: [facultyId], references: [id])
+  subject          Subject  @relation(fields: [subjectId], references: [id])
+  batch            Batch    @relation(fields: [batchId], references: [id])
+
+  marks              AssessmentMark[]
+  correctionRequests MarksCorrectionRequest[]
+  verificationLogs   ResultVerificationLog[]
+
+  @@map("assessments")
+}
+
+model AssessmentMark {
+  id            String     @id @default(uuid()) @db.Uuid
+  assessmentId  String     @db.Uuid
+  studentId     String     @db.Uuid
+  marksObtained Float?
+  isAbsent      Boolean    @default(false)
+  isMalpractice Boolean    @default(false)
+  isWithheld    Boolean    @default(false)
+  remarks       String?
+  grade         String?
+  passed        Boolean    @default(false)
+  status        String     @default("DRAFT")
+  submittedAt   DateTime?  @db.Timestamptz(6)
+  verifiedBy    String?
+  verifiedAt    DateTime?  @db.Timestamptz(6)
+  updatedAt     DateTime   @updatedAt @db.Timestamptz(6)
+  assessment    Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  student       Student    @relation(fields: [studentId], references: [id])
+
+  @@unique([assessmentId, studentId])
+  @@map("assessment_marks")
+}
+
+model MarksCorrectionRequest {
+  id             String       @id @default(uuid()) @db.Uuid
+  targetType     String
+  assessmentId   String?      @db.Uuid
+  examId         String?      @db.Uuid
+  subjectId      String       @db.Uuid
+  studentId      String       @db.Uuid
+  facultyId      String       @db.Uuid
+  oldMarks       Float?
+  requestedMarks Float
+  oldFlag        String?
+  requestedFlag  String?
+  reason         String
+  status         String       @default("PENDING")
+  reviewedBy     String?
+  reviewRemarks  String?
+  createdAt      DateTime     @default(now()) @db.Timestamptz(6)
+  reviewedAt     DateTime?    @db.Timestamptz(6)
+  assessment     Assessment?  @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  exam           Examination? @relation(fields: [examId], references: [id], onDelete: Cascade)
+  subject        Subject      @relation(fields: [subjectId], references: [id])
+  student        Student      @relation(fields: [studentId], references: [id])
+  faculty        Faculty      @relation(fields: [facultyId], references: [id])
+
+  @@map("marks_correction_requests")
+}
+
+model EvaluationBatch {
+  id              String      @id @default(uuid()) @db.Uuid
+  examId          String      @db.Uuid
+  subjectId       String      @db.Uuid
+  facultyId       String      @db.Uuid
+  role            String      @default("EVALUATOR")
+  scriptCount     Int         @default(0)
+  deadline        String
+  status          String      @default("ASSIGNED")
+  conflictFlagged Boolean     @default(false)
+  conflictReason  String?
+  assignedBy      String
+  assignedAt      DateTime    @default(now()) @db.Timestamptz(6)
+  submittedAt     DateTime?   @db.Timestamptz(6)
+  exam            Examination @relation(fields: [examId], references: [id], onDelete: Cascade)
+  subject         Subject     @relation(fields: [subjectId], references: [id])
+  faculty         Faculty     @relation(fields: [facultyId], references: [id])
+
+  scripts ScriptEvaluation[]
+
+  @@map("evaluation_batches")
+}
+
+model ScriptEvaluation {
+  id            String          @id @default(uuid()) @db.Uuid
+  batchId       String          @db.Uuid
+  barcode       String          @unique
+  studentId     String?         @db.Uuid
+  maxMarks      Int             @default(100)
+  questionMarks Json            @default("[]")
+  totalMarks    Float?
+  status        String          @default("PENDING")
+  remarks       String?
+  evaluatedAt   DateTime?       @db.Timestamptz(6)
+  batch         EvaluationBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@map("script_evaluations")
+}
+
+model InvigilationDuty {
+  id            String             @id @default(uuid()) @db.Uuid
+  examId        String             @db.Uuid
+  subjectId     String?            @db.Uuid
+  slotId        String?            @db.Uuid
+  centreId      String?            @db.Uuid
+  roomId        String             @db.Uuid
+  facultyId     String             @db.Uuid
+  date          String
+  shift         String
+  role          String             @default("ROOM_INVIGILATOR")
+  status        String             @default("ASSIGNED")
+  declineReason String?
+  respondedAt   DateTime?          @db.Timestamptz(6)
+  assignedBy    String
+  createdAt     DateTime           @default(now()) @db.Timestamptz(6)
+  exam          Examination        @relation(fields: [examId], references: [id], onDelete: Cascade)
+  subject       Subject?           @relation(fields: [subjectId], references: [id])
+  slot          ExamTimetableSlot? @relation(fields: [slotId], references: [id])
+  centre        ExamCentre?        @relation(fields: [centreId], references: [id])
+  room          ExamRoom           @relation(fields: [roomId], references: [id])
+  faculty       Faculty            @relation(fields: [facultyId], references: [id])
+
+  swapRequests DutySwapRequest[]
+
+  @@map("invigilation_duties")
+}
+
+model DutySwapRequest {
+  id            String           @id @default(uuid()) @db.Uuid
+  dutyId        String           @db.Uuid
+  fromFacultyId String           @db.Uuid
+  toFacultyId   String?          @db.Uuid
+  reason        String
+  status        String           @default("PENDING")
+  reviewedBy    String?
+  reviewRemarks String?
+  createdAt     DateTime         @default(now()) @db.Timestamptz(6)
+  reviewedAt    DateTime?        @db.Timestamptz(6)
+  duty          InvigilationDuty @relation(fields: [dutyId], references: [id], onDelete: Cascade)
+  fromFaculty   Faculty          @relation("SwapFromFaculty", fields: [fromFacultyId], references: [id])
+  toFaculty     Faculty?         @relation("SwapToFaculty", fields: [toFacultyId], references: [id])
+
+  @@map("duty_swap_requests")
+}
+
+model HallAttendanceSubmission {
+  id                   String            @id @default(uuid()) @db.Uuid
+  examId               String            @db.Uuid
+  slotId               String            @db.Uuid
+  roomId               String            @db.Uuid
+  submittedByFacultyId String            @db.Uuid
+  presentCount         Int               @default(0)
+  absentCount          Int               @default(0)
+  malpracticeCount     Int               @default(0)
+  remarks              String?
+  submittedAt          DateTime          @default(now()) @db.Timestamptz(6)
+  exam                 Examination       @relation(fields: [examId], references: [id], onDelete: Cascade)
+  slot                 ExamTimetableSlot @relation(fields: [slotId], references: [id])
+  room                 ExamRoom          @relation(fields: [roomId], references: [id])
+  submittedBy          Faculty           @relation(fields: [submittedByFacultyId], references: [id])
+
+  @@unique([slotId, roomId])
+  @@map("hall_attendance_submissions")
+}
+
+model ResultVerificationLog {
+  id                 String       @id @default(uuid()) @db.Uuid
+  examId             String?      @db.Uuid
+  assessmentId       String?      @db.Uuid
+  departmentId       String       @db.Uuid
+  subjectId          String       @db.Uuid
+  batchId            String?      @db.Uuid
+  scopeLabel         String
+  action             String
+  comment            String?
+  decidedByFacultyId String?      @db.Uuid
+  decidedByName      String       @default("Admin")
+  decidedByRole      String       @default("SUPER_ADMIN")
+  decidedAt          DateTime     @default(now()) @db.Timestamptz(6)
+  exam               Examination? @relation(fields: [examId], references: [id], onDelete: Cascade)
+  assessment         Assessment?  @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  department         Department   @relation(fields: [departmentId], references: [id])
+  subject            Subject      @relation(fields: [subjectId], references: [id])
+  batch              Batch?       @relation(fields: [batchId], references: [id])
+  decidedBy          Faculty?     @relation(fields: [decidedByFacultyId], references: [id])
+
+  @@map("result_verification_logs")
+}
+
+model StudentQuery {
+  id              String       @id @default(uuid()) @db.Uuid
+  studentId       String       @db.Uuid
+  facultyId       String       @db.Uuid
+  subjectId       String?      @db.Uuid
+  title           String
+  category        String       @default("GENERAL")
+  priority        String       @default("MEDIUM")
+  status          String       @default("OPEN")
+  escalatedNote   String?
+  unreadByFaculty Boolean      @default(true)
+  lastUpdatedAt   DateTime     @default(now()) @db.Timestamptz(6)
+  createdAt       DateTime     @default(now()) @db.Timestamptz(6)
+  student         Student      @relation(fields: [studentId], references: [id])
+  faculty         Faculty      @relation(fields: [facultyId], references: [id])
+  subject         Subject?     @relation(fields: [subjectId], references: [id])
+
+  replies QueryReply[]
+
+  @@map("student_queries")
+}
+
+model QueryReply {
+  id             String       @id @default(uuid()) @db.Uuid
+  queryId        String       @db.Uuid
+  senderUserId   String       @db.Uuid
+  senderRole     String
+  senderName     String
+  message        String
+  attachmentName String?
+  attachmentUrl  String?
+  createdAt      DateTime     @default(now()) @db.Timestamptz(6)
+  query          StudentQuery @relation(fields: [queryId], references: [id], onDelete: Cascade)
+  senderUser     User         @relation(fields: [senderUserId], references: [id])
+
+  @@map("query_replies")
+}
+
+model CannedReply {
+  id        String   @id @default(uuid()) @db.Uuid
+  facultyId String   @db.Uuid
+  title     String
+  content   String
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  faculty   Faculty  @relation(fields: [facultyId], references: [id], onDelete: Cascade)
+
+  @@map("canned_replies")
+}
+
+model SyllabusUnit {
+  id          String          @id @default(uuid()) @db.Uuid
+  subjectId   String          @db.Uuid
+  facultyId   String?         @db.Uuid
+  unitNumber  Int
+  title       String
+  plannedDate String?
+  actualDate  String?
+  createdAt   DateTime        @default(now()) @db.Timestamptz(6)
+  subject     Subject         @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  faculty     Faculty?        @relation(fields: [facultyId], references: [id])
+
+  topics SyllabusTopic[]
+
+  @@unique([subjectId, unitNumber])
+  @@map("syllabus_units")
+}
+
+model SyllabusTopic {
+  id          String       @id @default(uuid()) @db.Uuid
+  unitId      String       @db.Uuid
+  title       String
+  completed   Boolean      @default(false)
+  plannedDate String?
+  actualDate  String?
+  sortOrder   Int          @default(1)
+  unit        SyllabusUnit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@map("syllabus_topics")
+}
+
+model ReportHistory {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  facultyId   String?  @db.Uuid
+  reportType  String
+  title       String
+  format      String
+  parameters  Json     @default("{}")
+  rowCount    Int      @default(0)
+  generatedAt DateTime @default(now()) @db.Timestamptz(6)
+  faculty     Faculty? @relation(fields: [facultyId], references: [id])
+
+  @@map("report_histories")
+}
+
+model UserPreference {
+  id                 String   @id @default(uuid()) @db.Uuid
+  userId             String   @unique @db.Uuid
+  inAppNotifications Boolean  @default(true)
+  emailNotifications Boolean  @default(false)
+  defaultLandingView String   @default("overview")
+  theme              String   @default("light")
+  updatedAt          DateTime @updatedAt @db.Timestamptz(6)
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_preferences")
 }

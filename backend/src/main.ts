@@ -33,11 +33,13 @@ async function bootstrap() {
   }
   app.setGlobalPrefix('api/v1');
   app.use(cookieParser());
-  const configuredOrigin = process.env.CORS_ORIGIN;
+  const rawCors = process.env.CORS_ORIGIN || 'http://localhost:3000';
+  const allowedOrigins = rawCors
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
   app.enableCors({
-    origin: configuredOrigin
-      ? [configuredOrigin, /^http:\/\/localhost:\d+$/, /^http:\/\/127\.0\.0\.1:\d+$/]
-      : [/^http:\/\/localhost:\d+$/, /^http:\/\/127\.0\.0\.1:\d+$/],
+    origin: [...allowedOrigins, /^http:\/\/localhost:\d+$/, /^http:\/\/127\.0\.0\.1:\d+$/],
     credentials: true,
   });
   app.useGlobalPipes(

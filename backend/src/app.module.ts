@@ -4,6 +4,7 @@ import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { AcademicsModule } from './academics/academics.module';
 import { AcademicCalendarModule } from './academic-calendar/academic-calendar.module';
 import { AdminModule } from './admin/admin.module';
+import { AssessmentsModule } from './assessments/assessments.module';
 import { AssignmentsModule } from './assignments/assignments.module';
 import { AttendanceModule } from './attendance/attendance.module';
 import { AuthModule } from './auth/auth.module';
@@ -13,13 +14,16 @@ import { AuditModule } from './common/audit.module';
 import { GlobalExceptionFilter } from './common/http-exception.filter';
 import { StorageModule } from './common/storage.module';
 import { CurriculumModule } from './curriculum/curriculum.module';
+import { EvaluationModule } from './evaluation/evaluation.module';
 import { ExaminationsModule } from './examinations/examinations.module';
 import { FacultyModule } from './faculty/faculty.module';
 import { FeesModule } from './fees/fees.module';
 import { HealthController } from './health/health.controller';
+import { InvigilationModule } from './invigilation/invigilation.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { PortalSyncModule } from './portal-sync/portal-sync.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { QueriesModule } from './queries/queries.module';
 import { ReportsModule } from './reports/reports.module';
 import { RequestsModule } from './requests/requests.module';
 import { ResultsModule } from './results/results.module';
@@ -48,6 +52,10 @@ import { TimetablesModule } from './timetables/timetables.module';
     TimetablesModule,
     AssignmentsModule,
     CurriculumModule,
+    AssessmentsModule,
+    EvaluationModule,
+    InvigilationModule,
+    QueriesModule,
     PortalSyncModule,
   ],
   controllers: [HealthController],

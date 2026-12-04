@@ -25,6 +25,7 @@ import { AdminCalendarOversightPanel } from '@/components/calendar/AdminCalendar
 import { AdminFeeExtensionsPanel, AdminResultApprovalPanel } from '@/components/exam/AdminExamStagesPanel';
 import { ExamAdminElectiveQueuePanel, PassedOutArchiveSearchPanel, PendingPolicyConfigPanel } from '@/components/exam/TechSpecV2Panels';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
+import { AdminResultVerification } from '@/components/admin/AdminResultVerification';
 import {
   ActionTile,
   Badge,
@@ -122,6 +123,7 @@ import {
   parseStudentSpreadsheetFile,
   validateStudentRegistrationFields,
 } from '@/lib/cmsUtils';
+import { apiRequest } from '@/lib/apiClient';
 import {
   AttendanceSession,
   AttendanceStatusConfig,
@@ -139,6 +141,7 @@ import {
   Role,
   RollNumberConfig,
   Student,
+  StudentImportBatch,
   StudentLifecycleStatus,
   TimetablePeriod,
 } from '@/types/cms';
@@ -208,6 +211,7 @@ const EMPTY_ADMIN_STATE: CmsState = {
   internshipRecords: [],
   internshipSupervisors: [],
   internalAssessmentComponents: [],
+  internalAssessmentEntries: [],
   internalAssessmentResults: [],
   assignments: [],
   assignmentRecipients: [],
@@ -230,7 +234,7 @@ const EMPTY_ADMIN_STATE: CmsState = {
   certificates: [],
   feeStructures: [],
   studentFeeRecords: [],
-  paymentTransactions: [],
+  transactions: [],
   receipts: [],
   examinations: [],
   examRegistrations: [],
@@ -440,6 +444,8 @@ export default function AdminDashboardPage() {
   const [condFeeAmt, setCondFeeAmt] = useState(state.settings.condonationFeeAmount ?? 1500);
   const [revalFeeAmt, setRevalFeeAmt] = useState(state.settings.revaluationFeeAmount ?? 1500);
   const [revalWindowDays, setRevalWindowDays] = useState(state.settings.revaluationWindowDays ?? 7);
+  const [revalDiffThreshold, setRevalDiffThreshold] = useState(state.settings.revaluationDiffThreshold ?? 5);
+  const [backendAuditLogs, setBackendAuditLogs] = useState<Array<{ id: string; actorName: string; action: string; module: string; details: string; oldValue?: string; newValue?: string; ipAddress?: string; timestamp: string }>>([]);
   const [channelCfg, setChannelCfg] = useState<NotificationChannelsConfig>(
     state.settings.notificationChannels ?? { IN_APP: true, EMAIL: false, SMS: false, PUSH: false }
   );
@@ -740,7 +746,7 @@ export default function AdminDashboardPage() {
           validCount: b.validCount,
           failedCount: b.failedCount,
           importedCount: b.importedCount,
-          status: b.status,
+          status: b.status as StudentImportBatch['status'],
           errors: b.errors.map((e) => ({ rowNumber: e.rowNumber, field: e.field, message: e.message })),
         })),
         rollNumberConfigs: rollCfgRaw.map((c): RollNumberConfig => ({
@@ -1148,6 +1154,7 @@ export default function AdminDashboardPage() {
     { id: 'attendance', label: 'Attendance Monitoring', icon: <ClipboardCheck className="h-4 w-4" />, badge: pendingCorrections.length },
     { id: 'requests', label: 'Student Requests', icon: <Inbox className="h-4 w-4" />, badge: pendingRequests.length },
     { id: 'fees', label: 'Fee Oversight', icon: <CreditCard className="h-4 w-4" /> },
+    { id: 'results', label: 'Result Verification', icon: <CheckCircle2 className="h-4 w-4" /> },
     { id: 'reports', label: 'Reports', icon: <BarChart3 className="h-4 w-4" /> },
     { id: 'users', label: 'User & Role Mgmt', icon: <Shield className="h-4 w-4" /> },
     { id: 'settings', label: 'System Settings', icon: <Settings className="h-4 w-4" /> },
@@ -3734,6 +3741,9 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
+      {/* ADMIN RESULT VERIFICATION & APPROVAL */}
+      {tab === 'results' && <AdminResultVerification onToast={setToast} />}
+
       {/* REPORTS */}
       {tab === 'reports' && (
         <div className="space-y-6">
@@ -4071,6 +4081,7 @@ export default function AdminDashboardPage() {
                       putInstitutionSettingApi('fees.condonationFeePaise', Math.round((Number(condFeeAmt) || 0) * 100)),
                       putInstitutionSettingApi('fees.revaluationFeePaise', Math.round((Number(revalFeeAmt) || 0) * 100)),
                       putInstitutionSettingApi('exams.revaluationWindowDays', Number(revalWindowDays) || 7),
+                      putInstitutionSettingApi('exams.revaluationDiffThreshold', Number(revalDiffThreshold) || 5),
                       putInstitutionSettingApi('notifications.channels', channelCfg),
                       putInstitutionSettingApi('grading.gradeBands', gradeBands),
                     ]);
@@ -4174,6 +4185,10 @@ export default function AdminDashboardPage() {
                       <label className="block font-semibold text-slate-600 mb-1">Revaluation Window (days)</label>
                       <input type="number" min={1} value={revalWindowDays} onChange={(e) => setRevalWindowDays(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                     </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Revaluation Diff Alert Threshold (marks)</label>
+                      <input type="number" min={1} value={revalDiffThreshold} onChange={(e) => setRevalDiffThreshold(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                    </div>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Notification Channels (§4/§8 — in-portal delivery)</label>
@@ -4212,8 +4227,39 @@ export default function AdminDashboardPage() {
               </form>
             </Card>
 
-            <Card title="Recent Global Audit Log" topAccent="cyan">
+            <Card
+              title="Recent Global Audit Log"
+              topAccent="cyan"
+              action={
+                <button
+                  type="button"
+                  onClick={() => {
+                    void apiRequest<typeof backendAuditLogs>('/admin/audit-logs', { emailHint: currentUser?.email })
+                      .then((rows) => setBackendAuditLogs(rows.slice(0, 20)))
+                      .catch(() => {});
+                  }}
+                  className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Sync DB Audit Logs
+                </button>
+              }
+            >
               <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 text-xs">
+                {backendAuditLogs.map((a) => (
+                  <div key={a.id} className="py-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[#0061F2]">{a.action}</span>
+                      <span className="text-[11px] text-slate-400 font-mono">{String(a.timestamp).slice(0, 19).replace('T', ' ')}</span>
+                    </div>
+                    <p className="text-slate-700">{a.details}</p>
+                    {(a.oldValue || a.newValue) && (
+                      <p className="text-[11px] font-mono text-amber-700">
+                        {a.oldValue ?? '—'} → {a.newValue ?? '—'}
+                      </p>
+                    )}
+                    <p className="text-[11px] text-slate-400">{a.actorName} ({a.module}){a.ipAddress ? ` · IP ${a.ipAddress}` : ''}</p>
+                  </div>
+                ))}
                 {state.auditLogs.slice(0, 10).map((a) => (
                   <div key={a.id} className="py-2">
                     <div className="flex items-center justify-between gap-2">

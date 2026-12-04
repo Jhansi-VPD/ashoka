@@ -26,6 +26,7 @@ import { ExamPlanningTimetablePanel } from '@/components/calendar/ExamPlanningTi
 import { ControllerStagesPanel } from '@/components/exam/ControllerStagesPanel';
 import { ExamAdminElectiveQueuePanel, ExamShiftAndDraftBatchPanel } from '@/components/exam/TechSpecV2Panels';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
+import { ExamFacultyBridge } from '@/components/admin/ExamFacultyBridge';
 import { HallTicketView, MarksMemoView } from '@/components/ui/PrintableDocs';
 import {
   ActionTile,
@@ -132,7 +133,7 @@ const EXAM_STATUS_LABEL: Record<string, string> = {
   ELIGIBLE: 'Eligible',
   APPROVED_OVERRIDE: 'Approved Override',
   ATTENDANCE_SHORTAGE: 'Attendance Shortage',
-  FEE_PENDING: 'Fee Pending',
+  FEE_PENDING: 'Fee Due',
   ATTENDANCE_AND_FEE_BLOCK: 'Attendance & Fee Block',
   REVIEW_REQUIRED: 'Review Required',
   SUBMITTED: 'Submitted',
@@ -187,6 +188,7 @@ const EMPTY_EXAM_STATE: CmsState = {
   internshipRecords: [],
   internshipSupervisors: [],
   internalAssessmentComponents: [],
+  internalAssessmentEntries: [],
   internalAssessmentResults: [],
   assignments: [],
   assignmentRecipients: [],
@@ -209,7 +211,7 @@ const EMPTY_EXAM_STATE: CmsState = {
   certificates: [],
   feeStructures: [],
   studentFeeRecords: [],
-  paymentTransactions: [],
+  transactions: [],
   receipts: [],
   examinations: [],
   examRegistrations: [],
@@ -475,7 +477,7 @@ export default function ExaminationDashboardPage() {
           attendancePct: el.attendancePct,
           requiredPct: (el as { requiredPct?: number }).requiredPct ?? 75,
           feeCleared: el.feeCleared,
-          status: toExamUiStatus(el.status) as 'Eligible' | 'Attendance Shortage' | 'Fee Pending' | 'Approved Override',
+          status: toExamUiStatus(el.status) as 'Eligible' | 'Attendance Shortage' | 'Fee Due' | 'Approved Override',
           condonationStatus: (toExamUiStatus(el.condonationStatus) as 'None' | 'Requested' | 'Approved & Paid' | 'Rejected') || 'None',
           outstandingFeeAmount: Math.round(((el as { outstandingFeePaise?: number }).outstandingFeePaise ?? 0) / 100),
           reasonCode: '',
@@ -663,6 +665,7 @@ export default function ExaminationDashboardPage() {
     { id: 'results', label: 'Results & Approval', icon: <Award className="h-4 w-4" /> },
     { id: 'revaluation', label: 'Revaluation & Recount', icon: <RefreshCw className="h-4 w-4" />, badge: (state.revaluationRequests ?? []).filter((r) => r.status === 'Pending' || r.status === 'Paid' || r.status === 'Approved').length || undefined },
     { id: 'supplementary', label: 'Supplementary', icon: <RefreshCw className="h-4 w-4" /> },
+    { id: 'facultyops', label: 'Evaluator & Invigilation', icon: <Users className="h-4 w-4" /> },
     { id: 'reports', label: 'Exam Reports', icon: <BarChart3 className="h-4 w-4" /> },
   ];
 
@@ -2825,6 +2828,9 @@ export default function ExaminationDashboardPage() {
           </div>
         );
       })()}
+
+      {/* EVALUATOR & INVIGILATION BRIDGE */}
+      {tab === 'facultyops' && <ExamFacultyBridge onToast={setToast} />}
 
       {/* PREVIEW MODALS */}
       <Modal open={!!ticketPreview} onClose={() => setTicketPreview(null)} title="Hall Ticket Preview" maxWidth="max-w-2xl">

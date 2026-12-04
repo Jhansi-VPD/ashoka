@@ -1,10 +1,33 @@
-import { Controller, Get, Header, Module, Query, Res } from '@nestjs/common';
+import { Body, Controller, Get, Header, Module, NotFoundException, Param, Post, Query, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ExamType, UserRole } from '@prisma/client';
+import { IsIn, IsOptional, IsString } from 'class-validator';
 import { Response } from 'express';
-import { Roles } from '../auth/decorators';
+import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { toCsv } from '../common/domain.util';
+import { buildPdfDocument } from '../common/pdf.util';
 import { PrismaService } from '../prisma/prisma.service';
+
+class GenerateFacultyReportDto {
+  @IsIn([
+    'ATTENDANCE_REPORT',
+    'MARKS_SHEET',
+    'ASSESSMENT_RESULT',
+    'EVALUATION_SUMMARY',
+    'INVIGILATION_ORDER',
+    'SEATING_ATTENDANCE',
+    'CLASS_PERFORMANCE',
+  ])
+  reportType!: string;
+
+  @IsIn(['PDF', 'EXCEL', 'CSV'])
+  format!: 'PDF' | 'EXCEL' | 'CSV';
+
+  @IsOptional() @IsString() subjectId?: string;
+  @IsOptional() @IsString() batchId?: string;
+  @IsOptional() @IsString() assessmentId?: string;
+  @IsOptional() @IsString() dutyId?: string;
+}
 
 @ApiTags('Reports')
 @ApiBearerAuth()
@@ -348,6 +371,223 @@ export class ReportsController {
       ]),
       data
     );
+  }
+
+  @Roles(UserRole.FACULTY)
+  @Get('faculty/history')
+  async facultyReportHistory(@CurrentUser() user: AuthUser) {
+    return this.prisma.reportHistory.findMany({
+      where: { userId: user.id },
+      orderBy: { generatedAt: 'desc' },
+      take: 30,
+    });
+  }
+
+  private async buildFacultyReportPayload(user: AuthUser, dto: GenerateFacultyReportDto) {
+    if (!user.facultyId) throw new NotFoundException('Faculty profile not linked');
+    const fid = user.facultyId;
+    let title = 'Faculty Report';
+    let headers: string[] = [];
+    let rows: (string | number | boolean | null | undefined)[][] = [];
+
+    if (dto.reportType === 'ATTENDANCE_REPORT') {
+      title = 'Subject Attendance Report';
+      headers = ['Date', 'Period', 'Subject', 'Batch', 'Present', 'Absent', 'Status'];
+      const sessions = await this.prisma.attendanceSession.findMany({
+        where: { facultyId: fid, ...(dto.subjectId ? { subjectId: dto.subjectId } : {}), ...(dto.batchId ? { batchId: dto.batchId } : {}) },
+        include: { subject: true, batch: true, records: true },
+        orderBy: { date: 'desc' },
+      });
+      rows = sessions.map((s) => [
+        s.date,
+        s.period,
+        `${s.subject.code} - ${s.subject.name}`,
+        s.batch.name,
+        s.records.filter((r) => r.status === 'PRESENT' || r.status === 'LATE' || r.status === 'ON_DUTY').length,
+        s.records.filter((r) => r.status === 'ABSENT').length,
+        s.status,
+      ]);
+    } else if (dto.reportType === 'MARKS_SHEET' || dto.reportType === 'ASSESSMENT_RESULT') {
+      title = dto.reportType === 'MARKS_SHEET' ? 'Consolidated Marks Sheet' : 'Assessment-Wise Result';
+      headers = ['Roll No', 'Student', 'Assessment', 'Subject', 'Marks', 'Max', 'Grade', 'Status'];
+      const marks = await this.prisma.assessmentMark.findMany({
+        where: {
+          assessment: {
+            facultyId: fid,
+            ...(dto.assessmentId ? { id: dto.assessmentId } : {}),
+            ...(dto.subjectId ? { subjectId: dto.subjectId } : {}),
+            ...(dto.batchId ? { batchId: dto.batchId } : {}),
+          },
+        },
+        include: { student: true, assessment: { include: { subject: true } } },
+        orderBy: { student: { rollNumber: 'asc' } },
+      });
+      rows = marks.map((m) => [
+        m.student.rollNumber,
+        m.student.name,
+        m.assessment.title,
+        m.assessment.subject.code,
+        m.isAbsent ? 'AB' : m.marksObtained ?? 0,
+        m.assessment.maxMarks,
+        m.grade ?? '-',
+        m.status,
+      ]);
+    } else if (dto.reportType === 'EVALUATION_SUMMARY') {
+      title = 'Examination Script Evaluation Summary';
+      headers = ['Exam', 'Subject', 'Role', 'Total Scripts', 'Evaluated', 'Deadline', 'Status'];
+      const batches = await this.prisma.evaluationBatch.findMany({
+        where: { facultyId: fid },
+        include: { exam: true, subject: true, scripts: true },
+      });
+      rows = batches.map((b) => [
+        b.exam.name,
+        `${b.subject.code} - ${b.subject.name}`,
+        b.role,
+        b.scripts.length || b.scriptCount,
+        b.scripts.filter((s) => s.status !== 'PENDING' && s.totalMarks !== null).length,
+        b.deadline,
+        b.status,
+      ]);
+    } else if (dto.reportType === 'INVIGILATION_ORDER') {
+      title = 'Invigilation Duty Order Roster';
+      headers = ['Exam', 'Date', 'Shift', 'Room', 'Role', 'Status'];
+      const duties = await this.prisma.invigilationDuty.findMany({
+        where: { facultyId: fid, ...(dto.dutyId ? { id: dto.dutyId } : {}) },
+        include: { exam: true, room: true },
+        orderBy: { date: 'asc' },
+      });
+      rows = duties.map((d) => [d.exam.name, d.date, d.shift, d.room.roomNumber, d.role, d.status]);
+    } else if (dto.reportType === 'SEATING_ATTENDANCE') {
+      title = 'Exam Room Seating & Hall Attendance Sheet';
+      headers = ['Exam', 'Room', 'Seat', 'Roll No', 'Student', 'Hall Status'];
+      const duties = await this.prisma.invigilationDuty.findMany({
+        where: { facultyId: fid, ...(dto.dutyId ? { id: dto.dutyId } : {}) },
+      });
+      const roomIds = duties.map((d) => d.roomId);
+      const allocs = await this.prisma.seatingAllocation.findMany({
+        where: { roomId: { in: roomIds.length ? roomIds : ['__none__'] } },
+        include: { exam: true, room: true, student: true },
+        orderBy: { seatNumber: 'asc' },
+      });
+      const att = await this.prisma.examCandidateAttendance.findMany({
+        where: { roomId: { in: roomIds.length ? roomIds : ['__none__'] } },
+      });
+      const attMap = new Map(att.map((a) => [`${a.slotId}:${a.studentId}`, a.status]));
+      rows = allocs.map((a) => [
+        a.exam.name,
+        a.room.roomNumber,
+        a.seatNumber,
+        a.student.rollNumber,
+        a.student.name,
+        attMap.get(`${a.slotId}:${a.studentId}`) ?? 'PENDING',
+      ]);
+    } else {
+      title = 'Class Performance Summary';
+      headers = ['Subject', 'Assessment', 'Students', 'Average %', 'Highest', 'Lowest', 'Pass %'];
+      const assessments = await this.prisma.assessment.findMany({
+        where: { facultyId: fid, ...(dto.subjectId ? { subjectId: dto.subjectId } : {}) },
+        include: { subject: true, marks: true },
+      });
+      rows = assessments.map((a) => {
+        const vals = a.marks.filter((m) => m.marksObtained !== null && !m.isAbsent).map((m) => m.marksObtained!);
+        const avg = vals.length ? Math.round((vals.reduce((x, y) => x + y, 0) / vals.length / a.maxMarks) * 1000) / 10 : 0;
+        const passPct = a.marks.length ? Math.round((a.marks.filter((m) => m.passed).length / a.marks.length) * 1000) / 10 : 0;
+        return [
+          a.subject.code,
+          a.title,
+          a.marks.length,
+          avg,
+          vals.length ? Math.max(...vals) : 0,
+          vals.length ? Math.min(...vals) : 0,
+          passPct,
+        ];
+      });
+    }
+
+    return { title, headers, rows };
+  }
+
+  @Roles(UserRole.FACULTY)
+  @Post('faculty/generate')
+  async generateFacultyReport(@CurrentUser() user: AuthUser, @Body() dto: GenerateFacultyReportDto) {
+    const { title, headers, rows } = await this.buildFacultyReportPayload(user, dto);
+    const history = await this.prisma.reportHistory.create({
+      data: {
+        userId: user.id,
+        facultyId: user.facultyId || null,
+        reportType: dto.reportType,
+        title,
+        format: dto.format,
+        parameters: {
+          subjectId: dto.subjectId || null,
+          batchId: dto.batchId || null,
+          assessmentId: dto.assessmentId || null,
+          dutyId: dto.dutyId || null,
+        },
+        rowCount: rows.length,
+      },
+    });
+
+    const csvText = toCsv(headers, rows);
+    const pdfBuf = buildPdfDocument({
+      title: `ASHOKA CMS — ${title.toUpperCase()}`,
+      subtitle: `Generated by ${user.name} on ${new Date().toISOString().slice(0, 10)}`,
+      sections: [
+        {
+          heading: 'Report Data',
+          table: {
+            headers,
+            rows: rows.map((r) => r.map((c) => String(c ?? ''))),
+          },
+        },
+      ],
+      footerNote: 'Ashoka Institute of Technology & Management · Faculty Workspace',
+    });
+
+    return {
+      history,
+      title,
+      headers,
+      rows,
+      csv: csvText,
+      pdfBase64: pdfBuf.toString('base64'),
+    };
+  }
+
+  @Roles(UserRole.FACULTY)
+  @Get('faculty/:historyId/download')
+  async downloadReportHistory(
+    @CurrentUser() user: AuthUser,
+    @Param('historyId') historyId: string,
+    @Res() res: Response
+  ) {
+    const rec = await this.prisma.reportHistory.findUnique({ where: { id: historyId } });
+    if (!rec || rec.userId !== user.id) throw new NotFoundException('Report record not found');
+    const params = (rec.parameters ?? {}) as Record<string, string | undefined>;
+    const { title, headers, rows } = await this.buildFacultyReportPayload(user, {
+      reportType: rec.reportType,
+      format: rec.format as 'PDF' | 'EXCEL' | 'CSV',
+      subjectId: params.subjectId,
+      batchId: params.batchId,
+      assessmentId: params.assessmentId,
+      dutyId: params.dutyId,
+    });
+
+    if (rec.format === 'PDF') {
+      const pdfBuf = buildPdfDocument({
+        title: `ASHOKA CMS — ${title.toUpperCase()}`,
+        subtitle: `Re-downloaded by ${user.name}`,
+        sections: [{ heading: 'Report Data', table: { headers, rows: rows.map((r) => r.map((c) => String(c ?? ''))) } }],
+      });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${rec.reportType.toLowerCase()}.pdf"`);
+      return res.send(pdfBuf);
+    }
+
+    const csvText = toCsv(headers, rows);
+    res.setHeader('Content-Type', rec.format === 'EXCEL' ? 'application/vnd.ms-excel' : 'text/csv');
+    res.setHeader('Content-Disposition', `attachment; filename="${rec.reportType.toLowerCase()}.${rec.format === 'EXCEL' ? 'xls' : 'csv'}"`);
+    return res.send(csvText);
   }
 }
 

@@ -29,12 +29,14 @@ export class AuthService {
     return createHash('sha256').update(raw).digest('hex');
   }
 
-  private async issueRefreshToken(userId: string): Promise<string> {
+  private async issueRefreshToken(userId: string, meta?: { userAgent?: string; ipAddress?: string }): Promise<string> {
     const raw = randomBytes(48).toString('hex');
     await this.prisma.refreshToken.create({
       data: {
         userId,
         tokenHash: this.hashToken(raw),
+        userAgent: meta?.userAgent,
+        ipAddress: meta?.ipAddress,
         expiresAt: new Date(Date.now() + REFRESH_TOKEN_MAX_AGE_MS),
       },
     });
@@ -53,7 +55,7 @@ export class AuthService {
     return attempts;
   }
 
-  async login(email: string, password: string) {
+  async login(email: string, password: string, meta?: { userAgent?: string; ipAddress?: string }) {
     const key = email.trim().toLowerCase();
     const attempts = this.assertLoginAllowed(key);
 
@@ -61,7 +63,7 @@ export class AuthService {
       where: { email: key },
       include: {
         student: { select: { id: true, rollNumber: true } },
-        faculty: { select: { id: true, facultyCode: true } },
+        faculty: { select: { id: true, facultyCode: true, isDepartmentHead: true, departmentId: true } },
       },
     });
     const valid = user && user.active ? await bcrypt.compare(password, user.passwordHash) : false;
@@ -76,7 +78,7 @@ export class AuthService {
       sub: user.id,
       role: user.role,
     });
-    const refreshToken = await this.issueRefreshToken(user.id);
+    const refreshToken = await this.issueRefreshToken(user.id, meta);
 
     await this.audit.log({
       actorId: user.id,
@@ -86,6 +88,7 @@ export class AuthService {
       module: 'Auth',
       entityId: user.id,
       details: `Authenticated ${user.email}`,
+      ipAddress: meta?.ipAddress,
     });
 
     return {
@@ -100,6 +103,8 @@ export class AuthService {
         permissions: user.permissions,
         studentId: user.student?.id ?? null,
         facultyId: user.faculty?.id ?? null,
+        isDepartmentHead: user.faculty?.isDepartmentHead ?? false,
+        departmentId: user.faculty?.departmentId ?? null,
       },
     };
   }
@@ -190,5 +195,21 @@ export class AuthService {
       details: `${user.email} updated their password`,
     });
     return { ok: true, message: 'Password updated successfully' };
+  }
+
+  async listSessions(userId: string) {
+    return this.prisma.refreshToken.findMany({
+      where: { userId, revokedAt: null, expiresAt: { gt: new Date() } },
+      select: { id: true, userAgent: true, ipAddress: true, createdAt: true, expiresAt: true },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async revokeSessionById(userId: string, sessionId: string) {
+    await this.prisma.refreshToken.updateMany({
+      where: { id: sessionId, userId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    return { ok: true };
   }
 }

@@ -16,7 +16,7 @@ import { roleDashboardPath, useCms } from '@/context/CmsContext';
 
 const ROLE_CARDS = [
   { role: 'Student', email: 'student@ashoka.edu', pass: 'Student@123', desc: 'Attendance, exam registration, hall tickets, results & fees' },
-  { role: 'Faculty', email: 'faculty@ashoka.edu', pass: 'Faculty@123', desc: 'Assigned subjects, attendance register, corrections & docs' },
+  { role: 'Faculty', email: 'faculty@ashoka.edu', pass: 'Faculty@123', desc: 'Assigned subjects, syllabus, attendance, assessments, marks & exam duties' },
   { role: 'Examination & Results', email: 'exam@ashoka.edu', pass: 'Exam@123', desc: 'Exam setup, eligibility, seating, hall tickets & results' },
   { role: 'Accounts', email: 'accounts@ashoka.edu', pass: 'Accounts@123', desc: 'Fee structures, transactions, reconciliation & receipts' },
   { role: 'Admin', email: 'admin@ashoka.edu', pass: 'Admin@123', desc: 'Academic config, allocations, approvals, users & settings' },

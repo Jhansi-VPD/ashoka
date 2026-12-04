@@ -3,13 +3,16 @@ import {
   Body,
   ConflictException,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   Module,
   NotFoundException,
   Param,
   Post,
+  Put,
   Query,
+  Req,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import {
@@ -22,16 +25,58 @@ import {
   RevaluationType,
   UserRole,
 } from '@prisma/client';
-import { IsArray, IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, IsString, Max, Min, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, Max, Min, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
+import type { Request } from 'express';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
 import { computeCombinedSubjectMarks, computeGrade, computeGradePoint, computeWeightedSgpa } from '../common/domain.util';
 import { buildPdfDocument } from '../common/pdf.util';
-import { getGradeBands, getRevaluationFeePaise, getRevaluationWindowDays } from '../common/settings.util';
+import { getGradeBands, getRevaluationDiffThreshold, getRevaluationFeePaise, getRevaluationWindowDays } from '../common/settings.util';
 import { StorageService } from '../common/storage.module';
 import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
+
+class AuthorizeFacultyExamDto {
+  @IsString() subjectId!: string;
+  @IsString() facultyId!: string;
+  @IsOptional() @IsString() batchId?: string;
+}
+
+class FacultyExamMarkRowDto {
+  @IsString() studentId!: string;
+  @IsNumber() @Min(0) marksObtained!: number;
+  @IsOptional() @IsBoolean() isAbsent?: boolean;
+  @IsOptional() @IsBoolean() isMalpractice?: boolean;
+  @IsOptional() @IsBoolean() isWithheld?: boolean;
+  @IsOptional() @IsString() remarks?: string;
+}
+
+class SaveFacultyExamMarksDto {
+  @IsString() subjectId!: string;
+  @IsOptional() @IsString() batchId?: string;
+  @IsArray() @ValidateNested({ each: true }) @Type(() => FacultyExamMarkRowDto) rows!: FacultyExamMarkRowDto[];
+}
+
+class AssignRevaluationDto {
+  @IsString() facultyId!: string;
+  @IsOptional() @IsString() deadline?: string;
+}
+
+class FacultyRevalSubmitDto {
+  @IsNumber() @Min(0) revisedMarks!: number;
+  @IsString() remarks!: string;
+  @IsOptional() questionBreakdown?: unknown;
+}
+
+class AdminVerificationDecisionDto {
+  @IsIn(['ASSESSMENT', 'EXAM']) targetType!: 'ASSESSMENT' | 'EXAM';
+  @IsString() targetId!: string; // assessmentId or examId
+  @IsString() subjectId!: string;
+  @IsOptional() @IsString() batchId?: string;
+  @IsIn(['VERIFIED', 'APPROVED', 'REJECTED', 'SENT_BACK']) action!: 'VERIFIED' | 'APPROVED' | 'REJECTED' | 'SENT_BACK';
+  @IsOptional() @IsString() comment?: string;
+}
 
 class EnterMarkDto {
   @IsString() studentId!: string;
@@ -1206,6 +1251,720 @@ export class ResultsController {
       await this.dispatcher.dispatch(completeNotificationId);
     }
     return this.prisma.revaluationRequest.findUnique({ where: { id }, include: { subject: true, examination: true, feeRecord: true } });
+  }
+
+  // Faculty External Exam Marks Authorization & Entry
+  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Get('examinations/:id/faculty-authorizations')
+  listExamAuthorizations(@Param('id') examId: string) {
+    return this.prisma.examFacultyAuthorization.findMany({
+      where: { examId },
+      include: {
+        faculty: { select: { id: true, name: true, facultyCode: true } },
+        subject: { select: { id: true, code: true, name: true } },
+        batch: { select: { id: true, name: true } },
+      },
+    });
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Post('examinations/:id/faculty-authorizations')
+  async authorizeFacultyForExam(
+    @CurrentUser() user: AuthUser,
+    @Param('id') examId: string,
+    @Body() dto: AuthorizeFacultyExamDto,
+    @Req() req: Request
+  ) {
+    const auth = await this.prisma.examFacultyAuthorization.upsert({
+      where: { examId_subjectId_facultyId: { examId, subjectId: dto.subjectId, facultyId: dto.facultyId } },
+      update: { batchId: dto.batchId || null, authorizedBy: user.name },
+      create: { examId, subjectId: dto.subjectId, batchId: dto.batchId || null, facultyId: dto.facultyId, authorizedBy: user.name },
+      include: { faculty: true, subject: true },
+    });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'AUTHORIZE_FACULTY_EXAM_MARKS',
+      module: 'Results',
+      entityId: auth.id,
+      details: `Authorized ${auth.faculty.name} for external marks entry on ${auth.subject.code}`,
+      ipAddress: req.ip || '127.0.0.1',
+    });
+    return auth;
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Delete('examinations/:id/faculty-authorizations/:authId')
+  revokeExamAuthorization(@Param('authId') authId: string) {
+    return this.prisma.examFacultyAuthorization.delete({ where: { id: authId } });
+  }
+
+  @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Get('examinations/:id/exam-marks-sheet')
+  async getExamMarksSheet(
+    @CurrentUser() user: AuthUser,
+    @Param('id') examId: string,
+    @Query('subjectId') subjectId: string,
+    @Query('batchId') batchId?: string
+  ) {
+    if (!subjectId) throw new BadRequestException('subjectId is required');
+    if (user.role === UserRole.FACULTY) {
+      if (!user.facultyId) throw new NotFoundException('Faculty profile not linked');
+      const auth = await this.prisma.examFacultyAuthorization.findUnique({
+        where: { examId_subjectId_facultyId: { examId, subjectId, facultyId: user.facultyId } },
+      });
+      if (!auth) throw new ForbiddenException('You are not authorized by Admin to enter marks for this exam session');
+    }
+
+    const [exam, subject, students, marks, bands] = await Promise.all([
+      this.prisma.examination.findUnique({ where: { id: examId } }),
+      this.prisma.subject.findUnique({ where: { id: subjectId } }),
+      this.prisma.student.findMany({
+        where: {
+          status: 'ACTIVE',
+          ...(batchId ? { batchId } : {}),
+          subjectEnrolments: { some: { subjectId, active: true } },
+        },
+        select: { id: true, rollNumber: true, name: true, batchId: true },
+        orderBy: { rollNumber: 'asc' },
+      }),
+      this.prisma.marksRecord.findMany({ where: { examId, subjectId } }),
+      getGradeBands(this.prisma),
+    ]);
+    if (!exam || !subject) throw new NotFoundException('Exam or subject not found');
+
+    const byStu = new Map(marks.map((m) => [m.studentId, m]));
+    const rows = students.map((s) => {
+      const m = byStu.get(s.id);
+      return {
+        studentId: s.id,
+        rollNumber: s.rollNumber,
+        name: s.name,
+        marksObtained: m?.marksObtained ?? null,
+        isAbsent: m?.resultCase === 'ABSENT',
+        isMalpractice: m?.malpracticeFlag ?? false,
+        isWithheld: m?.withheldFlag ?? m?.resultCase === 'WITHHELD',
+        remarks: m?.remarks ?? '',
+        grade: m?.grade ?? '',
+        passed: m?.passed ?? false,
+        status: m?.status ?? 'DRAFT',
+      };
+    });
+
+    return { exam, subject, rows, gradeBands: bands };
+  }
+
+  @Roles(UserRole.FACULTY, UserRole.EXAMINATION)
+  @Put('examinations/:id/faculty-marks')
+  async saveFacultyExamMarks(
+    @CurrentUser() user: AuthUser,
+    @Param('id') examId: string,
+    @Body() dto: SaveFacultyExamMarksDto,
+    @Req() req: Request
+  ) {
+    if (user.role === UserRole.FACULTY) {
+      if (!user.facultyId) throw new NotFoundException('Faculty profile not linked');
+      const auth = await this.prisma.examFacultyAuthorization.findUnique({
+        where: { examId_subjectId_facultyId: { examId, subjectId: dto.subjectId, facultyId: user.facultyId } },
+      });
+      if (!auth) throw new ForbiddenException('Not authorized by Admin for this exam session');
+    }
+    const sub = await this.prisma.subject.findUnique({ where: { id: dto.subjectId } });
+    if (!sub) throw new NotFoundException('Subject not found');
+    const bands = await getGradeBands(this.prisma);
+
+    for (const row of dto.rows) {
+      const existing = await this.prisma.marksRecord.findUnique({
+        where: { examId_studentId_subjectId: { examId, studentId: row.studentId, subjectId: dto.subjectId } },
+      });
+      if (existing && existing.status !== MarksWorkflowStatus.DRAFT && existing.status !== MarksWorkflowStatus.SENT_BACK) {
+        throw new ConflictException('Submitted marks are locked; use correction request workflow');
+      }
+      const hasFlag = Boolean(row.isAbsent || row.isMalpractice || row.isWithheld);
+      if (!hasFlag && (row.marksObtained < 0 || row.marksObtained > sub.maxMarks)) {
+        throw new BadRequestException(`Marks must be between 0 and ${sub.maxMarks}`);
+      }
+      const val = hasFlag ? 0 : Math.round(row.marksObtained);
+      const rCase = row.isAbsent ? 'ABSENT' : row.isWithheld ? 'WITHHELD' : 'PRESENT';
+      const { grade, passed } = hasFlag
+        ? { grade: row.isAbsent ? 'AB' : row.isMalpractice ? 'MP' : 'WH', passed: false }
+        : computeGrade(val, sub.maxMarks, bands);
+
+      await this.prisma.marksRecord.upsert({
+        where: { examId_studentId_subjectId: { examId, studentId: row.studentId, subjectId: dto.subjectId } },
+        update: {
+          marksObtained: val,
+          maxMarks: sub.maxMarks,
+          grade,
+          passed,
+          resultCase: rCase,
+          malpracticeFlag: Boolean(row.isMalpractice),
+          withheldFlag: Boolean(row.isWithheld),
+          remarks: row.remarks?.trim() || null,
+          batchId: dto.batchId || null,
+          enteredByFacultyId: user.facultyId || null,
+          enteredByName: user.name,
+          status: MarksWorkflowStatus.DRAFT,
+        },
+        create: {
+          examId,
+          studentId: row.studentId,
+          subjectId: dto.subjectId,
+          batchId: dto.batchId || null,
+          enteredByFacultyId: user.facultyId || null,
+          enteredByName: user.name,
+          marksObtained: val,
+          maxMarks: sub.maxMarks,
+          grade,
+          passed,
+          resultCase: rCase,
+          malpracticeFlag: Boolean(row.isMalpractice),
+          withheldFlag: Boolean(row.isWithheld),
+          remarks: row.remarks?.trim() || null,
+          status: MarksWorkflowStatus.DRAFT,
+        },
+      });
+    }
+
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'SAVE_EXAM_MARKS_DRAFT',
+      module: 'MarksEntry',
+      entityId: examId,
+      details: `Saved draft exam marks for ${dto.rows.length} students on ${sub.code}`,
+      ipAddress: req.ip || '127.0.0.1',
+    });
+
+    return { ok: true, count: dto.rows.length };
+  }
+
+  @Roles(UserRole.FACULTY, UserRole.EXAMINATION)
+  @Post('examinations/:id/faculty-marks/submit')
+  async submitFacultyExamMarks(
+    @CurrentUser() user: AuthUser,
+    @Param('id') examId: string,
+    @Body('subjectId') subjectId: string,
+    @Req() req: Request
+  ) {
+    if (!subjectId) throw new BadRequestException('subjectId is required');
+    if (user.role === UserRole.FACULTY) {
+      if (!user.facultyId) throw new NotFoundException('Faculty profile not linked');
+      const auth = await this.prisma.examFacultyAuthorization.findUnique({
+        where: { examId_subjectId_facultyId: { examId, subjectId, facultyId: user.facultyId } },
+      });
+      if (!auth) throw new ForbiddenException('Not authorized for this exam session');
+    }
+
+    const updated = await this.prisma.marksRecord.updateMany({
+      where: { examId, subjectId, status: { in: [MarksWorkflowStatus.DRAFT, MarksWorkflowStatus.SENT_BACK] } },
+      data: { status: MarksWorkflowStatus.SUBMITTED },
+    });
+
+    await this.prisma.notification.create({
+      data: {
+        title: 'Exam Marks Submitted to Admin Review Queue',
+        message: `${user.name} submitted ${updated.count} exam marks record(s) for Admin & Examination verification and approval.`,
+        type: NotificationType.EXAM,
+        targetRoles: [UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN],
+        createdBy: user.name,
+      },
+    });
+
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'SUBMIT_EXAM_MARKS',
+      module: 'MarksEntry',
+      entityId: examId,
+      details: `Submitted ${updated.count} marks records for subject ${subjectId}`,
+      oldValue: 'DRAFT',
+      newValue: 'SUBMITTED',
+      ipAddress: req.ip || '127.0.0.1',
+    });
+
+    return { ok: true, count: updated.count };
+  }
+
+  // Admin / Examination Review Queue (combines MarksRecord, AssessmentMark submissions, and Verification logs)
+  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Get('results/review-queue')
+  async reviewQueue() {
+    const [examMarks, assessments, verifications, correctionRequests] = await Promise.all([
+      this.prisma.marksRecord.findMany({
+        include: {
+          exam: { select: { id: true, name: true } },
+          student: { select: { id: true, rollNumber: true, name: true } },
+          subject: { select: { id: true, code: true, name: true } },
+        },
+        orderBy: [{ status: 'asc' }],
+      }),
+      this.prisma.assessment.findMany({
+        where: { status: { in: ['MARKS_ENTERED', 'LOCKED'] } },
+        include: {
+          faculty: { select: { id: true, name: true, facultyCode: true } },
+          subject: { select: { id: true, code: true, name: true } },
+          batch: { select: { id: true, name: true } },
+          marks: { include: { student: { select: { rollNumber: true, name: true } } } },
+        },
+        orderBy: { updatedAt: 'desc' },
+      }),
+      this.prisma.resultVerificationLog.findMany({
+        include: {
+          subject: { select: { code: true, name: true } },
+          decidedBy: { select: { name: true, facultyCode: true } },
+        },
+        orderBy: { decidedAt: 'desc' },
+        take: 30,
+      }),
+      this.prisma.marksCorrectionRequest.findMany({
+        include: {
+          student: { select: { rollNumber: true, name: true } },
+          subject: { select: { code: true, name: true } },
+          faculty: { select: { name: true } },
+          assessment: { select: { title: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
+    return { examMarks, assessments, verifications, correctionRequests };
+  }
+
+  // Revaluation Assignment (Admin -> Faculty) & Faculty Revaluation Submission
+  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Post('results/revaluation/:id/assign')
+  async assignRevaluationToFaculty(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: AssignRevaluationDto,
+    @Req() req: Request
+  ) {
+    const existing = await this.prisma.revaluationRequest.findUnique({
+      where: { id },
+      include: { subject: true, examination: true },
+    });
+    if (!existing) throw new NotFoundException('Revaluation request not found');
+
+    const faculty = await this.prisma.faculty.findUnique({ where: { id: dto.facultyId } });
+    if (!faculty) throw new NotFoundException('Faculty not found');
+
+    const updated = await this.prisma.revaluationRequest.update({
+      where: { id },
+      data: {
+        assignedFacultyId: faculty.id,
+        assignedAt: new Date(),
+        revaluationDeadline: dto.deadline || existing.revaluationDeadline || '2026-12-28',
+        status: 'Assigned',
+      },
+      include: { subject: true, examination: true, assignedFaculty: { select: { id: true, name: true, facultyCode: true } } },
+    });
+
+    await this.prisma.notification.create({
+      data: {
+        title: `Revaluation Assigned: ${existing.subject.code}`,
+        message: `You have been assigned a ${existing.type} request for ${existing.subject.code} (${existing.examination.name}). Deadline: ${updated.revaluationDeadline}.`,
+        type: NotificationType.EXAM,
+        targetRoles: [UserRole.FACULTY],
+        targetFacultyIds: [faculty.id],
+        createdBy: user.name,
+      },
+    });
+
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'ASSIGN_REVALUATION',
+      module: 'Results',
+      entityId: id,
+      details: `Assigned revaluation ${id} (${existing.subject.code}) to ${faculty.name}`,
+      oldValue: existing.status,
+      newValue: `Assigned:${faculty.facultyCode}`,
+      ipAddress: req.ip || '127.0.0.1',
+    });
+
+    return updated;
+  }
+
+  @Roles(UserRole.FACULTY)
+  @Get('faculty/revaluations')
+  async listMyRevaluations(@CurrentUser() user: AuthUser) {
+    if (!user.facultyId) throw new NotFoundException('Faculty profile not linked');
+    const [requests, threshold] = await Promise.all([
+      this.prisma.revaluationRequest.findMany({
+        where: { assignedFacultyId: user.facultyId },
+        include: {
+          subject: { select: { id: true, code: true, name: true, maxMarks: true } },
+          examination: { select: { id: true, name: true, type: true } },
+        },
+        orderBy: { requestedAt: 'desc' },
+      }),
+      getRevaluationDiffThreshold(this.prisma),
+    ]);
+
+    // Anonymize student identity completely!
+    return {
+      threshold,
+      requests: requests.map((r, idx) => ({
+        id: r.id,
+        anonymizedRef: `REV-${r.subject.code}-${r.id.slice(0, 6).toUpperCase()}`,
+        sequence: idx + 1,
+        type: r.type,
+        subject: r.subject,
+        examination: r.examination,
+        originalMarks: r.originalMarks,
+        revisedMarks: r.revisedMarks,
+        revisedGrade: r.revisedGrade,
+        deadline: r.revaluationDeadline,
+        status: r.status,
+        reason: r.reason,
+        reviewRemarks: r.reviewRemarks,
+        questionBreakdown: r.questionBreakdown,
+        marksDiffAlert: r.marksDiffAlert,
+        requestedAt: r.requestedAt,
+        completedAt: r.completedAt,
+      })),
+    };
+  }
+
+  @Roles(UserRole.FACULTY)
+  @Post('faculty/revaluations/:id/submit')
+  async submitFacultyRevaluation(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: FacultyRevalSubmitDto,
+    @Req() req: Request
+  ) {
+    if (!user.facultyId) throw new NotFoundException('Faculty profile not linked');
+    const existing = await this.prisma.revaluationRequest.findUnique({
+      where: { id },
+      include: { subject: true, examination: true },
+    });
+    if (!existing) throw new NotFoundException('Revaluation request not found');
+    if (existing.assignedFacultyId !== user.facultyId) {
+      throw new ForbiddenException('Not assigned to this revaluation request');
+    }
+    if (!dto.remarks?.trim()) {
+      throw new BadRequestException('Mandatory remarks are required before submitting revaluation');
+    }
+    const max = existing.subject.maxMarks || 100;
+    if (dto.revisedMarks < 0 || dto.revisedMarks > max) {
+      throw new BadRequestException(`Revised marks must be between 0 and ${max}`);
+    }
+
+    const [bands, threshold] = await Promise.all([
+      getGradeBands(this.prisma),
+      getRevaluationDiffThreshold(this.prisma),
+    ]);
+    const diff = Math.abs(dto.revisedMarks - existing.originalMarks);
+    const marksDiffAlert = diff >= threshold;
+    const { grade } = computeGrade(Math.round(dto.revisedMarks), max, bands);
+
+    const updated = await this.prisma.revaluationRequest.update({
+      where: { id },
+      data: {
+        revisedMarks: Math.round(dto.revisedMarks),
+        revisedGrade: grade,
+        reviewRemarks: dto.remarks.trim(),
+        reviewedBy: user.name,
+        questionBreakdown: dto.questionBreakdown ? (dto.questionBreakdown as object) : undefined,
+        marksDiffAlert,
+        status: 'Approved', // Moves into Admin final approval/completion ready state
+        completedAt: new Date(),
+      },
+    });
+
+    await this.prisma.notification.create({
+      data: {
+        title: `Revaluation Submitted: ${existing.subject.code}${marksDiffAlert ? ' (Threshold Alert)' : ''}`,
+        message: `${user.name} submitted revaluation for ${existing.subject.code} (${existing.originalMarks} -> ${Math.round(dto.revisedMarks)}).${marksDiffAlert ? ` Difference >= ${threshold} marks!` : ''}`,
+        type: NotificationType.EXAM,
+        targetRoles: [UserRole.EXAMINATION, UserRole.SUPER_ADMIN, UserRole.COLLEGE_ADMIN],
+        createdBy: user.name,
+      },
+    });
+
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'SUBMIT_REVALUATION',
+      module: 'Results',
+      entityId: id,
+      details: `Faculty revaluation submitted for ${existing.subject.code}: ${existing.originalMarks} -> ${Math.round(dto.revisedMarks)} (alert: ${marksDiffAlert}). Remarks: ${dto.remarks}`,
+      oldValue: String(existing.originalMarks),
+      newValue: String(Math.round(dto.revisedMarks)),
+      ipAddress: req.ip || '127.0.0.1',
+    });
+
+    return { ...updated, marksDiffAlert, threshold };
+  }
+
+  // Admin & Examination Result Verification & Approval Queue (replaces HOD verification)
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Get('results/verifications')
+  async listAdminVerifications(@Query('departmentId') departmentId?: string) {
+    const [departments, assessments, examMarks, history] = await Promise.all([
+      this.prisma.department.findMany({ orderBy: { code: 'asc' } }),
+      this.prisma.assessment.findMany({
+        where: {
+          ...(departmentId && departmentId !== 'ALL' ? { subject: { branch: { departmentId } } } : {}),
+          marks: { some: { status: { in: ['SUBMITTED', 'HOD_VERIFIED', 'SENT_BACK', 'APPROVED', 'REJECTED'] } } },
+        },
+        include: {
+          faculty: { select: { id: true, name: true, facultyCode: true } },
+          subject: { include: { branch: { select: { departmentId: true } } } },
+          batch: { select: { id: true, name: true } },
+          marks: { include: { student: { select: { id: true, rollNumber: true, name: true } } } },
+        },
+        orderBy: { date: 'desc' },
+      }),
+      this.prisma.marksRecord.findMany({
+        where: {
+          ...(departmentId && departmentId !== 'ALL' ? { subject: { branch: { departmentId } } } : {}),
+          status: {
+            in: [
+              MarksWorkflowStatus.SUBMITTED,
+              MarksWorkflowStatus.HOD_VERIFIED,
+              MarksWorkflowStatus.REVIEWED,
+              MarksWorkflowStatus.SENT_BACK,
+              MarksWorkflowStatus.APPROVED,
+            ],
+          },
+        },
+        include: {
+          exam: { select: { id: true, name: true } },
+          subject: { include: { branch: { select: { departmentId: true } } } },
+          batch: { select: { id: true, name: true } },
+          student: { select: { id: true, rollNumber: true, name: true } },
+        },
+      }),
+      this.prisma.resultVerificationLog.findMany({
+        where: departmentId && departmentId !== 'ALL' ? { departmentId } : {},
+        include: {
+          subject: { select: { code: true, name: true } },
+          department: { select: { code: true, name: true } },
+          decidedBy: { select: { name: true, facultyCode: true } },
+        },
+        orderBy: { decidedAt: 'desc' },
+        take: 40,
+      }),
+    ]);
+
+    const assessmentQueue = assessments.map((a) => {
+      const scores = a.marks.filter((m) => m.marksObtained !== null && !m.isAbsent).map((m) => m.marksObtained!);
+      const avg = scores.length ? Math.round((scores.reduce((x, y) => x + y, 0) / scores.length) * 10) / 10 : 0;
+      const missingCount = a.marks.filter((m) => m.marksObtained === null && !m.isAbsent && !m.isMalpractice && !m.isWithheld).length;
+      const absentCount = a.marks.filter((m) => m.isAbsent).length;
+      const outlierCount = scores.filter((s) => Math.abs(s - avg) > a.maxMarks * 0.35).length;
+      const passCount = a.marks.filter((m) => m.passed).length;
+      const pendingCount = a.marks.filter((m) => m.status === 'SUBMITTED').length;
+      const status = pendingCount > 0 ? 'PENDING_VERIFICATION' : a.marks[0]?.status ?? 'VERIFIED';
+
+      return {
+        targetType: 'ASSESSMENT' as const,
+        targetId: a.id,
+        departmentId: a.subject.branch.departmentId,
+        subjectId: a.subjectId,
+        batchId: a.batchId,
+        title: a.title,
+        subjectCode: a.subject.code,
+        subjectName: a.subject.name,
+        batchName: a.batch.name,
+        facultyName: a.faculty.name,
+        totalStudents: a.marks.length,
+        averageScore: avg,
+        maxMarks: a.maxMarks,
+        passRatePct: a.marks.length ? Math.round((passCount / a.marks.length) * 1000) / 10 : 0,
+        anomalies: { missingCount, absentCount, outlierCount },
+        status,
+        rows: a.marks.map((m) => ({
+          rollNumber: m.student.rollNumber,
+          name: m.student.name,
+          marksObtained: m.marksObtained,
+          grade: m.grade,
+          flag: m.isAbsent ? 'AB' : m.isMalpractice ? 'MP' : m.isWithheld ? 'WH' : null,
+          status: m.status,
+        })),
+      };
+    });
+
+    const examGroups = new Map<string, typeof examMarks>();
+    for (const m of examMarks) {
+      const k = `${m.examId}::${m.subjectId}`;
+      const list = examGroups.get(k) ?? [];
+      list.push(m);
+      examGroups.set(k, list);
+    }
+
+    const examQueue = Array.from(examGroups.values()).map((rows) => {
+      const first = rows[0];
+      const scores = rows.filter((r) => r.resultCase === 'PRESENT').map((r) => r.marksObtained);
+      const avg = scores.length ? Math.round((scores.reduce((x, y) => x + y, 0) / scores.length) * 10) / 10 : 0;
+      const absentCount = rows.filter((r) => r.resultCase === 'ABSENT').length;
+      const outlierCount = scores.filter((s) => Math.abs(s - avg) > first.maxMarks * 0.35).length;
+      const passCount = rows.filter((r) => r.grade !== 'F' && r.grade !== 'AB' && r.grade !== 'WH').length;
+      const pendingCount = rows.filter((r) => r.status === MarksWorkflowStatus.SUBMITTED).length;
+
+      return {
+        targetType: 'EXAM' as const,
+        targetId: first.examId,
+        departmentId: first.subject.branch.departmentId,
+        subjectId: first.subjectId,
+        batchId: first.batchId,
+        title: first.exam.name,
+        subjectCode: first.subject.code,
+        subjectName: first.subject.name,
+        batchName: first.batch?.name ?? 'All Enrolled',
+        facultyName: first.enteredByName ?? 'Examination Cell',
+        totalStudents: rows.length,
+        averageScore: avg,
+        maxMarks: first.maxMarks,
+        passRatePct: rows.length ? Math.round((passCount / rows.length) * 1000) / 10 : 0,
+        anomalies: { missingCount: 0, absentCount, outlierCount },
+        status: pendingCount > 0 ? 'PENDING_VERIFICATION' : first.status,
+        rows: rows.map((r) => ({
+          rollNumber: r.student.rollNumber,
+          name: r.student.name,
+          marksObtained: r.marksObtained,
+          grade: r.grade,
+          flag: r.resultCase !== 'PRESENT' ? r.resultCase : null,
+          status: r.status,
+        })),
+      };
+    });
+
+    return {
+      departments,
+      queue: [...examQueue, ...assessmentQueue],
+      history: history.map((h) => ({
+        ...h,
+        decidedByName: h.decidedByName || h.decidedBy?.name || 'Admin',
+      })),
+    };
+  }
+
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Post('results/verifications/decide')
+  async decideAdminVerification(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: AdminVerificationDecisionDto,
+    @Req() req: Request
+  ) {
+    if ((dto.action === 'REJECTED' || dto.action === 'SENT_BACK') && !dto.comment?.trim()) {
+      throw new BadRequestException('A comment is required when rejecting or sending marks back');
+    }
+
+    const subject = await this.prisma.subject.findUnique({
+      where: { id: dto.subjectId },
+      include: { branch: true },
+    });
+    if (!subject) throw new NotFoundException('Subject not found');
+
+    let targetFacultyId: string | null = null;
+    let scopeLabel = subject.code;
+
+    if (dto.targetType === 'ASSESSMENT') {
+      const asgn = await this.prisma.assessment.findUnique({ where: { id: dto.targetId } });
+      if (!asgn) throw new NotFoundException('Assessment not found');
+      targetFacultyId = asgn.facultyId;
+      scopeLabel = `${subject.code} — ${asgn.title}`;
+      const nextStatus =
+        dto.action === 'APPROVED' || dto.action === 'VERIFIED'
+          ? 'APPROVED'
+          : dto.action === 'SENT_BACK'
+          ? 'SENT_BACK'
+          : 'REJECTED';
+      await this.prisma.assessmentMark.updateMany({
+        where: { assessmentId: dto.targetId },
+        data: { status: nextStatus, verifiedBy: user.name, verifiedAt: new Date() },
+      });
+      if (dto.action === 'SENT_BACK') {
+        await this.prisma.assessment.update({ where: { id: dto.targetId }, data: { status: 'CONDUCTED' } });
+      } else if (dto.action === 'APPROVED') {
+        await this.prisma.assessment.update({ where: { id: dto.targetId }, data: { status: 'LOCKED' } });
+      }
+    } else {
+      const nextStatus =
+        dto.action === 'APPROVED'
+          ? MarksWorkflowStatus.APPROVED
+          : dto.action === 'VERIFIED'
+          ? MarksWorkflowStatus.REVIEWED
+          : dto.action === 'SENT_BACK'
+          ? MarksWorkflowStatus.SENT_BACK
+          : MarksWorkflowStatus.DRAFT;
+      const sample = await this.prisma.marksRecord.findFirst({ where: { examId: dto.targetId, subjectId: dto.subjectId } });
+      targetFacultyId = sample?.enteredByFacultyId ?? null;
+      await this.prisma.marksRecord.updateMany({
+        where: { examId: dto.targetId, subjectId: dto.subjectId },
+        data: {
+          status: nextStatus,
+          verifiedBy: user.name,
+          approvedBy: dto.action === 'APPROVED' ? user.name : undefined,
+          hodVerifiedBy: user.name,
+          hodVerifiedAt: new Date(),
+          hodRemarks: dto.comment?.trim() || null,
+        },
+      });
+    }
+
+    const log = await this.prisma.resultVerificationLog.create({
+      data: {
+        examId: dto.targetType === 'EXAM' ? dto.targetId : null,
+        assessmentId: dto.targetType === 'ASSESSMENT' ? dto.targetId : null,
+        departmentId: subject.branch.departmentId,
+        subjectId: dto.subjectId,
+        batchId: dto.batchId || null,
+        scopeLabel,
+        action: dto.action,
+        comment: dto.comment?.trim() || null,
+        decidedByFacultyId: user.facultyId || null,
+        decidedByName: user.name,
+        decidedByRole: user.role,
+      },
+    });
+
+    if (dto.action === 'SENT_BACK' || dto.action === 'REJECTED') {
+      await this.prisma.notification.create({
+        data: {
+          title: `Marks ${dto.action === 'SENT_BACK' ? 'Sent Back' : 'Rejected'} by Admin (${subject.code})`,
+          message: `Admin (${user.name}) ${dto.action === 'SENT_BACK' ? 'sent back' : 'rejected'} marks for ${scopeLabel}. Comment: ${dto.comment}`,
+          type: NotificationType.EXAM,
+          targetRoles: [UserRole.FACULTY],
+          targetFacultyIds: targetFacultyId ? [targetFacultyId] : [],
+          createdBy: user.name,
+        },
+      });
+    } else {
+      await this.prisma.notification.create({
+        data: {
+          title: `Results ${dto.action === 'APPROVED' ? 'Approved' : 'Verified'}: ${scopeLabel}`,
+          message: `${user.name} (${user.role}) ${dto.action.toLowerCase()} results for ${scopeLabel}.`,
+          type: NotificationType.EXAM,
+          targetRoles: [UserRole.FACULTY, UserRole.EXAMINATION, UserRole.SUPER_ADMIN],
+          targetFacultyIds: targetFacultyId ? [targetFacultyId] : [],
+          createdBy: user.name,
+        },
+      });
+    }
+
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: `ADMIN_RESULT_${dto.action}`,
+      module: 'ResultVerification',
+      entityId: log.id,
+      details: `Admin ${dto.action} for ${scopeLabel}${dto.comment ? `: ${dto.comment}` : ''}`,
+      oldValue: 'SUBMITTED',
+      newValue: dto.action,
+      ipAddress: req.ip || '127.0.0.1',
+    });
+
+    return log;
   }
 }
 

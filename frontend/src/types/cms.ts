@@ -13,6 +13,7 @@ export interface UserAccount {
   active: boolean;
   permissions: string[];
   pushToken?: string;
+  isDepartmentHead?: boolean;
 }
 
 export interface Department {
@@ -173,6 +174,7 @@ export interface Faculty {
   departmentId: string;
   designation: string;
   status: 'Active' | 'Inactive';
+  isDepartmentHead?: boolean;
 }
 
 export interface FacultyAllocation {
@@ -645,6 +647,7 @@ export interface InstitutionSettings {
   condonationFeeAmount?: number;
   revaluationFeeAmount?: number;
   revaluationWindowDays?: number;
+  revaluationDiffThreshold?: number;
   notificationChannels?: NotificationChannelsConfig;
   gradeBands?: GradeBand[];
 }

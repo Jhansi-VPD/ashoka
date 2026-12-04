@@ -3,12 +3,15 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { INITIAL_CMS_STATE } from '@/data/seed';
 import {
+  type BackendAuthUser,
   authLoginApi,
   authLogoutApi,
   authMeApi,
   authRefreshApi,
   getPortalStateApi,
   getStoredApiToken,
+  loginBackend,
+  logoutBackend,
   mapBackendRoleToFrontend,
   setStoredApiToken,
   syncPortalStateApi,
@@ -56,6 +59,9 @@ const USER_KEY = 'ashoka_cms_user_v1';
 interface CmsContextValue {
   state: CmsState;
   currentUser: UserAccount | null;
+  backendUser: BackendAuthUser | null;
+  theme: 'light' | 'dark';
+  setTheme: (theme: 'light' | 'dark') => void;
   apiToken: string | null;
   hydrated: boolean;
   login: (email: string, password: string) => { ok: boolean; error?: string; user?: UserAccount };
@@ -268,6 +274,8 @@ function mergeParsedCmsState(parsed: Partial<CmsState>): CmsState {
 export function CmsProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<CmsState>(INITIAL_CMS_STATE);
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [backendUser, setBackendUser] = useState<BackendAuthUser | null>(null);
+  const [theme, setThemeState] = useState<'light' | 'dark'>('light');
   const [apiToken, setApiToken] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [focusedCalendarId, setFocusedCalendarId] = useState<string | null>(null);
@@ -304,6 +312,15 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     return null;
   }, []);
 
+  const setTheme = (next: 'light' | 'dark') => {
+    setThemeState(next);
+    try {
+      localStorage.setItem('ashoka_ui_theme_v1', next);
+    } catch {
+      // Ignore
+    }
+  };
+
   useEffect(() => {
     const id = window.setTimeout(() => {
       try {
@@ -321,6 +338,14 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         // Always purge legacy persistent user sessions so fresh opens require sign-in.
         try {
           localStorage.removeItem(USER_KEY);
+        } catch {
+          // Ignore
+        }
+        try {
+          const savedTheme = localStorage.getItem('ashoka_ui_theme_v1');
+          if (savedTheme === 'dark' || savedTheme === 'light') {
+            setThemeState(savedTheme);
+          }
         } catch {
           // Ignore
         }
@@ -520,6 +545,9 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Ignore
     }
+    void loginBackend(cleanEmail, password).then((bu) => {
+      if (bu) setBackendUser(bu);
+    });
     return { ok: true, user: sessionUser };
   };
 
@@ -590,6 +618,8 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
   const logout = () => {
     void authLogoutApi().catch(() => {});
     setCurrentUser(null);
+    setBackendUser(null);
+    void logoutBackend();
     setApiToken(null);
     setStoredApiToken(null);
     try {
@@ -2349,6 +2379,9 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       value={{
         state,
         currentUser,
+        backendUser,
+        theme,
+        setTheme,
         apiToken,
         hydrated,
         login,

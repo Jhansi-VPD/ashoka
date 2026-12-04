@@ -23,6 +23,7 @@ export const INITIAL_CMS_STATE: CmsState = {
     resultApprovalRequired: true,
     examFeeAmount: 2500,
     condonationFeeAmount: 1500,
+    revaluationDiffThreshold: 5,
     gradeBands: [
       { minPct: 90, grade: 'O', passed: true },
       { minPct: 80, grade: 'A+', passed: true },
@@ -54,6 +55,19 @@ export const INITIAL_CMS_STATE: CmsState = {
       role: 'faculty',
       refId: 'fac-1',
       active: true,
+      isDepartmentHead: false,
+      permissions: ['faculty.self.view', 'attendance.mark', 'attendance.correction.request', 'documents.review'],
+    },
+    {
+      id: 'usr-faculty-2',
+      email: 'faculty2@ashoka.edu',
+      password: 'Faculty@123',
+      name: 'Prof. Arjun Malhotra',
+      gender: 'Male',
+      role: 'faculty',
+      refId: 'fac-2',
+      active: true,
+      isDepartmentHead: false,
       permissions: ['faculty.self.view', 'attendance.mark', 'attendance.correction.request', 'documents.review'],
     },
     {
@@ -374,6 +388,7 @@ export const INITIAL_CMS_STATE: CmsState = {
       departmentId: 'dept-cse',
       designation: 'Associate Professor',
       status: 'Active',
+      isDepartmentHead: false,
     },
     {
       id: 'fac-2',
@@ -384,6 +399,7 @@ export const INITIAL_CMS_STATE: CmsState = {
       departmentId: 'dept-cse',
       designation: 'Assistant Professor',
       status: 'Active',
+      isDepartmentHead: false,
     },
   ],
   facultyAllocations: [

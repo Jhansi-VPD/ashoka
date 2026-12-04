@@ -13,6 +13,9 @@ export class AuditService {
     module: string;
     entityId?: string;
     details: string;
+    oldValue?: string;
+    newValue?: string;
+    ipAddress?: string;
   }) {
     return this.prisma.auditLog.create({
       data: {
@@ -23,6 +26,9 @@ export class AuditService {
         module: params.module,
         entityId: params.entityId,
         details: params.details,
+        oldValue: params.oldValue,
+        newValue: params.newValue,
+        ipAddress: params.ipAddress,
       },
     });
   }

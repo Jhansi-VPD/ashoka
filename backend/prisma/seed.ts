@@ -1,4 +1,16 @@
-import { PrismaClient, UserRole, StudentStatus, FeeCategory, ExamType, ExamStatus, MarksWorkflowStatus } from '@prisma/client';
+import {
+  PrismaClient,
+  UserRole,
+  StudentStatus,
+  FeeCategory,
+  ExamType,
+  ExamStatus,
+  MarksWorkflowStatus,
+  RevaluationType,
+  NotificationType,
+  SessionStatus,
+  AttendanceStatus,
+} from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 
 const prisma = new PrismaClient();
@@ -20,6 +32,7 @@ async function main() {
     { key: 'attendance.minAttendancePct', value: 75 },
     { key: 'fees.examFeePaise', value: 250000 },
     { key: 'fees.condonationFeePaise', value: 150000 },
+    { key: 'exams.revaluationDiffThreshold', value: 5 },
     { key: 'academics.regulations', value: ['R23', 'R24', 'R26'] },
     { key: 'academics.holidayTypes', value: ['National', 'State', 'Festival', 'Institutional'] },
     {
@@ -224,6 +237,13 @@ async function main() {
       pass: 'Faculty@123',
       name: 'Dr. Priya Nair',
       role: UserRole.FACULTY,
+      permissions: ['faculty.self.view', 'attendance.mark', 'attendance.correction.request', 'documents.review', 'faculty.hod.verify'],
+    },
+    {
+      email: 'faculty2@ashoka.edu',
+      pass: 'Faculty@123',
+      name: 'Prof. Arjun Mehta',
+      role: UserRole.FACULTY,
       permissions: ['faculty.self.view', 'attendance.mark', 'attendance.correction.request', 'documents.review'],
     },
     {
@@ -341,7 +361,7 @@ async function main() {
   // 5. Faculty & Allocations
   const priya = await prisma.faculty.upsert({
     where: { facultyCode: 'FAC-CSE-01' },
-    update: {},
+    update: { isDepartmentHead: false, designation: 'Associate Professor' },
     create: {
       userId: userByEmail['faculty@ashoka.edu'],
       facultyCode: 'FAC-CSE-01',
@@ -350,8 +370,82 @@ async function main() {
       mobile: '+91 99100 11223',
       departmentId: deptCse.id,
       designation: 'Associate Professor',
+      isDepartmentHead: false,
     },
   });
+
+  const arjun = await prisma.faculty.upsert({
+    where: { facultyCode: 'FAC-CSE-02' },
+    update: { isDepartmentHead: false },
+    create: {
+      userId: userByEmail['faculty2@ashoka.edu'],
+      facultyCode: 'FAC-CSE-02',
+      name: 'Prof. Arjun Mehta',
+      institutionalEmail: 'arjun.mehta@ashoka.edu',
+      mobile: '+91 99100 44556',
+      departmentId: deptCse.id,
+      designation: 'Assistant Professor',
+      isDepartmentHead: false,
+    },
+  });
+
+  // Additional Batch A students for realistic Marks / Gradebook / Seating / Analytics
+  const extraStudents = [
+    { roll: '24CSE002', reg: 'REG20241002', name: 'Diya Patel', email: 'diya.patel@ashoka.edu', mobile: '+91 98111 22334', aadhaar: 'XXXX-XXXX-7734', addr: '18 Lake View, Sector 9, Gurugram' },
+    { roll: '24CSE003', reg: 'REG20241003', name: 'Rohan Mehta', email: 'rohan.mehta@ashoka.edu', mobile: '+91 98222 33445', aadhaar: 'XXXX-XXXX-1920', addr: '7 Green Park, New Delhi' },
+    { roll: '24CSE004', reg: 'REG20241004', name: 'Sneha Iyer', email: 'sneha.iyer@ashoka.edu', mobile: '+91 98333 44556', aadhaar: 'XXXX-XXXX-5512', addr: '91 Rose Avenue, Noida' },
+  ];
+  const allBatchStudents = [aarav];
+  for (const s of extraStudents) {
+    const stu = await prisma.student.upsert({
+      where: { rollNumber: s.roll },
+      update: {},
+      create: {
+        rollNumber: s.roll,
+        registrationNumber: s.reg,
+        name: s.name,
+        institutionalEmail: s.email,
+        mobile: s.mobile,
+        address: s.addr,
+        aadhaarMasked: s.aadhaar,
+        departmentId: deptCse.id,
+        courseId: courseBtech.id,
+        branchId: branchCse.id,
+        batchId: batchA.id,
+        academicYearId: ay26.id,
+        semesterId: sem3.id,
+        status: StudentStatus.ACTIVE,
+      },
+    });
+    allBatchStudents.push(stu);
+    const enrol = await prisma.academicEnrolment.upsert({
+      where: { studentId_academicYearId: { studentId: stu.id, academicYearId: ay26.id } },
+      update: {},
+      create: {
+        studentId: stu.id,
+        academicYearId: ay26.id,
+        courseId: courseBtech.id,
+        branchId: branchCse.id,
+        batchId: batchA.id,
+        semesterId: sem3.id,
+      },
+    });
+    for (const sub of [subDbms, subOs, subCn, subAi]) {
+      const exists = await prisma.studentSubjectEnrolment.findFirst({
+        where: { academicEnrolmentId: enrol.id, subjectId: sub.id },
+      });
+      if (!exists) {
+        await prisma.studentSubjectEnrolment.create({
+          data: {
+            academicEnrolmentId: enrol.id,
+            studentId: stu.id,
+            subjectId: sub.id,
+            enrollmentType: sub.isElective ? 'ELECTIVE' : 'CORE',
+          },
+        });
+      }
+    }
+  }
 
   for (const sub of [subDbms, subOs, subAi]) {
     await prisma.facultyAllocation.upsert({
@@ -378,24 +472,46 @@ async function main() {
     });
   }
 
-  // 6. Exam Rooms & Initial Examination
+  // 6. Exam Centres, Rooms & Initial Examination
+  const centreA = await prisma.examCentre.upsert({
+    where: { code: 'CENTRE-A' },
+    update: {},
+    create: {
+      code: 'CENTRE-A',
+      name: 'Main Academic Block Centre',
+      address: 'Ashoka Campus North Wing, Sector 14',
+      city: 'Gurugram',
+    },
+  });
+  const centreB = await prisma.examCentre.upsert({
+    where: { code: 'CENTRE-B' },
+    update: {},
+    create: {
+      code: 'CENTRE-B',
+      name: 'Engineering Annexe Centre',
+      address: 'Ashoka Campus East Wing, Sector 14',
+      city: 'Gurugram',
+    },
+  });
+
+  const roomsByNum: Record<string, { id: string }> = {};
   for (const r of [
-    { roomNumber: 'A-101', building: 'Academic Block A', capacity: 30, accessible: true },
-    { roomNumber: 'A-102', building: 'Academic Block A', capacity: 30, accessible: false },
-    { roomNumber: 'B-201', building: 'Academic Block B', capacity: 45, accessible: true },
+    { roomNumber: 'A-101', building: 'Academic Block A', capacity: 30, accessible: true, centreId: centreA.id },
+    { roomNumber: 'A-102', building: 'Academic Block A', capacity: 30, accessible: false, centreId: centreA.id },
+    { roomNumber: 'B-201', building: 'Academic Block B', capacity: 45, accessible: true, centreId: centreB.id },
   ]) {
-    await prisma.examRoom.upsert({
+    roomsByNum[r.roomNumber] = await prisma.examRoom.upsert({
       where: { roomNumber: r.roomNumber },
-      update: {},
+      update: { centreId: r.centreId },
       create: r,
     });
   }
 
-  const existingExam = await prisma.examination.findFirst({
+  let examSem3 = await prisma.examination.findFirst({
     where: { name: 'B.Tech CSE Semester 3 End-Sem Exam (Dec 2026)' },
   });
-  if (!existingExam) {
-    await prisma.examination.create({
+  if (!examSem3) {
+    examSem3 = await prisma.examination.create({
       data: {
         name: 'B.Tech CSE Semester 3 End-Sem Exam (Dec 2026)',
         type: ExamType.REGULAR,
@@ -419,6 +535,685 @@ async function main() {
       },
     });
   }
+
+  // 6b. Exam Timetable Slots, Seating Allocations, Faculty Marks Authorization
+  const slotDbms = await prisma.examTimetableSlot.upsert({
+    where: { examId_subjectId: { examId: examSem3.id, subjectId: subDbms.id } },
+    update: {},
+    create: {
+      examId: examSem3.id,
+      subjectId: subDbms.id,
+      date: '2026-12-14',
+      shift: 'Morning (09:30 - 12:30)',
+      approved: true,
+      published: true,
+    },
+  });
+  const slotOs = await prisma.examTimetableSlot.upsert({
+    where: { examId_subjectId: { examId: examSem3.id, subjectId: subOs.id } },
+    update: {},
+    create: {
+      examId: examSem3.id,
+      subjectId: subOs.id,
+      date: '2026-12-16',
+      shift: 'Morning (09:30 - 12:30)',
+      approved: true,
+      published: true,
+    },
+  });
+  const slotAi = await prisma.examTimetableSlot.upsert({
+    where: { examId_subjectId: { examId: examSem3.id, subjectId: subAi.id } },
+    update: {},
+    create: {
+      examId: examSem3.id,
+      subjectId: subAi.id,
+      date: '2026-12-18',
+      shift: 'Afternoon (14:00 - 17:00)',
+      approved: true,
+      published: true,
+    },
+  });
+
+  // Seating in A-101 for slotDbms & slotOs
+  const roomA101 = roomsByNum['A-101'];
+  const roomA102 = roomsByNum['A-102'];
+  for (const slot of [slotDbms, slotOs]) {
+    for (let i = 0; i < allBatchStudents.length; i++) {
+      const stu = allBatchStudents[i];
+      const seat = `A101-R1C${i + 1}`;
+      await prisma.seatingAllocation.upsert({
+        where: { slotId_studentId: { slotId: slot.id, studentId: stu.id } },
+        update: {},
+        create: {
+          examId: examSem3.id,
+          slotId: slot.id,
+          roomId: roomA101.id,
+          studentId: stu.id,
+          seatNumber: seat,
+          rowLabel: 'R1',
+          colNumber: i + 1,
+          policy: 'CONSECUTIVE',
+          approved: true,
+        },
+      });
+    }
+  }
+
+  // Authorize Dr. Priya Nair for CS301 external exam marks entry
+  await prisma.examFacultyAuthorization.upsert({
+    where: {
+      examId_subjectId_facultyId: {
+        examId: examSem3.id,
+        subjectId: subDbms.id,
+        facultyId: priya.id,
+      },
+    },
+    update: {},
+    create: {
+      examId: examSem3.id,
+      subjectId: subDbms.id,
+      batchId: batchA.id,
+      facultyId: priya.id,
+      authorizedBy: 'Vikram Desai',
+    },
+  });
+
+  // 7. Assessments, Marks, Evaluation Batches, Invigilation Duties, Revaluation, Syllabus, Queries
+  const existingAssessments = await prisma.assessment.count({ where: { facultyId: priya.id } });
+  if (existingAssessments === 0) {
+    const a1 = await prisma.assessment.create({
+      data: {
+        title: 'DBMS Quiz 1: ER Model & Relational Algebra',
+        type: 'QUIZ',
+        facultyId: priya.id,
+        subjectId: subDbms.id,
+        batchId: batchA.id,
+        maxMarks: 20,
+        passMarks: 8,
+        weightagePct: 15,
+        date: '2026-10-12',
+        durationMinutes: 30,
+        syllabusCoverage: 'Unit 1 & Unit 2 (ER Diagrams, Relational Algebra)',
+        status: 'LOCKED',
+      },
+    });
+    const a2 = await prisma.assessment.create({
+      data: {
+        title: 'DBMS Mid-Term Examination',
+        type: 'MID_TERM',
+        facultyId: priya.id,
+        subjectId: subDbms.id,
+        batchId: batchA.id,
+        maxMarks: 50,
+        passMarks: 20,
+        weightagePct: 35,
+        date: '2026-11-05',
+        durationMinutes: 90,
+        syllabusCoverage: 'Units 1–3 (SQL, Normalization, Indexing)',
+        status: 'MARKS_ENTERED',
+      },
+    });
+    await prisma.assessment.create({
+      data: {
+        title: 'OS Practical Lab Evaluation 1',
+        type: 'PRACTICAL',
+        facultyId: priya.id,
+        subjectId: subOs.id,
+        batchId: batchA.id,
+        maxMarks: 25,
+        passMarks: 10,
+        weightagePct: 25,
+        date: '2026-11-28',
+        durationMinutes: 60,
+        syllabusCoverage: 'CPU Scheduling & Process Synchronization',
+        status: 'CONDUCTED',
+      },
+    });
+    await prisma.assessment.create({
+      data: {
+        title: 'AI Internal Test 1: Search & Heuristics',
+        type: 'INTERNAL_TEST',
+        facultyId: priya.id,
+        subjectId: subAi.id,
+        batchId: batchA.id,
+        maxMarks: 30,
+        passMarks: 12,
+        weightagePct: 30,
+        date: '2026-12-08',
+        durationMinutes: 60,
+        syllabusCoverage: 'Unit 1 & Unit 2 (A*, Minimax, CSP)',
+        status: 'SCHEDULED',
+      },
+    });
+
+    const q1Marks = [18, 16, 11, 19];
+    const midMarks = [41, 45, 29, 44];
+    for (let i = 0; i < allBatchStudents.length; i++) {
+      const stu = allBatchStudents[i];
+      await prisma.assessmentMark.create({
+        data: {
+          assessmentId: a1.id,
+          studentId: stu.id,
+          marksObtained: q1Marks[i],
+          grade: q1Marks[i] >= 18 ? 'O' : q1Marks[i] >= 16 ? 'A+' : 'B',
+          passed: true,
+          status: 'APPROVED',
+          submittedAt: new Date('2026-10-14T10:00:00Z'),
+          verifiedBy: 'Dr. Priya Nair',
+          verifiedAt: new Date('2026-10-15T10:00:00Z'),
+        },
+      });
+      await prisma.assessmentMark.create({
+        data: {
+          assessmentId: a2.id,
+          studentId: stu.id,
+          marksObtained: midMarks[i],
+          grade: midMarks[i] >= 45 ? 'O' : midMarks[i] >= 40 ? 'A+' : 'B',
+          passed: true,
+          status: 'SUBMITTED',
+          submittedAt: new Date('2026-11-08T11:30:00Z'),
+        },
+      });
+    }
+  }
+
+  // External exam MarksRecords (so HOD Verification + Revaluation have real records)
+  const existingExamMarks = await prisma.marksRecord.count({ where: { examId: examSem3.id, subjectId: subDbms.id } });
+  if (existingExamMarks === 0) {
+    const extScores = [
+      { marks: 74, grade: 'A', status: MarksWorkflowStatus.PUBLISHED },
+      { marks: 88, grade: 'A+', status: MarksWorkflowStatus.SUBMITTED },
+      { marks: 58, grade: 'B', status: MarksWorkflowStatus.SUBMITTED },
+      { marks: 91, grade: 'O', status: MarksWorkflowStatus.SUBMITTED },
+    ];
+    for (let i = 0; i < allBatchStudents.length; i++) {
+      await prisma.marksRecord.create({
+        data: {
+          examId: examSem3.id,
+          studentId: allBatchStudents[i].id,
+          subjectId: subDbms.id,
+          batchId: batchA.id,
+          enteredByFacultyId: priya.id,
+          enteredByName: priya.name,
+          maxMarks: 100,
+          marksObtained: extScores[i].marks,
+          grade: extScores[i].grade,
+          passed: true,
+          status: extScores[i].status,
+        },
+      });
+    }
+  }
+
+  // Evaluation Batches (Blinded script evaluation)
+  const existingEvalBatches = await prisma.evaluationBatch.count({ where: { facultyId: priya.id } });
+  if (existingEvalBatches === 0) {
+    const b1 = await prisma.evaluationBatch.create({
+      data: {
+        examId: examSem3.id,
+        subjectId: subDbms.id,
+        facultyId: priya.id,
+        role: 'EVALUATOR',
+        scriptCount: 4,
+        deadline: '2026-12-20',
+        status: 'IN_PROGRESS',
+        assignedBy: 'Prof. Rajesh Verma',
+      },
+    });
+    const scriptRows = [
+      { barcode: 'BAR-CS301-1001', total: 78, status: 'SAVED', q: [{ qNo: 'Q1', max: 20, marks: 16 }, { qNo: 'Q2', max: 30, marks: 24 }, { qNo: 'Q3', max: 50, marks: 38 }] },
+      { barcode: 'BAR-CS301-1002', total: 85, status: 'SAVED', q: [{ qNo: 'Q1', max: 20, marks: 18 }, { qNo: 'Q2', max: 30, marks: 26 }, { qNo: 'Q3', max: 50, marks: 41 }] },
+      { barcode: 'BAR-CS301-1003', total: null, status: 'PENDING', q: [{ qNo: 'Q1', max: 20, marks: 0 }, { qNo: 'Q2', max: 30, marks: 0 }, { qNo: 'Q3', max: 50, marks: 0 }] },
+      { barcode: 'BAR-CS301-1004', total: null, status: 'PENDING', q: [{ qNo: 'Q1', max: 20, marks: 0 }, { qNo: 'Q2', max: 30, marks: 0 }, { qNo: 'Q3', max: 50, marks: 0 }] },
+    ];
+    for (let i = 0; i < scriptRows.length; i++) {
+      await prisma.scriptEvaluation.create({
+        data: {
+          batchId: b1.id,
+          barcode: scriptRows[i].barcode,
+          studentId: allBatchStudents[i]?.id,
+          maxMarks: 100,
+          questionMarks: scriptRows[i].q,
+          totalMarks: scriptRows[i].total,
+          status: scriptRows[i].status,
+        },
+      });
+    }
+
+    const b2 = await prisma.evaluationBatch.create({
+      data: {
+        examId: examSem3.id,
+        subjectId: subOs.id,
+        facultyId: priya.id,
+        role: 'MODERATOR',
+        scriptCount: 2,
+        deadline: '2026-12-22',
+        status: 'ASSIGNED',
+        assignedBy: 'Prof. Rajesh Verma',
+      },
+    });
+    for (const bc of ['BAR-CS302-2001', 'BAR-CS302-2002']) {
+      await prisma.scriptEvaluation.create({
+        data: {
+          batchId: b2.id,
+          barcode: bc,
+          maxMarks: 100,
+          questionMarks: [{ qNo: 'Q1', max: 25, marks: 0 }, { qNo: 'Q2', max: 25, marks: 0 }, { qNo: 'Q3', max: 50, marks: 0 }],
+          status: 'PENDING',
+        },
+      });
+    }
+
+    await prisma.evaluationBatch.create({
+      data: {
+        examId: examSem3.id,
+        subjectId: subAi.id,
+        facultyId: priya.id,
+        role: 'EVALUATOR',
+        scriptCount: 1,
+        deadline: '2026-12-23',
+        status: 'ASSIGNED',
+        conflictFlagged: true,
+        conflictReason: 'Conflict of interest: faculty is current subject instructor for own-department batch CSE-3A.',
+        assignedBy: 'Prof. Rajesh Verma',
+      },
+    });
+  }
+
+  // Invigilation Duties (Upcoming & Past)
+  const existingDuties = await prisma.invigilationDuty.count({ where: { facultyId: priya.id } });
+  if (existingDuties === 0) {
+    const d1 = await prisma.invigilationDuty.create({
+      data: {
+        examId: examSem3.id,
+        subjectId: subDbms.id,
+        slotId: slotDbms.id,
+        centreId: centreA.id,
+        roomId: roomA101.id,
+        facultyId: priya.id,
+        date: '2026-12-14',
+        shift: 'Morning (09:30 - 12:30)',
+        role: 'CHIEF_INVIGILATOR',
+        status: 'ASSIGNED',
+        assignedBy: 'Prof. Rajesh Verma',
+      },
+    });
+    await prisma.invigilationDuty.create({
+      data: {
+        examId: examSem3.id,
+        subjectId: subOs.id,
+        slotId: slotOs.id,
+        centreId: centreA.id,
+        roomId: roomA101.id,
+        facultyId: priya.id,
+        date: '2026-12-16',
+        shift: 'Morning (09:30 - 12:30)',
+        role: 'ROOM_INVIGILATOR',
+        status: 'ACCEPTED',
+        respondedAt: new Date('2026-12-01T09:00:00Z'),
+        assignedBy: 'Prof. Rajesh Verma',
+      },
+    });
+    await prisma.invigilationDuty.create({
+      data: {
+        examId: examSem3.id,
+        subjectId: subAi.id,
+        slotId: slotAi.id,
+        centreId: centreA.id,
+        roomId: roomA102.id,
+        facultyId: priya.id,
+        date: '2026-11-10',
+        shift: 'Afternoon (14:00 - 17:00)',
+        role: 'ROOM_INVIGILATOR',
+        status: 'ACCEPTED',
+        respondedAt: new Date('2026-11-05T09:00:00Z'),
+        assignedBy: 'Prof. Rajesh Verma',
+      },
+    });
+    await prisma.invigilationDuty.create({
+      data: {
+        examId: examSem3.id,
+        subjectId: subOs.id,
+        slotId: slotOs.id,
+        centreId: centreA.id,
+        roomId: roomA102.id,
+        facultyId: arjun.id,
+        date: '2026-12-16',
+        shift: 'Morning (09:30 - 12:30)',
+        role: 'ROOM_INVIGILATOR',
+        status: 'ACCEPTED',
+        assignedBy: 'Prof. Rajesh Verma',
+      },
+    });
+    void d1;
+  }
+
+  // Revaluation Request assigned to Dr. Priya Nair
+  const dbMarkAarav = await prisma.marksRecord.findUnique({
+    where: { examId_studentId_subjectId: { examId: examSem3.id, studentId: aarav.id, subjectId: subDbms.id } },
+  });
+  await prisma.revaluationRequest.upsert({
+    where: {
+      studentId_examId_subjectId_type: {
+        studentId: aarav.id,
+        examId: examSem3.id,
+        subjectId: subDbms.id,
+        type: RevaluationType.REVALUATION,
+      },
+    },
+    update: { assignedFacultyId: priya.id },
+    create: {
+      studentId: aarav.id,
+      examId: examSem3.id,
+      subjectId: subDbms.id,
+      marksRecordId: dbMarkAarav?.id,
+      assignedFacultyId: priya.id,
+      assignedAt: new Date(),
+      revaluationDeadline: '2026-12-26',
+      type: RevaluationType.REVALUATION,
+      status: 'Assigned',
+      originalMarks: 74,
+      feeAmountPaise: 150000,
+      feePaid: true,
+      reason: 'Requesting re-check of Q3 normalization steps and total tally.',
+    },
+  });
+
+  // Syllabus Units & Topics for CS301, CS302, CS304E
+  const syllabusSeed = [
+    {
+      subjectId: subDbms.id,
+      units: [
+        {
+          unitNumber: 1,
+          title: 'Unit 1: Database System Architecture & ER Modeling',
+          plannedDate: '2026-09-15',
+          actualDate: '2026-09-14',
+          topics: [
+            { title: 'DBMS vs File Systems & Data Abstraction', completed: true, plannedDate: '2026-09-05', actualDate: '2026-09-05' },
+            { title: 'Entity-Relationship Diagrams & Constraints', completed: true, plannedDate: '2026-09-15', actualDate: '2026-09-14' },
+          ],
+        },
+        {
+          unitNumber: 2,
+          title: 'Unit 2: Relational Algebra, SQL & Normalization',
+          plannedDate: '2026-10-15',
+          actualDate: '2026-10-17',
+          topics: [
+            { title: 'Relational Algebra & Joins', completed: true, plannedDate: '2026-09-28', actualDate: '2026-09-29' },
+            { title: '1NF, 2NF, 3NF & BCNF Decomposition', completed: true, plannedDate: '2026-10-15', actualDate: '2026-10-17' },
+          ],
+        },
+        {
+          unitNumber: 3,
+          title: 'Unit 3: Transactions, Concurrency & Indexing',
+          plannedDate: '2026-11-25',
+          actualDate: null,
+          topics: [
+            { title: 'B+ Tree Indexing & Hashing', completed: true, plannedDate: '2026-11-10', actualDate: '2026-11-11' },
+            { title: 'ACID Properties & Two-Phase Locking', completed: false, plannedDate: '2026-11-25', actualDate: null },
+          ],
+        },
+      ],
+    },
+    {
+      subjectId: subOs.id,
+      units: [
+        {
+          unitNumber: 1,
+          title: 'Unit 1: Process Management & CPU Scheduling',
+          plannedDate: '2026-09-20',
+          actualDate: '2026-09-19',
+          topics: [
+            { title: 'Process States, PCB & Context Switch', completed: true, plannedDate: '2026-09-10', actualDate: '2026-09-10' },
+            { title: 'FCFS, SJF, Round Robin & Multilevel Queues', completed: true, plannedDate: '2026-09-20', actualDate: '2026-09-19' },
+          ],
+        },
+        {
+          unitNumber: 2,
+          title: 'Unit 2: Deadlocks & Virtual Memory',
+          plannedDate: '2026-11-20',
+          actualDate: null,
+          topics: [
+            { title: 'Banker Algorithm & Deadlock Recovery', completed: false, plannedDate: '2026-11-12', actualDate: null },
+            { title: 'Paging, Segmentation & Page Replacement', completed: false, plannedDate: '2026-11-20', actualDate: null },
+          ],
+        },
+      ],
+    },
+    {
+      subjectId: subAi.id,
+      units: [
+        {
+          unitNumber: 1,
+          title: 'Unit 1: Informed Search & Game Playing',
+          plannedDate: '2026-10-05',
+          actualDate: '2026-10-06',
+          topics: [
+            { title: 'BFS, DFS, A* & Admissible Heuristics', completed: true, plannedDate: '2026-09-24', actualDate: '2026-09-25' },
+            { title: 'Minimax & Alpha-Beta Pruning', completed: false, plannedDate: '2026-10-05', actualDate: null },
+          ],
+        },
+      ],
+    },
+  ];
+  for (const s of syllabusSeed) {
+    for (const u of s.units) {
+      const existingUnit = await prisma.syllabusUnit.findUnique({
+        where: { subjectId_unitNumber: { subjectId: s.subjectId, unitNumber: u.unitNumber } },
+      });
+      if (!existingUnit) {
+        await prisma.syllabusUnit.create({
+          data: {
+            subjectId: s.subjectId,
+            facultyId: priya.id,
+            unitNumber: u.unitNumber,
+            title: u.title,
+            plannedDate: u.plannedDate,
+            actualDate: u.actualDate,
+            topics: {
+              create: u.topics.map((t, idx) => ({
+                title: t.title,
+                completed: t.completed,
+                plannedDate: t.plannedDate,
+                actualDate: t.actualDate,
+                sortOrder: idx + 1,
+              })),
+            },
+          },
+        });
+      }
+    }
+  }
+
+  // Student Queries & Canned Replies
+  const existingQueries = await prisma.studentQuery.count({ where: { facultyId: priya.id } });
+  if (existingQueries === 0) {
+    const q1 = await prisma.studentQuery.create({
+      data: {
+        studentId: aarav.id,
+        facultyId: priya.id,
+        subjectId: subDbms.id,
+        title: 'Clarification on BCNF decomposition steps in Mid-Term Q4',
+        category: 'MARKS',
+        priority: 'HIGH',
+        status: 'OPEN',
+        unreadByFaculty: true,
+      },
+    });
+    await prisma.queryReply.create({
+      data: {
+        queryId: q1.id,
+        senderUserId: userByEmail['student@ashoka.edu'],
+        senderRole: 'STUDENT',
+        senderName: 'Aarav Sharma',
+        message: 'Ma’am, could you please confirm whether lossless join verification was required for full 10 marks in Q4?',
+      },
+    });
+
+    const q2 = await prisma.studentQuery.create({
+      data: {
+        studentId: allBatchStudents[2].id,
+        facultyId: priya.id,
+        subjectId: subOs.id,
+        title: 'Lab attendance update for Nov 18 medical leave',
+        category: 'ATTENDANCE',
+        priority: 'MEDIUM',
+        status: 'OPEN',
+        unreadByFaculty: true,
+      },
+    });
+    await prisma.queryReply.create({
+      data: {
+        queryId: q2.id,
+        senderUserId: userByEmail['student@ashoka.edu'],
+        senderRole: 'STUDENT',
+        senderName: 'Rohan Mehta',
+        message: 'I submitted my medical certificate to the office. Could you check if my OS attendance % meets the 75% threshold?',
+      },
+    });
+
+    await prisma.cannedReply.createMany({
+      data: [
+        { facultyId: priya.id, title: 'Office Hours Slot', content: 'Please visit Faculty Cabin CSE-204 during office hours (Mon/Wed 15:30–16:30) with your answer script/notes.' },
+        { facultyId: priya.id, title: 'Revaluation Process', content: 'Please apply via Student Portal → Results → Revaluation Request within the announced deadline.' },
+        { facultyId: priya.id, title: 'Attendance Correction', content: 'Attendance updates require an official Correction Request with supporting documentation for Admin review.' },
+      ],
+    });
+  }
+
+  // Attendance sessions for Analytics & At-Risk / Eligibility insights
+  const existingAtt = await prisma.attendanceSession.count({ where: { facultyId: priya.id } });
+  if (existingAtt === 0) {
+    const sessConfigs = [
+      { sub: subDbms, date: '2026-11-10', period: 'Period 1 (09:00 - 10:00)', statuses: [AttendanceStatus.PRESENT, AttendanceStatus.PRESENT, AttendanceStatus.ABSENT, AttendanceStatus.PRESENT] },
+      { sub: subDbms, date: '2026-11-12', period: 'Period 1 (09:00 - 10:00)', statuses: [AttendanceStatus.PRESENT, AttendanceStatus.PRESENT, AttendanceStatus.ABSENT, AttendanceStatus.PRESENT] },
+      { sub: subDbms, date: '2026-11-18', period: 'Period 2 (10:00 - 11:00)', statuses: [AttendanceStatus.PRESENT, AttendanceStatus.ABSENT, AttendanceStatus.ABSENT, AttendanceStatus.PRESENT] },
+      { sub: subOs, date: '2026-11-19', period: 'Period 3 (11:15 - 12:15)', statuses: [AttendanceStatus.PRESENT, AttendanceStatus.PRESENT, AttendanceStatus.PRESENT, AttendanceStatus.PRESENT] },
+    ];
+    for (const sc of sessConfigs) {
+      const sess = await prisma.attendanceSession.create({
+        data: {
+          facultyId: priya.id,
+          subjectId: sc.sub.id,
+          academicYearId: ay26.id,
+          semesterId: sem3.id,
+          batchId: batchA.id,
+          date: sc.date,
+          period: sc.period,
+          periodCount: 1,
+          status: SessionStatus.SUBMITTED,
+          submittedAt: new Date(),
+        },
+      });
+      for (let i = 0; i < allBatchStudents.length; i++) {
+        await prisma.attendanceRecord.create({
+          data: {
+            sessionId: sess.id,
+            studentId: allBatchStudents[i].id,
+            status: sc.statuses[i],
+            markedBy: priya.name,
+          },
+        });
+      }
+    }
+  }
+
+  // Timetable periods & published class timetable entry for conflict checking (Dec 14 is Monday)
+  const p1 = await prisma.timetablePeriod.upsert({
+    where: { periodNumber: 1 },
+    update: {},
+    create: { periodNumber: 1, name: 'Period 1 (09:00 - 10:00)', startTime: '09:00', endTime: '10:00' },
+  });
+  const existingTt = await prisma.classTimetableVersion.count({ where: { batchId: batchA.id } });
+  if (existingTt === 0) {
+    const ttv = await prisma.classTimetableVersion.create({
+      data: {
+        academicYearId: ay26.id,
+        courseId: courseBtech.id,
+        branchId: branchCse.id,
+        semesterId: sem3.id,
+        batchId: batchA.id,
+        versionNumber: 1,
+        status: 'PUBLISHED',
+        effectiveFrom: '2026-08-01',
+        effectiveTo: '2026-12-31',
+        createdBy: 'Vikram Desai',
+        approvedBy: 'Vikram Desai',
+        publishedAt: new Date(),
+      },
+    });
+    await prisma.classTimetableEntry.create({
+      data: {
+        versionId: ttv.id,
+        batchId: batchA.id,
+        dayOfWeek: 'Monday',
+        periodNumbers: [p1.periodNumber],
+        startTime: '09:00',
+        endTime: '10:00',
+        subjectId: subDbms.id,
+        facultyId: priya.id,
+        roomId: roomA101.id,
+        roomLabel: 'A-101',
+      },
+    });
+  }
+
+  // Faculty Notifications for new events
+  const existingFacultyNotifs = await prisma.notification.count({
+    where: { targetRoles: { has: UserRole.FACULTY } },
+  });
+  if (existingFacultyNotifs === 0) {
+    await prisma.notification.createMany({
+      data: [
+        {
+          title: 'Invigilation Duty Assigned (Room A-101)',
+          message: 'You are assigned Chief Invigilator for CS301 on 2026-12-14 (Morning 09:30 - 12:30). Please accept or request swap.',
+          type: NotificationType.EXAM,
+          targetRoles: [UserRole.FACULTY],
+          targetFacultyIds: [priya.id],
+          createdBy: 'Prof. Rajesh Verma',
+        },
+        {
+          title: 'Evaluation Batch Assigned: CS301 (4 Scripts)',
+          message: '4 blinded scripts for CS301 have been assigned to you. Submission deadline: 2026-12-20.',
+          type: NotificationType.EXAM,
+          targetRoles: [UserRole.FACULTY],
+          targetFacultyIds: [priya.id],
+          createdBy: 'Prof. Rajesh Verma',
+        },
+        {
+          title: 'Revaluation Request Assigned (CS301)',
+          message: 'A student revaluation request for CS301 has been assigned for your re-evaluation review.',
+          type: NotificationType.EXAM,
+          targetRoles: [UserRole.FACULTY],
+          targetFacultyIds: [priya.id],
+          createdBy: 'Prof. Rajesh Verma',
+        },
+        {
+          title: 'New High-Priority Student Query',
+          message: 'Aarav Sharma posted a query regarding Mid-Term Q4 BCNF decomposition.',
+          type: NotificationType.GENERAL,
+          targetRoles: [UserRole.FACULTY],
+          targetFacultyIds: [priya.id],
+          createdBy: 'Aarav Sharma',
+        },
+      ],
+    });
+  }
+
+  // UserPreference for Dr. Priya Nair
+  await prisma.userPreference.upsert({
+    where: { userId: userByEmail['faculty@ashoka.edu'] },
+    update: {},
+    create: {
+      userId: userByEmail['faculty@ashoka.edu'],
+      inAppNotifications: true,
+      emailNotifications: false,
+      defaultLandingView: 'overview',
+      theme: 'light',
+    },
+  });
 
   // 7. Fee Structure & Student Fee Due
   const existingFs = await prisma.feeStructure.findFirst({
