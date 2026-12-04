@@ -202,11 +202,48 @@ export default function FacultyDashboardPage() {
     return () => window.clearTimeout(id);
   }, []);
 
-  const faculty = state.faculty.find(
+  const [backendFaculty, setBackendFaculty] = useState<(typeof state.faculty)[number] | null>(null);
+
+  const stateFaculty = state.faculty.find(
     (f) =>
       f.id === currentUser?.refId ||
-      (currentUser?.email ? f.institutionalEmail.toLowerCase() === currentUser.email.toLowerCase() : false),
+      (currentUser?.email ? f.institutionalEmail.toLowerCase() === currentUser.email.toLowerCase() : false) ||
+      (currentUser?.name ? f.name.toLowerCase() === currentUser.name.toLowerCase() : false),
   );
+  const faculty = stateFaculty ?? backendFaculty ?? undefined;
+
+  useEffect(() => {
+    if (stateFaculty || !currentUser || currentUser.role !== 'faculty') return;
+    let cancelled = false;
+    void apiRequest<{
+      id: string;
+      facultyCode: string;
+      name: string;
+      institutionalEmail: string;
+      mobile: string;
+      departmentId: string;
+      designation: string;
+      status: string;
+    }>('/faculty/me', { emailHint: currentUser.email })
+      .then((res) => {
+        if (!cancelled && res?.id) {
+          setBackendFaculty({
+            id: res.id,
+            facultyCode: res.facultyCode,
+            name: res.name,
+            institutionalEmail: res.institutionalEmail,
+            mobile: res.mobile,
+            departmentId: res.departmentId,
+            designation: res.designation,
+            status: res.status === 'Inactive' ? 'Inactive' : 'Active',
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [stateFaculty, currentUser]);
   const myAllocations = state.facultyAllocations.filter(
     (a) => a.facultyId === faculty?.id && a.status === 'Active'
   );
@@ -345,7 +382,7 @@ export default function FacultyDashboardPage() {
     const req = state.documentRequests.find((r) => r.id === sub.requestId);
     return req && (!req.subjectId || mySubjectIds.includes(req.subjectId)) && sub.status === 'Submitted';
   });
-  const unreadCount = myNotifs.filter((n) => !n.readBy.includes(currentUser?.id ?? '')).length;
+  const unreadCount = myNotifs.filter((n) => !(n.readBy ?? []).includes(currentUser?.id ?? '')).length;
 
   const mySupervisedProjects = (state.majorProjects ?? []).filter((p) =>
     (state.projectSupervisors ?? []).some((ps) => ps.majorProjectId === p.id && ps.facultyId === faculty.id && ps.isActive)
@@ -2612,7 +2649,7 @@ export default function FacultyDashboardPage() {
             <div className="space-y-4">
               <SectionHeader title="Faculty Notifications" description="Duty assignments, evaluation reminders, revaluation alerts, correction updates, and circulars." />
               {mergedNotifs.map((n) => {
-                const unread = !n.readBy.includes(currentUser?.id ?? '');
+                const unread = !(n.readBy ?? []).includes(currentUser?.id ?? '');
                 return (
                   <div key={n.id} className="rounded-xl border border-slate-200 bg-white p-4 text-xs">
                     <div className="flex items-center justify-between gap-2">
