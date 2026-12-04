@@ -604,18 +604,32 @@ export class AcademicCalendarService {
     }
   }
 
+  private async getSemesterIdMap(): Promise<Map<number, string>> {
+    const map = new Map<number, string>();
+    const hasSem = (this.prisma as unknown as { semester?: { findMany?: Function } }).semester?.findMany;
+    if (hasSem) {
+      const semestersList = await this.prisma.semester.findMany();
+      for (const s of semestersList) map.set(s.number, s.id);
+    }
+    return map;
+  }
+
   private async syncStructuredChildren(
     tx: Prisma.TransactionClient,
     calendarId: string,
     targetStatus: CalendarEventStatus,
-    dto: SaveStructuredCalendarDto
+    dto: SaveStructuredCalendarDto,
+    semByNumber: Map<number, string>,
+    isNewCalendar = false
   ) {
     // 1) Sync applicabilities if structured course list or applicabilities supplied
     const hasStructuredApps =
       Array.isArray(dto.applicabilities) ||
       Array.isArray(dto.applicableCourseIds);
     if (hasStructuredApps && (tx as unknown as { academicCalendarApplicability?: unknown }).academicCalendarApplicability) {
-      await tx.academicCalendarApplicability.deleteMany({ where: { academicCalendarId: calendarId } });
+      if (!isNewCalendar) {
+        await tx.academicCalendarApplicability.deleteMany({ where: { academicCalendarId: calendarId } });
+      }
       const rows: Array<{ academicCalendarId: string; courseId: string; regulationName: string | null; academicYearLevel: number | null }> = [];
       const seen = new Set<string>();
       const pushRow = (courseId: string, regulationName: string | null, academicYearLevel: number | null) => {
@@ -647,15 +661,12 @@ export class AcademicCalendarService {
       dto.yearSchedules !== undefined || dto.holidays !== undefined || dto.examWindows !== undefined;
     if (!hasStructuredEvents) return;
 
-    const existingEvents = await tx.academicCalendarEvent.findMany({
-      where: { academicCalendarId: calendarId },
-      include: { examinations: { select: { id: true } } },
-    });
-    const semestersList = (tx as unknown as { semester?: { findMany: Function } }).semester?.findMany
-      ? await tx.semester.findMany()
-      : [];
-    const semByNumber = new Map<number, string>();
-    for (const s of semestersList) semByNumber.set(s.number, s.id);
+    const existingEvents = isNewCalendar
+      ? []
+      : await tx.academicCalendarEvent.findMany({
+          where: { academicCalendarId: calendarId },
+          include: { examinations: { select: { id: true } } },
+        });
 
     const desired: Array<{
       id?: string;
@@ -744,6 +755,7 @@ export class AcademicCalendarService {
     }
 
     const keptIds = new Set<string>();
+    const toCreate: Prisma.AcademicCalendarEventCreateManyInput[] = [];
     for (const item of desired) {
       const matched = existingEvents.find(
         (ev) =>
@@ -778,31 +790,40 @@ export class AcademicCalendarService {
           },
         });
       } else {
-        const created = await tx.academicCalendarEvent.create({
-          data: {
-            academicCalendarId: calendarId,
-            title: item.title,
-            eventType: item.eventType,
-            eventCategory: item.eventCategory,
-            yearNumber: item.yearNumber,
-            semesterInYear: item.semesterInYear,
-            regulationName: item.regulationName,
-            scheduleSlot: item.scheduleSlot,
-            holidayType: item.holidayType,
-            courseId: item.courseId,
-            branchId: item.branchId,
-            semesterId: item.semesterId,
-            startDate: item.startDate,
-            endDate: item.endDate,
-            description: item.description,
-            instructions: item.instructions,
-            status: targetStatus,
-          },
+        toCreate.push({
+          academicCalendarId: calendarId,
+          title: item.title,
+          eventType: item.eventType,
+          eventCategory: item.eventCategory,
+          yearNumber: item.yearNumber,
+          semesterInYear: item.semesterInYear,
+          regulationName: item.regulationName,
+          scheduleSlot: item.scheduleSlot,
+          holidayType: item.holidayType,
+          courseId: item.courseId,
+          branchId: item.branchId,
+          semesterId: item.semesterId,
+          startDate: item.startDate,
+          endDate: item.endDate,
+          description: item.description,
+          instructions: item.instructions,
+          status: targetStatus,
         });
-        keptIds.add(created.id);
       }
     }
 
+    if (toCreate.length > 0) {
+      const hasCreateMany = Boolean((tx.academicCalendarEvent as unknown as { createMany?: Function }).createMany);
+      if (hasCreateMany) {
+        await tx.academicCalendarEvent.createMany({ data: toCreate });
+      } else {
+        for (const row of toCreate) {
+          await tx.academicCalendarEvent.create({ data: row });
+        }
+      }
+    }
+
+    const toDeleteIds: string[] = [];
     for (const oldEv of existingEvents) {
       if (keptIds.has(oldEv.id)) continue;
       if (oldEv.examinations.length > 0) {
@@ -810,44 +831,58 @@ export class AcademicCalendarService {
           `Cannot remove "${oldEv.title}" because ${oldEv.examinations.length} examination(s) are already linked to it.`
         );
       }
-      await tx.academicCalendarEvent.delete({ where: { id: oldEv.id } });
+      toDeleteIds.push(oldEv.id);
+    }
+    if (toDeleteIds.length > 0) {
+      const hasDeleteMany = Boolean((tx.academicCalendarEvent as unknown as { deleteMany?: Function }).deleteMany);
+      if (hasDeleteMany) {
+        await tx.academicCalendarEvent.deleteMany({ where: { id: { in: toDeleteIds } } });
+      } else {
+        for (const delId of toDeleteIds) {
+          await tx.academicCalendarEvent.delete({ where: { id: delId } });
+        }
+      }
     }
   }
 
   async createCalendar(user: AuthUser, dto: CreateCalendarDto) {
     this.validateStructuredEntries(dto.startDate, dto.endDate, dto, false);
     const primaryCourseId = dto.courseId || dto.applicableCourseIds?.[0] || dto.applicabilities?.[0]?.courseId || null;
+    const semByNumber = await this.getSemesterIdMap();
 
-    const created = await this.prisma.$transaction(async (tx) => {
-      const cal = await tx.academicCalendar.create({
-        data: {
-          name: dto.name.trim(),
-          academicYearId: dto.academicYearId,
-          courseId: primaryCourseId,
-          branchId: dto.branchId || null,
-          semesterId: dto.semesterId || null,
-          startDate: dto.startDate,
-          endDate: dto.endDate,
-          description: dto.description?.trim() ?? '',
-          ...(dto.applicableRegulations ? { applicableRegulations: dto.applicableRegulations } : {}),
-          status: AcademicCalendarStatus.DRAFT,
-          createdBy: user.name,
-        },
-      });
-      await this.syncStructuredChildren(tx, cal.id, CalendarEventStatus.DRAFT, dto);
-      await tx.academicCalendarHistory.create({
-        data: {
-          academicCalendarId: cal.id,
-          action: 'CREATE_CALENDAR',
-          actorId: user.id,
-          actorName: user.name,
-          newStatus: AcademicCalendarStatus.DRAFT,
-          notes: `Created draft calendar "${cal.name}" (${cal.startDate} to ${cal.endDate})`,
-          snapshot: cal as unknown as Prisma.InputJsonValue,
-        },
-      });
-      return cal;
-    });
+    const created = await this.prisma.$transaction(
+      async (tx) => {
+        const cal = await tx.academicCalendar.create({
+          data: {
+            name: dto.name.trim(),
+            academicYearId: dto.academicYearId,
+            courseId: primaryCourseId,
+            branchId: dto.branchId || null,
+            semesterId: dto.semesterId || null,
+            startDate: dto.startDate,
+            endDate: dto.endDate,
+            description: dto.description?.trim() ?? '',
+            ...(dto.applicableRegulations ? { applicableRegulations: dto.applicableRegulations } : {}),
+            status: AcademicCalendarStatus.DRAFT,
+            createdBy: user.name,
+          },
+        });
+        await this.syncStructuredChildren(tx, cal.id, CalendarEventStatus.DRAFT, dto, semByNumber, true);
+        await tx.academicCalendarHistory.create({
+          data: {
+            academicCalendarId: cal.id,
+            action: 'CREATE_CALENDAR',
+            actorId: user.id,
+            actorName: user.name,
+            newStatus: AcademicCalendarStatus.DRAFT,
+            notes: `Created draft calendar "${cal.name}" (${cal.startDate} to ${cal.endDate})`,
+            snapshot: cal as unknown as Prisma.InputJsonValue,
+          },
+        });
+        return cal;
+      },
+      { maxWait: 10000, timeout: 20000 }
+    );
 
     await this.audit.log({
       actorId: user.id,
@@ -868,44 +903,48 @@ export class AcademicCalendarService {
 
     const primaryCourseId =
       dto.courseId || dto.applicableCourseIds?.[0] || dto.applicabilities?.[0]?.courseId || existing.courseId || null;
+    const semByNumber = await this.getSemesterIdMap();
 
-    await this.prisma.$transaction(async (tx) => {
-      const targetEventStatus =
-        existing.status === AcademicCalendarStatus.PUBLISHED
-          ? CalendarEventStatus.PUBLISHED
-          : CalendarEventStatus.DRAFT;
+    await this.prisma.$transaction(
+      async (tx) => {
+        const targetEventStatus =
+          existing.status === AcademicCalendarStatus.PUBLISHED
+            ? CalendarEventStatus.PUBLISHED
+            : CalendarEventStatus.DRAFT;
 
-      const cal = await tx.academicCalendar.update({
-        where: { id },
-        data: {
-          name: dto.name.trim(),
-          academicYearId: dto.academicYearId,
-          courseId: primaryCourseId,
-          branchId: dto.branchId !== undefined ? dto.branchId || null : existing.branchId,
-          semesterId: dto.semesterId !== undefined ? dto.semesterId || null : existing.semesterId,
-          startDate: dto.startDate,
-          endDate: dto.endDate,
-          description: dto.description?.trim() ?? '',
-          applicableRegulations: dto.applicableRegulations ?? existing.applicableRegulations ?? [],
-          updatedBy: user.name,
-        },
-      });
+        const cal = await tx.academicCalendar.update({
+          where: { id },
+          data: {
+            name: dto.name.trim(),
+            academicYearId: dto.academicYearId,
+            courseId: primaryCourseId,
+            branchId: dto.branchId !== undefined ? dto.branchId || null : existing.branchId,
+            semesterId: dto.semesterId !== undefined ? dto.semesterId || null : existing.semesterId,
+            startDate: dto.startDate,
+            endDate: dto.endDate,
+            description: dto.description?.trim() ?? '',
+            applicableRegulations: dto.applicableRegulations ?? existing.applicableRegulations ?? [],
+            updatedBy: user.name,
+          },
+        });
 
-      await this.syncStructuredChildren(tx, id, targetEventStatus, dto);
+        await this.syncStructuredChildren(tx, id, targetEventStatus, dto, semByNumber, false);
 
-      await tx.academicCalendarHistory.create({
-        data: {
-          academicCalendarId: id,
-          action: 'SAVE_STRUCTURED_DRAFT',
-          actorId: user.id,
-          actorName: user.name,
-          previousStatus: existing.status,
-          newStatus: cal.status,
-          notes: `Saved structured draft "${cal.name}" (${dto.yearSchedules?.length ?? 0} schedules, ${dto.holidays?.length ?? 0} holidays, ${dto.examWindows?.length ?? 0} windows)`,
-          snapshot: dto as unknown as Prisma.InputJsonValue,
-        },
-      });
-    });
+        await tx.academicCalendarHistory.create({
+          data: {
+            academicCalendarId: id,
+            action: 'SAVE_STRUCTURED_DRAFT',
+            actorId: user.id,
+            actorName: user.name,
+            previousStatus: existing.status,
+            newStatus: cal.status,
+            notes: `Saved structured draft "${cal.name}" (${dto.yearSchedules?.length ?? 0} schedules, ${dto.holidays?.length ?? 0} holidays, ${dto.examWindows?.length ?? 0} windows)`,
+            snapshot: dto as unknown as Prisma.InputJsonValue,
+          },
+        });
+      },
+      { maxWait: 10000, timeout: 20000 }
+    );
 
     await this.audit.log({
       actorId: user.id,
@@ -1253,7 +1292,7 @@ export class AcademicCalendarService {
           snapshot: snapshotPayload as unknown as Prisma.InputJsonValue,
         },
       });
-    });
+    }, { maxWait: 10000, timeout: 20000 });
 
     await this.audit.log({
       actorId: user.id,
