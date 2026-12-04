@@ -200,6 +200,8 @@ interface CmsContextValue {
   verifyInternshipRecord: (internshipId: string, verified: boolean, facultyId?: string) => { ok: boolean; message: string };
   submitInternshipDocument: (internshipId: string, input: { documentType: 'OFFER_LETTER' | 'PROGRESS_LOG' | 'COMPLETION_CERTIFICATE' | 'FINAL_REPORT'; fileName: string; notes?: string }) => void;
   evaluateInternshipRecord: (internshipId: string, input: { supervisorMarks: number; vivaMarks: number; reportMarks: number; maxMarks: number; feedback?: string; finalized: boolean; componentId?: string }) => { ok: boolean; message: string };
+  focusedCalendarId: string | null;
+  setFocusedCalendarId: (id: string | null) => void;
 }
 
 const CmsContext = createContext<CmsContextValue | null>(null);
@@ -277,6 +279,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
   const [apiToken, setApiToken] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
+  const [focusedCalendarId, setFocusedCalendarId] = useState<string | null>(null);
   const portalVersionRef = useRef<number>(0);
   const syncTimerRef = useRef<number | null>(null);
   const pendingStateRef = useRef<CmsState | null>(null);
@@ -2644,6 +2647,8 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         verifyInternshipRecord,
         submitInternshipDocument,
         evaluateInternshipRecord,
+        focusedCalendarId,
+        setFocusedCalendarId,
       }}
     >
       {children}

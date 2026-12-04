@@ -20,6 +20,8 @@ async function main() {
     { key: 'attendance.minAttendancePct', value: 75 },
     { key: 'fees.examFeePaise', value: 250000 },
     { key: 'fees.condonationFeePaise', value: 150000 },
+    { key: 'academics.regulations', value: ['R23', 'R24', 'R26'] },
+    { key: 'academics.holidayTypes', value: ['National', 'State', 'Festival', 'Institutional'] },
     {
       key: 'grading.gradeBands',
       value: [

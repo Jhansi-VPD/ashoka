@@ -103,18 +103,28 @@ export interface MasterRefsPayload {
   branches: Array<{ id: string; code: string; name: string; courseId: string; departmentId: string }>;
   semesters: Array<{ id: string; number: number; label: string }>;
   subjects: Array<{ id: string; code: string; name: string; credits: number; branchId: string; semesterId: string; isElective: boolean; maxMarks: number }>;
+  regulations: Array<{ code: string; label: string; source: string }>;
+  holidayTypes: string[];
 }
 
 export async function fetchMasterRefsApi(): Promise<MasterRefsPayload> {
-  const [academicYears, courses, branches, semesters, subjects] = await Promise.all([
+  const [academicYears, courses, branches, semesters, subjects, regulations, holidayTypes] = await Promise.all([
     apiRequest<MasterRefsPayload['academicYears']>('/academic-years'),
     apiRequest<MasterRefsPayload['courses']>('/courses'),
     apiRequest<MasterRefsPayload['branches']>('/branches'),
     apiRequest<MasterRefsPayload['semesters']>('/semesters'),
     apiRequest<MasterRefsPayload['subjects']>('/subjects'),
+    apiRequest<MasterRefsPayload['regulations']>('/regulations').catch(() => []),
+    apiRequest<string[]>('/holiday-types').catch(() => ['National', 'State', 'Festival', 'Institutional']),
   ]);
-  return { academicYears, courses, branches, semesters, subjects };
+  return { academicYears, courses, branches, semesters, subjects, regulations, holidayTypes };
 }
+
+export const addRegulationApi = (code: string) =>
+  apiRequest<{ code: string; regulations: string[] }>('/regulations', {
+    method: 'POST',
+    body: JSON.stringify({ code }),
+  });
 
 // ==========================================
 // Academic Calendar Types & APIs
@@ -128,6 +138,7 @@ export type CalendarEventTypeApi =
   | 'PRACTICAL_EXAMINATION'
   | 'SEMESTER_END_EXAMINATION'
   | 'SUPPLEMENTARY_EXAMINATION'
+  | 'PROJECT_EVALUATION'
   | 'REGISTRATION_PERIOD'
   | 'HOLIDAY'
   | 'COLLEGE_EVENT'
@@ -138,6 +149,12 @@ export interface AcademicCalendarEventApi {
   academicCalendarId: string;
   title: string;
   eventType: CalendarEventTypeApi;
+  eventCategory?: string | null;
+  yearNumber?: number | null;
+  semesterInYear?: number | null;
+  regulationName?: string | null;
+  scheduleSlot?: string | null;
+  holidayType?: string | null;
   courseId?: string | null;
   branchId?: string | null;
   semesterId?: string | null;
@@ -163,6 +180,15 @@ export interface AcademicCalendarHistoryApi {
   createdAt: string;
 }
 
+export interface AcademicCalendarApplicabilityApi {
+  id: string;
+  academicCalendarId: string;
+  courseId: string;
+  regulationName?: string | null;
+  academicYearLevel?: number | null;
+  course?: { id: string; code: string; name: string };
+}
+
 export interface AcademicCalendarApi {
   id: string;
   name: string;
@@ -176,10 +202,15 @@ export interface AcademicCalendarApi {
   status: CalendarStatusApi;
   revisionNumber: number;
   revisionReason?: string | null;
+  applicableRegulations?: string[];
+  applicabilities?: AcademicCalendarApplicabilityApi[];
   createdBy: string;
+  updatedBy?: string | null;
   submittedBy?: string | null;
   publishedBy?: string | null;
   publishedAt?: string | null;
+  alreadyPublished?: boolean;
+  notificationWarning?: string;
   academicYear?: { id: string; label: string };
   course?: { id: string; code: string; name: string } | null;
   branch?: { id: string; code: string; name: string } | null;
@@ -188,21 +219,101 @@ export interface AcademicCalendarApi {
   history: AcademicCalendarHistoryApi[];
 }
 
+export interface YearScheduleSlotPayload {
+  id?: string;
+  courseId: string;
+  yearNumber: number;
+  semesterInYear: number;
+  regulationName?: string;
+  scheduleSlot: 'MID_1' | 'MID_2' | 'SEMESTER_EXAM';
+  title: string;
+  startDate: string;
+  endDate: string;
+  semesterId?: string;
+  branchId?: string;
+  description?: string;
+  instructions?: string;
+}
+
+export interface HolidayEntryPayload {
+  id?: string;
+  title: string;
+  startDate: string;
+  endDate?: string;
+  holidayType: string;
+  description?: string;
+}
+
+export interface ExamWindowEntryPayload {
+  id?: string;
+  title: string;
+  eventType: CalendarEventTypeApi;
+  courseId?: string;
+  yearNumber?: number;
+  semesterId?: string;
+  branchId?: string;
+  regulationName?: string;
+  startDate: string;
+  endDate: string;
+  description?: string;
+  instructions?: string;
+}
+
+export interface SaveStructuredCalendarPayload {
+  name: string;
+  academicYearId: string;
+  startDate: string;
+  endDate: string;
+  description?: string;
+  courseId?: string;
+  branchId?: string;
+  semesterId?: string;
+  applicableCourseIds?: string[];
+  applicableRegulations?: string[];
+  applicabilities?: Array<{ courseId: string; regulationName?: string; academicYearLevel?: number }>;
+  yearSchedules?: YearScheduleSlotPayload[];
+  holidays?: HolidayEntryPayload[];
+  examWindows?: ExamWindowEntryPayload[];
+}
+
+export interface PrintCalendarPayloadApi {
+  institutionName: string;
+  printedAt: string;
+  calendar: AcademicCalendarApi;
+  groupedSchedules: Array<{
+    courseId: string;
+    courseCode: string;
+    courseName: string;
+    yearNumber: number;
+    regulationName: string;
+    semester1: AcademicCalendarEventApi[];
+    semester2: AcademicCalendarEventApi[];
+  }>;
+  holidays: AcademicCalendarEventApi[];
+  examWindows: AcademicCalendarEventApi[];
+}
+
 export const listAcademicCalendarsApi = (params?: Record<string, string>) => {
   const qs = params ? new URLSearchParams(Object.entries(params).filter(([, v]) => v)).toString() : '';
   return apiRequest<AcademicCalendarApi[]>(`/academic-calendars${qs ? `?${qs}` : ''}`);
 };
 
-export const createAcademicCalendarApi = (payload: {
-  name: string;
-  academicYearId: string;
-  courseId?: string;
-  branchId?: string;
-  semesterId?: string;
-  startDate: string;
-  endDate: string;
-  description?: string;
-}) => apiRequest<AcademicCalendarApi>('/academic-calendars', { method: 'POST', body: JSON.stringify(payload) });
+export const listPublishedCalendarsApi = (params?: Record<string, string>) => {
+  const qs = params ? new URLSearchParams(Object.entries(params).filter(([, v]) => v)).toString() : '';
+  return apiRequest<AcademicCalendarApi[]>(`/academic-calendars/published${qs ? `?${qs}` : ''}`);
+};
+
+export const getCalendarByIdApi = (id: string) =>
+  apiRequest<AcademicCalendarApi>(`/academic-calendars/${id}`);
+
+export const getPrintCalendarApi = (id: string) =>
+  apiRequest<PrintCalendarPayloadApi>(`/academic-calendars/${id}/print`);
+
+export const createAcademicCalendarApi = (payload: SaveStructuredCalendarPayload) =>
+  apiRequest<AcademicCalendarApi>('/academic-calendars', { method: 'POST', body: JSON.stringify(payload) });
+
+export const saveCalendarDraftApi = (id: string, payload: SaveStructuredCalendarPayload) =>
+  apiRequest<AcademicCalendarApi>(`/academic-calendars/${id}/draft`, { method: 'PUT', body: JSON.stringify(payload) });
 
 export const updateAcademicCalendarApi = (id: string, payload: Record<string, unknown>) =>
   apiRequest<AcademicCalendarApi>(`/academic-calendars/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
@@ -487,6 +598,8 @@ export const fetchBackendNotificationsApi = () =>
     title: string;
     message: string;
     type: string;
+    targetCalendarId?: string | null;
+    targetExamId?: string | null;
     createdBy: string;
     createdAt: string;
     read: boolean;

@@ -10,14 +10,17 @@ import {
   GitBranch,
   History,
   Plus,
+  Printer,
   RefreshCw,
   Send,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
+import { PublishedCalendarDetailView } from '@/components/calendar/PublishedCalendarDetailView';
 import { Badge, Card, EmptyState, Modal, SectionHeader, StatCard, TableWrap } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import {
+  AcademicCalendarApi,
   AcademicCalendarEventApi,
   ApplicableSubjectApi,
   MasterRefsPayload,
@@ -36,6 +39,7 @@ import {
   getPublishedCalendarEventsApi,
   listBackendExaminationsApi,
   listPlanningEventsApi,
+  listPublishedCalendarsApi,
   publishTimetableVersionApi,
   removeExamSubjectApi,
   saveTimetableSessionsApi,
@@ -75,9 +79,11 @@ export function ExamPlanningTimetablePanel({
   onToast: (msg: string) => void;
   onSwitchMode?: (next: 'planning' | 'timetable') => void;
 }) {
-  const { apiToken } = useCms();
+  const { apiToken, focusedCalendarId, setFocusedCalendarId } = useCms();
   const [loading, setLoading] = useState(false);
   const [refs, setRefs] = useState<MasterRefsPayload | null>(null);
+  const [publishedCalendars, setPublishedCalendars] = useState<AcademicCalendarApi[]>([]);
+  const [viewingCalendar, setViewingCalendar] = useState<AcademicCalendarApi | null>(null);
   const [events, setEvents] = useState<PlanningEventApi[]>([]);
   const [allCalendarEvents, setAllCalendarEvents] = useState<AcademicCalendarEventApi[]>([]);
   const [exams, setExams] = useState<PlannedExaminationApi[]>([]);
@@ -131,8 +137,9 @@ export function ExamPlanningTimetablePanel({
     if (!apiToken) return;
     setLoading(true);
     try {
-      const [master, planningEvs, calEvs, examList] = await Promise.all([
+      const [master, pubCals, planningEvs, calEvs, examList] = await Promise.all([
         fetchMasterRefsApi(),
+        listPublishedCalendarsApi().catch(() => [] as AcademicCalendarApi[]),
         listPlanningEventsApi({
           academicYearId: filterAy,
           courseId: filterCourse,
@@ -146,6 +153,7 @@ export function ExamPlanningTimetablePanel({
         listBackendExaminationsApi(),
       ]);
       setRefs(master);
+      setPublishedCalendars(pubCals);
       setEvents(planningEvs);
       setAllCalendarEvents(calEvs);
       setExams(examList);
@@ -224,6 +232,18 @@ export function ExamPlanningTimetablePanel({
       onToast((err as Error).message);
     }
   }, [apiToken, onToast]);
+
+  useEffect(() => {
+    if (!focusedCalendarId || publishedCalendars.length === 0) return;
+    const hit = publishedCalendars.find((c) => c.id === focusedCalendarId);
+    if (hit) {
+      const id = window.setTimeout(() => {
+        setViewingCalendar(hit);
+        setFocusedCalendarId(null);
+      }, 0);
+      return () => window.clearTimeout(id);
+    }
+  }, [focusedCalendarId, publishedCalendars, setFocusedCalendarId]);
 
   useEffect(() => {
     if (!selectedExamId) return;
@@ -337,9 +357,18 @@ export function ExamPlanningTimetablePanel({
     activeVersion &&
     (activeVersion.status === 'DRAFT' || activeVersion.status === 'REJECTED' || activeVersion.status === 'REVISION_REQUIRED');
 
+  if (viewingCalendar) {
+    return (
+      <PublishedCalendarDetailView
+        calendar={viewingCalendar}
+        onBack={() => setViewingCalendar(null)}
+      />
+    );
+  }
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 no-print">
         <SectionHeader
           title={mode === 'planning' ? 'Examination Planning (Approved Academic Calendars)' : 'Subject-Wise Timetable Management & Versioning'}
           description={
@@ -360,6 +389,48 @@ export function ExamPlanningTimetablePanel({
 
       {mode === 'planning' && (
         <div className="space-y-6">
+          {/* Published Official Academic Calendars Banner & Foundation Reference */}
+          <Card
+            title="Published Academic Calendars (Foundation Reference)"
+            subtitle="Official calendars released by Admin. Open to verify academic dates, holidays, and approved examination windows before planning exams."
+            topAccent="cyan"
+          >
+            {publishedCalendars.length === 0 ? (
+              <p className="text-xs text-slate-500">No published Academic Calendars yet. Wait for Admin to publish the institutional Academic Calendar.</p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                {publishedCalendars.map((cal) => (
+                  <div
+                    key={cal.id}
+                    className="rounded-xl border border-blue-200 bg-blue-50/40 p-3.5 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-slate-900">{cal.name}</span>
+                        <Badge tone="green">PUBLISHED v{cal.revisionNumber}</Badge>
+                      </div>
+                      <p className="mt-0.5 text-slate-600">
+                        {cal.academicYear?.label ?? ''} · {cal.startDate} → {cal.endDate} · {cal.events.length} event(s)
+                      </p>
+                      {cal.publishedAt && (
+                        <p className="mt-0.5 text-[11px] text-slate-500">
+                          Released {cal.publishedAt.slice(0, 10)} by {cal.publishedBy}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setViewingCalendar(cal)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0052CC]"
+                    >
+                      <Printer className="h-3.5 w-3.5" /> Open &amp; Print Calendar
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
             <StatCard
               tag="Calendar Periods"

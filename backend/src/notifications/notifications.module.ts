@@ -26,6 +26,7 @@ interface DispatchableNotification {
   targetRoles: UserRole[];
   targetStudentId: string | null;
   targetFacultyIds: string[];
+  targetCalendarId: string | null;
   targetCourseId: string | null;
   targetBranchId: string | null;
   targetSemesterId: string | null;
@@ -201,12 +202,26 @@ export class NotificationDispatchService {
     const targetBranch = notification.targetBranchId
       ? await this.prisma.branch.findUnique({ where: { id: notification.targetBranchId }, select: { departmentId: true } })
       : null;
+    const calCourseIds = new Set<string>();
+    if (notification.targetCalendarId && (this.prisma as any).academicCalendarApplicability) {
+      const apps = await this.prisma.academicCalendarApplicability.findMany({
+        where: { academicCalendarId: notification.targetCalendarId },
+        select: { courseId: true },
+      });
+      apps.forEach((a) => calCourseIds.add(a.courseId));
+    }
+    const allBranches =
+      calCourseIds.size > 0
+        ? await this.prisma.branch.findMany({ select: { id: true, courseId: true, departmentId: true } })
+        : [];
 
     return users.filter((u) => {
       if (u.role === UserRole.STUDENT) {
         const s = u.student;
         if (!s) return false;
+        const matchesCalendarCourse = calCourseIds.size === 0 || calCourseIds.has(s.courseId);
         return (
+          matchesCalendarCourse &&
           (!notification.targetCourseId || s.courseId === notification.targetCourseId) &&
           (!notification.targetBranchId || s.branchId === notification.targetBranchId) &&
           (!notification.targetSemesterId || s.semesterId === notification.targetSemesterId) &&
@@ -218,6 +233,16 @@ export class NotificationDispatchService {
         if (!f) return notification.targetFacultyIds.length === 0;
         if (notification.targetFacultyIds.length > 0 && !notification.targetFacultyIds.includes(f.id)) {
           return false;
+        }
+        if (calCourseIds.size > 0) {
+          const allocMatchesCourse =
+            f.allocations.length > 0 &&
+            f.allocations.some((a) => {
+              const br = allBranches.find((b) => b.id === a.branchId);
+              return br ? calCourseIds.has(br.courseId) : false;
+            });
+          const deptMatchesCourse = allBranches.some((b) => calCourseIds.has(b.courseId) && b.departmentId === f.departmentId);
+          if (!allocMatchesCourse && !deptMatchesCourse) return false;
         }
         if (notification.targetSemesterId || notification.targetBranchId) {
           if (f.allocations.length > 0) {
@@ -302,21 +327,22 @@ export class NotificationsController {
     // Scope targeting narrows STUDENT recipients by course/branch/semester/batch.
     // Staff roles keep visibility so exam-cell/admin can manage scoped circulars.
     let scopeWhere: Prisma.NotificationWhereInput = {};
-    if (user.role === UserRole.STUDENT && user.studentId) {
-      const stu = await this.prisma.student.findUnique({
-        where: { id: user.studentId },
-        select: { courseId: true, branchId: true, semesterId: true, batchId: true },
-      });
-      if (stu) {
-        scopeWhere = {
-          AND: [
-            { OR: [{ targetCourseId: null }, { targetCourseId: stu.courseId }] },
-            { OR: [{ targetBranchId: null }, { targetBranchId: stu.branchId }] },
-            { OR: [{ targetSemesterId: null }, { targetSemesterId: stu.semesterId }] },
-            { OR: [{ targetBatchId: null }, { targetBatchId: stu.batchId }] },
-          ],
-        };
-      }
+    const stuProfile =
+      user.role === UserRole.STUDENT && user.studentId
+        ? await this.prisma.student.findUnique({
+            where: { id: user.studentId },
+            select: { courseId: true, branchId: true, semesterId: true, batchId: true },
+          })
+        : null;
+    if (stuProfile) {
+      scopeWhere = {
+        AND: [
+          { OR: [{ targetCourseId: null }, { targetCourseId: stuProfile.courseId }] },
+          { OR: [{ targetBranchId: null }, { targetBranchId: stuProfile.branchId }] },
+          { OR: [{ targetSemesterId: null }, { targetSemesterId: stuProfile.semesterId }] },
+          { OR: [{ targetBatchId: null }, { targetBatchId: stuProfile.batchId }] },
+        ],
+      };
     }
     const facProfile =
       user.role === UserRole.FACULTY && user.facultyId
@@ -329,7 +355,10 @@ export class NotificationsController {
             },
           })
         : null;
-    const branches = facProfile ? await this.prisma.branch.findMany({ select: { id: true, departmentId: true } }) : [];
+    const branches =
+      facProfile || stuProfile
+        ? await this.prisma.branch.findMany({ select: { id: true, courseId: true, departmentId: true } })
+        : [];
     const items = await this.prisma.notification.findMany({
       where: {
         targetRoles: { has: user.role },
@@ -341,8 +370,35 @@ export class NotificationsController {
       include: { readStates: { where: { userId: user.id } } },
       orderBy: { createdAt: 'desc' },
     });
+    const calendarIds = Array.from(new Set(items.map((n) => n.targetCalendarId).filter(Boolean) as string[]));
+    const calAppsMap = new Map<string, Set<string>>();
+    if (calendarIds.length > 0 && (this.prisma as any).academicCalendarApplicability) {
+      const apps = await this.prisma.academicCalendarApplicability.findMany({
+        where: { academicCalendarId: { in: calendarIds } },
+        select: { academicCalendarId: true, courseId: true },
+      });
+      for (const app of apps) {
+        const set = calAppsMap.get(app.academicCalendarId) ?? new Set<string>();
+        set.add(app.courseId);
+        calAppsMap.set(app.academicCalendarId, set);
+      }
+    }
     const scoped = items.filter((n) => {
+      const calCourses = n.targetCalendarId ? calAppsMap.get(n.targetCalendarId) : undefined;
+      if (user.role === UserRole.STUDENT && stuProfile && calCourses && calCourses.size > 0) {
+        if (!calCourses.has(stuProfile.courseId)) return false;
+      }
       if (user.role !== UserRole.FACULTY || !facProfile) return true;
+      if (calCourses && calCourses.size > 0) {
+        const allocOk =
+          facProfile.allocations.length > 0 &&
+          facProfile.allocations.some((a) => {
+            const br = branches.find((b) => b.id === a.branchId);
+            return br ? calCourses.has(br.courseId) : false;
+          });
+        const deptOk = branches.some((b) => calCourses.has(b.courseId) && b.departmentId === facProfile.departmentId);
+        if (!allocOk && !deptOk) return false;
+      }
       if (n.targetFacultyIds.length > 0 && !n.targetFacultyIds.includes(facProfile.id)) return false;
       if (n.targetSemesterId || n.targetBranchId) {
         if (facProfile.allocations.length > 0) {

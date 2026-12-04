@@ -220,6 +220,7 @@ enum AcademicCalendarEventType {
   PRACTICAL_EXAMINATION
   SEMESTER_END_EXAMINATION
   SUPPLEMENTARY_EXAMINATION
+  PROJECT_EVALUATION
   REGISTRATION_PERIOD
   HOLIDAY
   COLLEGE_EVENT
@@ -320,6 +321,7 @@ model Course {
   electiveGroups      ElectiveGroup[]
   academicCalendars   AcademicCalendar[]
   academicCalendarEvents AcademicCalendarEvent[]
+  calendarApplicabilities AcademicCalendarApplicability[]
 }
 
 model Branch {
@@ -2239,28 +2241,48 @@ model AcademicCalendar {
   startDate      String
   endDate        String
   description    String                 @default("")
-  status         AcademicCalendarStatus @default(DRAFT)
-  revisionNumber Int                    @default(1)
-  revisionReason String?
-  createdBy      String
-  submittedBy    String?
-  submittedAt    DateTime?              @db.Timestamptz(6)
-  approvedBy     String?
-  approvedAt     DateTime?              @db.Timestamptz(6)
-  publishedBy    String?
-  publishedAt    DateTime?              @db.Timestamptz(6)
-  createdAt      DateTime               @default(now()) @db.Timestamptz(6)
-  updatedAt      DateTime               @updatedAt @db.Timestamptz(6)
+  status                AcademicCalendarStatus @default(DRAFT)
+  revisionNumber        Int                    @default(1)
+  revisionReason        String?
+  applicableRegulations String[]               @default([])
+  publishedSnapshot     Json?
+  createdBy             String
+  updatedBy             String?
+  submittedBy           String?
+  submittedAt           DateTime?              @db.Timestamptz(6)
+  approvedBy            String?
+  approvedAt            DateTime?              @db.Timestamptz(6)
+  publishedBy           String?
+  publishedAt           DateTime?              @db.Timestamptz(6)
+  createdAt             DateTime               @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime               @updatedAt @db.Timestamptz(6)
 
-  academicYear AcademicYear              @relation(fields: [academicYearId], references: [id])
-  course       Course?                   @relation(fields: [courseId], references: [id])
-  branch       Branch?                   @relation(fields: [branchId], references: [id])
-  semester     Semester?                 @relation(fields: [semesterId], references: [id])
-  events       AcademicCalendarEvent[]
-  history      AcademicCalendarHistory[]
+  academicYear    AcademicYear                   @relation(fields: [academicYearId], references: [id])
+  course          Course?                        @relation(fields: [courseId], references: [id])
+  branch          Branch?                        @relation(fields: [branchId], references: [id])
+  semester        Semester?                      @relation(fields: [semesterId], references: [id])
+  applicabilities AcademicCalendarApplicability[]
+  events          AcademicCalendarEvent[]
+  history         AcademicCalendarHistory[]
 
   @@index([academicYearId, status])
   @@map("academic_calendars")
+}
+
+model AcademicCalendarApplicability {
+  id                 String   @id @default(uuid()) @db.Uuid
+  academicCalendarId String   @db.Uuid
+  courseId           String   @db.Uuid
+  regulationName     String?
+  academicYearLevel  Int?
+  createdAt          DateTime @default(now()) @db.Timestamptz(6)
+
+  academicCalendar AcademicCalendar @relation(fields: [academicCalendarId], references: [id], onDelete: Cascade)
+  course           Course           @relation(fields: [courseId], references: [id])
+
+  @@unique([academicCalendarId, courseId, regulationName, academicYearLevel])
+  @@index([academicCalendarId, courseId])
+  @@map("academic_calendar_applicability")
 }
 
 model AcademicCalendarEvent {
@@ -2268,6 +2290,12 @@ model AcademicCalendarEvent {
   academicCalendarId String                    @db.Uuid
   title              String
   eventType          AcademicCalendarEventType
+  eventCategory      String?
+  yearNumber         Int?
+  semesterInYear     Int?
+  regulationName     String?
+  scheduleSlot       String?
+  holidayType        String?
   courseId           String?                   @db.Uuid
   branchId           String?                   @db.Uuid
   semesterId         String?                   @db.Uuid

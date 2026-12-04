@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import {
   Activity,
   BarChart3,
+  Calendar,
   CheckCircle2,
   CreditCard,
   Download,
@@ -15,6 +16,7 @@ import {
   ShieldAlert,
   Users,
 } from 'lucide-react';
+import { PublishedScheduleAndCalendarPanel } from '@/components/calendar/PublishedScheduleAndCalendarPanel';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
 import { ReceiptView } from '@/components/ui/PrintableDocs';
 import {
@@ -69,6 +71,7 @@ export default function AccountsDashboardPage() {
 
   const navItems: NavItem[] = [
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
+    { id: 'calendar', label: 'Academic Calendar', icon: <Calendar className="h-4 w-4" /> },
     { id: 'feeconfig', label: 'Fee Configuration', icon: <Settings className="h-4 w-4" /> },
     { id: 'studentfees', label: 'Student Fee Records', icon: <Users className="h-4 w-4" /> },
     { id: 'collection', label: 'Fee Collection', icon: <CreditCard className="h-4 w-4" /> },
@@ -199,6 +202,11 @@ export default function AccountsDashboardPage() {
   return (
     <DashboardShell role="accounts" navItems={navItems} activeTab={tab} onSelectTab={setTab}>
       <Toast message={toast} onClear={() => setToast(null)} />
+
+      {/* ACADEMIC CALENDAR */}
+      {tab === 'calendar' && (
+        <PublishedScheduleAndCalendarPanel persona="accounts" />
+      )}
 
       {/* OVERVIEW */}
       {tab === 'overview' && (

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Module, Param, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Module, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
 import { IsBoolean, IsInt, IsOptional, IsString, Min } from 'class-validator';
@@ -155,6 +155,88 @@ export class AcademicsController {
       where: { isElective: true, ...(branchId ? { branchId } : {}), ...(semesterId ? { semesterId } : {}) },
       orderBy: { code: 'asc' },
     });
+  }
+
+  @Get('regulations')
+  async listRegulations() {
+    const [curricula, setting, calendarRegs] = await Promise.all([
+      this.prisma.curriculumStructure.findMany({
+        select: { regulationName: true, courseId: true },
+        distinct: ['regulationName'],
+      }),
+      this.prisma.institutionSetting.findUnique({ where: { key: 'academics.regulations' } }),
+      this.prisma.academicCalendarApplicability.findMany({
+        where: { regulationName: { not: null } },
+        select: { regulationName: true },
+        distinct: ['regulationName'],
+      }),
+    ]);
+
+    const configured = Array.isArray(setting?.value)
+      ? (setting.value as unknown[]).map((v) => String(v).trim()).filter(Boolean)
+      : [];
+    const seen = new Set<string>();
+    const results: Array<{ code: string; label: string; source: string }> = [];
+
+    for (const c of curricula) {
+      const code = c.regulationName?.trim();
+      if (code && !seen.has(code)) {
+        seen.add(code);
+        results.push({ code, label: code, source: 'curriculum' });
+      }
+    }
+    for (const a of calendarRegs) {
+      const code = a.regulationName?.trim();
+      if (code && !seen.has(code)) {
+        seen.add(code);
+        results.push({ code, label: code, source: 'calendar' });
+      }
+    }
+    for (const code of configured) {
+      if (!seen.has(code)) {
+        seen.add(code);
+        results.push({ code, label: code, source: 'settings' });
+      }
+    }
+    return results.sort((a, b) => a.code.localeCompare(b.code));
+  }
+
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Post('regulations')
+  async addRegulation(@CurrentUser() user: AuthUser, @Body('code') rawCode: string) {
+    const code = String(rawCode || '').trim().toUpperCase();
+    if (!code) {
+      throw new BadRequestException('Regulation code is required');
+    }
+    const existing = await this.prisma.institutionSetting.findUnique({ where: { key: 'academics.regulations' } });
+    const prevList = Array.isArray(existing?.value)
+      ? (existing.value as unknown[]).map((v) => String(v).trim()).filter(Boolean)
+      : [];
+    const nextList = Array.from(new Set([...prevList, code])).sort();
+    await this.prisma.institutionSetting.upsert({
+      where: { key: 'academics.regulations' },
+      update: { value: nextList as never, updatedBy: user.name },
+      create: { key: 'academics.regulations', value: nextList as never, updatedBy: user.name },
+    });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'ADD_REGULATION',
+      module: 'Academics',
+      details: `Configured regulation ${code}`,
+    });
+    return { code, regulations: nextList };
+  }
+
+  @Get('holiday-types')
+  async listHolidayTypes() {
+    const setting = await this.prisma.institutionSetting.findUnique({ where: { key: 'academics.holidayTypes' } });
+    const defaults = ['National', 'State', 'Festival', 'Institutional'];
+    const configured = Array.isArray(setting?.value)
+      ? (setting.value as unknown[]).map((v) => String(v).trim()).filter(Boolean)
+      : [];
+    return Array.from(new Set([...defaults, ...configured]));
   }
 }
 

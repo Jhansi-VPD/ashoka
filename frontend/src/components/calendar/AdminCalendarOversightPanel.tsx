@@ -10,12 +10,15 @@ import {
   Eye,
   History,
   Plus,
+  Printer,
   RefreshCw,
   Send,
   ShieldCheck,
   Trash2,
   XCircle,
 } from 'lucide-react';
+import { AdminCalendarBuilderForm } from '@/components/calendar/AdminCalendarBuilderForm';
+import { PublishedCalendarDetailView } from '@/components/calendar/PublishedCalendarDetailView';
 import { Badge, Card, EmptyState, Modal, SectionHeader, StatCard, TableWrap } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import {
@@ -47,6 +50,7 @@ const EVENT_TYPE_OPTIONS: Array<{ value: CalendarEventTypeApi; label: string }> 
   { value: 'PRACTICAL_EXAMINATION', label: 'Practical Examination Period' },
   { value: 'SEMESTER_END_EXAMINATION', label: 'Semester-End Examination Period' },
   { value: 'SUPPLEMENTARY_EXAMINATION', label: 'Supplementary Examination Period' },
+  { value: 'PROJECT_EVALUATION', label: 'Project Evaluation Period' },
   { value: 'REGISTRATION_PERIOD', label: 'Registration Period' },
   { value: 'HOLIDAY', label: 'Holiday' },
   { value: 'COLLEGE_EVENT', label: 'College Event' },
@@ -62,7 +66,7 @@ function statusTone(status: string): 'blue' | 'green' | 'amber' | 'red' | 'slate
 }
 
 export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string) => void }) {
-  const { apiToken } = useCms();
+  const { apiToken, focusedCalendarId, setFocusedCalendarId } = useCms();
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [refs, setRefs] = useState<MasterRefsPayload | null>(null);
@@ -72,6 +76,9 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
 
   const [selectedCalId, setSelectedCalId] = useState<string>('');
   const [subView, setSubView] = useState<'calendars' | 'approvals' | 'oversight'>('calendars');
+  const [calMode, setCalMode] = useState<'list' | 'builder' | 'detail'>('list');
+  const [builderCal, setBuilderCal] = useState<AcademicCalendarApi | null>(null);
+  const [publishConfirmCal, setPublishConfirmCal] = useState<AcademicCalendarApi | null>(null);
   const [examSearch, setExamSearch] = useState('');
   const [examStatusFilter, setExamStatusFilter] = useState('ALL');
 
@@ -138,6 +145,20 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
     }, 0);
     return () => window.clearTimeout(id);
   }, [loadAll]);
+
+  useEffect(() => {
+    if (!focusedCalendarId || calendars.length === 0) return;
+    const hit = calendars.find((c) => c.id === focusedCalendarId);
+    if (hit) {
+      const id = window.setTimeout(() => {
+        setSubView('calendars');
+        setSelectedCalId(hit.id);
+        setCalMode('detail');
+        setFocusedCalendarId(null);
+      }, 0);
+      return () => window.clearTimeout(id);
+    }
+  }, [focusedCalendarId, calendars, setFocusedCalendarId]);
 
   const selectedCal = useMemo(
     () => calendars.find((c) => c.id === selectedCalId) ?? calendars[0] ?? null,
@@ -270,29 +291,44 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 no-print">
         <SectionHeader
           title="Academic Calendar & Examination Governance"
-          description="Admin defines institutional academic timelines & exam periods, approves Controller timetables, and monitors publications."
+          description="Admin defines institutional academic timelines, year-wise exam schedules, holidays & exam windows, and oversees Controller timetables."
         />
-        <button
-          type="button"
-          onClick={() => void loadAll()}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Refresh Backend Data
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {subView === 'calendars' && calMode === 'list' && (
+            <button
+              type="button"
+              onClick={() => {
+                setBuilderCal(null);
+                setCalMode('builder');
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#0052CC]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Create Academic Calendar
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void loadAll()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh Backend Data
+          </button>
+        </div>
       </div>
 
       {errorMsg && (
-        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 flex items-center gap-2">
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 flex items-center gap-2 no-print">
           <AlertTriangle className="h-4 w-4 shrink-0" />
           <span>{errorMsg}</span>
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-4 no-print">
         <StatCard
           tag="Calendars"
           label="Published Academic Calendars"
@@ -333,7 +369,7 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
         />
       </div>
 
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 no-print">
         {[
           { id: 'calendars', label: '1. Academic Calendars & Events' },
           { id: 'approvals', label: `2. Timetable Approval Queue (${pendingApprovalsCount})` },
@@ -354,10 +390,42 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
         ))}
       </div>
 
-      {subView === 'calendars' && (
+      {subView === 'calendars' && calMode === 'builder' && refs && (
+        <AdminCalendarBuilderForm
+          refs={refs}
+          editingCalendar={builderCal}
+          onCancel={() => {
+            setBuilderCal(null);
+            setCalMode('list');
+          }}
+          onSaved={async (saved) => {
+            setSelectedCalId(saved.id);
+            setBuilderCal(saved);
+            await loadAll();
+            setCalMode('list');
+          }}
+          onPublished={async (published) => {
+            setSelectedCalId(published.id);
+            setBuilderCal(null);
+            await loadAll();
+            setCalMode('detail');
+          }}
+          onRefsChanged={loadAll}
+          onToast={onToast}
+        />
+      )}
+
+      {subView === 'calendars' && calMode === 'detail' && selectedCal && (
+        <PublishedCalendarDetailView
+          calendar={selectedCal}
+          onBack={() => setCalMode('list')}
+        />
+      )}
+
+      {subView === 'calendars' && calMode === 'list' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-            <Card title="Create Academic Calendar (Draft)" topAccent="blue">
+            <Card title="Quick Create Calendar Shell" subtitle="Or use the full Structured Academic Calendar Builder above for 1st–4th year schedules, holidays & exam windows." topAccent="blue">
               <form onSubmit={handleCreateCalendar} className="space-y-3 text-xs">
                 <div>
                   <label className="block font-semibold text-slate-600 mb-1">Calendar Name</label>
@@ -488,10 +556,30 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
                             <div className="flex flex-wrap items-center gap-1.5">
                               <button
                                 type="button"
+                                onClick={() => {
+                                  setSelectedCalId(cal.id);
+                                  setCalMode('detail');
+                                }}
+                                className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-[#0052CC] hover:bg-blue-100"
+                              >
+                                <Printer className="h-3 w-3" /> View &amp; Print
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setBuilderCal(cal);
+                                  setCalMode('builder');
+                                }}
+                                className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                              >
+                                <Edit3 className="h-3 w-3" /> {cal.status === 'DRAFT' ? 'Open Draft Builder' : 'Edit Structured'}
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => setEditingCal(cal)}
                                 className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
                               >
-                                <Edit3 className="h-3 w-3" /> Edit
+                                Metadata
                               </button>
                               <button
                                 type="button"
@@ -520,15 +608,7 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
                               {(cal.status === 'DRAFT' || cal.status === 'PENDING_APPROVAL' || cal.status === 'REVISION_REQUIRED') && (
                                 <button
                                   type="button"
-                                  onClick={async () => {
-                                    try {
-                                      await publishCalendarApi(cal.id);
-                                      onToast(`Published "${cal.name}". Exam Controller, Faculty, and Students notified.`);
-                                      await loadAll();
-                                    } catch (err) {
-                                      onToast((err as Error).message);
-                                    }
-                                  }}
+                                  onClick={() => setPublishConfirmCal(cal)}
                                   className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
                                 >
                                   <CheckCircle2 className="h-3 w-3" /> Publish
@@ -1057,6 +1137,53 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
                 </div>
               </div>
             )}
+          </div>
+        )}
+      </Modal>
+
+      {/* Confirm Calendar Publication Modal */}
+      <Modal
+        open={!!publishConfirmCal}
+        onClose={() => setPublishConfirmCal(null)}
+        title="Confirm Academic Calendar Publication"
+      >
+        {publishConfirmCal && (
+          <div className="space-y-4 text-xs text-slate-700">
+            <p>
+              Are you sure you want to publish <strong>{publishConfirmCal.name}</strong> ({publishConfirmCal.startDate} → {publishConfirmCal.endDate})?
+            </p>
+            <p className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-blue-900">
+              All relevant dashboards (Student, Faculty, Exam Controller, Accounts, Admin) will receive the publication notification and access the official schedule.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPublishConfirmCal(null)}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const target = publishConfirmCal;
+                  try {
+                    const published = await publishCalendarApi(target.id);
+                    setPublishConfirmCal(null);
+                    setSelectedCalId(published.id);
+                    setCalMode('detail');
+                    onToast(`Published "${published.name}". Notifications dispatched to all authorized dashboards.`);
+                    await loadAll();
+                  } catch (err) {
+                    setPublishConfirmCal(null);
+                    onToast((err as Error).message);
+                  }
+                }}
+                className="rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-700"
+              >
+                Confirm &amp; Publish
+              </button>
+            </div>
           </div>
         )}
       </Modal>

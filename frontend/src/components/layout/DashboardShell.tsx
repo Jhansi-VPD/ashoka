@@ -54,11 +54,21 @@ export function DashboardShell({
   onSelectTab: (id: string) => void;
   children: React.ReactNode;
 }) {
-  const { state, currentUser, apiToken, hydrated, logout, changePassword, markNotificationRead } = useCms();
+  const { state, currentUser, apiToken, hydrated, logout, changePassword, markNotificationRead, setFocusedCalendarId } = useCms();
   const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
-  const [backendNotifs, setBackendNotifs] = useState<Array<{ id: string; title: string; message: string; type: string; createdBy: string; createdAt: string; read: boolean }>>([]);
+  const [backendNotifs, setBackendNotifs] = useState<Array<{
+    id: string;
+    title: string;
+    message: string;
+    type: string;
+    targetCalendarId?: string | null;
+    targetExamId?: string | null;
+    createdBy: string;
+    createdAt: string;
+    read: boolean;
+  }>>([]);
   const [profileOpen, setProfileOpen] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
   const [curPw, setCurPw] = useState('');
@@ -128,12 +138,21 @@ export function DashboardShell({
       branches: state.branches,
     }),
   );
-  const backendMapped: NotificationItem[] = backendNotifs.map((b) => ({
+  const calendarTargetTabByRole: Record<Role, string> = {
+    admin: 'calendar',
+    exam: 'planning',
+    faculty: 'exam_schedule',
+    student: 'exams',
+    accounts: 'calendar',
+  };
+
+  const backendMapped: Array<NotificationItem & { targetCalendarId?: string | null }> = backendNotifs.map((b) => ({
     id: `be-${b.id}`,
     title: b.title,
     message: b.message,
     type: 'Exam',
     targetRoles: [role],
+    targetCalendarId: b.targetCalendarId ?? undefined,
     createdBy: b.createdBy,
     createdAt: b.createdAt.slice(0, 16).replace('T', ' '),
     readBy: b.read ? [currentUser.id] : [],
@@ -372,8 +391,9 @@ export function DashboardShell({
                     {myNotifs.length === 0 ? (
                       <p className="p-4 text-xs text-slate-500 text-center">No notifications yet.</p>
                     ) : (
-                      myNotifs.slice(0, 8).map((n) => {
+                      myNotifs.slice(0, 10).map((n) => {
                         const unread = !n.readBy.includes(currentUser.id);
+                        const calTargetId = (n as NotificationItem & { targetCalendarId?: string | null }).targetCalendarId;
                         return (
                           <button
                             key={n.id}
@@ -388,6 +408,11 @@ export function DashboardShell({
                               } else {
                                 markNotificationRead(n.id);
                               }
+                              if (calTargetId) {
+                                setFocusedCalendarId(calTargetId);
+                                onSelectTab(calendarTargetTabByRole[role]);
+                                setNotifOpen(false);
+                              }
                             }}
                             className={`w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors ${
                               unread ? 'bg-blue-50/40' : ''
@@ -398,7 +423,14 @@ export function DashboardShell({
                               {unread && <span className="h-2 w-2 shrink-0 rounded-full bg-[#0061F2]" />}
                             </div>
                             <p className="mt-1 text-xs text-slate-600 line-clamp-2">{n.message}</p>
-                            <p className="mt-1 text-[10px] text-slate-400">{n.createdAt}</p>
+                            <div className="mt-1 flex items-center justify-between gap-2">
+                              <p className="text-[10px] text-slate-400">{n.createdAt}</p>
+                              {calTargetId && (
+                                <span className="text-[10px] font-semibold text-[#0061F2]">
+                                  Open Academic Calendar →
+                                </span>
+                              )}
+                            </div>
                           </button>
                         );
                       })

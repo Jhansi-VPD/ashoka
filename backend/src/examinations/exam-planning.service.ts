@@ -29,6 +29,7 @@ const EXAM_PERIOD_EVENT_TYPES: AcademicCalendarEventType[] = [
   AcademicCalendarEventType.PRACTICAL_EXAMINATION,
   AcademicCalendarEventType.SEMESTER_END_EXAMINATION,
   AcademicCalendarEventType.SUPPLEMENTARY_EXAMINATION,
+  AcademicCalendarEventType.PROJECT_EVALUATION,
 ];
 
 function mapEventTypeToExamType(eventType: AcademicCalendarEventType): ExamType {
