@@ -32,8 +32,13 @@ async function bootstrap() {
   }
   app.setGlobalPrefix('api/v1');
   app.use(cookieParser());
+  const rawCors = process.env.CORS_ORIGIN || 'http://localhost:3000';
+  const allowedOrigins = rawCors
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
   app.enableCors({
-    origin: process.env.CORS_ORIGIN || 'http://localhost:3000',
+    origin: allowedOrigins.length === 1 ? allowedOrigins[0] : allowedOrigins,
     credentials: true,
   });
   app.useGlobalPipes(

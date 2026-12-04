@@ -28,7 +28,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       where: { id: payload.sub },
       include: {
         student: { select: { id: true } },
-        faculty: { select: { id: true } },
+        faculty: { select: { id: true, isDepartmentHead: true, departmentId: true } },
       },
     });
     if (!user || !user.active) {
@@ -42,6 +42,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       permissions: user.permissions,
       studentId: user.student?.id ?? null,
       facultyId: user.faculty?.id ?? null,
+      isDepartmentHead: user.faculty?.isDepartmentHead ?? false,
+      departmentId: user.faculty?.departmentId ?? null,
     };
   }
 }

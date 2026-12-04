@@ -1,0 +1,672 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import { CheckCircle2, RefreshCw, ShieldAlert, UserCheck } from 'lucide-react';
+import { Badge, Card, EmptyState, SectionHeader, SubTabs, TableWrap } from '@/components/ui/SharedUI';
+import { AdminResultVerification } from './AdminResultVerification';
+import { useCms } from '@/context/CmsContext';
+import { apiRequest } from '@/lib/apiClient';
+
+interface BackendExam {
+  id: string;
+  name: string;
+  shifts: string[];
+}
+interface BackendSubject {
+  id: string;
+  code: string;
+  name: string;
+}
+interface BackendFaculty {
+  id: string;
+  name: string;
+  facultyCode: string;
+}
+interface BackendRoom {
+  id: string;
+  roomNumber: string;
+  building: string;
+}
+interface EvalBatch {
+  id: string;
+  role: string;
+  scriptCount: number;
+  deadline: string;
+  status: string;
+  conflictFlagged: boolean;
+  evaluatedCount: number;
+  totalScripts: number;
+  exam: { name: string };
+  subject: { code: string; name: string };
+  faculty: { name: string; facultyCode: string };
+}
+interface DutyRow {
+  id: string;
+  date: string;
+  shift: string;
+  role: string;
+  status: string;
+  declineReason?: string;
+  exam: { name: string };
+  room: { roomNumber: string };
+  faculty: { name: string; facultyCode: string };
+}
+interface SwapRow {
+  id: string;
+  reason: string;
+  status: string;
+  duty: { date: string; shift: string; room: { roomNumber: string }; exam: { name: string } };
+  fromFaculty: { id: string; name: string; facultyCode: string };
+  toFaculty?: { id: string; name: string; facultyCode: string } | null;
+}
+interface ReviewQueueData {
+  examMarks: Array<{
+    id: string;
+    marksObtained: number;
+    maxMarks: number;
+    grade: string;
+    status: string;
+    hodVerifiedBy?: string | null;
+    exam: { id: string; name: string };
+    student: { rollNumber: string; name: string };
+    subject: { id: string; code: string; name: string };
+  }>;
+  assessments: Array<{
+    id: string;
+    title: string;
+    maxMarks: number;
+    status: string;
+    faculty: { name: string };
+    subject: { code: string; name: string };
+    batch: { name: string };
+    marks: Array<{ id: string; status: string; marksObtained: number | null; student: { rollNumber: string; name: string } }>;
+  }>;
+  verifications: Array<{
+    id: string;
+    scopeLabel: string;
+    action: string;
+    comment?: string | null;
+    decidedAt: string;
+    decidedBy: { name: string };
+  }>;
+  correctionRequests: Array<{
+    id: string;
+    oldMarks: number | null;
+    requestedMarks: number;
+    reason: string;
+    status: string;
+    student: { rollNumber: string; name: string };
+    subject: { code: string; name: string };
+    faculty: { name: string };
+    assessment?: { title: string } | null;
+  }>;
+}
+interface RevalRow {
+  id: string;
+  type: string;
+  status: string;
+  originalMarks: number;
+  revisedMarks?: number | null;
+  revisedGrade?: string | null;
+  marksDiffAlert?: boolean;
+  reviewRemarks?: string | null;
+  student: { rollNumber: string; name: string };
+  subject: { code: string; name: string };
+  examination: { name: string };
+  assignedFacultyId?: string | null;
+}
+
+export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void }) {
+  const { currentUser } = useCms();
+  const [subTab, setSubTab] = useState<'evaluators' | 'invigilation' | 'queue' | 'revaluation'>('evaluators');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [exams, setExams] = useState<BackendExam[]>([]);
+  const [subjects, setSubjects] = useState<BackendSubject[]>([]);
+  const [facultyList, setFacultyList] = useState<BackendFaculty[]>([]);
+  const [rooms, setRooms] = useState<BackendRoom[]>([]);
+  const [batches, setBatches] = useState<EvalBatch[]>([]);
+  const [duties, setDuties] = useState<DutyRow[]>([]);
+  const [swaps, setSwaps] = useState<SwapRow[]>([]);
+  const [queue, setQueue] = useState<ReviewQueueData | null>(null);
+  const [revals, setRevals] = useState<RevalRow[]>([]);
+
+  // Form states
+  const [evalExamId, setEvalExamId] = useState('');
+  const [evalSubId, setEvalSubId] = useState('');
+  const [evalFacId, setEvalFacId] = useState('');
+  const [evalRole, setEvalRole] = useState<'EVALUATOR' | 'MODERATOR' | 'CHIEF_EXAMINER'>('EVALUATOR');
+  const [evalCount, setEvalCount] = useState(3);
+  const [evalDeadline, setEvalDeadline] = useState('2026-12-24');
+  const [evalConflict, setEvalConflict] = useState(false);
+
+  const [dutyExamId, setDutyExamId] = useState('');
+  const [dutyRoomId, setDutyRoomId] = useState('');
+  const [dutyFacId, setDutyFacId] = useState('');
+  const [dutyDate, setDutyDate] = useState('2026-12-15');
+  const [dutyShift, setDutyShift] = useState('Morning (09:30 - 12:30)');
+  const [dutyRole, setDutyRole] = useState<'CHIEF_INVIGILATOR' | 'ROOM_INVIGILATOR'>('ROOM_INVIGILATOR');
+
+  const [authSubId, setAuthSubId] = useState('');
+  const [authFacId, setAuthFacId] = useState('');
+  const [revalAssignFac, setRevalAssignFac] = useState<Record<string, string>>({});
+
+  const emailHint = currentUser?.email;
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [ex, sub, fac, rm, bt, dt, rq, rv] = await Promise.all([
+        apiRequest<BackendExam[]>('/examinations', { emailHint }),
+        apiRequest<BackendSubject[]>('/subjects', { emailHint }),
+        apiRequest<BackendFaculty[]>('/faculty', { emailHint }),
+        apiRequest<BackendRoom[]>('/exam-rooms', { emailHint }),
+        apiRequest<EvalBatch[]>('/evaluation/batches', { emailHint }),
+        apiRequest<{ duties: DutyRow[]; swapRequests: SwapRow[] }>('/invigilation/duties', { emailHint }),
+        apiRequest<ReviewQueueData>('/results/review-queue', { emailHint }),
+        apiRequest<RevalRow[]>('/results/revaluation', { emailHint }),
+      ]);
+      setExams(ex);
+      setSubjects(sub);
+      setFacultyList(fac);
+      setRooms(rm);
+      setBatches(bt);
+      setDuties(dt.duties);
+      setSwaps(dt.swapRequests);
+      setQueue(rq);
+      setRevals(rv);
+
+      if (ex[0]?.id) {
+        setEvalExamId((p) => p || ex[0].id);
+        setDutyExamId((p) => p || ex[0].id);
+      }
+      if (sub[0]?.id) {
+        setEvalSubId((p) => p || sub[0].id);
+        setAuthSubId((p) => p || sub[0].id);
+      }
+      if (fac[0]?.id) {
+        setEvalFacId((p) => p || fac[0].id);
+        setDutyFacId((p) => p || fac[0].id);
+        setAuthFacId((p) => p || fac[0].id);
+      }
+      if (rm[0]?.id) setDutyRoomId((p) => p || rm[0].id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to load backend examination bridge');
+    } finally {
+      setLoading(false);
+    }
+  }, [emailHint]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  const handleAssignEvaluator = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest('/evaluation/batches', {
+        method: 'POST',
+        emailHint,
+        body: JSON.stringify({
+          examId: evalExamId,
+          subjectId: evalSubId,
+          facultyId: evalFacId,
+          role: evalRole,
+          scriptCount: Number(evalCount),
+          deadline: evalDeadline,
+          conflictFlagged: evalConflict,
+        }),
+      });
+      onToast('Evaluation batch assigned to faculty and notification dispatched.');
+      void loadAll();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Assignment failed');
+    }
+  };
+
+  const handleAssignDuty = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest('/invigilation/duties', {
+        method: 'POST',
+        emailHint,
+        body: JSON.stringify({
+          examId: dutyExamId,
+          roomId: dutyRoomId,
+          facultyId: dutyFacId,
+          date: dutyDate,
+          shift: dutyShift,
+          role: dutyRole,
+        }),
+      });
+      onToast('Invigilation duty assigned and faculty notified.');
+      void loadAll();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Duty assignment failed');
+    }
+  };
+
+  const handleReviewSwap = async (swapId: string, decision: 'APPROVED' | 'REJECTED') => {
+    try {
+      await apiRequest(`/invigilation/swaps/${swapId}/review`, {
+        method: 'POST',
+        emailHint,
+        body: JSON.stringify({ decision }),
+      });
+      onToast(`Swap request ${decision.toLowerCase()}.`);
+      void loadAll();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Swap review failed');
+    }
+  };
+
+  const handleAuthorizeFaculty = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!evalExamId) return;
+    try {
+      await apiRequest(`/examinations/${evalExamId}/faculty-authorizations`, {
+        method: 'POST',
+        emailHint,
+        body: JSON.stringify({ subjectId: authSubId, facultyId: authFacId }),
+      });
+      onToast('Faculty authorized for external exam marks entry.');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Authorization failed');
+    }
+  };
+
+  const handleReviewCorrection = async (id: string, decision: 'APPROVED' | 'REJECTED') => {
+    try {
+      await apiRequest(`/marks/correction-requests/${id}/review`, {
+        method: 'POST',
+        emailHint,
+        body: JSON.stringify({ decision }),
+      });
+      onToast(`Marks correction ${decision.toLowerCase()}.`);
+      void loadAll();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Review failed');
+    }
+  };
+
+  const handleAssignRevaluation = async (id: string) => {
+    const fid = revalAssignFac[id] || facultyList[0]?.id;
+    if (!fid) return;
+    try {
+      await apiRequest(`/results/revaluation/${id}/assign`, {
+        method: 'POST',
+        emailHint,
+        body: JSON.stringify({ facultyId: fid, deadline: '2026-12-28' }),
+      });
+      onToast('Revaluation request assigned to faculty.');
+      void loadAll();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Revaluation assignment failed');
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <SectionHeader
+        title="Faculty Evaluation, Invigilation & Review Integration"
+        description="Live PostgreSQL sync with the Faculty Workspace (/faculty): assign script evaluators, invigilation duties, review swaps, authorize marks entry, and track HOD verification."
+        actions={
+          <button
+            type="button"
+            onClick={() => void loadAll()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <RefreshCw className="h-3.5 w-3.5" /> Refresh Live DB
+          </button>
+        }
+      />
+
+      <SubTabs
+        active={subTab}
+        onChange={(id) => setSubTab(id as typeof subTab)}
+        tabs={[
+          { id: 'evaluators', label: 'Evaluator Assignments', badge: batches.length },
+          { id: 'invigilation', label: 'Invigilation & Swaps', badge: swaps.filter((s) => s.status === 'PENDING').length },
+          { id: 'queue', label: 'Marks Verification & Queue', badge: queue?.correctionRequests.filter((c) => c.status === 'PENDING').length ?? 0 },
+          { id: 'revaluation', label: 'Revaluation Assignment', badge: revals.length },
+        ]}
+      />
+
+      {loading && <div className="rounded-xl bg-white p-6 text-xs text-slate-500 border border-slate-200">Loading live PostgreSQL records...</div>}
+      {error && <div className="rounded-xl bg-rose-50 p-4 text-xs text-rose-700 border border-rose-200">{error}</div>}
+
+      {!loading && subTab === 'evaluators' && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+          <Card title="Assign Script Evaluation Batch" topAccent="blue">
+            <form onSubmit={handleAssignEvaluator} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Examination</label>
+                <select value={evalExamId} onChange={(e) => setEvalExamId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  {exams.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Subject</label>
+                <select value={evalSubId} onChange={(e) => setEvalSubId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  {subjects.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Faculty Evaluator</label>
+                <select value={evalFacId} onChange={(e) => setEvalFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  {facultyList.map((f) => <option key={f.id} value={f.id}>{f.name} ({f.facultyCode})</option>)}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Role</label>
+                  <select value={evalRole} onChange={(e) => setEvalRole(e.target.value as typeof evalRole)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2">
+                    <option value="EVALUATOR">Evaluator</option>
+                    <option value="MODERATOR">Moderator</option>
+                    <option value="CHIEF_EXAMINER">Chief Examiner</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Scripts</label>
+                  <input type="number" min={1} max={100} value={evalCount} onChange={(e) => setEvalCount(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Deadline</label>
+                <input type="date" value={evalDeadline} onChange={(e) => setEvalDeadline(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
+              </div>
+              <label className="flex items-center gap-2 text-slate-600">
+                <input type="checkbox" checked={evalConflict} onChange={(e) => setEvalConflict(e.target.checked)} />
+                Flag same-department conflict block
+              </label>
+              <button type="submit" className="w-full rounded-lg bg-[#14233C] px-4 py-2 font-semibold text-white hover:bg-[#0061F2]">
+                Assign Blinded Batch
+              </button>
+            </form>
+          </Card>
+
+          <Card title={`Assigned Evaluator Batches (${batches.length})`} topAccent="cyan" className="lg:col-span-2">
+            {batches.length === 0 ? (
+              <EmptyState title="No evaluator batches" description="Assign an evaluation batch using the form." />
+            ) : (
+              <TableWrap>
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2.5">Subject</th>
+                    <th className="px-4 py-2.5">Faculty</th>
+                    <th className="px-4 py-2.5">Role</th>
+                    <th className="px-4 py-2.5">Progress</th>
+                    <th className="px-4 py-2.5">Deadline</th>
+                    <th className="px-4 py-2.5">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {batches.map((b) => (
+                    <tr key={b.id}>
+                      <td className="px-4 py-2.5 font-semibold">{b.subject.code} — {b.subject.name}</td>
+                      <td className="px-4 py-2.5">{b.faculty.name}</td>
+                      <td className="px-4 py-2.5">{b.role}</td>
+                      <td className="px-4 py-2.5 font-mono">{b.evaluatedCount}/{b.totalScripts}</td>
+                      <td className="px-4 py-2.5 font-mono">{b.deadline}</td>
+                      <td className="px-4 py-2.5">
+                        <Badge tone={b.conflictFlagged ? 'red' : undefined}>
+                          {b.conflictFlagged ? 'Conflict Blocked' : b.status}
+                        </Badge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </TableWrap>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {!loading && subTab === 'invigilation' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+            <Card title="Assign Invigilation Duty" topAccent="blue">
+              <form onSubmit={handleAssignDuty} className="space-y-3 text-xs">
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Examination</label>
+                  <select value={dutyExamId} onChange={(e) => setDutyExamId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    {exams.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Room</label>
+                    <select value={dutyRoomId} onChange={(e) => setDutyRoomId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2">
+                      {rooms.map((r) => <option key={r.id} value={r.id}>{r.roomNumber}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Role</label>
+                    <select value={dutyRole} onChange={(e) => setDutyRole(e.target.value as typeof dutyRole)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2">
+                      <option value="ROOM_INVIGILATOR">Room Invigilator</option>
+                      <option value="CHIEF_INVIGILATOR">Chief Invigilator</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Faculty</label>
+                  <select value={dutyFacId} onChange={(e) => setDutyFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    {facultyList.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Date</label>
+                    <input type="date" value={dutyDate} onChange={(e) => setDutyDate(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Shift</label>
+                    <select value={dutyShift} onChange={(e) => setDutyShift(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2">
+                      <option value="Morning (09:30 - 12:30)">Morning (09:30 - 12:30)</option>
+                      <option value="Afternoon (14:00 - 17:00)">Afternoon (14:00 - 17:00)</option>
+                    </select>
+                  </div>
+                </div>
+                <button type="submit" className="w-full rounded-lg bg-[#14233C] px-4 py-2 font-semibold text-white hover:bg-[#0061F2]">
+                  Assign Duty
+                </button>
+              </form>
+            </Card>
+
+            <Card title={`Swap Requests (${swaps.length})`} topAccent="amber" className="lg:col-span-2">
+              {swaps.length === 0 ? (
+                <EmptyState title="No swap requests" description="Faculty duty swap requests appear here for Admin approval." />
+              ) : (
+                <div className="space-y-2.5 text-xs">
+                  {swaps.map((s) => (
+                    <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-3">
+                      <div>
+                        <p className="font-semibold text-slate-900">
+                          {s.fromFaculty.name} → {s.toFaculty?.name ?? 'Open Swap'} · Room {s.duty.room.roomNumber} ({s.duty.date})
+                        </p>
+                        <p className="text-slate-500 mt-0.5">Reason: {s.reason}</p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Badge>{s.status}</Badge>
+                        {s.status === 'PENDING' && (
+                          <>
+                            <button type="button" onClick={() => void handleReviewSwap(s.id, 'APPROVED')} className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white">Approve</button>
+                            <button type="button" onClick={() => void handleReviewSwap(s.id, 'REJECTED')} className="rounded bg-rose-600 px-2.5 py-1 font-semibold text-white">Reject</button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+          </div>
+
+          <Card title={`All Invigilation Duties (${duties.length})`} topAccent="cyan">
+            <TableWrap>
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Date & Shift</th>
+                  <th className="px-4 py-2.5">Faculty</th>
+                  <th className="px-4 py-2.5">Room</th>
+                  <th className="px-4 py-2.5">Role</th>
+                  <th className="px-4 py-2.5">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {duties.map((d) => (
+                  <tr key={d.id}>
+                    <td className="px-4 py-2 font-mono">{d.date} · {d.shift}</td>
+                    <td className="px-4 py-2 font-semibold">{d.faculty.name}</td>
+                    <td className="px-4 py-2">{d.room.roomNumber}</td>
+                    <td className="px-4 py-2">{d.role}</td>
+                    <td className="px-4 py-2"><Badge>{d.status}</Badge>{d.declineReason && <span className="ml-2 text-rose-600">({d.declineReason})</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </TableWrap>
+          </Card>
+        </div>
+      )}
+
+      {!loading && subTab === 'queue' && queue && (
+        <div className="space-y-6">
+          <Card title="Authorize Faculty for External Exam Marks Entry" topAccent="blue">
+            <form onSubmit={handleAuthorizeFaculty} className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs items-end">
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Subject</label>
+                <select value={authSubId} onChange={(e) => setAuthSubId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  {subjects.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Faculty</label>
+                <select value={authFacId} onChange={(e) => setAuthFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  {facultyList.map((f) => <option key={f.id} value={f.id}>{f.name} ({f.facultyCode})</option>)}
+                </select>
+              </div>
+              <button type="submit" className="rounded-lg bg-[#14233C] px-4 py-2 font-semibold text-white hover:bg-[#0061F2]">
+                Grant Exam Session Access
+              </button>
+            </form>
+          </Card>
+
+          <Card title="Marks Correction Requests (Locked Marks)" topAccent="amber">
+            {queue.correctionRequests.length === 0 ? (
+              <EmptyState title="No correction requests" description="Post-submission marks correction requests from faculty appear here." />
+            ) : (
+              <div className="space-y-2 text-xs">
+                {queue.correctionRequests.map((c) => (
+                  <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-3">
+                    <div>
+                      <p className="font-semibold text-slate-900">
+                        {c.student.rollNumber} {c.student.name} · {c.subject.code} ({c.assessment?.title ?? 'Exam'})
+                      </p>
+                      <p className="text-slate-600">
+                        By {c.faculty.name}: {c.oldMarks ?? 0} → <strong>{c.requestedMarks}</strong> · Reason: {c.reason}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge>{c.status}</Badge>
+                      {c.status === 'PENDING' && (
+                        <>
+                          <button type="button" onClick={() => void handleReviewCorrection(c.id, 'APPROVED')} className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white">Approve</button>
+                          <button type="button" onClick={() => void handleReviewCorrection(c.id, 'REJECTED')} className="rounded bg-rose-600 px-2.5 py-1 font-semibold text-white">Reject</button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          <AdminResultVerification onToast={onToast} compact />
+
+          <Card title={`Faculty Marks Ledger (${queue.examMarks.length})`} topAccent="cyan">
+            <TableWrap>
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-3 py-2">Student</th>
+                  <th className="px-3 py-2">Subject</th>
+                  <th className="px-3 py-2 text-right">Marks</th>
+                  <th className="px-3 py-2">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {queue.examMarks.slice(0, 15).map((m) => (
+                  <tr key={m.id}>
+                    <td className="px-3 py-2">{m.student.rollNumber} — {m.student.name}</td>
+                    <td className="px-3 py-2">{m.subject.code}</td>
+                    <td className="px-3 py-2 text-right font-semibold">{m.marksObtained}/{m.maxMarks} ({m.grade})</td>
+                    <td className="px-3 py-2"><Badge>{m.status}</Badge></td>
+                  </tr>
+                ))}
+              </tbody>
+            </TableWrap>
+          </Card>
+        </div>
+      )}
+
+      {!loading && subTab === 'revaluation' && (
+        <Card title={`Revaluation Requests & Faculty Assignments (${revals.length})`} topAccent="blue">
+          {revals.length === 0 ? (
+            <EmptyState title="No revaluation requests" description="Revaluation requests from students will appear here for faculty assignment." />
+          ) : (
+            <TableWrap>
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Student & Subject</th>
+                  <th className="px-4 py-2.5 text-right">Original</th>
+                  <th className="px-4 py-2.5 text-right">Revised</th>
+                  <th className="px-4 py-2.5">Status</th>
+                  <th className="px-4 py-2.5">Assign Evaluator</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {revals.map((r) => (
+                  <tr key={r.id}>
+                    <td className="px-4 py-2.5">
+                      <p className="font-semibold">{r.student.rollNumber} — {r.student.name}</p>
+                      <p className="text-slate-500">{r.subject.code} · {r.type}</p>
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-mono">{r.originalMarks}</td>
+                    <td className="px-4 py-2.5 text-right font-mono">
+                      {r.revisedMarks ?? '—'}
+                      {r.marksDiffAlert && (
+                        <span className="ml-1 inline-flex items-center gap-0.5 text-rose-600 font-semibold">
+                          <ShieldAlert className="h-3 w-3" /> Alert
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5"><Badge>{r.status}</Badge></td>
+                    <td className="px-4 py-2.5">
+                      <div className="flex items-center gap-2">
+                        <select
+                          value={revalAssignFac[r.id] || r.assignedFacultyId || facultyList[0]?.id || ''}
+                          onChange={(e) => setRevalAssignFac((p) => ({ ...p, [r.id]: e.target.value }))}
+                          className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                        >
+                          {facultyList.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => void handleAssignRevaluation(r.id)}
+                          className="inline-flex items-center gap-1 rounded bg-[#14233C] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0061F2]"
+                        >
+                          <UserCheck className="h-3 w-3" /> Assign
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </TableWrap>
+          )}
+        </Card>
+      )}
+    </div>
+  );
+}

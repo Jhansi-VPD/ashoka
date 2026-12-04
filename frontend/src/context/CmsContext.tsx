@@ -3,6 +3,12 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { INITIAL_CMS_STATE } from '@/data/seed';
 import {
+  type BackendAuthUser,
+  ensureBackendSession,
+  loginBackend,
+  logoutBackend,
+} from '@/lib/apiClient';
+import {
   computeAttendancePct,
   computeGrade,
   computeInternalAssessmentSummary,
@@ -44,6 +50,9 @@ const USER_KEY = 'ashoka_cms_user_v1';
 interface CmsContextValue {
   state: CmsState;
   currentUser: UserAccount | null;
+  backendUser: BackendAuthUser | null;
+  theme: 'light' | 'dark';
+  setTheme: (theme: 'light' | 'dark') => void;
   hydrated: boolean;
   login: (email: string, password: string) => { ok: boolean; error?: string; user?: UserAccount };
   logout: () => void;
@@ -194,7 +203,18 @@ const CmsContext = createContext<CmsContextValue | null>(null);
 export function CmsProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<CmsState>(INITIAL_CMS_STATE);
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [backendUser, setBackendUser] = useState<BackendAuthUser | null>(null);
+  const [theme, setThemeState] = useState<'light' | 'dark'>('light');
   const [hydrated, setHydrated] = useState(false);
+
+  const setTheme = (next: 'light' | 'dark') => {
+    setThemeState(next);
+    try {
+      localStorage.setItem('ashoka_ui_theme_v1', next);
+    } catch {
+      // Ignore
+    }
+  };
 
   useEffect(() => {
     const id = window.setTimeout(() => {
@@ -205,7 +225,12 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
           const parsed = JSON.parse(rawState) as Partial<CmsState>;
           loadedUsers = [
             ...INITIAL_CMS_STATE.users.filter((u) => !(parsed.users ?? []).some((pu) => pu.id === u.id)),
-            ...(parsed.users ?? []).filter((u) => u.id !== 'usr-college-admin'),
+            ...(parsed.users ?? [])
+              .filter((u) => u.id !== 'usr-college-admin')
+              .map((u) => {
+                const seedU = INITIAL_CMS_STATE.users.find((su) => su.id === u.id);
+                return seedU?.isDepartmentHead !== undefined ? { ...u, isDepartmentHead: u.isDepartmentHead ?? seedU.isDepartmentHead } : u;
+              }),
           ];
           const mergedSemesters = [
             ...INITIAL_CMS_STATE.semesters.filter(
@@ -308,12 +333,23 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         } catch {
           // Ignore
         }
+        try {
+          const savedTheme = localStorage.getItem('ashoka_ui_theme_v1');
+          if (savedTheme === 'dark' || savedTheme === 'light') {
+            setThemeState(savedTheme);
+          }
+        } catch {
+          // Ignore
+        }
         const rawUser = sessionStorage.getItem(USER_KEY);
         if (rawUser) {
           const parsedUser = JSON.parse(rawUser) as UserAccount;
           const activeAccount = loadedUsers.find((u) => u.id === parsedUser.id && u.active);
           if (activeAccount) {
             setCurrentUser({ ...activeAccount, password: '' });
+            void ensureBackendSession(activeAccount.email).then((bu) => {
+              if (bu) setBackendUser(bu);
+            });
           } else {
             sessionStorage.removeItem(USER_KEY);
           }
@@ -358,11 +394,16 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Ignore
     }
+    void loginBackend(cleanEmail, password).then((bu) => {
+      if (bu) setBackendUser(bu);
+    });
     return { ok: true, user: sessionUser };
   };
 
   const logout = () => {
     setCurrentUser(null);
+    setBackendUser(null);
+    void logoutBackend();
     try {
       sessionStorage.removeItem(USER_KEY);
       localStorage.removeItem(USER_KEY);
@@ -2424,6 +2465,9 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       value={{
         state,
         currentUser,
+        backendUser,
+        theme,
+        setTheme,
         hydrated,
         login,
         logout,

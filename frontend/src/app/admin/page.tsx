@@ -22,6 +22,7 @@ import {
   Users,
 } from 'lucide-react';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
+import { AdminResultVerification } from '@/components/admin/AdminResultVerification';
 import {
   ActionTile,
   Badge,
@@ -49,6 +50,7 @@ import {
   uid,
   validateStudentRegistrationFields,
 } from '@/lib/cmsUtils';
+import { apiRequest } from '@/lib/apiClient';
 import {
   AttendanceStatusConfig,
   ClassTimetableEntry,
@@ -220,6 +222,8 @@ export default function AdminDashboardPage() {
   const [condFeeAmt, setCondFeeAmt] = useState(state.settings.condonationFeeAmount ?? 1500);
   const [revalFeeAmt, setRevalFeeAmt] = useState(state.settings.revaluationFeeAmount ?? 1500);
   const [revalWindowDays, setRevalWindowDays] = useState(state.settings.revaluationWindowDays ?? 7);
+  const [revalDiffThreshold, setRevalDiffThreshold] = useState(state.settings.revaluationDiffThreshold ?? 5);
+  const [backendAuditLogs, setBackendAuditLogs] = useState<Array<{ id: string; actorName: string; action: string; module: string; details: string; oldValue?: string; newValue?: string; ipAddress?: string; timestamp: string }>>([]);
   const [channelCfg, setChannelCfg] = useState<NotificationChannelsConfig>(
     state.settings.notificationChannels ?? { IN_APP: true, EMAIL: false, SMS: false, PUSH: false }
   );
@@ -346,6 +350,7 @@ export default function AdminDashboardPage() {
     { id: 'attendance', label: 'Attendance Monitoring', icon: <ClipboardCheck className="h-4 w-4" />, badge: pendingCorrections.length },
     { id: 'requests', label: 'Student Requests', icon: <Inbox className="h-4 w-4" />, badge: pendingRequests.length },
     { id: 'fees', label: 'Fee Oversight', icon: <CreditCard className="h-4 w-4" /> },
+    { id: 'results', label: 'Result Verification', icon: <CheckCircle2 className="h-4 w-4" /> },
     { id: 'reports', label: 'Reports', icon: <BarChart3 className="h-4 w-4" /> },
     { id: 'users', label: 'User & Role Mgmt', icon: <Shield className="h-4 w-4" /> },
     { id: 'settings', label: 'System Settings', icon: <Settings className="h-4 w-4" /> },
@@ -3151,6 +3156,9 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
+      {/* ADMIN RESULT VERIFICATION & APPROVAL */}
+      {tab === 'results' && <AdminResultVerification onToast={setToast} />}
+
       {/* REPORTS */}
       {tab === 'reports' && (
         <div className="space-y-6">
@@ -3487,10 +3495,16 @@ export default function AdminDashboardPage() {
                       condonationFeeAmount: Number(condFeeAmt) || 0,
                       revaluationFeeAmount: Number(revalFeeAmt) || 0,
                       revaluationWindowDays: Number(revalWindowDays) || 7,
+                      revaluationDiffThreshold: Number(revalDiffThreshold) || 5,
                       notificationChannels: channelCfg,
                       gradeBands,
                     },
                   }));
+                  void apiRequest('/admin/settings/exams.revaluationDiffThreshold', {
+                    method: 'PUT',
+                    emailHint: currentUser?.email,
+                    body: JSON.stringify({ value: Number(revalDiffThreshold) || 5 }),
+                  }).catch(() => {});
                   setToast(`Global policy saved (e.g. 3/4 rounds to ${computed}%, Exam fee ₹${Number(examFeeAmt) || 0}, revaluation fee ₹${Number(revalFeeAmt) || 0}, top band ${gradeBands[0]?.grade ?? '—'}).`);
                 }}
                 className="space-y-3 text-xs"
@@ -3587,6 +3601,10 @@ export default function AdminDashboardPage() {
                       <label className="block font-semibold text-slate-600 mb-1">Revaluation Window (days)</label>
                       <input type="number" min={1} value={revalWindowDays} onChange={(e) => setRevalWindowDays(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                     </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Revaluation Diff Alert Threshold (marks)</label>
+                      <input type="number" min={1} value={revalDiffThreshold} onChange={(e) => setRevalDiffThreshold(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                    </div>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Notification Channels (§4/§8 — in-portal delivery)</label>
@@ -3625,8 +3643,39 @@ export default function AdminDashboardPage() {
               </form>
             </Card>
 
-            <Card title="Recent Global Audit Log" topAccent="cyan">
+            <Card
+              title="Recent Global Audit Log"
+              topAccent="cyan"
+              action={
+                <button
+                  type="button"
+                  onClick={() => {
+                    void apiRequest<typeof backendAuditLogs>('/admin/audit-logs', { emailHint: currentUser?.email })
+                      .then((rows) => setBackendAuditLogs(rows.slice(0, 20)))
+                      .catch(() => {});
+                  }}
+                  className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Sync DB Audit Logs
+                </button>
+              }
+            >
               <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 text-xs">
+                {backendAuditLogs.map((a) => (
+                  <div key={a.id} className="py-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[#0061F2]">{a.action}</span>
+                      <span className="text-[11px] text-slate-400 font-mono">{String(a.timestamp).slice(0, 19).replace('T', ' ')}</span>
+                    </div>
+                    <p className="text-slate-700">{a.details}</p>
+                    {(a.oldValue || a.newValue) && (
+                      <p className="text-[11px] font-mono text-amber-700">
+                        {a.oldValue ?? '—'} → {a.newValue ?? '—'}
+                      </p>
+                    )}
+                    <p className="text-[11px] text-slate-400">{a.actorName} ({a.module}){a.ipAddress ? ` · IP ${a.ipAddress}` : ''}</p>
+                  </div>
+                ))}
                 {state.auditLogs.slice(0, 10).map((a) => (
                   <div key={a.id} className="py-2">
                     <div className="flex items-center justify-between gap-2">

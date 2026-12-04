@@ -1,21 +1,37 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Award,
+  BarChart3,
   Bell,
   BookOpen,
   Calendar,
+  CheckCircle2,
   CheckSquare,
   ClipboardCheck,
   Download,
   FileEdit,
+  FileSpreadsheet,
   FileText,
   History,
   LayoutDashboard,
   Lock,
+  ShieldCheck,
   User,
   Users,
 } from 'lucide-react';
+import { AcademicAnalytics } from '@/components/faculty/AcademicAnalytics';
+import { AssessmentManagement } from '@/components/faculty/AssessmentManagement';
+import { ExaminationEvaluation } from '@/components/faculty/ExaminationEvaluation';
+import { FacultySettings } from '@/components/faculty/FacultySettings';
+import { InvigilationDuties } from '@/components/faculty/InvigilationDuties';
+import { MarksEntryGradebook } from '@/components/faculty/MarksEntryGradebook';
+import { ReportsDownloads } from '@/components/faculty/ReportsDownloads';
+import { RevaluationRequests } from '@/components/faculty/RevaluationRequests';
+import { RoomSeatingDetails } from '@/components/faculty/RoomSeatingDetails';
+import { StudentQueries } from '@/components/faculty/StudentQueries';
+import { SubjectSyllabusTab } from '@/components/faculty/SubjectSyllabusTab';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
 import {
   ActionTile,
@@ -26,11 +42,13 @@ import {
   NotificationTimeline,
   SectionHeader,
   StatCard,
+  SubTabs,
   TableWrap,
   Toast,
   WelcomeBanner,
 } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
+import { apiRequest } from '@/lib/apiClient';
 import {
   ASSIGNMENT_ALLOWED_FORMATS,
   downloadCsv,
@@ -60,7 +78,120 @@ export default function FacultyDashboardPage() {
     evaluateMajorProject,
     evaluateInternshipRecord,
   } = useCms();
-  const [tab, setTab] = useState('overview');
+  const [tab, setRawTab] = useState('overview');
+  const [subjectsSub, setSubjectsSub] = useState<'subjects' | 'syllabus' | 'classes'>('subjects');
+  const [attendanceSub, setAttendanceSub] = useState<'register' | 'history' | 'corrections'>('register');
+  const [assessmentsSub, setAssessmentsSub] = useState<'manage' | 'assignments' | 'documents' | 'sem8'>('manage');
+  const [marksSub, setMarksSub] = useState<'entry' | 'evaluation' | 'revaluation'>('entry');
+  const [dutiesSub, setDutiesSub] = useState<'duties' | 'seating'>('duties');
+  const [analyticsSub, setAnalyticsSub] = useState<'analytics' | 'reports'>('analytics');
+  const [notificationsSub, setNotificationsSub] = useState<'alerts' | 'queries'>('alerts');
+  const [profileSub, setProfileSub] = useState<'profile' | 'settings'>('profile');
+
+  const [marksTargetAssessmentId, setMarksTargetAssessmentId] = useState<string | undefined>(undefined);
+  const [seatingDutyId, setSeatingDutyId] = useState<string | undefined>(undefined);
+
+  interface OverviewSummary {
+    isDepartmentHead: boolean;
+    badges: {
+      pendingMarksEntry: number;
+      pendingScripts: number;
+      dutiesAwaitingResponse: number;
+      pendingRevaluations: number;
+      pendingHodVerifications: number;
+      openQueries: number;
+    };
+    kpis: {
+      pendingEvaluations: number;
+      pendingScripts: number;
+      upcomingInvigilation: number;
+    };
+    upcomingDuties: Array<{
+      id: string;
+      date: string;
+      shift: string;
+      status: string;
+      exam: { name: string };
+      room: { roomNumber: string };
+      subject?: { code: string; name: string } | null;
+    }>;
+    notifications: Array<{
+      id: string;
+      title: string;
+      message: string;
+      type: string;
+      createdBy: string;
+      createdAt: string;
+      readStates?: Array<{ userId: string }>;
+    }>;
+  }
+  const [overviewSummary, setOverviewSummary] = useState<OverviewSummary | null>(null);
+
+  const setTab = useCallback((next: string) => {
+    if (next === 'register' || next === 'history' || next === 'corrections') {
+      setRawTab('attendance');
+      setAttendanceSub(next);
+    } else if (next === 'classes') {
+      setRawTab('subjects');
+      setSubjectsSub('classes');
+    } else if (next === 'syllabus') {
+      setRawTab('subjects');
+      setSubjectsSub('syllabus');
+    } else if (next === 'assignments' || next === 'documents' || next === 'sem8') {
+      setRawTab('assessments');
+      setAssessmentsSub(next);
+    } else if (next === 'evaluation') {
+      setRawTab('marks');
+      setMarksSub('evaluation');
+    } else if (next === 'revaluation') {
+      setRawTab('marks');
+      setMarksSub('revaluation');
+    } else if (next === 'seating') {
+      setRawTab('duties');
+      setDutiesSub('seating');
+    } else if (next === 'reports') {
+      setRawTab('analytics');
+      setAnalyticsSub('reports');
+    } else if (next === 'queries') {
+      setRawTab('notifications');
+      setNotificationsSub('queries');
+    } else if (next === 'settings') {
+      setRawTab('profile');
+      setProfileSub('settings');
+    } else {
+      setRawTab(next);
+    }
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.set('tab', next);
+      window.history.replaceState({}, '', url.toString());
+    }
+  }, []);
+
+  const loadOverviewSummary = useCallback(async () => {
+    if (!currentUser?.email) return;
+    try {
+      const data = await apiRequest<OverviewSummary>('/faculty/overview-summary', { emailHint: currentUser.email });
+      setOverviewSummary(data);
+    } catch {
+      // Ignore if backend unavailable
+    }
+  }, [currentUser?.email]);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const param = new URLSearchParams(window.location.search).get('tab');
+      if (param) setTab(param);
+    }
+  }, [setTab]);
+
+  useEffect(() => {
+    void loadOverviewSummary();
+    const onAuthReady = () => void loadOverviewSummary();
+    window.addEventListener('ashoka-auth-ready', onAuthReady);
+    return () => window.removeEventListener('ashoka-auth-ready', onAuthReady);
+  }, [loadOverviewSummary]);
+
   const [toast, setToast] = useState<string | null>(null);
   const [renderNow, setRenderNow] = useState(0);
   React.useEffect(() => {
@@ -158,6 +289,22 @@ export default function FacultyDashboardPage() {
     [state.students, regBatchId, regSubjectId]
   );
 
+  const myNotifs = state.notifications.filter((n) => n.targetRoles.includes('faculty'));
+  const mergedNotifs = useMemo(() => {
+    const backendItems = (overviewSummary?.notifications ?? []).map((n) => ({
+      id: n.id,
+      title: n.title,
+      message: n.message,
+      type: (n.type === 'EXAM' ? 'Exam' : n.type === 'ATTENDANCE' ? 'Attendance' : 'General') as 'Exam' | 'Fee' | 'Attendance' | 'Document' | 'General',
+      targetRoles: ['faculty'] as const,
+      createdBy: n.createdBy,
+      createdAt: n.createdAt,
+      readBy: n.readStates?.length ? [currentUser?.id ?? ''] : [],
+    }));
+    const seenIds = new Set(backendItems.map((x) => x.id));
+    return [...backendItems, ...myNotifs.filter((m) => !seenIds.has(m.id))];
+  }, [overviewSummary?.notifications, myNotifs, currentUser?.id]);
+
   if (!faculty) return null;
 
   const mySessions = state.attendanceSessions.filter((s) => s.facultyId === faculty.id);
@@ -168,7 +315,6 @@ export default function FacultyDashboardPage() {
     const req = state.documentRequests.find((r) => r.id === sub.requestId);
     return req && (!req.subjectId || mySubjectIds.includes(req.subjectId)) && sub.status === 'Submitted';
   });
-  const myNotifs = state.notifications.filter((n) => n.targetRoles.includes('faculty'));
   const unreadCount = myNotifs.filter((n) => !n.readBy.includes(currentUser?.id ?? '')).length;
 
   const mySupervisedProjects = (state.majorProjects ?? []).filter((p) =>
@@ -179,19 +325,23 @@ export default function FacultyDashboardPage() {
   );
   const myElectiveOptions = (state.electiveOptions ?? []).filter((o) => o.facultyId === faculty.id && o.isActive);
 
+  const totalNotifBadge = unreadCount + (overviewSummary?.badges.openQueries ?? 0);
+  const totalMarksBadge =
+    (overviewSummary?.badges.pendingMarksEntry ?? 0) +
+    (overviewSummary?.badges.pendingScripts ?? 0) +
+    (overviewSummary?.badges.pendingRevaluations ?? 0);
+
   const navItems: NavItem[] = [
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
-    { id: 'schedule', label: 'My Teaching Schedule', icon: <Calendar className="h-4 w-4" /> },
-    { id: 'assignments', label: 'Assignments & Grading', icon: <FileText className="h-4 w-4" />, badge: (state.assignments ?? []).filter((a) => a.facultyId === faculty.id).length },
-    { id: 'subjects', label: 'My Subjects', icon: <BookOpen className="h-4 w-4" /> },
-    { id: 'sem8', label: 'Projects & Internships', icon: <CheckSquare className="h-4 w-4" />, badge: mySupervisedProjects.length + mySupervisedInternships.length },
-    { id: 'classes', label: 'My Classes & Batches', icon: <Users className="h-4 w-4" /> },
-    { id: 'register', label: 'Attendance Register', icon: <ClipboardCheck className="h-4 w-4" /> },
-    { id: 'history', label: 'Attendance History', icon: <History className="h-4 w-4" /> },
-    { id: 'corrections', label: 'Correction Requests', icon: <FileEdit className="h-4 w-4" />, badge: myCorrections.filter((c) => c.status === 'Pending').length },
-    { id: 'documents', label: 'Document Requests', icon: <FileText className="h-4 w-4" />, badge: pendingSubs.length },
-    { id: 'notifications', label: 'Notifications', icon: <Bell className="h-4 w-4" />, badge: unreadCount },
-    { id: 'profile', label: 'My Profile', icon: <User className="h-4 w-4" /> },
+    { id: 'schedule', label: 'My Teaching Timetable', icon: <Calendar className="h-4 w-4" /> },
+    { id: 'subjects', label: 'Subjects & Syllabus', icon: <BookOpen className="h-4 w-4" /> },
+    { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" />, badge: myCorrections.filter((c) => c.status === 'Pending').length },
+    { id: 'assessments', label: 'Assessments', icon: <FileText className="h-4 w-4" />, badge: pendingSubs.length + mySupervisedProjects.length + mySupervisedInternships.length },
+    { id: 'marks', label: 'Marks & Examiner Submission', icon: <FileSpreadsheet className="h-4 w-4" />, badge: totalMarksBadge },
+    { id: 'duties', label: 'Exam Duties & Seating', icon: <ShieldCheck className="h-4 w-4" />, badge: overviewSummary?.badges.dutiesAwaitingResponse ?? 0 },
+    { id: 'analytics', label: 'Analytics & Reports', icon: <BarChart3 className="h-4 w-4" /> },
+    { id: 'notifications', label: 'Notifications', icon: <Bell className="h-4 w-4" />, badge: totalNotifBadge },
+    { id: 'profile', label: 'Profile & Settings', icon: <User className="h-4 w-4" /> },
   ];
 
   const handleLoadOrResetRegister = (subjectId: string, batchId: string) => {
@@ -573,7 +723,7 @@ export default function FacultyDashboardPage() {
       {tab === 'overview' && (
         <div className="space-y-6">
           {/* FIRST IMPACT: Interactive KPI Cards */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
             <StatCard
               tag="Teaching"
               label="Assigned Subjects"
@@ -621,6 +771,26 @@ export default function FacultyDashboardPage() {
               icon={<FileText className="h-5 w-5" />}
               accent="cyan"
               onClick={() => setTab('documents')}
+            />
+            <StatCard
+              tag="Evaluation"
+              label="Pending Evaluations"
+              value={overviewSummary?.kpis.pendingEvaluations ?? 0}
+              subtext={`${overviewSummary?.kpis.pendingScripts ?? 0} blinded scripts pending`}
+              progress={overviewSummary?.kpis.pendingEvaluations ? 50 : 100}
+              icon={<Award className="h-5 w-5" />}
+              accent="blue"
+              onClick={() => setTab('evaluation')}
+            />
+            <StatCard
+              tag="Exam Duties"
+              label="Upcoming Invigilation"
+              value={overviewSummary?.kpis.upcomingInvigilation ?? 0}
+              subtext={`${overviewSummary?.badges.dutiesAwaitingResponse ?? 0} awaiting response`}
+              progress={100}
+              icon={<ShieldCheck className="h-5 w-5" />}
+              accent="green"
+              onClick={() => setTab('duties')}
             />
           </div>
 
@@ -718,14 +888,105 @@ export default function FacultyDashboardPage() {
                 subtitle="Create assignments & review uploads"
                 onClick={() => setTab('documents')}
               />
+              <ActionTile
+                tone="blue"
+                icon={<FileSpreadsheet className="h-5 w-5" />}
+                title="Marks Entry"
+                subtitle="Enter assessment & exam marks"
+                onClick={() => setTab('marks')}
+              />
+              <ActionTile
+                tone="green"
+                icon={<Award className="h-5 w-5" />}
+                title="Examination Evaluation"
+                subtitle="Grade blinded answer scripts"
+                onClick={() => setTab('evaluation')}
+              />
+              <ActionTile
+                tone="amber"
+                icon={<ShieldCheck className="h-5 w-5" />}
+                title="Invigilation Duties"
+                subtitle="View exam hall duties & seating"
+                onClick={() => setTab('duties')}
+              />
             </div>
 
-            <NotificationTimeline
-              items={myNotifs}
-              userId={currentUser?.id ?? ''}
-              onMarkRead={markNotificationRead}
-              onViewAll={() => setTab('notifications')}
-            />
+            <div className="space-y-5">
+              <Card
+                title="Upcoming Examination Duties"
+                subtitle="Next 3 assigned invigilation slots"
+                topAccent="blue"
+                action={
+                  <button
+                    type="button"
+                    onClick={() => setTab('duties')}
+                    className="text-xs font-semibold text-[#0061F2] hover:underline"
+                  >
+                    View All
+                  </button>
+                }
+              >
+                {!overviewSummary?.upcomingDuties?.length ? (
+                  <p className="text-xs text-slate-500">No upcoming invigilation duties scheduled.</p>
+                ) : (
+                  <div className="space-y-2.5 text-xs">
+                    {overviewSummary.upcomingDuties.map((d) => (
+                      <div key={d.id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 p-2.5">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-900 truncate">
+                            {d.subject ? `${d.subject.code} — ` : ''}{d.exam.name}
+                          </p>
+                          <p className="text-[11px] font-mono text-slate-500">
+                            {d.date} · Room {d.room.roomNumber} · {d.status}
+                          </p>
+                        </div>
+                        {d.status === 'ASSIGNED' ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void apiRequest(`/invigilation/duties/${d.id}/respond`, {
+                                method: 'POST',
+                                emailHint: currentUser?.email,
+                                body: JSON.stringify({ decision: 'ACCEPTED' }),
+                              })
+                                .then(() => {
+                                  setToast(`Accepted duty in Room ${d.room.roomNumber}.`);
+                                  void loadOverviewSummary();
+                                })
+                                .catch(() => setTab('duties'));
+                            }}
+                            className="shrink-0 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                          >
+                            Accept
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSeatingDutyId(d.id);
+                              setTab('seating');
+                            }}
+                            className="shrink-0 rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            View
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+
+              <NotificationTimeline
+                items={mergedNotifs as unknown as typeof myNotifs}
+                userId={currentUser?.id ?? ''}
+                onMarkRead={(id) => {
+                  markNotificationRead(id);
+                  void apiRequest(`/notifications/${id}/read`, { method: 'POST', emailHint: currentUser?.email }).catch(() => {});
+                }}
+                onViewAll={() => setTab('notifications')}
+              />
+            </div>
           </div>
         </div>
       )}
@@ -890,10 +1151,22 @@ export default function FacultyDashboardPage() {
         </div>
       )}
 
-      {/* MY SUBJECTS */}
+      {/* SUBJECTS, SYLLABUS & CLASSES */}
       {tab === 'subjects' && (
         <div className="space-y-6">
-          <SectionHeader title="My Assigned Subjects" description="Official allocations are managed by Admin; faculty cannot self-assign subjects." />
+          <SubTabs
+            active={subjectsSub}
+            onChange={(id) => setSubjectsSub(id as typeof subjectsSub)}
+            tabs={[
+              { id: 'subjects', label: 'My Subjects' },
+              { id: 'syllabus', label: 'Syllabus Tracker' },
+              { id: 'classes', label: 'My Classes & Batches' },
+            ]}
+          />
+          {subjectsSub === 'syllabus' && <SubjectSyllabusTab onToast={setToast} />}
+          {subjectsSub === 'subjects' && (
+            <div className="space-y-6">
+              <SectionHeader title="My Assigned Subjects" description="Official allocations are managed by Admin; faculty cannot self-assign subjects." />
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {myAllocations.map((a) => {
               const sub = state.subjects.find((s) => s.id === a.subjectId);
@@ -952,16 +1225,102 @@ export default function FacultyDashboardPage() {
               </div>
             </Card>
           )}
+            </div>
+          )}
+
+          {subjectsSub === 'classes' && (
+            <div className="space-y-6">
+              <SectionHeader
+                title="My Classes & Batches"
+                description="Scoped student lists: you only see students enrolled in your assigned teaching groups."
+                actions={
+                  <select
+                    value={classSubFilter}
+                    onChange={(e) => setClassSubFilter(e.target.value)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                  >
+                    <option value="all">All Assigned Subjects</option>
+                    {mySubjectIds.map((sid) => {
+                      const sub = state.subjects.find((s) => s.id === sid);
+                      return <option key={sid} value={sid}>{sub?.code} — {sub?.name}</option>;
+                    })}
+                  </select>
+                }
+              />
+              <Card title="Authorized Enrolled Students" topAccent="cyan">
+                <TableWrap>
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5">Roll Number</th>
+                      <th className="px-4 py-2.5">Student Name</th>
+                      <th className="px-4 py-2.5">Batch</th>
+                      <th className="px-4 py-2.5">Assigned Subjects Enrolled</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {state.students
+                      .filter((st) => {
+                        if (st.status !== 'Active') return false;
+                        const inMyBatches = myAllocations.some(
+                          (a) =>
+                            a.batchId === st.batchId &&
+                            st.enrolledSubjectIds.includes(a.subjectId) &&
+                            (classSubFilter === 'all' || a.subjectId === classSubFilter)
+                        );
+                        return inMyBatches;
+                      })
+                      .map((st) => {
+                        const bat = state.batches.find((b) => b.id === st.batchId);
+                        const sharedSubs = st.enrolledSubjectIds
+                          .filter((sid) => mySubjectIds.includes(sid))
+                          .map((sid) => state.subjects.find((s) => s.id === sid)?.code)
+                          .join(', ');
+                        return (
+                          <tr key={st.id}>
+                            <td className="px-4 py-2.5 font-mono font-semibold">{st.rollNumber}</td>
+                            <td className="px-4 py-2.5 font-medium text-slate-900">{st.name}</td>
+                            <td className="px-4 py-2.5">{bat?.name}</td>
+                            <td className="px-4 py-2.5 text-slate-600">{sharedSubs}</td>
+                          </tr>
+                        );
+                      })}
+                  </tbody>
+                </TableWrap>
+              </Card>
+            </div>
+          )}
         </div>
       )}
 
-      {/* SEMESTER 8: MAJOR PROJECTS & INTERNSHIPS */}
-      {tab === 'sem8' && (
+      {/* ASSESSMENTS (Management, Assignments, Documents, Sem 8 Projects) */}
+      {tab === 'assessments' && (
         <div className="space-y-6">
-          <SectionHeader
-            title="Semester 8 — Major Project & Internship Supervision"
-            description="Manage project milestones, progress reviews, deliverables, and finalized Internal Assessment marks."
+          <SubTabs
+            active={assessmentsSub}
+            onChange={(id) => setAssessmentsSub(id as typeof assessmentsSub)}
+            tabs={[
+              { id: 'manage', label: 'Assessment Management' },
+              { id: 'assignments', label: 'Assignments & Grading', badge: (state.assignments ?? []).filter((a) => a.facultyId === faculty.id).length },
+              { id: 'documents', label: 'Document Requests', badge: pendingSubs.length },
+              { id: 'sem8', label: 'Projects & Internships', badge: mySupervisedProjects.length + mySupervisedInternships.length },
+            ]}
           />
+          {assessmentsSub === 'manage' && (
+            <AssessmentManagement
+              onToast={setToast}
+              onOpenMarks={(assessmentId) => {
+                setMarksTargetAssessmentId(assessmentId);
+                setRawTab('marks');
+                setMarksSub('entry');
+              }}
+            />
+          )}
+          {assessmentsSub === 'sem8' && (
+            <div className="space-y-6">
+              <SectionHeader
+                title="Semester 8 — Major Project & Internship Supervision"
+                description="Manage project milestones, progress reviews, deliverables, and finalized Internal Assessment marks."
+              />
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <Card title={`Supervised Major Projects (${mySupervisedProjects.length})`} topAccent="blue">
@@ -1146,73 +1505,24 @@ export default function FacultyDashboardPage() {
             </Card>
           </div>
         </div>
-      )}
-
-      {/* MY CLASSES & BATCHES */}
-      {tab === 'classes' && (
-        <div className="space-y-6">
-          <SectionHeader
-            title="My Classes & Batches"
-            description="Scoped student lists: you only see students enrolled in your assigned teaching groups."
-            actions={
-              <select
-                value={classSubFilter}
-                onChange={(e) => setClassSubFilter(e.target.value)}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
-              >
-                <option value="all">All Assigned Subjects</option>
-                {mySubjectIds.map((sid) => {
-                  const sub = state.subjects.find((s) => s.id === sid);
-                  return <option key={sid} value={sid}>{sub?.code} — {sub?.name}</option>;
-                })}
-              </select>
-            }
-          />
-          <Card title="Authorized Enrolled Students" topAccent="cyan">
-            <TableWrap>
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                <tr>
-                  <th className="px-4 py-2.5">Roll Number</th>
-                  <th className="px-4 py-2.5">Student Name</th>
-                  <th className="px-4 py-2.5">Batch</th>
-                  <th className="px-4 py-2.5">Assigned Subjects Enrolled</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {state.students
-                  .filter((st) => {
-                    if (st.status !== 'Active') return false;
-                    const inMyBatches = myAllocations.some(
-                      (a) =>
-                        a.batchId === st.batchId &&
-                        st.enrolledSubjectIds.includes(a.subjectId) &&
-                        (classSubFilter === 'all' || a.subjectId === classSubFilter)
-                    );
-                    return inMyBatches;
-                  })
-                  .map((st) => {
-                    const bat = state.batches.find((b) => b.id === st.batchId);
-                    const sharedSubs = st.enrolledSubjectIds
-                      .filter((sid) => mySubjectIds.includes(sid))
-                      .map((sid) => state.subjects.find((s) => s.id === sid)?.code)
-                      .join(', ');
-                    return (
-                      <tr key={st.id}>
-                        <td className="px-4 py-2.5 font-mono font-semibold">{st.rollNumber}</td>
-                        <td className="px-4 py-2.5 font-medium text-slate-900">{st.name}</td>
-                        <td className="px-4 py-2.5">{bat?.name}</td>
-                        <td className="px-4 py-2.5 text-slate-600">{sharedSubs}</td>
-                      </tr>
-                    );
-                  })}
-              </tbody>
-            </TableWrap>
-          </Card>
+          )}
         </div>
       )}
 
-      {/* ATTENDANCE REGISTER */}
-      {tab === 'register' && (
+      {/* ATTENDANCE (Register, History, Corrections) */}
+      {tab === 'attendance' && (
+        <div className="space-y-6">
+          <SubTabs
+            active={attendanceSub}
+            onChange={(id) => setAttendanceSub(id as typeof attendanceSub)}
+            tabs={[
+              { id: 'register', label: 'Attendance Register' },
+              { id: 'history', label: 'Attendance History' },
+              { id: 'corrections', label: 'Correction Requests', badge: myCorrections.filter((c) => c.status === 'Pending').length },
+            ]}
+          />
+
+          {attendanceSub === 'register' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <StatCard tag="Scope" label="Enrolled Students" value={registerStudents.length} subtext="Matched to subject & batch" accent="blue" icon={<Users className="h-5 w-5" />} />
@@ -1435,7 +1745,7 @@ export default function FacultyDashboardPage() {
       )}
 
       {/* ATTENDANCE HISTORY */}
-      {tab === 'history' && (
+      {attendanceSub === 'history' && (
         <div className="space-y-6">
           <SectionHeader
             title="Attendance History"
@@ -1503,7 +1813,7 @@ export default function FacultyDashboardPage() {
       )}
 
       {/* CORRECTION REQUESTS */}
-      {tab === 'corrections' && (
+      {attendanceSub === 'corrections' && (
         <div className="space-y-6">
           <SectionHeader
             title="Attendance Correction Requests"
@@ -1621,10 +1931,12 @@ export default function FacultyDashboardPage() {
             </Card>
           </div>
         </div>
+          )}
+        </div>
       )}
 
-      {/* DOCUMENT REQUESTS & REVIEWS */}
-      {tab === 'assignments' && (() => {
+      {/* ASSIGNMENTS & GRADING (mounted inside Assessments tab) */}
+      {tab === 'assessments' && assessmentsSub === 'assignments' && (() => {
         const myAssignments = (state.assignments ?? []).filter((a) => a.facultyId === faculty.id);
         const targetAssignSub = state.subjects.find((s) => s.id === asgnSubjectId);
         const subjectComponents = (state.internalAssessmentComponents ?? []).filter(
@@ -2094,8 +2406,8 @@ export default function FacultyDashboardPage() {
         );
       })()}
 
-      {/* DOCUMENT REQUESTS & REVIEWS */}
-      {tab === 'documents' && (
+      {/* DOCUMENT REQUESTS & REVIEWS (mounted inside Assessments tab) */}
+      {tab === 'assessments' && assessmentsSub === 'documents' && (
         <div className="space-y-6">
           <SectionHeader title="Academic Document Requests & Reviews" description="Request lab reports or assignments from assigned students and review uploads." />
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
@@ -2187,32 +2499,122 @@ export default function FacultyDashboardPage() {
         </div>
       )}
 
-      {/* NOTIFICATIONS */}
-      {tab === 'notifications' && (
-        <div className="space-y-4">
-          <SectionHeader title="Faculty Notifications" description="Allocation changes, correction updates, and circulars." />
-          {myNotifs.map((n) => {
-            const unread = !n.readBy.includes(currentUser?.id ?? '');
-            return (
-              <div key={n.id} className="rounded-xl border border-slate-200 bg-white p-4 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-sm text-slate-900">{n.title}</span>
-                  <Badge>{n.type}</Badge>
-                </div>
-                <p className="mt-1.5 text-slate-600">{n.message}</p>
-                {unread && (
-                  <button type="button" onClick={() => markNotificationRead(n.id)} className="mt-2 font-semibold text-[#0061F2] hover:underline">
-                    Mark as read
-                  </button>
-                )}
-              </div>
-            );
-          })}
+      {/* MARKS, EVALUATION & EXAMINER SUBMISSION */}
+      {tab === 'marks' && (
+        <div className="space-y-6">
+          <SubTabs
+            active={marksSub}
+            onChange={(id) => setMarksSub(id as typeof marksSub)}
+            tabs={[
+              { id: 'entry', label: 'Marks Entry & Gradebook', badge: overviewSummary?.badges.pendingMarksEntry ?? 0 },
+              { id: 'evaluation', label: 'Script Evaluation', badge: overviewSummary?.badges.pendingScripts ?? 0 },
+              { id: 'revaluation', label: 'Revaluation Requests', badge: overviewSummary?.badges.pendingRevaluations ?? 0 },
+            ]}
+          />
+          {marksSub === 'entry' && (
+            <MarksEntryGradebook initialAssessmentId={marksTargetAssessmentId} onToast={setToast} />
+          )}
+          {marksSub === 'evaluation' && <ExaminationEvaluation onToast={setToast} />}
+          {marksSub === 'revaluation' && <RevaluationRequests onToast={setToast} />}
         </div>
       )}
 
-      {/* MY PROFILE */}
+      {/* EXAM DUTIES & SEATING */}
+      {tab === 'duties' && (
+        <div className="space-y-6">
+          <SubTabs
+            active={dutiesSub}
+            onChange={(id) => setDutiesSub(id as typeof dutiesSub)}
+            tabs={[
+              { id: 'duties', label: 'Invigilation Duties', badge: overviewSummary?.badges.dutiesAwaitingResponse ?? 0 },
+              { id: 'seating', label: 'Room & Seating Details' },
+            ]}
+          />
+          {dutiesSub === 'duties' && (
+            <InvigilationDuties
+              onToast={setToast}
+              onOpenSeating={(dutyId) => {
+                setSeatingDutyId(dutyId);
+                setDutiesSub('seating');
+              }}
+            />
+          )}
+          {dutiesSub === 'seating' && <RoomSeatingDetails initialDutyId={seatingDutyId} onToast={setToast} />}
+        </div>
+      )}
+
+      {/* ANALYTICS & REPORTS */}
+      {tab === 'analytics' && (
+        <div className="space-y-6">
+          <SubTabs
+            active={analyticsSub}
+            onChange={(id) => setAnalyticsSub(id as typeof analyticsSub)}
+            tabs={[
+              { id: 'analytics', label: 'Academic Analytics' },
+              { id: 'reports', label: 'Reports & Downloads' },
+            ]}
+          />
+          {analyticsSub === 'analytics' && <AcademicAnalytics />}
+          {analyticsSub === 'reports' && <ReportsDownloads onToast={setToast} />}
+        </div>
+      )}
+
+      {/* NOTIFICATIONS & STUDENT QUERIES */}
+      {tab === 'notifications' && (
+        <div className="space-y-6">
+          <SubTabs
+            active={notificationsSub}
+            onChange={(id) => setNotificationsSub(id as typeof notificationsSub)}
+            tabs={[
+              { id: 'alerts', label: 'Alerts & Circulars', badge: unreadCount },
+              { id: 'queries', label: 'Student Queries', badge: overviewSummary?.badges.openQueries ?? 0 },
+            ]}
+          />
+          {notificationsSub === 'alerts' && (
+            <div className="space-y-4">
+              <SectionHeader title="Faculty Notifications" description="Duty assignments, evaluation reminders, revaluation alerts, correction updates, and circulars." />
+              {mergedNotifs.map((n) => {
+                const unread = !n.readBy.includes(currentUser?.id ?? '');
+                return (
+                  <div key={n.id} className="rounded-xl border border-slate-200 bg-white p-4 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-sm text-slate-900">{n.title}</span>
+                      <Badge>{n.type}</Badge>
+                    </div>
+                    <p className="mt-1.5 text-slate-600">{n.message}</p>
+                    {unread && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          markNotificationRead(n.id);
+                          void apiRequest(`/notifications/${n.id}/read`, { method: 'POST', emailHint: currentUser?.email }).catch(() => {});
+                        }}
+                        className="mt-2 font-semibold text-[#0061F2] hover:underline"
+                      >
+                        Mark as read
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {notificationsSub === 'queries' && <StudentQueries onToast={setToast} />}
+        </div>
+      )}
+
+      {/* PROFILE & SETTINGS */}
       {tab === 'profile' && (
+        <div className="space-y-6">
+          <SubTabs
+            active={profileSub}
+            onChange={(id) => setProfileSub(id as typeof profileSub)}
+            tabs={[
+              { id: 'profile', label: 'My Profile' },
+              { id: 'settings', label: 'Settings & Security' },
+            ]}
+          />
+          {profileSub === 'profile' && (
         <div className="space-y-6">
           <SectionHeader title="Faculty Profile" description="Official department and allocation records are Admin-controlled." />
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -2233,6 +2635,11 @@ export default function FacultyDashboardPage() {
                     ...prev,
                     faculty: prev.faculty.map((f) => (f.id === faculty.id ? { ...f, mobile: facMobile } : f)),
                   }));
+                  void apiRequest('/faculty/me', {
+                    method: 'PATCH',
+                    emailHint: currentUser?.email,
+                    body: JSON.stringify({ mobile: facMobile }),
+                  }).catch(() => {});
                   setToast('Faculty contact number updated.');
                 }}
                 className="space-y-3"
@@ -2247,6 +2654,9 @@ export default function FacultyDashboardPage() {
               </form>
             </Card>
           </div>
+        </div>
+          )}
+          {profileSub === 'settings' && <FacultySettings onToast={setToast} />}
         </div>
       )}
 

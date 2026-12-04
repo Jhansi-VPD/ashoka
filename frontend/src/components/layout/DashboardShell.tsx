@@ -46,7 +46,7 @@ export function DashboardShell({
   onSelectTab: (id: string) => void;
   children: React.ReactNode;
 }) {
-  const { state, currentUser, hydrated, logout, changePassword, markNotificationRead } = useCms();
+  const { state, currentUser, theme, hydrated, logout, changePassword, markNotificationRead } = useCms();
   const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -105,7 +105,7 @@ export function DashboardShell({
   };
 
   return (
-    <div className="min-h-screen flex bg-[#F3F6FB] text-slate-900">
+    <div className={`min-h-screen flex ${theme === 'dark' ? 'bg-slate-950 text-slate-100' : 'bg-[#F3F6FB] text-slate-900'}`}>
       {/* Mobile Sidebar Backdrop */}
       {sidebarOpen && (
         <div

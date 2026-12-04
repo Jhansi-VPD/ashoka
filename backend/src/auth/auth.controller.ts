@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Req, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsEmail, IsString, MinLength } from 'class-validator';
 import type { Request, Response } from 'express';
@@ -39,8 +39,10 @@ export class AuthController {
 
   @Public()
   @Post('login')
-  async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response) {
-    const result = await this.authService.login(dto.email, dto.password);
+  async login(@Body() dto: LoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const ipAddress = req.ip || req.headers['x-forwarded-for']?.toString() || '127.0.0.1';
+    const userAgent = req.headers['user-agent'] || 'Unknown Browser';
+    const result = await this.authService.login(dto.email, dto.password, { ipAddress, userAgent });
     res.cookie('access_token', result.accessToken, cookieOptions(ACCESS_TOKEN_MAX_AGE_MS));
     res.cookie('refresh_token', result.refreshToken, cookieOptions(REFRESH_TOKEN_MAX_AGE_MS));
     return result;
@@ -75,5 +77,17 @@ export class AuthController {
   @Post('change-password')
   changePassword(@CurrentUser() user: AuthUser, @Body() dto: ChangePasswordDto) {
     return this.authService.changePassword(user.id, dto.currentPassword, dto.newPassword);
+  }
+
+  @ApiBearerAuth()
+  @Get('sessions')
+  listSessions(@CurrentUser() user: AuthUser) {
+    return this.authService.listSessions(user.id);
+  }
+
+  @ApiBearerAuth()
+  @Delete('sessions/:id')
+  revokeSession(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.authService.revokeSessionById(user.id, id);
   }
 }

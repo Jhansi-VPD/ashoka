@@ -17,6 +17,8 @@ export interface AuthUser {
   permissions: string[];
   studentId?: string | null;
   facultyId?: string | null;
+  isDepartmentHead?: boolean;
+  departmentId?: string | null;
 }
 
 export const CurrentUser = createParamDecorator((_data: unknown, ctx: ExecutionContext): AuthUser => {

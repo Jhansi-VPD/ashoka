@@ -23,6 +23,7 @@ import {
   Users,
 } from 'lucide-react';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
+import { ExamFacultyBridge } from '@/components/admin/ExamFacultyBridge';
 import { HallTicketView, MarksMemoView } from '@/components/ui/PrintableDocs';
 import {
   ActionTile,
@@ -177,6 +178,7 @@ export default function ExaminationDashboardPage() {
     { id: 'results', label: 'Results & Approval', icon: <Award className="h-4 w-4" /> },
     { id: 'revaluation', label: 'Revaluation & Recount', icon: <RefreshCw className="h-4 w-4" />, badge: (state.revaluationRequests ?? []).filter((r) => r.status === 'Pending' || r.status === 'Paid' || r.status === 'Approved').length || undefined },
     { id: 'supplementary', label: 'Supplementary', icon: <RefreshCw className="h-4 w-4" /> },
+    { id: 'facultyops', label: 'Evaluator & Invigilation', icon: <Users className="h-4 w-4" /> },
     { id: 'reports', label: 'Exam Reports', icon: <BarChart3 className="h-4 w-4" /> },
   ];
 
@@ -2688,6 +2690,9 @@ export default function ExaminationDashboardPage() {
           </div>
         );
       })()}
+
+      {/* EVALUATOR & INVIGILATION BRIDGE */}
+      {tab === 'facultyops' && <ExamFacultyBridge onToast={setToast} />}
 
       {/* PREVIEW MODALS */}
       <Modal open={!!ticketPreview} onClose={() => setTicketPreview(null)} title="Hall Ticket Preview" maxWidth="max-w-2xl">

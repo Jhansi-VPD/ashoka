@@ -1215,6 +1215,42 @@ export class ExaminationsController {
       include: { registrations: { include: { student: { select: { id: true, rollNumber: true, name: true, status: true } } } } },
     });
   }
+
+  @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Get('exam-centres')
+  listExamCentres() {
+    return this.prisma.examCentre.findMany({
+      include: { rooms: true },
+      orderBy: { code: 'asc' },
+    });
+  }
+
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Post('exam-centres')
+  createExamCentre(@Body() body: { code: string; name: string; address: string; city?: string }) {
+    return this.prisma.examCentre.create({
+      data: {
+        code: body.code.trim().toUpperCase(),
+        name: body.name.trim(),
+        address: body.address.trim(),
+        city: body.city?.trim() || 'Gurugram',
+      },
+    });
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Get('examinations/:id/seating')
+  getExamSeating(@Param('id') examId: string) {
+    return this.prisma.seatingAllocation.findMany({
+      where: { examId },
+      include: {
+        room: true,
+        slot: { include: { subject: true } },
+        student: { select: { id: true, rollNumber: true, name: true } },
+      },
+      orderBy: [{ roomId: 'asc' }, { seatNumber: 'asc' }],
+    });
+  }
 }
 
 @Module({

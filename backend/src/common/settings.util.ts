@@ -14,6 +14,7 @@ export const SETTING_KEYS = {
   condonationFeePaise: 'fees.condonationFeePaise',
   revaluationFeePaise: 'fees.revaluationFeePaise',
   revaluationWindowDays: 'exams.revaluationWindowDays',
+  revaluationDiffThreshold: 'exams.revaluationDiffThreshold',
   notificationChannels: 'notifications.channels',
   gradeBands: 'grading.gradeBands',
 } as const;
@@ -80,6 +81,10 @@ export function getRevaluationFeePaise(prisma: PrismaService): Promise<number> {
 
 export function getRevaluationWindowDays(prisma: PrismaService): Promise<number> {
   return getSetting<number>(prisma, SETTING_KEYS.revaluationWindowDays, DEFAULT_REVALUATION_WINDOW_DAYS);
+}
+
+export function getRevaluationDiffThreshold(prisma: PrismaService): Promise<number> {
+  return getSetting<number>(prisma, SETTING_KEYS.revaluationDiffThreshold, 5);
 }
 
 export function getNotificationChannels(prisma: PrismaService): Promise<NotificationChannelsConfig> {
