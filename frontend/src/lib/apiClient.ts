@@ -169,7 +169,7 @@ export async function apiRequest<T>(
   path: string,
   options: RequestInit & { token?: string | null; emailHint?: string; _retried?: boolean } = {},
 ): Promise<T> {
-  const { token: explicitToken, emailHint, ...fetchOpts } = options;
+  const { token: explicitToken, emailHint, _retried, ...fetchOpts } = options;
   if (explicitToken === undefined && (!getStoredJwt() || emailHint)) {
     await ensureBackendSession(emailHint);
   }
@@ -189,7 +189,7 @@ export async function apiRequest<T>(
   });
   if (
     res.status === 401 &&
-    !options._retried &&
+    !_retried &&
     options.token !== null &&
     path !== '/auth/login' &&
     path !== '/auth/refresh'
@@ -2021,7 +2021,7 @@ export const createTimetableChangeRequestApi = (payload: {
   proposedRoom: string;
   reason: string;
 }) =>
-  apiRequest('/timetables/change-requests', { method: 'POST', body: JSON.stringify(payload) });
+  apiRequest<{ id: string }>('/timetables/change-requests', { method: 'POST', body: JSON.stringify(payload) });
 
 export const listTimetableChangeRequestsApi = () =>
   apiRequest<
@@ -2090,13 +2090,14 @@ export const listAttendanceSessionsApi = (subjectId?: string, batchId?: string) 
 export const createAttendanceSessionApi = (payload: {
   subjectId: string;
   batchId: string;
+  timetableEntryId?: string;
   date: string;
   period: string;
   periodCount?: number;
   status?: 'DRAFT' | 'SUBMITTED';
   records: Array<{ studentId: string; status: string; remarks?: string }>;
 }) =>
-  apiRequest('/attendance/sessions', {
+  apiRequest<{ id: string; records: Array<{ id: string; studentId: string; status: string }> }>('/attendance/sessions', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
@@ -2119,7 +2120,7 @@ export const createAttendanceCorrectionApi = (payload: {
   correctedStatus: string;
   reason: string;
 }) =>
-  apiRequest('/attendance/corrections', {
+  apiRequest<{ id: string }>('/attendance/corrections', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
@@ -2185,12 +2186,17 @@ export const createAssignmentApi = (payload: {
   maxMarks: number;
   assignedDate: string;
   dueDate: string;
+  selectedStudentIds?: string[];
+  allowedFileTypes?: string[];
+  maxFileSizeMb?: number;
+  allowResubmission?: boolean;
+  allowLateSubmission?: boolean;
   publishNow?: boolean;
   attachmentFileName?: string;
   attachmentFileType?: string;
   attachmentContentBase64?: string;
 }) =>
-  apiRequest('/assignments', {
+  apiRequest<{ id: string }>('/assignments', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
@@ -2232,7 +2238,7 @@ export const createDocumentRequestApi = (payload: {
   subjectId?: string;
   targetBatchId?: string;
 }) =>
-  apiRequest('/document-requests', {
+  apiRequest<{ id: string }>('/document-requests', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
