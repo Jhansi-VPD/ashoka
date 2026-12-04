@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { Printer } from 'lucide-react';
-import { formatCurrency } from '@/lib/cmsUtils';
+import { computeGradePoint, computeWeightedSgpa, formatCurrency } from '@/lib/cmsUtils';
 import { CmsState, Examination, HallTicket, Receipt, Student } from '@/types/cms';
 
 export function HallTicketView({
@@ -112,9 +112,20 @@ export function MarksMemoView({
   );
   const totalObtained = marks.reduce((acc, m) => acc + m.marksObtained, 0);
   const totalMax = marks.reduce((acc, m) => acc + m.maxMarks, 0);
-  const allPassed =
-    marks.length > 0 &&
-    marks.every((m) => m.resultCase !== 'Absent' && m.resultCase !== 'Withheld' && m.grade !== 'F');
+  const sgpaSummary = computeWeightedSgpa(
+    marks.map((m) => {
+      const sub = state.subjects.find((s) => s.id === m.subjectId);
+      const rc = m.resultCase ?? 'Present';
+      const passed = rc === 'Exempted' || (rc === 'Present' && m.grade !== 'F');
+      return {
+        credits: sub?.credits ?? 3,
+        grade: m.grade,
+        gradePoints: computeGradePoint(m.grade),
+        passed,
+      };
+    })
+  );
+  const allPassed = sgpaSummary.overallPass;
   const memoVersion = Math.max(1, ...marks.map((m) => m.memoVersion ?? 1));
   const course = state.courses.find((c) => c.id === student.courseId)?.name ?? '';
   const branch = state.branches.find((b) => b.id === student.branchId)?.name ?? '';
@@ -145,6 +156,8 @@ export function MarksMemoView({
           <div><span className="text-slate-500">Roll Number:</span> <strong className="font-mono">{student.rollNumber}</strong></div>
           <div><span className="text-slate-500">Program / Branch:</span> <strong>{course} — {branch}</strong></div>
           <div><span className="text-slate-500">Semester:</span> <strong>{sem}</strong></div>
+          <div><span className="text-slate-500">SGPA:</span> <strong className="text-[#0052CC]">{sgpaSummary.sgpa.toFixed(2)}</strong></div>
+          <div><span className="text-slate-500">Credits Earned:</span> <strong>{sgpaSummary.earnedCredits} / {sgpaSummary.totalCredits}</strong></div>
         </div>
 
         <div className="overflow-x-auto border border-slate-300 rounded-lg">
@@ -152,9 +165,11 @@ export function MarksMemoView({
             <thead className="bg-slate-100">
               <tr>
                 <th className="px-3 py-2 text-left font-semibold">Subject</th>
-                <th className="px-3 py-2 text-right font-semibold">Max Marks</th>
+                <th className="px-3 py-2 text-right font-semibold">Max</th>
                 <th className="px-3 py-2 text-right font-semibold">Obtained</th>
+                <th className="px-3 py-2 text-center font-semibold">Cr</th>
                 <th className="px-3 py-2 text-center font-semibold">Grade</th>
+                <th className="px-3 py-2 text-center font-semibold">GP</th>
                 <th className="px-3 py-2 text-center font-semibold">Result</th>
               </tr>
             </thead>
@@ -163,6 +178,8 @@ export function MarksMemoView({
                 const sub = state.subjects.find((s) => s.id === m.subjectId);
                 const rc = m.resultCase ?? 'Present';
                 const passed = rc === 'Exempted' || (rc === 'Present' && m.grade !== 'F');
+                const credits = sub?.credits ?? 3;
+                const gp = computeGradePoint(m.grade);
                 const resultLabel =
                   rc === 'Absent'
                     ? 'ABSENT'
@@ -181,7 +198,9 @@ export function MarksMemoView({
                     </td>
                     <td className="px-3 py-2 text-right">{m.maxMarks}</td>
                     <td className="px-3 py-2 text-right font-semibold">{rc === 'Present' ? m.marksObtained : '-'}</td>
+                    <td className="px-3 py-2 text-center">{credits}</td>
                     <td className="px-3 py-2 text-center font-semibold">{m.grade}</td>
+                    <td className="px-3 py-2 text-center">{gp}</td>
                     <td className={`px-3 py-2 text-center font-semibold ${passed ? 'text-emerald-700' : 'text-rose-700'}`}>
                       {resultLabel}
                     </td>
@@ -194,9 +213,11 @@ export function MarksMemoView({
                 <td className="px-3 py-2">Total / Overall Result</td>
                 <td className="px-3 py-2 text-right">{totalMax}</td>
                 <td className="px-3 py-2 text-right">{totalObtained}</td>
+                <td className="px-3 py-2 text-center">{sgpaSummary.earnedCredits}/{sgpaSummary.totalCredits}</td>
                 <td className="px-3 py-2 text-center">{totalMax > 0 ? `${Math.round((totalObtained / totalMax) * 100)}%` : '-'}</td>
+                <td className="px-3 py-2 text-center text-[#0052CC]">SGPA {sgpaSummary.sgpa.toFixed(2)}</td>
                 <td className={`px-3 py-2 text-center ${allPassed ? 'text-emerald-700' : 'text-rose-700'}`}>
-                  {allPassed ? 'PASSED' : 'PROMOTED / BACKLOG'}
+                  {allPassed ? 'PASSED' : `BACKLOG (${sgpaSummary.backlogCount})`}
                 </td>
               </tr>
             </tfoot>

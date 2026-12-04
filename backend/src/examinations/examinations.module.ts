@@ -160,6 +160,7 @@ class GenerateHallTicketsDto {
   @IsOptional() @IsString() branchId?: string;
   @IsOptional() @IsString() semesterId?: string;
   @IsOptional() @IsString() batchId?: string;
+  @IsOptional() @IsString() studentId?: string;
 }
 
 class ExamDayAttendanceDto {
@@ -1692,6 +1693,7 @@ export class ExaminationsController {
       where: {
         examId,
         status: ExamRegistrationStatus.CONFIRMED,
+        ...(dto?.studentId ? { studentId: dto.studentId } : {}),
         ...(dto?.branchId || dto?.semesterId || dto?.batchId
           ? {
               student: {
@@ -1706,6 +1708,16 @@ export class ExaminationsController {
     const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
     if (!exam) throw new NotFoundException('Examination not found');
 
+    if (dto?.studentId && regs.length === 0) {
+      const anyReg = await this.prisma.examRegistration.findFirst({
+        where: { examId, studentId: dto.studentId },
+      });
+      if (anyReg?.status === ExamRegistrationStatus.PENDING_PAYMENT) {
+        throw new BadRequestException('Student registration is awaiting fee payment confirmation.');
+      }
+      throw new NotFoundException('No confirmed examination registration found for the selected student.');
+    }
+
     const batch = await this.prisma.hallTicketBatch.create({
       data: {
         examId,
@@ -1719,6 +1731,7 @@ export class ExaminationsController {
 
     const htPolicy = await getHallTicketShortagePolicy(this.prisma);
     const generated = [];
+    const blockedReasons: Array<{ studentId: string; summary: string; reasonCodes: string[] }> = [];
     let eligibleCount = 0;
     let blocked = 0;
     let skippedExisting = 0;
@@ -1732,86 +1745,123 @@ export class ExaminationsController {
         })),
         htPolicy
       );
+      const existing = await this.prisma.hallTicket.findUnique({ where: { examId_studentId: { examId, studentId: reg.studentId } } });
       if (!policyDecision.issueTicket) {
+        if (existing && existing.status !== 'Revoked' && existing.status !== 'Blocked' && typeof this.prisma.hallTicket.update === 'function') {
+          await this.prisma.hallTicket.update({
+            where: { id: existing.id },
+            data: { status: 'Blocked', revokeReason: policyDecision.summary },
+          });
+        }
+        blockedReasons.push({
+          studentId: reg.studentId,
+          summary: policyDecision.summary,
+          reasonCodes: Array.from(
+            new Set(
+              stuEligs
+                .filter((e) => e.status !== EligibilityStatus.ELIGIBLE && e.status !== EligibilityStatus.APPROVED_OVERRIDE)
+                .map((e) => e.reasonCode),
+            ),
+          ),
+        });
         blocked++;
         continue;
       }
       eligibleCount++;
-      const existing = await this.prisma.hallTicket.findUnique({ where: { examId_studentId: { examId, studentId: reg.studentId } } });
-      if (existing && existing.status !== 'Revoked') {
+      if (existing && existing.status !== 'Revoked' && existing.status !== 'Blocked') {
         skippedExisting++;
         continue;
       }
+
+      const ticketNumber = `HT-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 89999)}`;
+      const documentUri = this.storage.buildPrivateUri('hall-tickets', reg.studentId, `${ticketNumber}.pdf`);
+      let ht;
       if (!existing) {
-        const ticketNumber = `HT-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 89999)}`;
-        const ht = await this.prisma.hallTicket.create({
+        ht = await this.prisma.hallTicket.create({
           data: {
             examId,
             studentId: reg.studentId,
             batchRecordId: batch.id,
             ticketNumber,
-            documentUri: this.storage.buildPrivateUri('hall-tickets', reg.studentId, `${ticketNumber}.pdf`),
+            documentUri,
           },
         });
-        // Render the actual PDF artifact the signed URL will resolve to (filtered to permitted subjects under PARTIAL_ELIGIBLE_SUBJECTS).
-        const stu = await this.prisma.student.findUnique({
-          where: { id: reg.studentId },
-          include: { course: true, branch: true },
-        });
-        const allowedSubjects = policyDecision.permittedSubjectIds.length ? policyDecision.permittedSubjectIds : reg.subjectIds;
-        const slots = await this.prisma.examTimetableSlot.findMany({
-          where: {
-            examId,
-            published: true,
-            ...(allowedSubjects.length > 0 ? { subjectId: { in: allowedSubjects } } : {}),
+      } else if (typeof this.prisma.hallTicket.update === 'function') {
+        ht = await this.prisma.hallTicket.update({
+          where: { id: existing.id },
+          data: {
+            batchRecordId: batch.id,
+            ticketNumber,
+            documentUri,
+            status: 'Generated',
+            revokeReason: null,
+            version: (existing.version ?? 1) + 1,
+            generatedAt: new Date(),
           },
-          include: {
-            subject: true,
-            seatingAllocations: { where: { studentId: reg.studentId }, include: { room: true } },
-          },
-          orderBy: { date: 'asc' },
         });
-        const pdf = buildPdfDocument({
-          title: 'Examination Hall Ticket',
-          subtitle: `${exam.name} (${exam.type})`,
-          metaRows: [
-            { label: 'Ticket Number', value: ticketNumber },
-            { label: 'Roll Number', value: stu?.rollNumber ?? '-' },
-            { label: 'Student Name', value: stu?.name ?? '-' },
-            { label: 'Course / Branch', value: `${stu?.course?.name ?? '-'} / ${stu?.branch?.name ?? '-'}` },
-            { label: 'Generated On', value: new Date().toISOString().slice(0, 10) },
-          ],
-          sections: [
-            {
-              heading: 'Date Sheet & Seating',
-              table: {
-                headers: ['Date', 'Shift', 'Code', 'Subject', 'Room', 'Seat'],
-                rows: slots.map((s) => [
-                  s.date,
-                  s.shift,
-                  s.subject.code,
-                  s.subject.name,
-                  s.seatingAllocations[0]?.room?.roomNumber ?? '-',
-                  s.seatingAllocations[0]?.seatNumber ?? '-',
-                ]),
-              },
-            },
-            {
-              heading: 'Instructions to Candidates',
-              paragraphs: [
-                '1. Carry this hall ticket and a valid photo ID to every examination session.',
-                '2. Report at least 30 minutes before the scheduled shift start time.',
-                '3. Mobile phones and unauthorized material are strictly prohibited in the hall.',
-                '4. This hall ticket is valid only when its status is Published by the Examination Cell.',
-              ],
-            },
-          ],
-        });
-        if (ht.documentUri) {
-          await this.storage.putObject(ht.documentUri, pdf);
-        }
-        generated.push(ht);
+      } else {
+        skippedExisting++;
+        continue;
       }
+
+      // Render the actual PDF artifact the signed URL will resolve to (filtered to permitted subjects under PARTIAL_ELIGIBLE_SUBJECTS).
+      const stu = await this.prisma.student.findUnique({
+        where: { id: reg.studentId },
+        include: { course: true, branch: true },
+      });
+      const allowedSubjects = policyDecision.permittedSubjectIds.length ? policyDecision.permittedSubjectIds : reg.subjectIds;
+      const slots = await this.prisma.examTimetableSlot.findMany({
+        where: {
+          examId,
+          published: true,
+          ...(allowedSubjects.length > 0 ? { subjectId: { in: allowedSubjects } } : {}),
+        },
+        include: {
+          subject: true,
+          seatingAllocations: { where: { studentId: reg.studentId }, include: { room: true } },
+        },
+        orderBy: { date: 'asc' },
+      });
+      const pdf = buildPdfDocument({
+        title: 'Examination Hall Ticket',
+        subtitle: `${exam.name} (${exam.type})`,
+        metaRows: [
+          { label: 'Ticket Number', value: ht.ticketNumber },
+          { label: 'Roll Number', value: stu?.rollNumber ?? '-' },
+          { label: 'Student Name', value: stu?.name ?? '-' },
+          { label: 'Course / Branch', value: `${stu?.course?.name ?? '-'} / ${stu?.branch?.name ?? '-'}` },
+          { label: 'Generated On', value: new Date().toISOString().slice(0, 10) },
+        ],
+        sections: [
+          {
+            heading: 'Date Sheet & Seating',
+            table: {
+              headers: ['Date', 'Shift', 'Code', 'Subject', 'Room', 'Seat'],
+              rows: slots.map((s) => [
+                s.date,
+                s.shift,
+                s.subject.code,
+                s.subject.name,
+                s.seatingAllocations[0]?.room?.roomNumber ?? '-',
+                s.seatingAllocations[0]?.seatNumber ?? '-',
+              ]),
+            },
+          },
+          {
+            heading: 'Instructions to Candidates',
+            paragraphs: [
+              '1. Carry this hall ticket and a valid photo ID to every examination session.',
+              '2. Report at least 30 minutes before the scheduled shift start time.',
+              '3. Mobile phones and unauthorized material are strictly prohibited in the hall.',
+              '4. This hall ticket is valid only when its status is Published by the Examination Cell.',
+            ],
+          },
+        ],
+      });
+      if (ht.documentUri) {
+        await this.storage.putObject(ht.documentUri, pdf);
+      }
+      generated.push(ht);
     }
 
     await this.prisma.hallTicketBatch.update({
@@ -1828,12 +1878,21 @@ export class ExaminationsController {
       actorId: user.id,
       actorName: user.name,
       role: user.role,
-      action: 'GENERATE_HALL_TICKETS',
+      action: dto?.studentId ? 'GENERATE_SINGLE_HALL_TICKET' : 'GENERATE_HALL_TICKETS',
       module: 'Examinations',
       entityId: examId,
-      details: `Batch ${batch.id}: registered=${regs.length}, eligible=${eligibleCount}, generated=${generated.length}, skippedExisting=${skippedExisting}, blocked=${blocked}`,
+      details: `Batch ${batch.id}${dto?.studentId ? ` (student ${dto.studentId})` : ''}: registered=${regs.length}, eligible=${eligibleCount}, generated=${generated.length}, skippedExisting=${skippedExisting}, blocked=${blocked}`,
     });
-    return { batchId: batch.id, registered: regs.length, eligible: eligibleCount, generated: generated.length, skippedExisting, blocked };
+    return {
+      batchId: batch.id,
+      registered: regs.length,
+      eligible: eligibleCount,
+      generated: generated.length,
+      skippedExisting,
+      blocked,
+      blockedReasons,
+      ticketNumber: generated[0]?.ticketNumber ?? null,
+    };
   }
 
   @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)

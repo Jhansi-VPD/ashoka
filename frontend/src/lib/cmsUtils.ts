@@ -68,6 +68,61 @@ export function computeGrade(
   return { grade: band?.grade ?? 'F', passed: band?.passed ?? false };
 }
 
+export const DEFAULT_GRADE_POINTS: Record<string, number> = {
+  O: 10,
+  'A+': 9,
+  A: 8,
+  'B+': 7,
+  B: 6,
+  C: 5,
+  F: 0,
+  AB: 0,
+  WH: 0,
+};
+
+export function computeGradePoint(grade: string, customMap?: Record<string, number>): number {
+  const normalized = grade.trim().toUpperCase();
+  if (customMap && typeof customMap[normalized] === 'number') {
+    return customMap[normalized];
+  }
+  return DEFAULT_GRADE_POINTS[normalized] ?? 0;
+}
+
+export function computeWeightedSgpa(
+  records: Array<{ credits: number; grade: string; gradePoints?: number | null; passed?: boolean | null }>
+): {
+  sgpa: number;
+  totalCredits: number;
+  earnedCredits: number;
+  backlogCount: number;
+  overallPass: boolean;
+} {
+  let totalCredits = 0;
+  let earnedCredits = 0;
+  let weightedPoints = 0;
+  let backlogCount = 0;
+  for (const r of records) {
+    const credits = Math.max(0, r.credits || 0);
+    const gp = r.gradePoints != null ? r.gradePoints : computeGradePoint(r.grade);
+    const isPass = r.passed ?? (r.grade !== 'F' && r.grade !== 'AB' && r.grade !== 'WH');
+    totalCredits += credits;
+    weightedPoints += credits * gp;
+    if (isPass) {
+      earnedCredits += credits;
+    } else {
+      backlogCount += 1;
+    }
+  }
+  const sgpa = totalCredits > 0 ? Math.round((weightedPoints / totalCredits) * 100) / 100 : 0;
+  return {
+    sgpa,
+    totalCredits,
+    earnedCredits,
+    backlogCount,
+    overallPass: backlogCount === 0 && records.length > 0,
+  };
+}
+
 export function getStudentOutstandingFee(feeRecords: Pick<StudentFeeRecord, 'studentId' | 'outstandingAmount'>[], studentId: string): number {
   return feeRecords
     .filter((f) => f.studentId === studentId)
@@ -748,7 +803,7 @@ export function isNotificationVisibleToUser(
     branches?: Pick<Branch, 'id' | 'departmentId'>[];
   },
 ): boolean {
-  if (!notification.targetRoles.includes(ctx.role)) return false;
+  if (!(notification.targetRoles ?? []).includes(ctx.role)) return false;
 
   if (ctx.role === 'student') {
     const resolvedStudentId = ctx.student?.id ?? ctx.currentUserRefId;

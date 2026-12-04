@@ -267,6 +267,7 @@ function mergeParsedCmsState(parsed: Partial<CmsState>): CmsState {
       const normalized = {
         ...n,
         readBy: Array.isArray(n.readBy) ? n.readBy : Array.isArray(legacyReadBy) ? legacyReadBy : [],
+        targetRoles: Array.isArray(n.targetRoles) ? n.targetRoles : [],
       };
       return normalized.id === 'notif-1' && !normalized.targetSemesterId
         ? { ...normalized, targetSemesterId: 'sem-3' }
@@ -1418,7 +1419,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     const ts = nowStr();
     const rows: NotificationDelivery[] = [];
     const recipients = state.users.filter(
-      (u) => u.active && notification.targetRoles.includes(u.role)
+      (u) => u.active && (notification.targetRoles ?? []).includes(u.role)
     );
     for (const u of recipients) {
       const stu = u.role === 'student' ? state.students.find((s) => s.id === u.refId) : undefined;

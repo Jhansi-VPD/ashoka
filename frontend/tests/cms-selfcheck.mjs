@@ -5,10 +5,12 @@ import {
   computeAttendancePct,
   computeEffectiveSeatingCapacity,
   computeGrade,
+  computeGradePoint,
   computeInternalAssessmentSummary,
   computeRoomGridSeat,
   computeWeightedOverallAttendance,
   computeWeightedSessionTotals,
+  computeWeightedSgpa,
   DEFAULT_ATTENDANCE_STATUS_CONFIGS,
   DEFAULT_INITIAL_PASSWORD,
   defaultCurriculumSemesterType,
@@ -314,4 +316,17 @@ const matchedNewFee = findExamFeeRecord(
 );
 assert.equal(matchedNewFee?.id, 'sfr-mid');
 
-console.log('CMS self-check assertions passed: attendance rounding, grading, dual eligibility, roll config, student validation, schedule packing/clashes, curriculum Sem 1-8, and 5 roles verified.');
+assert.equal(computeGradePoint('O'), 10);
+assert.equal(computeGradePoint('AB'), 0);
+const sgpaOut = computeWeightedSgpa([
+  { credits: 4, grade: 'O' },
+  { credits: 3, grade: 'A+' },
+  { credits: 3, grade: 'F' },
+]);
+assert.equal(sgpaOut.totalCredits, 10);
+assert.equal(sgpaOut.earnedCredits, 7);
+assert.equal(sgpaOut.backlogCount, 1);
+assert.equal(sgpaOut.overallPass, false);
+assert.equal(sgpaOut.sgpa, 6.7);
+
+console.log('CMS self-check assertions passed: attendance rounding, grading, SGPA, dual eligibility, roll config, student validation, schedule packing/clashes, curriculum Sem 1-8, and 5 roles verified.');

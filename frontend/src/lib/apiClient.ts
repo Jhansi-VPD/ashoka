@@ -994,7 +994,7 @@ export const getExamVerificationSummaryApi = (
 
 export const generateHallTicketsBatchApi = (
   examId: string,
-  payload?: { branchId?: string; semesterId?: string; batchId?: string },
+  payload?: { branchId?: string; semesterId?: string; batchId?: string; studentId?: string },
 ) =>
   apiRequest<{
     batchId: string;
@@ -1003,6 +1003,8 @@ export const generateHallTicketsBatchApi = (
     generated: number;
     skippedExisting: number;
     blocked: number;
+    blockedReasons?: Array<{ studentId: string; summary: string; reasonCodes: string[] }>;
+    ticketNumber?: string | null;
   }>(`/examinations/${examId}/hall-tickets/generate`, {
     method: 'POST',
     body: JSON.stringify(payload ?? {}),
@@ -2917,8 +2919,17 @@ export const listExamHallTicketsApi = (examId: string) =>
     }>
   >(`/examinations/${examId}/hall-tickets`);
 
-export const generateHallTicketsLegacyApi = (examId: string, payload?: { branchId?: string; semesterId?: string; batchId?: string }) =>
-  apiRequest<{ generated?: number; blocked?: number }>(`/examinations/${examId}/hall-tickets/generate`, {
+export const generateHallTicketsLegacyApi = (
+  examId: string,
+  payload?: { branchId?: string; semesterId?: string; batchId?: string; studentId?: string },
+) =>
+  apiRequest<{
+    generated?: number;
+    blocked?: number;
+    skippedExisting?: number;
+    blockedReasons?: Array<{ studentId: string; summary: string; reasonCodes: string[] }>;
+    ticketNumber?: string | null;
+  }>(`/examinations/${examId}/hall-tickets/generate`, {
     method: 'POST',
     body: JSON.stringify(payload ?? {}),
   });

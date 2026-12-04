@@ -510,7 +510,7 @@ export function NotificationTimeline({
         <div className="divide-y divide-slate-100">
           {items.slice(0, 5).map((n) => {
             const unread = !(n.readBy ?? []).includes(userId);
-            const timePart = n.createdAt.includes(' ') ? n.createdAt.split(' ')[1] : n.createdAt;
+            const timePart = (n.createdAt ?? '').includes(' ') ? (n.createdAt ?? '').split(' ')[1] : (n.createdAt ?? '');
             return (
               <button
                 key={n.id}
