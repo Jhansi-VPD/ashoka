@@ -616,7 +616,10 @@ export class StudentsController {
 
     for (let i = 0; i < dto.rows.length; i++) {
       try {
-        await this.prisma.$transaction((tx) => this.registerStudentTx(tx, dto.rows[i], user.name));
+        await this.prisma.$transaction((tx) => this.registerStudentTx(tx, dto.rows[i], user.name), {
+          maxWait: 10000,
+          timeout: 30000,
+        });
         importedCount++;
       } catch (err) {
         runtimeErrors.push({
@@ -653,7 +656,10 @@ export class StudentsController {
   @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Post()
   async create(@CurrentUser() user: AuthUser, @Body() dto: CreateStudentDto) {
-    const created = await this.prisma.$transaction((tx) => this.registerStudentTx(tx, dto, user.name));
+    const created = await this.prisma.$transaction((tx) => this.registerStudentTx(tx, dto, user.name), {
+      maxWait: 10000,
+      timeout: 30000,
+    });
 
     await this.audit.log({
       actorId: user.id,

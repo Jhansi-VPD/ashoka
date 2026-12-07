@@ -268,6 +268,8 @@ export default function ExaminationDashboardPage() {
   const state = liveState;
   const [tab, setTab] = useState('overview');
   const [toast, setToast] = useState<string | null>(null);
+  const [examPortalLoaded, setExamPortalLoaded] = useState(false);
+  const [examLoadError, setExamLoadError] = useState<string | null>(null);
   const [selectedExamId, setSelectedExamId] = useState('');
   const [eligFilter, setEligFilter] = useState<'ALL' | 'ELIGIBLE' | 'BLOCKED'>('ALL');
   const [seatingPolicy, setSeatingPolicy] = useState<SeatingPolicy>('CONSECUTIVE');
@@ -362,6 +364,16 @@ export default function ExaminationDashboardPage() {
       const batches = batchesRes.status === 'fulfilled' ? batchesRes.value : [];
       const studentsRaw = studentsRes.status === 'fulfilled' ? studentsRes.value.data : [];
       const examsRaw = examsRes.status === 'fulfilled' ? examsRes.value : [];
+      if (examsRes.status === 'rejected') {
+        const msg =
+          examsRes.reason instanceof Error
+            ? examsRes.reason.message
+            : 'Unable to load examinations from backend.';
+        setExamLoadError(msg);
+        setToast(`Could not load examinations: ${msg}`);
+      } else {
+        setExamLoadError(null);
+      }
       const roomsRaw = roomsRes.status === 'fulfilled' ? roomsRes.value : [];
       const reqsRaw = reqsRes.status === 'fulfilled' ? reqsRes.value : [];
       const revalsRaw = revalsRes.status === 'fulfilled' ? revalsRes.value : [];
@@ -654,8 +666,12 @@ export default function ExaminationDashboardPage() {
       setIaSubId((p) => p || master?.subjects[0]?.id || '');
       setIaSemId((p) => p || sem3);
       setIaStuId((p) => p || studentsRaw[0]?.id || '');
+      setExamPortalLoaded(true);
     } catch (err) {
-      setToast(err instanceof Error ? err.message : 'Unable to load examination portal data.');
+      const msg = err instanceof Error ? err.message : 'Unable to load examination portal data.';
+      setExamLoadError(msg);
+      setExamPortalLoaded(true);
+      setToast(msg);
     }
   }, [selectedExamId, iaSubId, iaSemId, currentUser]);
 
@@ -846,22 +862,37 @@ export default function ExaminationDashboardPage() {
     }
   };
 
+  const singleTicketEnrolledFallback = exam
+    ? state.students.filter(
+        (s) =>
+          s.branchId === exam.branchId &&
+          s.semesterId === exam.semesterId &&
+          (exam.type === 'Supplementary' ? s.status === 'Active' || s.status === 'Passed Out' : s.status === 'Active') &&
+          !examRegs.some((r) => r.studentId === s.id),
+      )
+    : [];
+
   const handleGenerateSingleHallTicket = async (overrideStudentId?: string) => {
     if (!exam) return;
     const targetStudentId =
       overrideStudentId ||
       singleTicketStudentId ||
       examRegs.find((r) => r.status === 'Confirmed')?.studentId ||
-      examRegs[0]?.studentId;
+      examRegs[0]?.studentId ||
+      singleTicketEnrolledFallback[0]?.id;
     if (!targetStudentId) {
-      setToast('Select a registered student first.');
+      setToast('Select a student from this exam batch first.');
       return;
     }
+    const isRegistered = examRegs.some((r) => r.studentId === targetStudentId);
     const st = state.students.find((s) => s.id === targetStudentId);
     const label = st ? `${st.rollNumber} — ${st.name}` : targetStudentId;
     setSingleTicketBusy(true);
     try {
-      const res = await generateHallTicketsLegacyApi(exam.id, { studentId: targetStudentId });
+      const res = await generateHallTicketsLegacyApi(exam.id, {
+        studentId: targetStudentId,
+        ...(!isRegistered ? { registerIfMissing: true } : {}),
+      });
       await loadExamPortalData();
       if ((res.generated ?? 0) > 0) {
         setToast(`Generated hall ticket ${res.ticketNumber ?? ''} for ${label}.`);
@@ -1368,6 +1399,7 @@ export default function ExaminationDashboardPage() {
           mode="planning"
           onToast={setToast}
           onSwitchMode={(next) => setTab(next === 'timetable' ? 'timetable_versions' : 'planning')}
+          onExamChanged={(id) => loadExamPortalData(id)}
         />
       )}
       {tab === 'timetable_versions' && (
@@ -1375,6 +1407,7 @@ export default function ExaminationDashboardPage() {
           mode="timetable"
           onToast={setToast}
           onSwitchMode={(next) => setTab(next === 'timetable' ? 'timetable_versions' : 'planning')}
+          onExamChanged={(id) => loadExamPortalData(id)}
         />
       )}
 
@@ -1427,7 +1460,7 @@ export default function ExaminationDashboardPage() {
               tag="Results"
               label="Marks Records"
               value={examMarks.length}
-              subtext={exam?.status ?? 'Loading'}
+              subtext={exam?.status ?? (!examPortalLoaded ? 'Loading' : examLoadError ? 'Unavailable' : 'No Active Exam')}
               progress={
                 examMarks.length > 0
                   ? Math.round((examMarks.filter((m) => m.status === 'Published').length / examMarks.length) * 100)
@@ -1441,11 +1474,32 @@ export default function ExaminationDashboardPage() {
 
           <WelcomeBanner
             name={currentUser?.name ?? 'Examination Controller'}
-            subtitle={exam ? `Active Examination: ${exam.name} (${exam.type})` : 'No examinations loaded yet'}
-            meta={exam ? `Status: ${exam.status} · Reg Window: ${exam.regStart} to ${exam.regEnd} · Min Attendance: ${exam.minAttendancePct}%` : 'Create an examination under Examination Planning'}
-            ctaLabel="Run Eligibility Check"
+            subtitle={
+              exam
+                ? `Active Examination: ${exam.name} (${exam.type})`
+                : !examPortalLoaded
+                  ? 'Loading examinations...'
+                  : examLoadError
+                    ? `Unable to load examinations (${examLoadError})`
+                    : 'No examinations loaded yet'
+            }
+            meta={
+              exam
+                ? `Status: ${exam.status} · Reg Window: ${exam.regStart} to ${exam.regEnd} · Min Attendance: ${exam.minAttendancePct}%`
+                : examLoadError
+                  ? 'Check backend connection or sign in again, then click Reload'
+                  : 'Create an examination under Examination Planning'
+            }
+            ctaLabel={exam ? 'Run Eligibility Check' : examLoadError ? 'Reload Exams' : 'Plan Examination'}
             onCtaClick={async () => {
-              if (!exam) return;
+              if (!exam) {
+                if (examLoadError) {
+                  await loadExamPortalData();
+                } else {
+                  setTab('planning');
+                }
+                return;
+              }
               try {
                 await runEligibilityCheckApi(exam.id);
                 await loadExamPortalData();
@@ -1461,20 +1515,41 @@ export default function ExaminationDashboardPage() {
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="font-bold text-slate-600 uppercase tracking-wide">Switch Active Exam:</span>
               <select
+                aria-label="Switch Active Exam"
                 value={selectedExamId}
+                disabled={state.examinations.length === 0}
                 onChange={(e) => setSelectedExamId(e.target.value)}
-                className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm font-semibold text-slate-900"
+                className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm font-semibold text-slate-900 disabled:text-slate-500"
               >
-                {state.examinations.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    [{e.type}] {e.name}
+                {state.examinations.length === 0 ? (
+                  <option value="">
+                    {!examPortalLoaded
+                      ? 'Loading examinations...'
+                      : examLoadError
+                        ? 'Failed to load examinations'
+                        : 'No examinations created yet'}
                   </option>
-                ))}
+                ) : (
+                  state.examinations.map((e) => (
+                    <option key={e.id} value={e.id}>
+                      [{e.type}] {e.name}
+                    </option>
+                  ))
+                )}
               </select>
+              {examLoadError && (
+                <button
+                  type="button"
+                  onClick={() => void loadExamPortalData()}
+                  className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-[#0052CC] hover:bg-blue-100"
+                >
+                  Retry
+                </button>
+              )}
             </div>
             <div className="flex items-center gap-2">
-              <Badge>{exam?.type ?? '—'}</Badge>
-              <Badge>{exam?.status ?? 'Draft'}</Badge>
+              <Badge>{exam?.type ?? 'No Exam'}</Badge>
+              <Badge>{exam?.status ?? (examLoadError ? 'Load Error' : 'Draft')}</Badge>
             </div>
           </div>
 
@@ -1708,7 +1783,7 @@ export default function ExaminationDashboardPage() {
             <StatCard tag="Pending" label="Awaiting Fee Payment" value={examRegs.filter((r) => !r.feePaid).length} accent="amber" icon={<Users className="h-5 w-5" />} />
           </div>
           <SectionHeader title="Examination Registrations" description="Tracks student registrations and verified fee status from Accounts." />
-          <ControllerStagesPanel examId={exam?.id} stage="registrations" onToast={setToast} />
+          <ControllerStagesPanel examId={exam?.id} stage="registrations" onToast={setToast} onUpdated={() => loadExamPortalData()} />
           <Card title={`Applications (${examRegs.length})`} topAccent="blue">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
@@ -1934,20 +2009,24 @@ export default function ExaminationDashboardPage() {
               </div>
             }
           />
-          <ControllerStagesPanel examId={exam?.id} stage="halltickets" onToast={setToast} />
+          <ControllerStagesPanel examId={exam?.id} stage="halltickets" onToast={setToast} onUpdated={() => loadExamPortalData()} />
           <Card
             title="Generate Hall Ticket for Single Student"
             topAccent="cyan"
             subtitle={`Evaluates attendance (>= ${exam.minAttendancePct}%) and Accounts fee clearance before issuing or re-issuing a single student's hall ticket.`}
           >
-            {examRegs.length === 0 ? (
-              <EmptyState title="No registered students" description="Students must register for this examination before generating a hall ticket." />
+            {examRegs.length === 0 && singleTicketEnrolledFallback.length === 0 ? (
+              <EmptyState title="No eligible students found" description="No registered or enrolled active students match this examination's branch and semester." />
             ) : (
               (() => {
+                const candidateIds = [
+                  ...examRegs.map((r) => r.studentId),
+                  ...singleTicketEnrolledFallback.map((s) => s.id),
+                ];
                 const activeTargetId =
-                  singleTicketStudentId && examRegs.some((r) => r.studentId === singleTicketStudentId)
+                  singleTicketStudentId && candidateIds.includes(singleTicketStudentId)
                     ? singleTicketStudentId
-                    : examRegs.find((r) => r.status === 'Confirmed')?.studentId ?? examRegs[0]?.studentId ?? '';
+                    : examRegs.find((r) => r.status === 'Confirmed')?.studentId ?? candidateIds[0] ?? '';
                 const selectedReg = examRegs.find((r) => r.studentId === activeTargetId);
                 const stuEligs = examElig.filter((e) => e.studentId === activeTargetId);
                 const minAtt = stuEligs.length > 0 ? Math.min(...stuEligs.map((e) => e.attendancePct)) : null;
@@ -1957,8 +2036,9 @@ export default function ExaminationDashboardPage() {
                   <div className="space-y-3">
                     <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
                       <div className="flex-1">
-                        <label className="block text-xs font-semibold text-slate-600 mb-1">Select Registered Student</label>
+                        <label className="block text-xs font-semibold text-slate-600 mb-1">Select Student</label>
                         <select
+                          aria-label="Select Student for Hall Ticket"
                           value={activeTargetId}
                           onChange={(e) => setSingleTicketStudentId(e.target.value)}
                           className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800"
@@ -1969,6 +2049,14 @@ export default function ExaminationDashboardPage() {
                             return (
                               <option key={r.id} value={r.studentId}>
                                 {st?.rollNumber ?? r.studentId} — {st?.name ?? 'Student'} ({r.status}{tk ? ` · Ticket: ${tk.status}` : ''})
+                              </option>
+                            );
+                          })}
+                          {singleTicketEnrolledFallback.map((s) => {
+                            const tk = examTickets.find((t) => t.studentId === s.id);
+                            return (
+                              <option key={s.id} value={s.id}>
+                                {s.rollNumber} — {s.name} (Enrolled · Not Registered Yet{tk ? ` · Ticket: ${tk.status}` : ''})
                               </option>
                             );
                           })}
@@ -1985,11 +2073,18 @@ export default function ExaminationDashboardPage() {
                           ? 'Generating...'
                           : existingTicket && (existingTicket.status === 'Revoked' || existingTicket.status === 'Blocked')
                           ? 'Revalidate & Re-issue Ticket'
+                          : !selectedReg
+                          ? 'Verify Eligibility & Generate Ticket'
                           : 'Generate Ticket for Student'}
                       </button>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                      <span>Registration: <Badge tone={selectedReg?.status === 'Confirmed' ? 'green' : 'amber'}>{selectedReg?.status ?? 'Unknown'}</Badge></span>
+                      <span>
+                        Registration:{' '}
+                        <Badge tone={selectedReg?.status === 'Confirmed' ? 'green' : 'amber'}>
+                          {selectedReg?.status ?? 'Will register on fee & attendance check'}
+                        </Badge>
+                      </span>
                       {minAtt !== null && (
                         <span>
                           Min Subject Attendance:{' '}
@@ -2203,7 +2298,7 @@ export default function ExaminationDashboardPage() {
       {/* ROOM & SEATING */}
       {tab === 'seating' && (
         <div className="space-y-6">
-          <ControllerStagesPanel examId={exam?.id} stage="seating" onToast={setToast} />
+          <ControllerStagesPanel examId={exam?.id} stage="seating" onToast={setToast} onUpdated={() => loadExamPortalData()} />
           <SectionHeader
             title="Room & Seating Allocation (Rows × Columns Grid)"
             description="Admin maintains rooms; Examination allocates eligible candidates per session or full exam batch with visual grid and manual adjustments."
@@ -2683,13 +2778,19 @@ export default function ExaminationDashboardPage() {
             title="Results Review, Approval & Official Publication"
             description="Examination Controller verifies completeness and submits results; Admin holds final approval and publication authority."
           />
-          <ControllerStagesPanel examId={exam?.id} stage="results" onToast={setToast} />
+          <ControllerStagesPanel examId={exam?.id} stage="results" onToast={setToast} onUpdated={() => loadExamPortalData()} />
           <Card
             title="Controller Verification Controls (Separation of Duties)"
             topAccent="amber"
             subtitle="Draft → Submitted → Reviewed (Controller) → Verify & Submit → Approved & Published (College Admin)"
           >
             <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <Badge tone="slate">Draft: {examMarks.filter((m) => m.status === 'Draft').length}</Badge>
+                <Badge tone="blue">Submitted: {examMarks.filter((m) => m.status === 'Submitted').length}</Badge>
+                <Badge tone="amber">Reviewed: {examMarks.filter((m) => m.status === 'Reviewed').length}</Badge>
+                <Badge tone="green">Published: {examMarks.filter((m) => m.status === 'Published').length}</Badge>
+              </div>
               <div className="flex flex-wrap gap-2">
                 <button type="button" onClick={() => handleMarksWorkflow('Submitted')} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
                   Submit Draft Marks
@@ -2699,7 +2800,7 @@ export default function ExaminationDashboardPage() {
                 </button>
               </div>
               <p className="text-[11px] text-slate-500">
-                Per institutional separation of duties (Tech Spec §13), Examination Controller verifies completeness and submits results above; final approval, return-for-correction, and official publication are executed exclusively by College Admin.
+                Per institutional separation of duties (Tech Spec §13): (1) Click <strong>Mark Reviewed &amp; Verified</strong> then <strong>Verify Completeness &amp; Submit to Admin</strong> above, and (2) Sign in to the <strong>Admin</strong> portal (<strong>Exam Oversight</strong>) to click <strong>Admin Approve Results</strong> followed by <strong>Official Publish Results &amp; SGPA Memos</strong>.
               </p>
             </div>
           </Card>

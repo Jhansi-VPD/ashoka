@@ -20,10 +20,12 @@ export function ControllerStagesPanel({
   examId,
   stage,
   onToast,
+  onUpdated,
 }: {
   examId?: string;
   stage: 'registrations' | 'seating' | 'halltickets' | 'results';
   onToast: (msg: string) => void;
+  onUpdated?: () => void | Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [closingSummary, setClosingSummary] = useState<Awaited<ReturnType<typeof closeAndVerifyExamRegistrationsApi>> | null>(null);
@@ -87,6 +89,7 @@ export function ControllerStagesPanel({
               try {
                 const res = await closeAndVerifyExamRegistrationsApi(examId);
                 setClosingSummary(res);
+                await onUpdated?.();
                 onToast(`Verified ${res.summary.verifiedCount} registered candidates; ${res.summary.notRegisteredCount} class students not registered.`);
               } catch (err) {
                 onToast(err instanceof Error ? err.message : 'Unable to close & verify registrations on backend');
@@ -130,6 +133,7 @@ export function ControllerStagesPanel({
               try {
                 const res = await generateNonAdjacentSeatingApi(examId, { policy: 'INTERLEAVED' });
                 setSeatingCheck(await validateExamSeatingApi(examId));
+                await onUpdated?.();
                 onToast(`Generated ${res.allocations.length} non-adjacent seating allocation(s) on backend.`);
               } catch (err) {
                 onToast(err instanceof Error ? err.message : 'Unable to generate backend seating');
@@ -175,6 +179,7 @@ export function ControllerStagesPanel({
                 try {
                   const res = await generateHallTicketsBatchApi(examId);
                   await loadData();
+                  await onUpdated?.();
                   onToast(`Generated ${res.generated} hall ticket(s), skipped ${res.skippedExisting} existing, blocked ${res.blocked} ineligible.`);
                 } catch (err) {
                   onToast(err instanceof Error ? err.message : 'Unable to generate hall ticket batch');
@@ -194,6 +199,7 @@ export function ControllerStagesPanel({
                 try {
                   const res = await publishHallTicketsBatchApi(examId);
                   await loadData();
+                  await onUpdated?.();
                   onToast(`Released ${res.count} hall ticket(s) & notified eligible students.`);
                 } catch (err) {
                   onToast(err instanceof Error ? err.message : 'Unable to publish hall tickets');
@@ -245,6 +251,7 @@ export function ControllerStagesPanel({
             try {
               const res = await verifyAndSubmitResultsApi(examId);
               await loadData();
+              await onUpdated?.();
               onToast(`Verified ${res.totalRecords} mark record(s) across ${res.totalStudents} students and submitted to Admin for final approval.`);
             } catch (err) {
               onToast(err instanceof Error ? err.message : 'Verification failed — ensure all confirmed candidates have marks');

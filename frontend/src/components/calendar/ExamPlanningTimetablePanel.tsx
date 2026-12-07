@@ -74,10 +74,12 @@ export function ExamPlanningTimetablePanel({
   mode,
   onToast,
   onSwitchMode,
+  onExamChanged,
 }: {
   mode: 'planning' | 'timetable';
   onToast: (msg: string) => void;
   onSwitchMode?: (next: 'planning' | 'timetable') => void;
+  onExamChanged?: (examId?: string) => void | Promise<void>;
 }) {
   const { apiToken, focusedCalendarId, setFocusedCalendarId } = useCms();
   const [loading, setLoading] = useState(false);
@@ -116,6 +118,7 @@ export function ExamPlanningTimetablePanel({
   const [wizOverride, setWizOverride] = useState(false);
   const [wizOverrideReason, setWizOverrideReason] = useState('');
   const [wizSelectedSubjects, setWizSelectedSubjects] = useState<Record<string, { selected: boolean; maxMarks: number; passingMarks: number }>>({});
+  const [wizSaving, setWizSaving] = useState(false);
 
   // Subject management + timetable version workspace
   const [selectedExamId, setSelectedExamId] = useState('');
@@ -282,6 +285,11 @@ export function ExamPlanningTimetablePanel({
       setWizEnd(full.endDate);
       setWizRegStart(full.startDate);
       setWizRegEnd(full.startDate);
+      setWizTtDate(full.startDate);
+      setWizHtDate(full.startDate);
+      const isInternal = full.eventType === 'INTERNAL_ASSESSMENT';
+      setWizMaxMarks(isInternal ? 30 : 100);
+      setWizPassMarks(isInternal ? 12 : 40);
       setWizInstructions(full.instructions ?? '');
       setWizOverride(false);
       setWizOverrideReason('');
@@ -295,18 +303,50 @@ export function ExamPlanningTimetablePanel({
     }
   };
 
+  const validateWizardStep1 = (): string | null => {
+    if (!activeEvent) return 'No calendar event selected.';
+    if (!wizName.trim()) return 'Enter an examination name.';
+    if (!wizRegStart || !wizRegEnd) return 'Select registration start and end dates.';
+    if (wizRegEnd < wizRegStart) return `Registration end date (${wizRegEnd}) cannot precede start date (${wizRegStart}).`;
+    if (!wizStart || !wizEnd) return 'Select examination start and end dates.';
+    if (wizEnd < wizStart) return `Examination end date (${wizEnd}) cannot precede start date (${wizStart}).`;
+    if (!Number.isFinite(wizMaxMarks) || wizMaxMarks <= 0) return 'Enter a valid positive Max Marks value.';
+    if (!Number.isFinite(wizPassMarks) || wizPassMarks < 0 || wizPassMarks > wizMaxMarks) {
+      return 'Passing Marks must be between 0 and Max Marks.';
+    }
+    const outside = wizStart < activeEvent.startDate || wizEnd > activeEvent.endDate;
+    if (outside && (!wizOverride || !wizOverrideReason.trim())) {
+      return `Dates (${wizStart} to ${wizEnd}) fall outside the calendar period (${activeEvent.startDate} to ${activeEvent.endDate}). Check Exception Override and enter justification.`;
+    }
+    return null;
+  };
+
   const handleSaveWizardExam = async (submitForTimetable: boolean) => {
-    if (!activeEvent) return;
+    if (!activeEvent || wizSaving) return;
+    const step1Err = validateWizardStep1();
+    if (step1Err) {
+      onToast(step1Err);
+      return;
+    }
     const courseId = activeEvent.courseId ?? activeEvent.academicCalendar.courseId ?? refs?.courses[0]?.id ?? '';
     const branchId = activeEvent.branchId ?? refs?.branches[0]?.id ?? '';
     const semesterId = activeEvent.semesterId ?? refs?.semesters[0]?.id ?? '';
+    if (!courseId || !branchId || !semesterId) {
+      onToast('Missing course, branch, or semester reference for this calendar event.');
+      return;
+    }
     const chosen = Object.entries(wizSelectedSubjects)
       .filter(([, v]) => v.selected)
-      .map(([subjectId, v]) => ({ subjectId, maximumMarks: v.maxMarks, passingMarks: v.passingMarks }));
+      .map(([subjectId, v]) => {
+        const maxM = Math.max(1, Math.round(Number(v.maxMarks) || wizMaxMarks || 100));
+        const passM = Math.max(0, Math.min(maxM, Math.round(Number(v.passingMarks) || 0)));
+        return { subjectId, maximumMarks: maxM, passingMarks: passM };
+      });
     if (chosen.length === 0) {
       onToast('Select at least one applicable subject.');
       return;
     }
+    setWizSaving(true);
     try {
       const created = await createPlannedExamApi({
         academicCalendarEventId: activeEvent.id,
@@ -322,11 +362,11 @@ export function ExamPlanningTimetablePanel({
         regEnd: wizRegEnd,
         examStart: wizStart,
         examEnd: wizEnd,
-        timetablePublishDate: wizTtDate,
-        hallTicketReleaseDate: wizHtDate,
+        timetablePublishDate: wizTtDate || undefined,
+        hallTicketReleaseDate: wizHtDate || undefined,
         instructions: wizInstructions.trim() || undefined,
-        defaultMaxMarks: wizMaxMarks,
-        defaultPassingMarks: wizPassMarks,
+        defaultMaxMarks: Math.max(1, Math.round(wizMaxMarks)),
+        defaultPassingMarks: Math.max(0, Math.round(wizPassMarks)),
         outsideCalendarOverride: wizOverride,
         overrideJustification: wizOverrideReason.trim() || undefined,
         status: 'DRAFT',
@@ -339,6 +379,7 @@ export function ExamPlanningTimetablePanel({
       setSelectedExamId(created.id);
       await loadData();
       await loadExamWorkspace(created.id);
+      await onExamChanged?.(created.id);
       onToast(
         submitForTimetable
           ? `Created "${created.name}" & initialized Timetable v1 Draft.`
@@ -348,7 +389,9 @@ export function ExamPlanningTimetablePanel({
         onSwitchMode('timetable');
       }
     } catch (err) {
-      onToast((err as Error).message);
+      onToast(err instanceof Error ? err.message : 'Failed to save examination.');
+    } finally {
+      setWizSaving(false);
     }
   };
 
@@ -1151,7 +1194,14 @@ export function ExamPlanningTimetablePanel({
                 <div className="flex justify-end">
                   <button
                     type="button"
-                    onClick={() => setWizStep(2)}
+                    onClick={() => {
+                      const err = validateWizardStep1();
+                      if (err) {
+                        onToast(err);
+                        return;
+                      }
+                      setWizStep(2);
+                    }}
                     className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]"
                   >
                     Next: Select Applicable Subjects →
@@ -1238,17 +1288,19 @@ export function ExamPlanningTimetablePanel({
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
+                      disabled={wizSaving}
                       onClick={() => void handleSaveWizardExam(false)}
-                      className="rounded-lg border border-slate-300 bg-white px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+                      className="rounded-lg border border-slate-300 bg-white px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                     >
-                      Save as Draft
+                      {wizSaving ? 'Saving...' : 'Save as Draft'}
                     </button>
                     <button
                       type="button"
+                      disabled={wizSaving}
                       onClick={() => void handleSaveWizardExam(true)}
-                      className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]"
+                      className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50"
                     >
-                      Save & Prepare Timetable
+                      {wizSaving ? 'Saving...' : 'Save & Prepare Timetable'}
                     </button>
                   </div>
                 </div>

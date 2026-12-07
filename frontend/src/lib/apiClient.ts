@@ -210,14 +210,24 @@ export async function apiRequest<T>(
     body = text;
   }
   if (!res.ok) {
-    const errObj = body as { message?: string | string[] | { message?: string }; error?: string } | null;
+    const errObj = body as {
+      message?: string | string[] | { message?: string };
+      error?: string | { code?: string; message?: string; details?: string[] | unknown };
+    } | null;
+    const nestedErrMsg =
+      typeof errObj?.error === 'object' && errObj.error !== null
+        ? Array.isArray(errObj.error.details) && errObj.error.details.length > 0
+          ? `${errObj.error.message || 'Validation failed'}: ${errObj.error.details.join('; ')}`
+          : errObj.error.message
+        : undefined;
     const rawMsg =
+      nestedErrMsg ||
       (typeof errObj?.message === 'object' && !Array.isArray(errObj.message)
         ? errObj.message?.message
         : Array.isArray(errObj?.message)
           ? errObj.message.join('; ')
           : errObj?.message) ||
-      errObj?.error ||
+      (typeof errObj?.error === 'string' ? errObj.error : undefined) ||
       `HTTP ${res.status}`;
     const err = new Error(String(rawMsg)) as Error & { status?: number; payload?: unknown };
     err.status = res.status;
@@ -2986,7 +2996,7 @@ export const listExamHallTicketsApi = (examId: string) =>
 
 export const generateHallTicketsLegacyApi = (
   examId: string,
-  payload?: { branchId?: string; semesterId?: string; batchId?: string; studentId?: string },
+  payload?: { branchId?: string; semesterId?: string; batchId?: string; studentId?: string; registerIfMissing?: boolean },
 ) =>
   apiRequest<{
     generated?: number;

@@ -12,7 +12,13 @@ function buildSafeDatasourceUrl(): string | undefined {
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   constructor() {
     const datasourceUrl = buildSafeDatasourceUrl();
-    super(datasourceUrl ? { datasources: { db: { url: datasourceUrl } } } : undefined);
+    super({
+      ...(datasourceUrl ? { datasources: { db: { url: datasourceUrl } } } : {}),
+      transactionOptions: {
+        maxWait: 10000,
+        timeout: 30000,
+      },
+    });
   }
 
   async onModuleInit() {

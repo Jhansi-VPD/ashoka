@@ -445,13 +445,32 @@ export class ResultsController {
   @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/results/submit')
   submitBatch(@Param('id') examId: string) {
-    return this.prisma.marksRecord.updateMany({ where: { examId }, data: { status: MarksWorkflowStatus.SUBMITTED } });
+    return this.prisma.marksRecord.updateMany({
+      where: {
+        examId,
+        status: { in: [MarksWorkflowStatus.DRAFT, MarksWorkflowStatus.SENT_BACK] },
+      },
+      data: { status: MarksWorkflowStatus.SUBMITTED },
+    });
   }
 
   @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/results/review')
   reviewBatch(@Param('id') examId: string) {
-    return this.prisma.marksRecord.updateMany({ where: { examId, status: MarksWorkflowStatus.SUBMITTED }, data: { status: MarksWorkflowStatus.REVIEWED } });
+    return this.prisma.marksRecord.updateMany({
+      where: {
+        examId,
+        status: {
+          in: [
+            MarksWorkflowStatus.DRAFT,
+            MarksWorkflowStatus.SUBMITTED,
+            MarksWorkflowStatus.HOD_VERIFIED,
+            MarksWorkflowStatus.SENT_BACK,
+          ],
+        },
+      },
+      data: { status: MarksWorkflowStatus.REVIEWED },
+    });
   }
 
   /**
@@ -492,6 +511,10 @@ export class ResultsController {
         const gp = m.gradePoints ?? computeGradePoint(m.grade);
         const cr = m.credits ?? m.subject?.credits ?? 3;
         const passed = m.passed ?? (m.grade !== 'F' && m.grade !== 'AB' && m.grade !== 'WH');
+        const preservedStatus =
+          m.status === MarksWorkflowStatus.APPROVED || m.status === MarksWorkflowStatus.PUBLISHED
+            ? m.status
+            : MarksWorkflowStatus.REVIEWED;
         await tx.marksRecord.update({
           where: { id: m.id },
           data: {
@@ -499,7 +522,7 @@ export class ResultsController {
             credits: cr,
             passed,
             verifiedBy: user.name,
-            status: MarksWorkflowStatus.REVIEWED,
+            status: preservedStatus,
           },
         });
       }
@@ -513,7 +536,7 @@ export class ResultsController {
           status: ApprovalStatus.PENDING,
         },
       });
-    });
+    }, { maxWait: 10000, timeout: 30000 });
 
     const notif = await this.prisma.notification.create({
       data: {
@@ -805,7 +828,7 @@ export class ResultsController {
         },
       });
       facultyNotifId = facultyNotif.id;
-    });
+    }, { maxWait: 10000, timeout: 30000 });
 
     for (const memo of memos) {
       await this.renderMemoArtifact(examId, memo.studentId, memo.memoNumber, memo.documentUri);

@@ -161,6 +161,7 @@ class GenerateHallTicketsDto {
   @IsOptional() @IsString() semesterId?: string;
   @IsOptional() @IsString() batchId?: string;
   @IsOptional() @IsString() studentId?: string;
+  @IsOptional() @IsBoolean() registerIfMissing?: boolean;
 }
 
 class ExamDayAttendanceDto {
@@ -927,11 +928,21 @@ export class ExaminationsController {
   @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Post('examinations/:id/eligibility/check')
   async runEligibility(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
+    const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
+    if (!exam) throw new NotFoundException('Examination not found');
     const evaluated = await this.evaluateExamInternal(examId);
-    await this.prisma.examination.update({
-      where: { id: examId },
-      data: { status: ExamStatus.ELIGIBILITY_EVALUATED },
-    });
+    const earlyStatuses: ExamStatus[] = [
+      ExamStatus.DRAFT,
+      ExamStatus.REGISTRATION_OPEN,
+      ExamStatus.REGISTRATION_CLOSED,
+      ExamStatus.ELIGIBILITY_EVALUATED,
+    ];
+    if (earlyStatuses.includes(exam.status)) {
+      await this.prisma.examination.update({
+        where: { id: examId },
+        data: { status: ExamStatus.ELIGIBILITY_EVALUATED },
+      });
+    }
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
@@ -979,6 +990,9 @@ export class ExaminationsController {
     if (!exam) throw new NotFoundException('Examination not found');
     const base = new Date(exam.examStart);
 
+    if (typeof this.prisma.seatingAllocation?.deleteMany === 'function') {
+      await this.prisma.seatingAllocation.deleteMany({ where: { examId } });
+    }
     await this.prisma.examTimetableSlot.deleteMany({ where: { examId } });
     const slots = [];
     for (let i = 0; i < exam.subjects.length; i++) {
@@ -1431,6 +1445,28 @@ export class ExaminationsController {
     const capacityShortfalls: Array<{ subjectId: string; date: string; shift: string; candidates: number; capacity: number; shortfall: number; unallocatedStudentIds?: string[] }> = [];
 
     const result = await this.prisma.$transaction(async (tx) => {
+      const txAny = tx as unknown as {
+        examCandidateAttendance?: { count?: (args: { where: { examId: string } }) => Promise<number> };
+        invigilationDuty?: { deleteMany?: (args: { where: { examId: string } }) => Promise<unknown> };
+        hallAttendanceSubmission?: { deleteMany?: (args: { where: { examId: string } }) => Promise<unknown> };
+      };
+      if (typeof txAny.examCandidateAttendance?.count === 'function') {
+        const recordedAttendance = await txAny.examCandidateAttendance.count({ where: { examId } });
+        if (recordedAttendance > 0) {
+          throw new ConflictException(
+            'Cannot regenerate draft timetable after exam-day attendance has already been recorded.',
+          );
+        }
+      }
+      if (typeof tx.seatingAllocation?.deleteMany === 'function') {
+        await tx.seatingAllocation.deleteMany({ where: { examId } });
+      }
+      if (typeof txAny.invigilationDuty?.deleteMany === 'function') {
+        await txAny.invigilationDuty.deleteMany({ where: { examId } });
+      }
+      if (typeof txAny.hallAttendanceSubmission?.deleteMany === 'function') {
+        await txAny.hallAttendanceSubmission.deleteMany({ where: { examId } });
+      }
       await tx.examTimetableSlot.deleteMany({ where: { examId } });
       const slots = [];
       for (const cell of cells) {
@@ -1454,7 +1490,6 @@ export class ExaminationsController {
           generatedBy: user.name,
         },
       });
-      await tx.seatingAllocation.deleteMany({ where: { examId } });
 
       const allocations = [];
       let totalUnallocated = 0;
@@ -1538,7 +1573,7 @@ export class ExaminationsController {
       }
 
       return { slots, plan, allocations, batchId };
-    });
+    }, { maxWait: 10000, timeout: 30000 });
 
     await this.audit.log({
       actorId: user.id,
@@ -1688,25 +1723,23 @@ export class ExaminationsController {
     @Param('id') examId: string,
     @Body() dto?: GenerateHallTicketsDto
   ) {
-    const evaluated = await this.evaluateExamInternal(examId);
-    const regs = await this.prisma.examRegistration.findMany({
-      where: {
-        examId,
-        status: ExamRegistrationStatus.CONFIRMED,
-        ...(dto?.studentId ? { studentId: dto.studentId } : {}),
-        ...(dto?.branchId || dto?.semesterId || dto?.batchId
-          ? {
-              student: {
-                ...(dto?.branchId ? { branchId: dto.branchId } : {}),
-                ...(dto?.semesterId ? { semesterId: dto.semesterId } : {}),
-                ...(dto?.batchId ? { batchId: dto.batchId } : {}),
-              },
-            }
-          : {}),
-      },
-    });
     const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
     if (!exam) throw new NotFoundException('Examination not found');
+    const regFilter = {
+      examId,
+      status: ExamRegistrationStatus.CONFIRMED,
+      ...(dto?.studentId ? { studentId: dto.studentId } : {}),
+      ...(dto?.branchId || dto?.semesterId || dto?.batchId
+        ? {
+            student: {
+              ...(dto?.branchId ? { branchId: dto.branchId } : {}),
+              ...(dto?.semesterId ? { semesterId: dto.semesterId } : {}),
+              ...(dto?.batchId ? { batchId: dto.batchId } : {}),
+            },
+          }
+        : {}),
+    };
+    let regs = await this.prisma.examRegistration.findMany({ where: regFilter });
 
     if (dto?.studentId && regs.length === 0) {
       const anyReg = await this.prisma.examRegistration.findFirst({
@@ -1715,8 +1748,69 @@ export class ExaminationsController {
       if (anyReg?.status === ExamRegistrationStatus.PENDING_PAYMENT) {
         throw new BadRequestException('Student registration is awaiting fee payment confirmation.');
       }
-      throw new NotFoundException('No confirmed examination registration found for the selected student.');
+      if (!dto.registerIfMissing) {
+        throw new NotFoundException('No confirmed examination registration found for the selected student.');
+      }
+      const [stu, examSubs, outstandingFees, approvedExt] = await Promise.all([
+        this.prisma.student.findUnique({
+          where: { id: dto.studentId },
+          include: { subjectEnrolments: { where: { active: true } } },
+        }),
+        this.prisma.examinationSubject.findMany({ where: { examId } }),
+        this.prisma.studentFeeRecord.findMany({
+          where: { studentId: dto.studentId, outstandingPaise: { gt: 0 } },
+        }),
+        this.prisma.feeExtensionRequest.findFirst({
+          where: { studentId: dto.studentId, status: ApprovalStatus.APPROVED, OR: [{ examId }, { examId: null }] },
+        }),
+      ]);
+      if (!stu) throw new NotFoundException('Student not found.');
+      const totalOutstanding = outstandingFees.reduce((s, f) => s + f.outstandingPaise, 0);
+      if (totalOutstanding > 0 && !approvedExt) {
+        throw new BadRequestException(
+          `Cannot register & issue hall ticket: student has ₹${Math.round(totalOutstanding / 100)} pending fee balance in Accounts.`,
+        );
+      }
+      const examSubIds = examSubs.map((s) => s.subjectId);
+      const enrolledSet = new Set(stu.subjectEnrolments.map((e) => e.subjectId));
+      const matchedSubjectIds = examSubIds.filter((id) => enrolledSet.has(id));
+      const subjectIdsToUse = matchedSubjectIds.length > 0 ? matchedSubjectIds : examSubIds;
+      if (subjectIdsToUse.length === 0) {
+        throw new BadRequestException('No subjects configured on this examination.');
+      }
+      const appNo = `APP-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 8999)}`;
+      if (anyReg) {
+        await this.prisma.examRegistration.update({
+          where: { id: anyReg.id },
+          data: {
+            subjectIds: subjectIdsToUse,
+            feePaid: true,
+            status: ExamRegistrationStatus.CONFIRMED,
+            verificationStatus: 'VERIFIED',
+            verificationNotes: 'Verified & registered via single-student Hall Ticket issuance',
+            verifiedBy: user.name,
+            verifiedAt: new Date(),
+          },
+        });
+      } else {
+        await this.prisma.examRegistration.create({
+          data: {
+            examId,
+            studentId: dto.studentId,
+            applicationNo: appNo,
+            subjectIds: subjectIdsToUse,
+            feePaid: true,
+            status: ExamRegistrationStatus.CONFIRMED,
+            verificationStatus: 'VERIFIED',
+            verificationNotes: 'Verified & registered via single-student Hall Ticket issuance',
+            verifiedBy: user.name,
+            verifiedAt: new Date(),
+          },
+        });
+      }
+      regs = await this.prisma.examRegistration.findMany({ where: regFilter });
     }
+    const evaluated = await this.evaluateExamInternal(examId);
 
     const batch = await this.prisma.hallTicketBatch.create({
       data: {
