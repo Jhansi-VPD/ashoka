@@ -343,7 +343,7 @@ describe('Security, Webhook, Registration Window & Storage Verification Suite', 
       expect(submittedDoc.signedUrl).toContain('ashoka-private-docs');
 
       const cert: any = await reqCtrl.issueCertificate(
-        { id: 'u-adm', email: 'admin@ashoka.edu', role: UserRole.COLLEGE_ADMIN, name: 'Admin', permissions: [] },
+        { id: 'u-adm', email: 'admin@ashoka.edu', role: UserRole.SUPER_ADMIN, name: 'Admin', permissions: [] },
         { studentId: 'stu-1', title: 'Bonafide', type: 'Official' },
       );
       expect(await storage.objectExists(cert.storageUri)).toBe(true);

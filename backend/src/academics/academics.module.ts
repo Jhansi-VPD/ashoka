@@ -65,7 +65,7 @@ export class AcademicsController {
     return this.prisma.department.findMany({ orderBy: { code: 'asc' } });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('departments')
   async createDepartment(@CurrentUser() user: AuthUser, @Body() dto: CreateDepartmentDto) {
     const res = await this.prisma.department.create({ data: { code: dto.code.toUpperCase(), name: dto.name } });
@@ -78,7 +78,7 @@ export class AcademicsController {
     return this.prisma.academicYear.findMany({ orderBy: { label: 'desc' } });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('academic-years')
   createYear(@Body() dto: CreateAcademicYearDto) {
     return this.prisma.academicYear.create({ data: dto });
@@ -89,7 +89,7 @@ export class AcademicsController {
     return this.prisma.course.findMany({ include: { department: true } });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('courses')
   createCourse(@Body() dto: CreateCourseDto) {
     return this.prisma.course.create({ data: { ...dto, code: dto.code.toUpperCase() } });
@@ -100,7 +100,7 @@ export class AcademicsController {
     return this.prisma.branch.findMany({ include: { course: true, department: true } });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('branches')
   createBranch(@Body() dto: CreateBranchDto) {
     return this.prisma.branch.create({ data: { ...dto, code: dto.code.toUpperCase() } });
@@ -111,7 +111,7 @@ export class AcademicsController {
     return this.prisma.semester.findMany({ orderBy: { number: 'asc' } });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('semesters')
   createSemester(@Body() dto: CreateSemesterDto) {
     return this.prisma.semester.create({ data: dto });
@@ -122,7 +122,7 @@ export class AcademicsController {
     return this.prisma.batch.findMany({ include: { branch: true, semester: true, academicYear: true } });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('batches')
   createBatch(@Body() dto: CreateBatchDto) {
     return this.prisma.batch.create({ data: dto });
@@ -141,7 +141,7 @@ export class AcademicsController {
     return this.prisma.subject.findUnique({ where: { id }, include: { branch: true, semester: true } });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('subjects')
   async createSubject(@CurrentUser() user: AuthUser, @Body() dto: CreateSubjectDto) {
     const sub = await this.prisma.subject.create({ data: { ...dto, code: dto.code.toUpperCase() } });
@@ -201,7 +201,7 @@ export class AcademicsController {
     return results.sort((a, b) => a.code.localeCompare(b.code));
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('regulations')
   async addRegulation(@CurrentUser() user: AuthUser, @Body('code') rawCode: string) {
     const code = String(rawCode || '').trim().toUpperCase();

@@ -238,7 +238,7 @@ export class InternalAssessmentController {
     private readonly audit: AuditService
   ) {}
 
-  @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.STUDENT)
+  @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.SUPER_ADMIN, UserRole.STUDENT)
   @Get('subjects/:id/components')
   getSubjectComponents(@Param('id') subjectId: string, @Query('semesterId') semesterId?: string) {
     return this.prisma.internalAssessmentComponent.findMany({
@@ -247,7 +247,7 @@ export class InternalAssessmentController {
     });
   }
 
-  @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('subjects/:id/results')
   getSubjectIaResults(@Param('id') subjectId: string, @Query('semesterId') semesterId?: string) {
     return this.prisma.internalAssessmentResult.findMany({
@@ -260,7 +260,7 @@ export class InternalAssessmentController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Post('components')
   async createComponent(@CurrentUser() user: AuthUser, @Body() dto: CreateComponentDto) {
     const created = await this.prisma.internalAssessmentComponent.create({
@@ -287,7 +287,7 @@ export class InternalAssessmentController {
     return created;
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.FACULTY)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN, UserRole.FACULTY)
   @Post('entries/import-assignment-marks')
   async importAssignmentMarks(@CurrentUser() user: AuthUser, @Body() dto: ImportInternalEntryDto) {
     const res = await this.iaService.syncAssignmentMarkIdempotent(dto, user.name);
@@ -303,7 +303,7 @@ export class InternalAssessmentController {
     return res;
   }
 
-  @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('students/:id/summary')
   async getStudentSummary(@Param('id') studentId: string) {
     const [results, entries] = await Promise.all([
@@ -486,7 +486,7 @@ export class AssignmentsController {
     });
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Get('assignments/:id')
   async getAssignmentDetails(@Param('id') id: string) {
     const assignment = await this.prisma.assignment.findUnique({
@@ -595,7 +595,7 @@ export class AssignmentsController {
     });
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Get('assignments/:id/submissions')
   async viewSubmissions(@CurrentUser() user: AuthUser, @Param('id') assignmentId: string) {
     const assignment = await this.prisma.assignment.findUnique({ where: { id: assignmentId } });
@@ -644,7 +644,7 @@ export class AssignmentsController {
     );
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Get('assignments/:id/submissions/:studentId')
   async viewSingleSubmission(@Param('id') assignmentId: string, @Param('studentId') studentId: string) {
     const versions = await this.prisma.assignmentSubmission.findMany({
@@ -700,7 +700,7 @@ export class AssignmentsController {
     return ext;
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Get('assignments/:id/extensions')
   listExtensions(@Param('id') assignmentId: string) {
     return this.prisma.assignmentExtension.findMany({
@@ -1103,7 +1103,7 @@ export class AssignmentsController {
     return { results, entries };
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Get('admin/assignments/overview')
   async adminAssignmentOverview() {
     const assignments = await this.prisma.assignment.findMany({

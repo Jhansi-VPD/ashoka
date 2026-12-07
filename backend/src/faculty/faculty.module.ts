@@ -121,13 +121,13 @@ export class FacultyController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Get('faculty')
   listFaculty() {
     return this.prisma.faculty.findMany({ include: { department: true, allocations: true } });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('faculty')
   async createFaculty(@CurrentUser() user: AuthUser, @Body() dto: CreateFacultyDto) {
     const email = dto.institutionalEmail.trim().toLowerCase();
@@ -173,7 +173,7 @@ export class FacultyController {
     return created;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Get('faculty-allocations')
   listAllocations() {
     return this.prisma.facultyAllocation.findMany({
@@ -181,7 +181,7 @@ export class FacultyController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('faculty-allocations')
   async createAllocation(@CurrentUser() user: AuthUser, @Body() dto: CreateAllocationDto) {
     const conflict = await this.prisma.facultyAllocation.findFirst({
@@ -200,7 +200,7 @@ export class FacultyController {
     return created;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Delete('faculty-allocations/:id')
   deactivateAllocation(@Param('id') id: string) {
     return this.prisma.facultyAllocation.update({ where: { id }, data: { status: 'Inactive' } });
@@ -582,7 +582,7 @@ export class FacultyController {
   }
 
   // User Preferences (Settings)
-  @Roles(UserRole.FACULTY, UserRole.STUDENT, UserRole.EXAMINATION, UserRole.ACCOUNTS, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.STUDENT, UserRole.EXAMINATION, UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
   @Get('faculty/preferences')
   async getPreferences(@CurrentUser() user: AuthUser) {
     const pref = await this.prisma.userPreference.findUnique({ where: { userId: user.id } });
@@ -597,7 +597,7 @@ export class FacultyController {
     );
   }
 
-  @Roles(UserRole.FACULTY, UserRole.STUDENT, UserRole.EXAMINATION, UserRole.ACCOUNTS, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.STUDENT, UserRole.EXAMINATION, UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
   @Put('faculty/preferences')
   async savePreferences(@CurrentUser() user: AuthUser, @Body() dto: UpdateUserPreferenceDto) {
     return this.prisma.userPreference.upsert({

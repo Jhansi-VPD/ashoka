@@ -8,7 +8,6 @@ import {
   ExamType,
   FeeCategory,
   FeeDueStatus,
-  MarksWorkflowStatus,
   NotificationType,
   Prisma,
   SessionStatus,
@@ -47,9 +46,8 @@ function mapFrontendRoleToEnum(role?: string): UserRole {
   if (r === 'student') return UserRole.STUDENT;
   if (r === 'faculty') return UserRole.FACULTY;
   if (r === 'exam') return UserRole.EXAMINATION;
-  if (r === 'exam_admin') return UserRole.EXAM_ADMIN;
   if (r === 'accounts') return UserRole.ACCOUNTS;
-  return UserRole.COLLEGE_ADMIN;
+  return UserRole.SUPER_ADMIN;
 }
 
 function mapStudentStatusToEnum(status?: string): StudentStatus {
@@ -113,15 +111,6 @@ function mapAttendanceStatusToEnum(s?: string): AttendanceStatus {
   if (v.includes('medical') || v === 'ml') return AttendanceStatus.MEDICAL_LEAVE;
   if (v === 'unmarked') return AttendanceStatus.UNMARKED;
   return AttendanceStatus.PRESENT;
-}
-
-function mapMarksStatusToEnum(s?: string): MarksWorkflowStatus {
-  const v = String(s || '').toLowerCase();
-  if (v === 'submitted') return MarksWorkflowStatus.SUBMITTED;
-  if (v === 'reviewed') return MarksWorkflowStatus.REVIEWED;
-  if (v === 'approved') return MarksWorkflowStatus.APPROVED;
-  if (v === 'published') return MarksWorkflowStatus.PUBLISHED;
-  return MarksWorkflowStatus.DRAFT;
 }
 
 function mergeArrayById<T extends { id?: string }>(existing: T[] | undefined, incoming: T[] | undefined): T[] {
@@ -293,7 +282,7 @@ export class PortalSyncService {
         message: n.message,
         type: n.type === 'FEE' ? 'Fee' : n.type === 'ATTENDANCE' ? 'Attendance' : n.type === 'GENERAL' ? 'General' : 'Exam',
         targetRoles: n.targetRoles.map((r) =>
-          r === UserRole.STUDENT ? 'student' : r === UserRole.FACULTY ? 'faculty' : r === UserRole.ACCOUNTS ? 'accounts' : r === UserRole.EXAMINATION || r === UserRole.EXAM_ADMIN ? 'exam' : 'admin'
+          r === UserRole.STUDENT ? 'student' : r === UserRole.FACULTY ? 'faculty' : r === UserRole.ACCOUNTS ? 'accounts' : r === UserRole.EXAMINATION ? 'exam' : 'admin'
         ),
         targetStudentId: n.targetStudentId ?? undefined,
         targetFacultyIds: n.targetFacultyIds,
@@ -322,10 +311,10 @@ export class PortalSyncService {
     const incoming = dto.state ?? {};
     const existingRow = await this.prisma.portalWorkspaceState.findUnique({ where: { key: 'default' } });
     const existingState = (existingRow?.stateJson as Record<string, any> | undefined) ?? {};
-    const isAdmin = user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.SUPER_ADMIN;
-    const isExam = user.role === UserRole.EXAMINATION || user.role === UserRole.EXAM_ADMIN || isAdmin;
-    const isFaculty = user.role === UserRole.FACULTY || isAdmin;
-    const isAccounts = user.role === UserRole.ACCOUNTS || isAdmin;
+    const isAdmin = user.role === UserRole.SUPER_ADMIN;
+    const isExam = user.role === UserRole.EXAMINATION;
+    const isFaculty = user.role === UserRole.FACULTY;
+    const isAccounts = user.role === UserRole.ACCOUNTS;
     const isStudent = user.role === UserRole.STUDENT;
 
     // 1) Merge cleanly respecting role boundaries so non-admin edits never clobber other portals
@@ -824,6 +813,9 @@ export class PortalSyncService {
           const existingSess = await this.prisma.attendanceSession.findUnique({
             where: { subjectId_batchId_date_period: { subjectId: subId, batchId: batId, date: sess.date, period: sess.period } },
           });
+          if (existingSess && existingSess.status === SessionStatus.LOCKED) {
+            continue;
+          }
           const sessionStatus = String(sess.status).toLowerCase() === 'locked' ? SessionStatus.LOCKED : String(sess.status).toLowerCase() === 'submitted' ? SessionStatus.SUBMITTED : SessionStatus.DRAFT;
           const dbSess = existingSess
             ? await this.prisma.attendanceSession.update({ where: { id: existingSess.id }, data: { status: sessionStatus } })
@@ -896,30 +888,6 @@ export class PortalSyncService {
           exCount++;
         }
         summary.examinations = exCount;
-
-        for (const mk of state.marksRecords ?? []) {
-          const examUuid = mapId(mk.examId);
-          const stuUuid = mapId(mk.studentId);
-          const subUuid = mapId(mk.subjectId);
-          await this.prisma.marksRecord.upsert({
-            where: { examId_studentId_subjectId: { examId: examUuid, studentId: stuUuid, subjectId: subUuid } },
-            update: {
-              marksObtained: Number(mk.marksObtained ?? 0),
-              maxMarks: Number(mk.maxMarks ?? 100),
-              grade: mk.grade || 'F',
-              status: mapMarksStatusToEnum(mk.status),
-            },
-            create: {
-              examId: examUuid,
-              studentId: stuUuid,
-              subjectId: subUuid,
-              marksObtained: Number(mk.marksObtained ?? 0),
-              maxMarks: Number(mk.maxMarks ?? 100),
-              grade: mk.grade || 'F',
-              status: mapMarksStatusToEnum(mk.status),
-            },
-          });
-        }
       }
 
       // Fee Structures, Dues, Transactions, Receipts (Accounts / Admin / Student-scoped)
@@ -949,56 +917,8 @@ export class PortalSyncService {
         }
       }
 
-      // Financial relational writes require Accounts role only (never trust Student payload)
-      if (perms.isAccounts) {
-        const feeRows = state.studentFeeRecords ?? [];
-        for (const fr of feeRows) {
-          const frUuid = mapId(fr.id);
-          const stuUuid = mapId(fr.studentId);
-          const fsUuid = mapId(fr.feeStructureId);
-          await this.prisma.studentFeeRecord.upsert({
-            where: { id: frUuid },
-            update: {
-              paidPaise: Math.round(Number(fr.paidAmount ?? 0) * 100),
-              outstandingPaise: Math.round(Number(fr.outstandingAmount ?? 0) * 100),
-              status: mapFeeDueStatusToEnum(fr.status),
-            },
-            create: {
-              id: frUuid,
-              studentId: stuUuid,
-              feeStructureId: fsUuid,
-              feeName: fr.feeName,
-              category: mapFeeCategoryToEnum(fr.category),
-              academicYearId: mapId(fr.academicYearId),
-              semesterId: mapId(fr.semesterId),
-              assignedPaise: Math.round(Number(fr.assignedAmount ?? 0) * 100),
-              paidPaise: Math.round(Number(fr.paidAmount ?? 0) * 100),
-              outstandingPaise: Math.round(Number(fr.outstandingAmount ?? 0) * 100),
-              dueDate: fr.dueDate,
-              status: mapFeeDueStatusToEnum(fr.status),
-            },
-          });
-        }
-
-        const txRows = state.transactions ?? [];
-        for (const txItem of txRows) {
-          await this.prisma.paymentTransaction.upsert({
-            where: { gatewayTxId: txItem.gatewayTxId },
-            update: { status: mapTxStatusToEnum(txItem.status), completedAt: txItem.completedAt ?? null },
-            create: {
-              id: mapId(txItem.id),
-              studentFeeRecordId: mapId(txItem.studentFeeRecordId),
-              studentId: mapId(txItem.studentId),
-              gatewayTxId: txItem.gatewayTxId,
-              amountPaise: Math.round(Number(txItem.amount ?? 0) * 100),
-              status: mapTxStatusToEnum(txItem.status),
-              initiatedAt: txItem.initiatedAt || new Date().toISOString().slice(0, 16),
-              completedAt: txItem.completedAt ?? null,
-              gatewayEventId: txItem.gatewayEventId ?? null,
-            },
-          });
-        }
-      }
+      // Verified payments & fee settlement status are owned exclusively by FeesModule gateway/reconciliation APIs.
+      // Legacy portal-sync never writes or overwrites StudentFeeRecord paid amounts or PaymentTransaction status.
 
       // Sync latest notifications (non-students) and audit entries
       if (!perms.isStudent && Array.isArray(state.notifications)) {

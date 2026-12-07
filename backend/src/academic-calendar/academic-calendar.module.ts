@@ -321,7 +321,7 @@ export class AcademicCalendarService {
     user: AuthUser,
     filters: { academicYearId?: string; courseId?: string; branchId?: string; semesterId?: string; status?: AcademicCalendarStatus }
   ) {
-    const isAdmin = user.role === UserRole.SUPER_ADMIN || user.role === UserRole.COLLEGE_ADMIN;
+    const isAdmin = user.role === UserRole.SUPER_ADMIN;
     const isController = user.role === UserRole.EXAMINATION;
     const allowedStatuses: AcademicCalendarStatus[] | undefined = isAdmin
       ? filters.status
@@ -355,7 +355,7 @@ export class AcademicCalendarService {
       orderBy: [{ createdAt: 'desc' }],
     });
 
-    if (isAdmin || isController || user.role === UserRole.ACCOUNTS || user.role === UserRole.EXAM_ADMIN) {
+    if (isAdmin || isController || user.role === UserRole.ACCOUNTS) {
       return rows;
     }
     return rows.filter((cal) => this.calendarMatchesViewerScope(cal as never, scope));
@@ -396,7 +396,7 @@ export class AcademicCalendarService {
 
   async getCalendarForUser(id: string, user: AuthUser) {
     const cal = await this.getCalendar(id);
-    const isAdmin = user.role === UserRole.SUPER_ADMIN || user.role === UserRole.COLLEGE_ADMIN;
+    const isAdmin = user.role === UserRole.SUPER_ADMIN;
     const isController = user.role === UserRole.EXAMINATION;
 
     if (!isAdmin) {
@@ -1143,7 +1143,7 @@ export class AcademicCalendarService {
         title: `Calendar Revision Alert: ${dto.title ?? existing.title}`,
         message: `Admin revised "${dto.title ?? existing.title}" to ${nextStart}–${nextEnd}. ${existing.examinations.length} linked examination(s) require timetable review.`,
         type: NotificationType.EXAM,
-        targetRoles: [UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN],
+        targetRoles: [UserRole.EXAMINATION, UserRole.SUPER_ADMIN],
         targetCalendarId: existing.academicCalendarId,
         targetCourseId: existing.courseId ?? undefined,
         targetBranchId: existing.branchId ?? undefined,
@@ -1214,7 +1214,7 @@ export class AcademicCalendarService {
         title: `Academic Calendar Submitted for Approval — ${cal.name}`,
         message: `${user.name} submitted "${cal.name}" (${cal.startDate} to ${cal.endDate}) for publication review.`,
         type: NotificationType.GENERAL,
-        targetRoles: [UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN],
+        targetRoles: [UserRole.SUPER_ADMIN],
         targetCalendarId: id,
         createdBy: user.name,
       },
@@ -1331,10 +1331,8 @@ export class AcademicCalendarService {
         targetRoles: [
           UserRole.STUDENT,
           UserRole.FACULTY,
-          UserRole.COLLEGE_ADMIN,
           UserRole.SUPER_ADMIN,
           UserRole.EXAMINATION,
-          UserRole.EXAM_ADMIN,
           UserRole.ACCOUNTS,
         ],
         targetCalendarId: id,
@@ -1465,7 +1463,7 @@ export class AcademicCalendarService {
       title: `Academic Calendar Revised: ${cal.name}`,
       message: `Admin revised calendar "${cal.name}" (${dto.reason.trim()}). ${affectedExamIds.size} linked examination(s) flagged for Examination Controller review.`,
       type: NotificationType.EXAM,
-      targetRoles: [UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN],
+      targetRoles: [UserRole.EXAMINATION, UserRole.SUPER_ADMIN],
       targetCalendarId: id,
       targetCourseId: cal.courseId ?? undefined,
       targetBranchId: cal.branchId ?? undefined,
@@ -1557,62 +1555,62 @@ export class AcademicCalendarController {
     return this.service.getCalendarForUser(id, user);
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.EXAM_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Get(':id/history')
   async history(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     const cal = await this.service.getCalendarForUser(id, user);
     return cal.history;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post()
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateCalendarDto) {
     return this.service.createCalendar(user, dto);
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Put(':id/draft')
   saveDraft(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: SaveStructuredCalendarDto) {
     return this.service.saveStructuredDraft(user, id, dto);
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Patch(':id')
   update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateCalendarDto) {
     return this.service.updateCalendar(user, id, dto);
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post(':id/events')
   addEvent(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: CreateCalendarEventDto) {
     return this.service.addEvent(user, id, dto);
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Patch('events/:eventId')
   updateEvent(@CurrentUser() user: AuthUser, @Param('eventId') eventId: string, @Body() dto: UpdateCalendarEventDto) {
     return this.service.updateEvent(user, eventId, dto);
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Delete('events/:eventId')
   deleteEvent(@CurrentUser() user: AuthUser, @Param('eventId') eventId: string) {
     return this.service.deleteEvent(user, eventId);
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post(':id/submit')
   submit(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.submitForApproval(user, id);
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post(':id/publish')
   publish(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.publishCalendar(user, id);
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post(':id/revise')
   revise(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReviseCalendarDto) {
     return this.service.reviseCalendar(user, id, dto);

@@ -154,7 +154,7 @@ function createAcademicCalendarPrismaMock() {
 }
 
 describe('AcademicCalendarService foundational examination portal workflow', () => {
-  const adminUser: AuthUser = { id: 'usr-admin', email: 'admin@ashoka.edu', name: 'Vikram Desai', role: UserRole.COLLEGE_ADMIN, permissions: [] };
+  const adminUser: AuthUser = { id: 'usr-admin', email: 'admin@ashoka.edu', name: 'Vikram Desai', role: UserRole.SUPER_ADMIN, permissions: [] };
   const examUser: AuthUser = { id: 'usr-exam', email: 'exam@ashoka.edu', name: 'Prof. Rajesh Verma', role: UserRole.EXAMINATION, permissions: [] };
   const accountsUser: AuthUser = { id: 'usr-acc', email: 'accounts@ashoka.edu', name: 'Meera Kulkarni', role: UserRole.ACCOUNTS, permissions: [] };
   const btechStudent: AuthUser = { id: 'usr-st-bt', email: 'st1@ashoka.edu', name: 'Aarav', role: UserRole.STUDENT, permissions: [], studentId: 'stu-btech' };
@@ -248,10 +248,8 @@ describe('AcademicCalendarService foundational examination portal workflow', () 
       expect.arrayContaining([
         UserRole.STUDENT,
         UserRole.FACULTY,
-        UserRole.COLLEGE_ADMIN,
         UserRole.SUPER_ADMIN,
         UserRole.EXAMINATION,
-        UserRole.EXAM_ADMIN,
         UserRole.ACCOUNTS,
       ]),
     );

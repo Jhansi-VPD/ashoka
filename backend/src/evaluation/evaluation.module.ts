@@ -60,7 +60,7 @@ export class EvaluationController {
     private readonly audit: AuditService
   ) {}
 
-  @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('batches')
   async listBatches(@CurrentUser() user: AuthUser) {
     const where = user.role === UserRole.FACULTY ? { facultyId: user.facultyId ?? '__none__' } : {};
@@ -88,7 +88,7 @@ export class EvaluationController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Post('batches')
   async assignBatch(@CurrentUser() user: AuthUser, @Body() dto: CreateEvaluationBatchDto, @Req() req: Request) {
     const [exam, subject, faculty] = await Promise.all([

@@ -543,7 +543,7 @@ export class ResultsController {
         title: `Results Submitted for Final Approval — ${exam.name}`,
         message: `${user.name} verified ${marks.length} mark record(s) across ${studentIds.length} student(s). Admin review and publication required.`,
         type: NotificationType.EXAM,
-        targetRoles: [UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN],
+        targetRoles: [UserRole.SUPER_ADMIN],
         targetExamId: examId,
         createdBy: user.name,
       },
@@ -564,7 +564,7 @@ export class ResultsController {
   /**
    * Stage 6: Admin holds final result approval & publication authority (Controller cannot self-approve/publish).
    */
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('examinations/:id/results/approve')
   async approveBatch(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Body() dto?: ResultDecisionDto) {
     const [marks, approvals] = await Promise.all([
@@ -632,7 +632,7 @@ export class ResultsController {
     return res;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('examinations/:id/results/reject')
   async rejectBatch(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Body() dto: ResultDecisionDto) {
     const reason = dto?.comments?.trim() || 'Returned by Admin for correction';
@@ -673,7 +673,7 @@ export class ResultsController {
     return res;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('examinations/:id/results/publish')
   async publishResults(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
     const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
@@ -848,7 +848,7 @@ export class ResultsController {
     return { publishedStudents: studentIds.length };
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Post('examinations/:id/results/correct-published')
   async correctPublishedResult(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Body() dto: CorrectPublishedDto) {
     const existing = await this.prisma.marksRecord.findUnique({
@@ -994,7 +994,7 @@ export class ResultsController {
     await this.storage.putObject(documentUri, pdf);
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('examinations/:id/results')
   getExamResults(@Param('id') examId: string) {
     return this.prisma.marksRecord.findMany({
@@ -1003,7 +1003,7 @@ export class ResultsController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('examinations/:id/result-approval-status')
   async getResultApprovalStatus(@Param('id') examId: string) {
     const [exam, marks, approvals, memos] = await Promise.all([
@@ -1233,7 +1233,7 @@ export class ResultsController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('results/revaluation')
   listRevaluations(@Query('examId') examId?: string, @Query('status') status?: string, @Query('type') type?: string) {
     return this.prisma.revaluationRequest.findMany({
@@ -1247,7 +1247,7 @@ export class ResultsController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Post('results/revaluation/:id/review')
   async reviewRevaluation(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: RevaluationReviewDto) {
     const req = await this.prisma.revaluationRequest.findUnique({ where: { id } });
@@ -1285,7 +1285,7 @@ export class ResultsController {
     return updated;
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Post('results/revaluation/:id/complete')
   async completeRevaluation(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: RevaluationCompleteDto) {
     const req = await this.prisma.revaluationRequest.findUnique({ where: { id }, include: { subject: true, examination: true } });
@@ -1383,7 +1383,7 @@ export class ResultsController {
   }
 
   // Faculty External Exam Marks Authorization & Entry
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('examinations/:id/faculty-authorizations')
   listExamAuthorizations(@Param('id') examId: string) {
     return this.prisma.examFacultyAuthorization.findMany({
@@ -1396,7 +1396,7 @@ export class ResultsController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Post('examinations/:id/faculty-authorizations')
   async authorizeFacultyForExam(
     @CurrentUser() user: AuthUser,
@@ -1423,13 +1423,13 @@ export class ResultsController {
     return auth;
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Delete('examinations/:id/faculty-authorizations/:authId')
   revokeExamAuthorization(@Param('authId') authId: string) {
     return this.prisma.examFacultyAuthorization.delete({ where: { id: authId } });
   }
 
-  @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('examinations/:id/exam-marks-sheet')
   async getExamMarksSheet(
     @CurrentUser() user: AuthUser,
@@ -1597,7 +1597,7 @@ export class ResultsController {
         title: 'Exam Marks Submitted to Admin Review Queue',
         message: `${user.name} submitted ${updated.count} exam marks record(s) for Admin & Examination verification and approval.`,
         type: NotificationType.EXAM,
-        targetRoles: [UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN],
+        targetRoles: [UserRole.EXAMINATION, UserRole.SUPER_ADMIN],
         createdBy: user.name,
       },
     });
@@ -1619,7 +1619,7 @@ export class ResultsController {
   }
 
   // Admin / Examination Review Queue (combines MarksRecord, AssessmentMark submissions, and Verification logs)
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('results/review-queue')
   async reviewQueue() {
     const [examMarks, assessments, verifications, correctionRequests] = await Promise.all([
@@ -1663,7 +1663,7 @@ export class ResultsController {
   }
 
   // Revaluation Assignment (Admin -> Faculty) & Faculty Revaluation Submission
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Post('results/revaluation/:id/assign')
   async assignRevaluationToFaculty(
     @CurrentUser() user: AuthUser,
@@ -1815,7 +1815,7 @@ export class ResultsController {
         title: `Revaluation Submitted: ${existing.subject.code}${marksDiffAlert ? ' (Threshold Alert)' : ''}`,
         message: `${user.name} submitted revaluation for ${existing.subject.code} (${existing.originalMarks} -> ${Math.round(dto.revisedMarks)}).${marksDiffAlert ? ` Difference >= ${threshold} marks!` : ''}`,
         type: NotificationType.EXAM,
-        targetRoles: [UserRole.EXAMINATION, UserRole.SUPER_ADMIN, UserRole.COLLEGE_ADMIN],
+        targetRoles: [UserRole.EXAMINATION, UserRole.SUPER_ADMIN],
         createdBy: user.name,
       },
     });
@@ -1837,7 +1837,7 @@ export class ResultsController {
   }
 
   // Admin & Examination Result Verification & Approval Queue (replaces HOD verification)
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Get('results/verifications')
   async listAdminVerifications(@Query('departmentId') departmentId?: string) {
     const [departments, assessments, examMarks, history] = await Promise.all([
@@ -1980,7 +1980,7 @@ export class ResultsController {
     };
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Post('results/verifications/decide')
   async decideAdminVerification(
     @CurrentUser() user: AuthUser,
@@ -1988,7 +1988,7 @@ export class ResultsController {
     @Req() req: Request
   ) {
     if (dto.targetType === 'EXAM' && dto.action === 'APPROVED' && user.role === UserRole.EXAMINATION) {
-      throw new ForbiddenException('Only College/Super Admin can grant final Approved status on examination marks');
+      throw new ForbiddenException('Only Super Admin can grant final Approved status on examination marks');
     }
     if ((dto.action === 'REJECTED' || dto.action === 'SENT_BACK') && !dto.comment?.trim()) {
       throw new BadRequestException('A comment is required when rejecting or sending marks back');

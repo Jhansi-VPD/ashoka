@@ -104,13 +104,13 @@ export class FeesController {
     private readonly dispatcher: NotificationDispatchService
   ) {}
 
-  @Roles(UserRole.ACCOUNTS, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
   @Get('fee-structures')
   listStructures() {
     return this.prisma.feeStructure.findMany({ orderBy: { createdAt: 'desc' } });
   }
 
-  @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.ACCOUNTS)
   @Post('fee-structures')
   async createStructure(@CurrentUser() user: AuthUser, @Body() dto: CreateFeeStructureDto) {
     const count = await this.prisma.feeStructure.count();
@@ -163,7 +163,7 @@ export class FeesController {
     return created;
   }
 
-  @Roles(UserRole.ACCOUNTS, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
   @Get('student-fees')
   listStudentFees(@Query('status') status?: FeeDueStatus) {
     return this.prisma.studentFeeRecord.findMany({
@@ -173,7 +173,7 @@ export class FeesController {
     });
   }
 
-  @Roles(UserRole.ACCOUNTS, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.ACCOUNTS)
   @Post('student-fees')
   async assignFeeToStudents(@CurrentUser() user: AuthUser, @Body() dto: AssignStudentFeeDto) {
     const fs = await this.prisma.feeStructure.findUnique({ where: { id: dto.feeStructureId } });
@@ -216,7 +216,7 @@ export class FeesController {
     return { assignedCount: created.length, records: created };
   }
 
-  @Roles(UserRole.ACCOUNTS, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
   @Post('student-fees/:id/adjust')
   async adjustStudentFee(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: AdjustStudentFeeDto) {
     const fee = await this.prisma.studentFeeRecord.findUnique({ where: { id } });
@@ -562,7 +562,7 @@ export class FeesController {
    * Razorpay Refunds API, dummy mode mints a local refund id; the fee record is
    * reversed (paid/outstanding/status) and the order is marked Refunded.
    */
-  @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.ACCOUNTS)
   @Post('fees/razorpay/refund')
   async refundRazorpayPayment(@CurrentUser() user: AuthUser, @Body() dto: RazorpayRefundDto) {
     const order = await this.prisma.paymentOrder.findUnique({
@@ -829,7 +829,7 @@ export class FeesController {
     return updated;
   }
 
-  @Roles(UserRole.ACCOUNTS, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
   @Get('fees/transactions')
   listTransactions(@Query('status') status?: TransactionStatus) {
     return this.prisma.paymentTransaction.findMany({
@@ -839,7 +839,7 @@ export class FeesController {
     });
   }
 
-  @Roles(UserRole.ACCOUNTS, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.ACCOUNTS)
   @Post('fees/reconciliation/:txId/resolve')
   async resolveReconciliation(@CurrentUser() user: AuthUser, @Param('txId') txId: string, @Body() dto: ResolveReconDto) {
     const txRecord = await this.prisma.paymentTransaction.findUnique({
@@ -1036,7 +1036,7 @@ export class FeesController {
     await this.storage.putObject(receipt.documentUri, pdf);
   }
 
-  @Roles(UserRole.ACCOUNTS, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
   @Get('fees/receipts')
   async listReceipts() {
     const receipts = await this.prisma.receipt.findMany({
@@ -1054,7 +1054,7 @@ export class FeesController {
     );
   }
 
-  @Roles(UserRole.ACCOUNTS, UserRole.COLLEGE_ADMIN, UserRole.STUDENT, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.ACCOUNTS, UserRole.STUDENT, UserRole.SUPER_ADMIN)
   @Get('fees/receipts/:id')
   async getReceipt(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     const receipt = await this.prisma.receipt.findUnique({ where: { id }, include: { student: true, transaction: true } });
@@ -1068,7 +1068,7 @@ export class FeesController {
     };
   }
 
-  @Roles(UserRole.ACCOUNTS, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
   @Get('fees/reports/collection')
   async collectionReport() {
     const rows = await this.prisma.studentFeeRecord.findMany();
@@ -1078,7 +1078,7 @@ export class FeesController {
     return { totalAssignedPaise, totalPaidPaise, totalOutstandingPaise, count: rows.length };
   }
 
-  @Roles(UserRole.ACCOUNTS, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
   @Get('fees/reports/dues')
   outstandingDues() {
     return this.prisma.studentFeeRecord.findMany({

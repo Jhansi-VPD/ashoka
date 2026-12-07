@@ -61,7 +61,7 @@ export function ExamAdminElectiveQueuePanel({ onToast }: { onToast: (msg: string
 
   return (
     <Card
-      title={`Examination Dept Admin — Elective Change Review Queue (${rows.length})`}
+      title={`Examination Controller — Elective Change Review Queue (${rows.length})`}
       topAccent="blue"
       subtitle="Displays student details, current subject attendance %, open exam registration status, and full transition history"
       action={
@@ -73,7 +73,7 @@ export function ExamAdminElectiveQueuePanel({ onToast }: { onToast: (msg: string
       {rows.length === 0 ? (
         <EmptyState
           title="No elective change requests"
-          description="Student elective-change submissions arrive here routed to Examination Dept Admin."
+          description="Student elective-change submissions arrive here routed to Examination Controller."
         />
       ) : (
         <div className="space-y-3">

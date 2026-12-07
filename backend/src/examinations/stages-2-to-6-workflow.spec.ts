@@ -443,7 +443,7 @@ function createStagesPrismaMock() {
 }
 
 describe('Unified Examination Workflow (Stages 2 to 6)', () => {
-  const adminUser: AuthUser = { id: 'u-admin', email: 'admin@ashoka.edu', role: UserRole.COLLEGE_ADMIN, name: 'Dr. Ramesh Kumar', permissions: [] };
+  const adminUser: AuthUser = { id: 'u-admin', email: 'admin@ashoka.edu', role: UserRole.SUPER_ADMIN, name: 'Dr. Ramesh Kumar', permissions: [] };
   const controllerUser: AuthUser = { id: 'u-exam', email: 'exam@ashoka.edu', role: UserRole.EXAMINATION, name: 'Exam Controller', permissions: [] };
   const facultyUser: AuthUser = { id: 'u-fac', email: 'faculty@ashoka.edu', role: UserRole.FACULTY, name: 'Dr. Meera', facultyId: 'fac-1', permissions: [] };
   const student1: AuthUser = { id: 'u-stu-1', email: 'stu1@ashoka.edu', role: UserRole.STUDENT, name: 'Siddharth', studentId: 'stu-1', permissions: [] };
@@ -588,7 +588,7 @@ describe('Unified Examination Workflow (Stages 2 to 6)', () => {
       }) as unknown as ExecutionContext;
     expect(() => guard.canActivate(makeCtx(ResultsController.prototype.approveBatch, UserRole.EXAMINATION))).toThrow(ForbiddenException);
     expect(() => guard.canActivate(makeCtx(ResultsController.prototype.publishResults, UserRole.EXAMINATION))).toThrow(ForbiddenException);
-    expect(guard.canActivate(makeCtx(ResultsController.prototype.publishResults, UserRole.COLLEGE_ADMIN))).toBe(true);
+    expect(guard.canActivate(makeCtx(ResultsController.prototype.publishResults, UserRole.SUPER_ADMIN))).toBe(true);
 
     // Admin approves & publishes -> SGPA memo created, Students AND Faculty receive notifications!
     await results.approveBatch(adminUser, 'exam-1', { comments: 'Approved by Principal' });

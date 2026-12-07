@@ -10,7 +10,6 @@ import {
   authRefreshApi,
   getPortalStateApi,
   getStoredApiToken,
-  loginBackend,
   logoutBackend,
   mapBackendRoleToFrontend,
   setStoredApiToken,
@@ -551,9 +550,14 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Ignore
     }
-    void loginBackend(cleanEmail, password).then((bu) => {
-      if (bu) setBackendUser(bu);
-    });
+    void authLoginApi(cleanEmail, password)
+      .then((res) => {
+        if (res?.accessToken && res?.user) {
+          setStoredApiToken(res.accessToken);
+          setBackendUser(res.user);
+        }
+      })
+      .catch(() => {});
     return { ok: true, user: sessionUser };
   };
 

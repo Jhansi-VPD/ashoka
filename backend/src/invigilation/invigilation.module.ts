@@ -92,7 +92,7 @@ export class InvigilationController {
     private readonly audit: AuditService
   ) {}
 
-  @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('duties')
   async listDuties(@CurrentUser() user: AuthUser) {
     const isFaculty = user.role === UserRole.FACULTY;
@@ -162,7 +162,7 @@ export class InvigilationController {
     return { duties: enriched, colleagues, swapRequests };
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Post('duties')
   async assignDuty(@CurrentUser() user: AuthUser, @Body() dto: CreateDutyDto, @Req() req: Request) {
     const [exam, room, faculty] = await Promise.all([
@@ -308,7 +308,7 @@ export class InvigilationController {
         title: `Invigilation Swap Requested (Room ${duty.room.roomNumber})`,
         message: `${user.name} requested a duty swap for ${duty.date} (${duty.shift}). Reason: ${dto.reason}`,
         type: NotificationType.EXAM,
-        targetRoles: [UserRole.EXAMINATION, UserRole.SUPER_ADMIN, UserRole.COLLEGE_ADMIN],
+        targetRoles: [UserRole.EXAMINATION, UserRole.SUPER_ADMIN],
         createdBy: user.name,
       },
     });
@@ -329,7 +329,7 @@ export class InvigilationController {
     return swap;
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Post('swaps/:id/review')
   async reviewSwap(
     @CurrentUser() user: AuthUser,

@@ -67,7 +67,6 @@ import {
   createExamRoomApi,
   createFacultyAdminApi,
   createFacultyAllocationAdminApi,
-  createFeeStructureApi,
   createSemesterApi,
   createStudentAdminApi,
   createSubjectApi,
@@ -122,7 +121,6 @@ import {
   rejectStudentRequestAdminApi,
   rejectTimetableChangeRequestApi,
   removeClassTimetableEntryApi,
-  resolveFeeReconciliationAdminApi,
   reviewAttendanceCorrectionApi,
   reviewDocumentSubmissionApi,
   submitClassTimetableApi,
@@ -218,7 +216,7 @@ const toBackendRole = (r: Role): string => {
   if (r === 'faculty') return 'FACULTY';
   if (r === 'exam') return 'EXAMINATION';
   if (r === 'accounts') return 'ACCOUNTS';
-  return 'COLLEGE_ADMIN';
+  return 'SUPER_ADMIN';
 };
 
 const EMPTY_ADMIN_STATE: CmsState = {
@@ -490,12 +488,6 @@ export default function AdminDashboardPage() {
   const [docReqBatchId, setDocReqBatchId] = useState('');
   const [docReviewRemarks, setDocReviewRemarks] = useState<Record<string, string>>({});
   const [reconTxs, setReconTxs] = useState<Awaited<ReturnType<typeof listFeeTransactionsAdminApi>>>([]);
-  const [feeStructName, setFeeStructName] = useState('');
-  const [feeStructCat, setFeeStructCat] = useState<'SEMESTER_FEE' | 'EXAMINATION_FEE' | 'CONDONATION_FEE' | 'REVALUATION_FEE'>('SEMESTER_FEE');
-  const [feeStructAmt, setFeeStructAmt] = useState(5000);
-  const [feeStructDue, setFeeStructDue] = useState('2026-12-31');
-  const [feeStructBranchId, setFeeStructBranchId] = useState('');
-  const [feeStructSemId, setFeeStructSemId] = useState('');
   const [adjustFeeId, setAdjustFeeId] = useState('');
   const [adjustFeeAmt, setAdjustFeeAmt] = useState(0);
   const [adjustFeeReason, setAdjustFeeReason] = useState('');
@@ -1128,9 +1120,9 @@ export default function AdminDashboardPage() {
           id: u.id,
           email: u.email,
           name: u.name,
-          role: (u.role === 'COLLEGE_ADMIN' || u.role === 'SUPER_ADMIN'
+          role: (u.role === 'SUPER_ADMIN'
             ? 'admin'
-            : u.role === 'EXAMINATION' || u.role === 'EXAM_ADMIN'
+            : u.role === 'EXAMINATION'
             ? 'exam'
             : u.role === 'ACCOUNTS'
             ? 'accounts'
@@ -1279,8 +1271,6 @@ export default function AdminDashboardPage() {
 
       setNewStuBranchId((p) => p || defaultBranch);
       setNewSubBranchId((p) => p || defaultBranch);
-      setFeeStructBranchId((p) => p || defaultBranch);
-      setFeeStructSemId((p) => p || defaultSem);
       setMasterDeptId((p) => p || defaultDept);
       setMasterCourseId((p) => p || (master?.courses[0]?.id ?? ''));
       setMasterBranchId((p) => p || defaultBranch);
@@ -4290,7 +4280,7 @@ export default function AdminDashboardPage() {
       {/* FEE ADMINISTRATION & RECONCILIATION */}
       {tab === 'fees' && (
         <div className="space-y-6">
-          <SectionHeader title="Fee Administration, Concessions & Reconciliation" description="Configure institutional fee structures, authorize student fee adjustments/concessions, and supervise gateway reconciliation." />
+          <SectionHeader title="Accounts Oversight & Authorized Concessions" description="Monitor institutional fee structures, fee collection summaries, student dues, payment reconciliation status, and authorize audited fee adjustments. Fee structure configuration and gateway payment reconciliation are owned by Accounts." />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <StatCard tag="Assigned" label="Total Assigned" value={formatCurrency(totalAssignedFees)} accent="blue" icon={<CreditCard className="h-5 w-5" />} />
             <StatCard tag="Collected" label="Verified Collection" value={formatCurrency(totalCollectedFees)} icon={<CheckCircle2 className="h-5 w-5" />} accent="green" />
@@ -4298,54 +4288,30 @@ export default function AdminDashboardPage() {
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <Card title="Create Institutional Fee Structure" topAccent="blue">
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  const br = state.branches.find((b) => b.id === feeStructBranchId) ?? state.branches[0];
-                  const ay = state.academicYears.find((a) => a.isCurrent) ?? state.academicYears[0];
-                  if (!feeStructName.trim() || !br || !ay || !feeStructSemId) return;
-                  try {
-                    await createFeeStructureApi({
-                      name: feeStructName.trim(),
-                      category: feeStructCat,
-                      academicYearId: ay.id,
-                      courseId: br.courseId,
-                      branchId: br.id,
-                      semesterId: feeStructSemId,
-                      amountPaise: Math.round(Number(feeStructAmt) * 100),
-                      dueDate: feeStructDue,
-                      description: feeStructName.trim(),
-                      autoAssign: false,
-                    });
-                    setFeeStructName('');
-                    await reloadAdminData();
-                    setToast('Fee structure created in PostgreSQL.');
-                  } catch (err) {
-                    setToast(err instanceof Error ? err.message : 'Fee structure creation requires Accounts or Super Admin authorization.');
-                  }
-                }}
-                className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs"
-              >
-                <input required value={feeStructName} onChange={(e) => setFeeStructName(e.target.value)} placeholder="Fee Name (e.g. Sem 5 Tuition)" className="rounded-lg border border-slate-300 px-3 py-2" />
-                <select value={feeStructCat} onChange={(e) => setFeeStructCat(e.target.value as typeof feeStructCat)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
-                  <option value="SEMESTER_FEE">Semester Fee</option>
-                  <option value="EXAMINATION_FEE">Examination Fee</option>
-                  <option value="CONDONATION_FEE">Condonation Fee</option>
-                  <option value="REVALUATION_FEE">Revaluation Fee</option>
-                </select>
-                <select value={feeStructBranchId} onChange={(e) => setFeeStructBranchId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
-                  {state.branches.map((b) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}
-                </select>
-                <select value={feeStructSemId} onChange={(e) => setFeeStructSemId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
-                  {state.semesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                </select>
-                <input type="number" min={0} value={feeStructAmt} onChange={(e) => setFeeStructAmt(Number(e.target.value))} placeholder="Amount (₹)" className="rounded-lg border border-slate-300 px-3 py-2" />
-                <input type="date" value={feeStructDue} onChange={(e) => setFeeStructDue(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2" />
-                <button type="submit" className="sm:col-span-2 rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
-                  Create Fee Structure
-                </button>
-              </form>
+            <Card title="Institutional Fee Structures (Read-Only Oversight)" topAccent="blue">
+              <p className="mb-3 text-xs text-slate-500">Fee structures and student ledger assignments are configured in the Accounts portal.</p>
+              <TableWrap>
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-3 py-2">Fee Name</th>
+                    <th className="px-3 py-2">Category</th>
+                    <th className="px-3 py-2 text-right">Amount</th>
+                    <th className="px-3 py-2">Due Date</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {state.feeStructures.length === 0 ? (
+                    <tr><td colSpan={4} className="px-3 py-4 text-center text-slate-400">No fee structures configured yet.</td></tr>
+                  ) : state.feeStructures.map((fs) => (
+                    <tr key={fs.id}>
+                      <td className="px-3 py-2 font-medium text-slate-900">{fs.name}</td>
+                      <td className="px-3 py-2">{fs.category}</td>
+                      <td className="px-3 py-2 text-right">{formatCurrency(fs.amount)}</td>
+                      <td className="px-3 py-2">{fs.dueDate}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </TableWrap>
             </Card>
 
             <Card title="Authorize Fee Concession / Adjustment" topAccent="amber">
@@ -4425,7 +4391,8 @@ export default function AdminDashboardPage() {
           </Card>
 
           {reconTxs.length > 0 && (
-            <Card title="Payment Transactions & Reconciliation Oversight" topAccent="cyan">
+            <Card title="Payment Transactions & Reconciliation Status (Read-Only Oversight)" topAccent="cyan">
+              <p className="mb-3 text-xs text-slate-500">Gateway verification and payment reconciliation are processed strictly in the Accounts portal.</p>
               <TableWrap>
                 <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                   <tr>
@@ -4433,7 +4400,6 @@ export default function AdminDashboardPage() {
                     <th className="px-4 py-2">Student</th>
                     <th className="px-4 py-2 text-right">Amount</th>
                     <th className="px-4 py-2">Status</th>
-                    <th className="px-4 py-2 text-right">Reconcile</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
@@ -4443,25 +4409,6 @@ export default function AdminDashboardPage() {
                       <td className="px-4 py-2">{tx.student?.rollNumber} — {tx.student?.name}</td>
                       <td className="px-4 py-2 text-right">{formatCurrency(Math.round(tx.amountPaise / 100))}</td>
                       <td className="px-4 py-2"><Badge>{toUiStatus(tx.status)}</Badge></td>
-                      <td className="px-4 py-2 text-right space-x-1.5">
-                        {tx.status !== 'SUCCESS' && tx.status !== 'RECONCILED' && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                await resolveFeeReconciliationAdminApi(tx.id, 'RECONCILED', 'Verified by Admin Oversight');
-                                await reloadAdminData();
-                                setToast('Transaction marked RECONCILED and downstream fee/exam records synced.');
-                              } catch (err) {
-                                setToast(err instanceof Error ? err.message : 'Reconciliation failed.');
-                              }
-                            }}
-                            className="rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white"
-                          >
-                            Mark Reconciled
-                          </button>
-                        )}
-                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -4628,10 +4575,10 @@ export default function AdminDashboardPage() {
                 <option value="STUDENT">STUDENT</option>
                 <option value="FACULTY">FACULTY</option>
                 <option value="EXAMINATION">EXAMINATION</option>
-                <option value="EXAM_ADMIN">EXAM_ADMIN</option>
                 <option value="ACCOUNTS">ACCOUNTS</option>
-                <option value="COLLEGE_ADMIN">COLLEGE_ADMIN</option>
-                {currentUser?.email?.includes('super') && <option value="SUPER_ADMIN">SUPER_ADMIN</option>}
+                {(currentUser?.permissions?.includes('user.manage') || currentUser?.role === 'admin') && (
+                  <option value="SUPER_ADMIN">SUPER_ADMIN</option>
+                )}
               </select>
               <input value={newUserPerms} onChange={(e) => setNewUserPerms(e.target.value)} placeholder="Permissions (comma-sep)" className="rounded-lg border border-slate-300 px-3 py-2" />
               <button type="submit" className="rounded-lg bg-[#0061F2] px-3 py-2 font-semibold text-white hover:bg-[#0052CC]">
@@ -4650,9 +4597,7 @@ export default function AdminDashboardPage() {
                   <option value="STUDENT">STUDENT</option>
                   <option value="FACULTY">FACULTY</option>
                   <option value="EXAMINATION">EXAMINATION</option>
-                  <option value="EXAM_ADMIN">EXAM_ADMIN</option>
                   <option value="ACCOUNTS">ACCOUNTS</option>
-                  <option value="COLLEGE_ADMIN">COLLEGE_ADMIN</option>
                   <option value="SUPER_ADMIN">SUPER_ADMIN</option>
                 </select>
                 <input value={userSearch} onChange={(e) => setUserSearch(e.target.value)} placeholder="Search user name/email..." className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs" />
@@ -4691,9 +4636,7 @@ export default function AdminDashboardPage() {
                               <option value="STUDENT">STUDENT</option>
                               <option value="FACULTY">FACULTY</option>
                               <option value="EXAMINATION">EXAMINATION</option>
-                              <option value="EXAM_ADMIN">EXAM_ADMIN</option>
                               <option value="ACCOUNTS">ACCOUNTS</option>
-                              <option value="COLLEGE_ADMIN">COLLEGE_ADMIN</option>
                               <option value="SUPER_ADMIN">SUPER_ADMIN</option>
                             </select>
                           ) : (

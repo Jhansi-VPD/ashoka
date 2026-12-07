@@ -196,7 +196,7 @@ export class RequestsController {
         title: 'New Attendance Condonation Request',
         message: `${user.name} submitted an attendance condonation request (${dto.reason}).`,
         type: NotificationType.EXAM,
-        targetRoles: [UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION],
+        targetRoles: [UserRole.SUPER_ADMIN, UserRole.EXAMINATION],
         targetExamId: examId,
         createdBy: user.name,
       },
@@ -224,7 +224,7 @@ export class RequestsController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.EXAM_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Get('requests')
   listRequests(@Query('type') type?: StudentRequestType, @Query('status') status?: ApprovalStatus) {
     return this.prisma.studentRequest.findMany({
@@ -234,7 +234,7 @@ export class RequestsController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.EXAM_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Post('requests/:id/approve')
   async approve(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReviewDecisionDto) {
     const req = await this.prisma.studentRequest.findUnique({ where: { id } });
@@ -358,7 +358,7 @@ export class RequestsController {
     return updated;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.EXAM_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Post('requests/:id/reject')
   async reject(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReviewDecisionDto) {
     const req = await this.prisma.studentRequest.findUnique({ where: { id } });
@@ -431,7 +431,7 @@ export class RequestsController {
   }
 
   // Document Requests & Submissions
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Post('document-requests')
   async createDocRequest(@CurrentUser() user: AuthUser, @Body() dto: CreateDocRequestDto) {
     const req = await this.prisma.documentRequest.create({ data: { ...dto, createdBy: user.name } });
@@ -527,7 +527,7 @@ export class RequestsController {
     };
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.STUDENT)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN, UserRole.STUDENT)
   @Get('student-documents')
   async listSubmissions(@CurrentUser() user: AuthUser) {
     const subs = await this.prisma.studentDocumentSubmission.findMany({
@@ -543,7 +543,7 @@ export class RequestsController {
     );
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Patch('student-documents/:id/review')
   async reviewDoc(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReviewDocDto) {
     const updated = await this.prisma.studentDocumentSubmission.update({
@@ -579,7 +579,7 @@ export class RequestsController {
   }
 
   // Certificates
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Get('certificates')
   async listCertificates() {
     const certs = await this.prisma.certificate.findMany({
@@ -594,7 +594,7 @@ export class RequestsController {
     );
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('certificates')
   async issueCertificate(@CurrentUser() user: AuthUser, @Body() dto: IssueCertificateDto) {
     const stu = await this.prisma.student.findUnique({
@@ -733,7 +733,7 @@ export class RequestsController {
         title: 'Fee Payment Extension Request Submitted',
         message: `${created.student.rollNumber} (${created.student.name}) requested a fee payment extension until ${dto.requestedPaymentDate} (Rs ${Math.round(outstandingPaise / 100)} outstanding).`,
         type: NotificationType.FEE,
-        targetRoles: [UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.ACCOUNTS],
+        targetRoles: [UserRole.SUPER_ADMIN, UserRole.ACCOUNTS],
         targetExamId: dto.examId ?? null,
         createdBy: user.name,
       },
@@ -762,7 +762,7 @@ export class RequestsController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.ACCOUNTS)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.ACCOUNTS)
   @Get('fee-extension-requests')
   listFeeExtensions(@Query('status') status?: ApprovalStatus) {
     return this.prisma.feeExtensionRequest.findMany({
@@ -775,7 +775,7 @@ export class RequestsController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('fee-extension-requests/:id/review')
   async reviewFeeExtension(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReviewFeeExtensionDto) {
     const req = await this.prisma.feeExtensionRequest.findUnique({ where: { id } });

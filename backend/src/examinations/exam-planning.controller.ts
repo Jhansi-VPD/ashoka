@@ -83,7 +83,7 @@ class ReviewTimetableDto {
 export class ExamPlanningController {
   constructor(private readonly planning: ExamPlanningService) {}
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('examination-planning/events')
   listPlanningEvents(
     @Query('academicYearId') academicYearId?: string,
@@ -105,109 +105,109 @@ export class ExamPlanningController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('examination-planning/events/:eventId')
   getEventDetails(@Param('eventId') eventId: string) {
     return this.planning.getPlanningEventDetails(eventId);
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('examinations/:id/applicable-subjects')
   applicableSubjects(@Param('id') id: string) {
     return this.planning.getExamApplicableSubjects(id);
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('examinations/:id/details')
   examDetails(@Param('id') id: string) {
     return this.planning.getExamDetails(id);
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Patch('examinations/:id/details')
   updateExamDetails(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdatePlannedExamDto) {
     return this.planning.updateExamination(user, id, dto);
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Delete('examinations/:id')
   deleteDraftExam(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.planning.deleteDraftExam(user, id);
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/subjects')
   addSubjects(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: AddExamSubjectsDto) {
     return this.planning.addExamSubjects(user, id, dto.subjects);
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Delete('examinations/:id/subjects/:subjectId')
   removeSubject(@CurrentUser() user: AuthUser, @Param('id') id: string, @Param('subjectId') subjectId: string) {
     return this.planning.removeExamSubject(user, id, subjectId);
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/submit-for-timetable')
   submitForTimetable(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.planning.submitForTimetablePreparation(user, id);
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('examinations/:id/timetable-versions')
   listVersions(@Param('id') id: string) {
     return this.planning.listTimetableVersions(id);
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/timetable-versions')
   createVersion(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: CreateTimetableVersionDto) {
     return this.planning.createTimetableVersion(user, id, dto);
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Get('timetable-versions/approvals/pending')
   approvalQueue() {
     return this.planning.listApprovalQueue();
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('timetable-versions/:versionId')
   getVersion(@Param('versionId') versionId: string) {
     return this.planning.getTimetableVersion(versionId);
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Put('timetable-versions/:versionId/sessions')
   saveSessions(@CurrentUser() user: AuthUser, @Param('versionId') versionId: string, @Body() dto: SaveTimetableSessionsDto) {
     return this.planning.saveVersionSessions(user, versionId, dto.sessions);
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Post('timetable-versions/:versionId/validate')
   validateVersion(@Param('versionId') versionId: string) {
     return this.planning.validateTimetableVersion(versionId);
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Post('timetable-versions/:versionId/submit')
   submitVersion(@CurrentUser() user: AuthUser, @Param('versionId') versionId: string) {
     return this.planning.submitTimetableVersion(user, versionId);
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('timetable-versions/:versionId/review')
   reviewVersion(@CurrentUser() user: AuthUser, @Param('versionId') versionId: string, @Body() dto: ReviewTimetableDto) {
     return this.planning.reviewTimetableVersion(user, versionId, dto);
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Post('timetable-versions/:versionId/publish')
   publishVersion(@CurrentUser() user: AuthUser, @Param('versionId') versionId: string) {
     return this.planning.publishTimetableVersion(user, versionId);
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Get('admin/examination-oversight')
   adminOversight() {
     return this.planning.adminExaminationOversight();

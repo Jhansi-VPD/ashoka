@@ -269,7 +269,7 @@ export class NotificationsController {
     private readonly dispatcher: NotificationDispatchService
   ) {}
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.ACCOUNTS, UserRole.FACULTY)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.ACCOUNTS, UserRole.FACULTY)
   @Post('circulars')
   async createCircular(@CurrentUser() user: AuthUser, @Body() dto: CreateCircularDto) {
     const created = await this.prisma.notification.create({
@@ -293,13 +293,13 @@ export class NotificationsController {
     return { ...created, delivery };
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Post('notifications/:id/dispatch')
   dispatchNotification(@Param('id') id: string) {
     return this.dispatcher.dispatch(id);
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.ACCOUNTS)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.ACCOUNTS)
   @Get('notifications/:id/deliveries')
   async notificationDeliveries(@Param('id') id: string) {
     const [rows, byChannel] = await Promise.all([

@@ -258,7 +258,7 @@ export class StudentsController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.EXAM_ADMIN, UserRole.ACCOUNTS)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.ACCOUNTS)
   @Get()
   async list(
     @Query('search') search?: string,
@@ -486,7 +486,7 @@ export class StudentsController {
     return stu;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Get('roll-config')
   listRollConfigs() {
     return this.prisma.rollNumberConfig.findMany({
@@ -495,7 +495,7 @@ export class StudentsController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('roll-config')
   upsertRollConfig(@Body() dto: RollConfigDto) {
     return this.prisma.rollNumberConfig.upsert({
@@ -528,7 +528,7 @@ export class StudentsController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('roll-config/preview')
   previewRollConfig(@Body() dto: RollConfigDto) {
     return {
@@ -536,7 +536,7 @@ export class StudentsController {
     };
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Get('import/batches')
   listImportBatches() {
     return this.prisma.studentImportBatch.findMany({
@@ -546,7 +546,7 @@ export class StudentsController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('import/validate')
   async validateImportBatch(@CurrentUser() user: AuthUser, @Body() dto: BulkValidateDto) {
     if (!dto.rows || dto.rows.length === 0) {
@@ -598,7 +598,7 @@ export class StudentsController {
     return { batch, validRows };
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('import/:batchId/confirm')
   async confirmImportBatch(
     @CurrentUser() user: AuthUser,
@@ -653,7 +653,7 @@ export class StudentsController {
     return { batch: updated, runtimeErrors };
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post()
   async create(@CurrentUser() user: AuthUser, @Body() dto: CreateStudentDto) {
     const created = await this.prisma.$transaction((tx) => this.registerStudentTx(tx, dto, user.name), {
@@ -676,7 +676,7 @@ export class StudentsController {
     return safe;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.EXAM_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Get(':id')
   async getById(@Param('id') id: string) {
     const stu = await this.prisma.student.findUnique({
@@ -701,7 +701,7 @@ export class StudentsController {
     return safe;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.EXAM_ADMIN, UserRole.STUDENT)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.STUDENT)
   @Get(':id/archive')
   async getHistoricalArchive(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     if (user.role === UserRole.STUDENT && user.studentId !== id) {
@@ -731,7 +731,7 @@ export class StudentsController {
     return safe;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post(':id/enrolments')
   async createAcademicEnrolment(
     @CurrentUser() user: AuthUser,
@@ -805,7 +805,7 @@ export class StudentsController {
     return enrolment;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Patch(':id/status')
   async updateLifecycleStatus(
     @CurrentUser() user: AuthUser,
@@ -882,7 +882,7 @@ export class StudentsController {
     return safe;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Patch(':id')
   async updateByAdmin(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateStudentAdminDto) {
     const existing = await this.prisma.student.findUnique({ where: { id } });
@@ -949,17 +949,13 @@ export class StudentsController {
     return safe;
   }
 
-  @Roles(UserRole.SUPER_ADMIN, UserRole.COLLEGE_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Permissions('student.sensitive.read')
   @Get(':id/emergency-contacts')
   async getSensitiveContacts(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     const stu = await this.prisma.student.findUnique({ where: { id } });
     if (!stu) throw new NotFoundException('Student not found');
-    if (
-      user.role !== UserRole.SUPER_ADMIN &&
-      user.role !== UserRole.COLLEGE_ADMIN &&
-      !user.permissions.includes('student.sensitive.read')
-    ) {
+    if (user.role !== UserRole.SUPER_ADMIN && !user.permissions.includes('student.sensitive.read')) {
       throw new ForbiddenException('Restricted sensitive field access');
     }
     let aadhaarPlain: string | null = null;

@@ -59,7 +59,7 @@ export class QueriesController {
     private readonly audit: AuditService
   ) {}
 
-  @Roles(UserRole.FACULTY, UserRole.STUDENT, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.FACULTY, UserRole.STUDENT, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Get()
   async listQueries(
     @CurrentUser() user: AuthUser,
@@ -140,7 +140,7 @@ export class QueriesController {
     return this.prisma.studentQuery.update({ where: { id }, data: { unreadByFaculty: false } });
   }
 
-  @Roles(UserRole.FACULTY, UserRole.STUDENT, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.STUDENT, UserRole.SUPER_ADMIN)
   @Post(':id/reply')
   async reply(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReplyQueryDto) {
     const q = await this.prisma.studentQuery.findUnique({ where: { id } });
@@ -176,7 +176,7 @@ export class QueriesController {
     return reply;
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Patch(':id/status')
   async updateStatus(
     @CurrentUser() user: AuthUser,
@@ -206,7 +206,7 @@ export class QueriesController {
           title: `Escalated Student Query: ${q.title}`,
           message: `${user.name} escalated a ${q.priority} query to Admin. ${dto.escalatedNote ?? ''}`,
           type: NotificationType.GENERAL,
-          targetRoles: [UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN],
+          targetRoles: [UserRole.SUPER_ADMIN],
           createdBy: user.name,
         },
       });

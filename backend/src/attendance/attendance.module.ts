@@ -210,7 +210,7 @@ export class AttendanceController {
     };
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.STUDENT, UserRole.EXAMINATION)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN, UserRole.STUDENT, UserRole.EXAMINATION)
   @Get('attendance/rules')
   async getRules() {
     const existing = await this.prisma.attendanceRule.findFirst({ where: { isActive: true }, orderBy: { updatedAt: 'desc' } });
@@ -229,7 +229,7 @@ export class AttendanceController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Patch('attendance/rules/:id')
   async updateRule(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateRuleDto) {
     const updated = await this.prisma.attendanceRule.update({ where: { id }, data: dto });
@@ -237,7 +237,7 @@ export class AttendanceController {
     return updated;
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.STUDENT, UserRole.EXAMINATION)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN, UserRole.STUDENT, UserRole.EXAMINATION)
   @Get('attendance/status-types')
   async getStatusTypes() {
     const existing = await this.prisma.attendanceStatusType.findMany({ orderBy: { code: 'asc' } });
@@ -253,7 +253,7 @@ export class AttendanceController {
     return this.prisma.attendanceStatusType.findMany({ orderBy: { code: 'asc' } });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Patch('attendance/status-types/:code')
   async updateStatusType(
     @CurrentUser() user: AuthUser,
@@ -385,7 +385,7 @@ export class AttendanceController {
     return session;
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Get('attendance/sessions/:id')
   async getSession(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     const session = await this.prisma.attendanceSession.findUnique({
@@ -429,7 +429,7 @@ export class AttendanceController {
     return updated;
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Put('attendance/sessions/:id/records')
   async updateSession(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateSessionRecordsDto) {
     const existing = await this.prisma.attendanceSession.findUnique({ where: { id }, include: { records: true } });
@@ -484,7 +484,7 @@ export class AttendanceController {
     });
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Patch('attendance/sessions/:id/records/:recordId')
   async editRecordBeforeLock(
     @CurrentUser() user: AuthUser,
@@ -527,7 +527,7 @@ export class AttendanceController {
     return updated;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('attendance/sessions/:id/lock')
   async lockSession(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: LockSessionDto) {
     const session = await this.prisma.attendanceSession.findUnique({ where: { id } });
@@ -549,7 +549,7 @@ export class AttendanceController {
     return locked;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('attendance/sessions/auto-lock')
   async autoLockExpiredSessions(@CurrentUser() user: AuthUser) {
     const cfg = await this.getAttendanceConfig();
@@ -587,7 +587,7 @@ export class AttendanceController {
     return { lockedCount: eligible.length, autoLockAfterHours: cfg.autoLockAfterHours };
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Get('attendance/sessions')
   listSessions(
     @CurrentUser() user: AuthUser,
@@ -614,27 +614,27 @@ export class AttendanceController {
     return this.buildStudentSummary(user.studentId);
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Get('attendance/students/:id/summary')
   async studentSummary(@Param('id') studentId: string) {
     return this.buildStudentSummary(studentId);
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Get('attendance/students/:id/subjects')
   async studentSubjects(@Param('id') studentId: string) {
     const res = await this.buildStudentSummary(studentId);
     return res.subjects;
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Get('attendance/students/:id/history')
   async studentHistory(@Param('id') studentId: string) {
     const res = await this.buildStudentSummary(studentId);
     return res.sessions;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.FACULTY)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.FACULTY)
   @Get('attendance/summary')
   async summary(@Query('batchId') batchId?: string, @Query('subjectId') subjectId?: string) {
     const cfg = await this.getAttendanceConfig();
@@ -673,32 +673,32 @@ export class AttendanceController {
     );
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Get('attendance/shortages')
   async shortages() {
     const all = await this.summary();
     return all.filter((r) => r.shortage);
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Get('attendance/reports/shortages')
   async reportShortages() {
     return this.shortages();
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Get('attendance/reports/subject-wise')
   async reportSubjectWise(@Query('subjectId') subjectId?: string) {
     return this.summary(undefined, subjectId);
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Get('attendance/reports/batch-wise')
   async reportBatchWise(@Query('batchId') batchId?: string) {
     return this.summary(batchId);
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Post('attendance/corrections')
   async requestCorrection(@CurrentUser() user: AuthUser, @Body() dto: CreateCorrectionDto) {
     const record = await this.prisma.attendanceRecord.findUnique({
@@ -777,7 +777,7 @@ export class AttendanceController {
     return correction;
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Get('attendance/corrections')
   listCorrections(@CurrentUser() user: AuthUser) {
     return this.prisma.attendanceCorrection.findMany({
@@ -792,19 +792,19 @@ export class AttendanceController {
     });
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Post('attendance/corrections/:id/approve')
   approveCorrection(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReviewCorrectionDto) {
     return this.reviewCorrection(user, id, { decision: ApprovalStatus.APPROVED, remarks: dto.remarks });
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Post('attendance/corrections/:id/reject')
   rejectCorrection(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReviewCorrectionDto) {
     return this.reviewCorrection(user, id, { decision: ApprovalStatus.REJECTED, remarks: dto.remarks });
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Patch('attendance/corrections/:id/review')
   async reviewCorrection(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReviewCorrectionDto) {
     const decision = dto.decision ?? ApprovalStatus.APPROVED;
@@ -814,7 +814,7 @@ export class AttendanceController {
       throw new ConflictException('Correction already reviewed');
     }
     const windowExpired = corr.facultyReviewDeadline ? Date.now() > corr.facultyReviewDeadline.getTime() : true;
-    const isAdmin = user.role === UserRole.COLLEGE_ADMIN || user.role === UserRole.SUPER_ADMIN;
+    const isAdmin = user.role === UserRole.SUPER_ADMIN;
     if (!isAdmin) {
       if (corr.session.facultyId !== user.facultyId) {
         throw new ForbiddenException('Only assigned faculty can review within correction window');
@@ -880,13 +880,13 @@ export class AttendanceController {
     return [];
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Post('attendance/imports/upload')
   uploadAndValidateBulkAttendance(@CurrentUser() user: AuthUser, @Body() dto: BulkAttendanceValidateDto) {
     return this.validateBulkAttendance(user, dto);
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Post('attendance/import/validate')
   async validateBulkAttendance(@CurrentUser() user: AuthUser, @Body() dto: BulkAttendanceValidateDto) {
     const ext = dto.fileName.toLowerCase();
@@ -953,13 +953,13 @@ export class AttendanceController {
     return { batch, validRows };
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Post('attendance/imports/:batchId/confirm')
   confirmBulkAlias(@CurrentUser() user: AuthUser, @Param('batchId') batchId: string, @Body() dto: CreateSessionDto) {
     return this.confirmBulkAttendance(user, batchId, dto);
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Post('attendance/import/:batchId/confirm')
   async confirmBulkAttendance(
     @CurrentUser() user: AuthUser,
@@ -979,7 +979,7 @@ export class AttendanceController {
     return { batch: updatedBatch, session };
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Get('attendance/imports/:batchId/errors')
   getImportErrors(@Param('batchId') batchId: string) {
     return this.prisma.attendanceImportError.findMany({ where: { batchId }, orderBy: { rowNumber: 'asc' } });

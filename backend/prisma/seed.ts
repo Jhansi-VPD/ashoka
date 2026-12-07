@@ -259,13 +259,6 @@ async function main() {
       permissions: ['exam.configure', 'exam.eligibility', 'exam.schedule', 'exam.hallticket', 'marks.manage', 'results.verify', 'results.submit'],
     },
     {
-      email: 'examadmin@ashoka.edu',
-      pass: 'ExamAdmin@123',
-      name: 'Anjali Sharma',
-      role: UserRole.EXAM_ADMIN,
-      permissions: ['electives.change.review', 'exam.admin.view', 'student.archive.view'],
-    },
-    {
       email: 'accounts@ashoka.edu',
       pass: 'Accounts@123',
       name: 'Meera Kulkarni',

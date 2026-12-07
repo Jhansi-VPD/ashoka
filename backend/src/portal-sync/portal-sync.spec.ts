@@ -326,7 +326,7 @@ describe('PortalSyncService cross-portal DB persistence & scoping', () => {
     id: 'admin-1',
     email: 'admin@ashoka.edu',
     name: 'Vikram Desai',
-    role: UserRole.COLLEGE_ADMIN,
+    role: UserRole.SUPER_ADMIN,
     permissions: ['*'],
   };
 

@@ -700,7 +700,7 @@ export class AssessmentsController {
         title: `Marks Submitted: ${assessment.subject.code} — ${assessment.title}`,
         message: `${user.name} submitted marks for ${students.length} students (${assessment.batch.name}). Ready for Admin & Examination verification and approval.`,
         type: NotificationType.EXAM,
-        targetRoles: [UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN],
+        targetRoles: [UserRole.EXAMINATION, UserRole.SUPER_ADMIN],
         createdBy: user.name,
       },
     });
@@ -762,7 +762,7 @@ export class AssessmentsController {
         title: 'Marks Correction Request Pending Approval',
         message: `${user.name} requested marks correction on "${assessment.title}" (${existingMark?.marksObtained ?? 0} -> ${dto.requestedMarks}). Reason: ${dto.reason}`,
         type: NotificationType.EXAM,
-        targetRoles: [UserRole.EXAMINATION, UserRole.SUPER_ADMIN, UserRole.COLLEGE_ADMIN],
+        targetRoles: [UserRole.EXAMINATION, UserRole.SUPER_ADMIN],
         createdBy: user.name,
       },
     });
@@ -859,7 +859,7 @@ export class AssessmentsController {
     return { assessments: assessments.map(({ marks: _m, ...rest }) => rest), rows, stats };
   }
 
-  @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('marks/correction-requests')
   async listCorrectionRequests(@CurrentUser() user: AuthUser) {
     return this.prisma.marksCorrectionRequest.findMany({
@@ -875,7 +875,7 @@ export class AssessmentsController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Post('marks/correction-requests/:id/review')
   async reviewCorrectionRequest(
     @CurrentUser() user: AuthUser,

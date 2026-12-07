@@ -385,7 +385,6 @@ export class ExaminationsController {
   listExams(@CurrentUser() user: AuthUser, @Query('type') type?: ExamType) {
     const canSeeDrafts =
       user.role === UserRole.EXAMINATION ||
-      user.role === UserRole.COLLEGE_ADMIN ||
       user.role === UserRole.SUPER_ADMIN;
     return this.prisma.examination.findMany({
       where: {
@@ -405,19 +404,19 @@ export class ExaminationsController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Post('examinations')
   createExam(@CurrentUser() user: AuthUser, @Body() dto: CreateExamDto) {
     return this.planning.createPlannedExam(user, dto);
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Patch('examinations/:id')
   updateStatus(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body('status') status: ExamStatus) {
     return this.planning.updateExamination(user, id, { status });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/notifications')
   async publishNotification(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ExamNotifDto) {
     const exam = await this.prisma.examination.findUnique({ where: { id } });
@@ -683,7 +682,7 @@ export class ExaminationsController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/close-and-verify')
   async closeAndVerifyRegistrations(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
     const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
@@ -925,7 +924,7 @@ export class ExaminationsController {
     return results;
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/eligibility/check')
   async runEligibility(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
     const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
@@ -974,7 +973,7 @@ export class ExaminationsController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Post('examinations/:id/eligibility/:eligId/condonation')
   async approveCondonation(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Param('eligId') eligId: string) {
     const elig = await this.prisma.eligibilityRecord.findUnique({ where: { id: eligId } });
@@ -983,7 +982,7 @@ export class ExaminationsController {
   }
 
   // Timetable & Seating
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/timetable/generate')
   async generateTimetable(@Param('id') examId: string) {
     const exam = await this.prisma.examination.findUnique({ where: { id: examId }, include: { subjects: true } });
@@ -1011,7 +1010,7 @@ export class ExaminationsController {
     return slots;
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('examinations/:id/timetable-slots')
   listTimetableSlots(@Param('id') examId: string) {
     return this.prisma.examTimetableSlot.findMany({
@@ -1021,7 +1020,7 @@ export class ExaminationsController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Patch('examinations/:id/timetable-slots/:slotId')
   updateTimetableSlot(@Param('slotId') slotId: string, @Body() dto: UpdateSlotDto) {
     return this.prisma.examTimetableSlot.update({
@@ -1035,7 +1034,7 @@ export class ExaminationsController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/timetable/approve')
   async approveTimetable(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
     const slots = await this.prisma.examTimetableSlot.findMany({ where: { examId } });
@@ -1072,7 +1071,7 @@ export class ExaminationsController {
     return this.prisma.examinationShiftConfiguration.findMany({ orderBy: { shiftCode: 'asc' } });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Post('examination-shifts')
   createShift(@Body() dto: ShiftConfigDto) {
     return this.prisma.examinationShiftConfiguration.create({
@@ -1089,7 +1088,7 @@ export class ExaminationsController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Patch('examination-shifts/:id')
   updateShift(@Param('id') id: string, @Body() dto: Partial<ShiftConfigDto>) {
     return this.prisma.examinationShiftConfiguration.update({ where: { id }, data: dto });
@@ -1101,7 +1100,7 @@ export class ExaminationsController {
   }
 
   // Admin maintains institutional examination rooms, capacities & unavailable seats
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('exam-rooms')
   createRoom(@Body() dto: CreateRoomDto) {
     return this.prisma.examRoom.create({
@@ -1119,7 +1118,7 @@ export class ExaminationsController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Patch('exam-rooms/:id')
   updateRoom(@Param('id') id: string, @Body() dto: UpdateRoomDto) {
     return this.prisma.examRoom.update({ where: { id }, data: dto });
@@ -1136,7 +1135,7 @@ export class ExaminationsController {
     return Array.from(map.values());
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/seating/generate')
   async generateSeating(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Body() dto: GenerateSeatingDto) {
     const slots = await this.prisma.examTimetableSlot.findMany({
@@ -1254,7 +1253,7 @@ export class ExaminationsController {
     return { plan, allocations };
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Patch('examinations/:id/seating/allocations/:allocationId')
   async reassignSeat(
     @Param('id') examId: string,
@@ -1321,7 +1320,7 @@ export class ExaminationsController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('examinations/:id/seating')
   listExamSeating(@Param('id') examId: string) {
     return this.prisma.seatingAllocation.findMany({
@@ -1335,7 +1334,7 @@ export class ExaminationsController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('examinations/:id/seating/validate')
   async validateExamSeating(@Param('id') examId: string) {
     const [slots, allocations, regs, rooms] = await Promise.all([
@@ -1380,7 +1379,7 @@ export class ExaminationsController {
     };
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/seating/approve')
   async approveSeating(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
     const validation = await this.validateExamSeating(examId);
@@ -1398,7 +1397,7 @@ export class ExaminationsController {
    * with clash detection DURING generation (not only at approval) and capacity
    * shortfalls reported instead of aborting seatable subjects.
    */
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/schedule/generate')
   async generateDraftSchedule(
     @CurrentUser() user: AuthUser,
@@ -1596,7 +1595,7 @@ export class ExaminationsController {
     };
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.EXAM_ADMIN, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('examinations/:id/generation-batches')
   listGenerationBatches(@Param('id') examId: string) {
     return this.prisma.examinationGenerationBatch.findMany({
@@ -1616,7 +1615,7 @@ export class ExaminationsController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/exam-day-attendance')
   async recordExamDayAttendance(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Body() dto: ExamDayAttendanceDto) {
     const saved = await this.prisma.examCandidateAttendance.upsert({
@@ -1651,7 +1650,7 @@ export class ExaminationsController {
   }
 
   // Hall Tickets (always revalidates latest attendance + fee clearance!)
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('examinations/:id/verification-summary')
   async getVerificationSummary(
     @Param('id') examId: string,
@@ -1716,7 +1715,7 @@ export class ExaminationsController {
     };
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/hall-tickets/generate')
   async generateHallTickets(
     @CurrentUser() user: AuthUser,
@@ -1989,7 +1988,7 @@ export class ExaminationsController {
     };
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/hall-tickets/publish')
   async publishHallTickets(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
     const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
@@ -2027,7 +2026,7 @@ export class ExaminationsController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('examinations/:id/hall-tickets')
   listExamHallTickets(@Param('id') examId: string) {
     return this.prisma.hallTicket.findMany({
@@ -2037,7 +2036,7 @@ export class ExaminationsController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/hall-tickets/:ticketId/verify')
   async verifyHallTicket(@CurrentUser() user: AuthUser, @Param('ticketId') ticketId: string) {
     const updated = await this.prisma.hallTicket.update({
@@ -2056,7 +2055,7 @@ export class ExaminationsController {
     return updated;
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/hall-tickets/:ticketId/revoke')
   async revokeHallTicket(@CurrentUser() user: AuthUser, @Param('ticketId') ticketId: string, @Body() dto: RevokeTicketDto) {
     const updated = await this.prisma.hallTicket.update({
@@ -2121,7 +2120,7 @@ export class ExaminationsController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.EXAM_ADMIN, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.FACULTY)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN, UserRole.FACULTY)
   @Get('supplementary-examinations')
   listSupplementary() {
     return this.prisma.examination.findMany({
@@ -2159,7 +2158,7 @@ export class ExaminationsController {
     });
   }
 
-  @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('exam-centres')
   listExamCentres() {
     return this.prisma.examCentre.findMany({
@@ -2168,7 +2167,7 @@ export class ExaminationsController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Post('exam-centres')
   createExamCentre(@Body() body: { code?: string; name?: string; address?: string; city?: string }) {
     if (!body?.code?.trim() || !body?.name?.trim() || !body?.address?.trim()) {

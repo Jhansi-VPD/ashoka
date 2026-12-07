@@ -30,7 +30,7 @@ export class AdminController {
     private readonly audit: AuditService
   ) {}
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Get('dashboard')
   async dashboard() {
     const [students, faculty, departments, subjects, pendingRequests, pendingCorrections, feeRows] = await Promise.all([
@@ -57,7 +57,7 @@ export class AdminController {
     };
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Get('users')
   listUsers() {
     return this.prisma.user.findMany({
@@ -66,7 +66,7 @@ export class AdminController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('users')
   async createUser(@CurrentUser() user: AuthUser, @Body() dto: CreateUserDto) {
     if (dto.role === UserRole.SUPER_ADMIN && user.role !== UserRole.SUPER_ADMIN) {
@@ -98,7 +98,7 @@ export class AdminController {
     return created;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Patch('users/:id')
   async updateUser(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateUserDto) {
     const existing = await this.prisma.user.findUnique({ where: { id } });
@@ -126,13 +126,13 @@ export class AdminController {
     return updated;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Get('settings')
   getSettings() {
     return this.prisma.institutionSetting.findMany({ orderBy: { key: 'asc' } });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Put('settings/:key')
   async updateSetting(@CurrentUser() user: AuthUser, @Param('key') key: string, @Body('value') value: unknown) {
     const saved = await this.prisma.institutionSetting.upsert({
@@ -175,7 +175,7 @@ export class AdminController {
     return saved;
   }
 
-  @Roles(UserRole.SUPER_ADMIN, UserRole.COLLEGE_ADMIN, UserRole.ACCOUNTS)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ACCOUNTS)
   @Get('audit-logs')
   auditLogs(@CurrentUser() user: AuthUser, @Query('module') mod?: string) {
     const scopedMod = user.role === UserRole.ACCOUNTS ? 'Accounts' : mod;
@@ -186,7 +186,7 @@ export class AdminController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Get('system-health')
   async systemHealth() {
     let db = 'ok';

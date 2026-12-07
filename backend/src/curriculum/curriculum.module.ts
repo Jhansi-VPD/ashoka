@@ -316,7 +316,7 @@ export class CurriculumController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('curriculum/structures')
   async createStructure(@CurrentUser() user: AuthUser, @Body() dto: CreateCurriculumStructureDto) {
     const semesters = await this.prisma.semester.findMany({ orderBy: { number: 'asc' } });
@@ -358,13 +358,13 @@ export class CurriculumController {
     return created;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Patch('curriculum/semesters/:id')
   updateCurriculumSemester(@Param('id') id: string, @Body() dto: UpdateCurriculumSemesterDto) {
     return this.prisma.curriculumSemester.update({ where: { id }, data: dto });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('curriculum/semesters/:id/subjects')
   async mapCurriculumSubject(@Param('id') curriculumSemesterId: string, @Body() dto: MapCurriculumSubjectDto) {
     const curSem = await this.prisma.curriculumSemester.findUnique({ where: { id: curriculumSemesterId } });
@@ -393,7 +393,7 @@ export class CurriculumController {
 
   // ---- ELECTIVE MANAGEMENT (SEMESTERS 5-7) ----
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('electives/groups')
   async createElectiveGroup(@CurrentUser() user: AuthUser, @Body() dto: CreateElectiveGroupDto) {
     const curSem = await this.prisma.curriculumSemester.findUnique({
@@ -437,7 +437,7 @@ export class CurriculumController {
     return group;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('electives/groups/:groupId/options')
   addElectiveOption(@Param('groupId') electiveGroupId: string, @Body() dto: CreateElectiveOptionDto) {
     return this.prisma.electiveOption.create({
@@ -452,7 +452,7 @@ export class CurriculumController {
     });
   }
 
-  @Roles(UserRole.EXAM_ADMIN, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('electives/overview')
   async electiveOverview(@Query('semesterId') semesterId?: string) {
     const groups = await this.prisma.electiveGroup.findMany({
@@ -635,7 +635,7 @@ export class CurriculumController {
     return saved;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('electives/selections/confirm')
   async confirmElectiveSelections(@CurrentUser() user: AuthUser, @Body() dto: ConfirmElectiveSelectionsDto) {
     const targets = await this.prisma.studentElectiveSelection.findMany({
@@ -758,7 +758,7 @@ export class CurriculumController {
           title: 'New Elective Change Request Submitted',
           message: `${student.rollNumber} (${student.name}) submitted an elective subject change request (current attendance: ${attSnapshot.percentage}%).`,
           type: NotificationType.GENERAL,
-          targetRoles: [UserRole.EXAM_ADMIN, UserRole.COLLEGE_ADMIN],
+          targetRoles: [UserRole.EXAMINATION, UserRole.SUPER_ADMIN],
           targetSemesterId: student.semesterId,
           createdBy: user.name,
         },
@@ -784,7 +784,7 @@ export class CurriculumController {
     });
   }
 
-  @Roles(UserRole.EXAM_ADMIN, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('electives/change-requests')
   async listElectiveChangeRequests(@Query('status') status?: string) {
     const rows = await this.prisma.electiveChangeRequest.findMany({
@@ -840,7 +840,7 @@ export class CurriculumController {
     );
   }
 
-  @Roles(UserRole.STUDENT, UserRole.EXAM_ADMIN, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.STUDENT, UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Post('electives/change-requests/:id/status')
   async transitionElectiveChangeStatus(
     @CurrentUser() user: AuthUser,
@@ -851,7 +851,7 @@ export class CurriculumController {
     if (!req) throw new NotFoundException('Elective change request not found');
     if (user.role === UserRole.STUDENT) {
       if (req.studentId !== user.studentId) throw new ForbiddenException('Not your request');
-      if (dto.status === 'UNDER_REVIEW') throw new ForbiddenException('Only Examination Dept Admin can mark UNDER_REVIEW');
+      if (dto.status === 'UNDER_REVIEW') throw new ForbiddenException('Only Examination Controller or Super Admin can mark UNDER_REVIEW');
       if (req.status !== ApprovalStatus.PENDING) throw new ConflictException('Processed requests cannot be modified');
     }
     return this.prisma.$transaction(async (tx) => {
@@ -876,7 +876,7 @@ export class CurriculumController {
     });
   }
 
-  @Roles(UserRole.EXAM_ADMIN, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Post('electives/change-requests/:id/review')
   async reviewElectiveChangeRequest(
     @CurrentUser() user: AuthUser,
@@ -1120,7 +1120,7 @@ export class CurriculumController {
     return project;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.FACULTY, UserRole.EXAMINATION)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.FACULTY, UserRole.EXAMINATION)
   @Get('sem8/projects')
   listMajorProjects(@CurrentUser() user: AuthUser) {
     return this.prisma.majorProject.findMany({
@@ -1139,7 +1139,7 @@ export class CurriculumController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('sem8/projects/:id/supervisor')
   async assignProjectSupervisor(
     @CurrentUser() user: AuthUser,
@@ -1163,7 +1163,7 @@ export class CurriculumController {
     return assignment;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.FACULTY)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.FACULTY)
   @Post('sem8/projects/:id/milestones')
   addProjectMilestone(@Param('id') majorProjectId: string, @Body() dto: AddMilestoneDto) {
     return this.prisma.projectMilestone.create({
@@ -1205,7 +1205,7 @@ export class CurriculumController {
     return sub;
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Post('sem8/projects/:id/reviews')
   async addProjectReview(
     @CurrentUser() user: AuthUser,
@@ -1236,7 +1236,7 @@ export class CurriculumController {
     return review;
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Post('sem8/projects/:id/evaluate')
   async evaluateMajorProject(
     @CurrentUser() user: AuthUser,
@@ -1311,7 +1311,7 @@ export class CurriculumController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.FACULTY, UserRole.EXAMINATION)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.FACULTY, UserRole.EXAMINATION)
   @Get('sem8/internships')
   listInternships(@CurrentUser() user: AuthUser) {
     return this.prisma.internshipRecord.findMany({
@@ -1329,7 +1329,7 @@ export class CurriculumController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('sem8/internships/:id/verify')
   async verifyInternship(
     @CurrentUser() user: AuthUser,
@@ -1385,7 +1385,7 @@ export class CurriculumController {
     return sub;
   }
 
-  @Roles(UserRole.FACULTY, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Post('sem8/internships/:id/evaluate')
   async evaluateInternship(
     @CurrentUser() user: AuthUser,

@@ -13,7 +13,9 @@ import {
 import { AuthUser } from '../auth/decorators';
 import { RolesGuard } from '../auth/roles.guard';
 import { SETTING_KEYS } from '../common/settings.util';
+import { AdminController } from '../admin/admin.module';
 import { CurriculumController } from '../curriculum/curriculum.module';
+import { FeesController } from '../fees/fees.module';
 import { ResultsController } from '../results/results.module';
 import { StudentsController } from '../students/students.module';
 import { CondonationService, ExaminationsController } from './examinations.module';
@@ -326,10 +328,9 @@ function createV2PrismaMock() {
   return { db, prisma };
 }
 
-describe('Tech Spec v2.0 Workflows (EXAM_ADMIN, Shift Configs, Partial HT Policy, Passed-Out Archive)', () => {
-  const adminUser: AuthUser = { id: 'u-adm', email: 'admin@ashoka.edu', role: UserRole.COLLEGE_ADMIN, name: 'Admin', permissions: [] };
-  const examAdminUser: AuthUser = { id: 'u-ea', email: 'examadmin@ashoka.edu', role: UserRole.EXAM_ADMIN, name: 'Exam Dept Admin', permissions: ['electives.change.review'] };
-  const controllerUser: AuthUser = { id: 'u-ec', email: 'exam@ashoka.edu', role: UserRole.EXAMINATION, name: 'Controller', permissions: [] };
+describe('Tech Spec v2.0 Workflows (5-Role Consolidation, Shift Configs, Partial HT Policy, Passed-Out Archive)', () => {
+  const adminUser: AuthUser = { id: 'u-adm', email: 'admin@ashoka.edu', role: UserRole.SUPER_ADMIN, name: 'Admin', permissions: ['user.manage'] };
+  const controllerUser: AuthUser = { id: 'u-ec', email: 'exam@ashoka.edu', role: UserRole.EXAMINATION, name: 'Controller', permissions: ['electives.change.review'] };
   const stuUser: AuthUser = { id: 'u-s1', email: 'aarav@ashoka.edu', role: UserRole.STUDENT, name: 'Aarav Rao', studentId: 'stu-1', permissions: [] };
 
   function makeHarness() {
@@ -348,7 +349,7 @@ describe('Tech Spec v2.0 Workflows (EXAM_ADMIN, Shift Configs, Partial HT Policy
     return { db, curriculum, students, exams, storage };
   }
 
-  it('routes elective change requests to EXAM_ADMIN with attendance & registration context, and respects Carry-Forward vs Separate History', async () => {
+  it('routes elective change requests to EXAMINATION (with SUPER_ADMIN oversight) & registration context, and respects Carry-Forward vs Separate History', async () => {
     const { db, curriculum } = makeHarness();
 
     const req = await curriculum.submitElectiveChangeRequest(stuUser, {
@@ -367,9 +368,9 @@ describe('Tech Spec v2.0 Workflows (EXAM_ADMIN, Shift Configs, Partial HT Policy
 
     // Enable Carry-Forward policy explicitly in InstitutionSetting & verify AttendanceAdjustment is written safely without mutating AttendanceRecord
     db.settings.push({ key: SETTING_KEYS.electiveAttendanceTransitionPolicy, value: 'CARRY_FORWARD' });
-    const reviewed = await curriculum.reviewElectiveChangeRequest(examAdminUser, req.id, {
+    const reviewed = await curriculum.reviewElectiveChangeRequest(controllerUser, req.id, {
       approve: true,
-      remarks: 'Approved by Exam Dept Admin',
+      remarks: 'Approved by Examination Controller',
     });
     expect(reviewed.workflowStatus).toBe('APPROVED');
     expect(db.subjectEnrolments.find((e) => e.subjectId === 'sub-el1')?.active).toBe(false);
@@ -379,7 +380,7 @@ describe('Tech Spec v2.0 Workflows (EXAM_ADMIN, Shift Configs, Partial HT Policy
     expect(db.attendanceAdjustments[0].creditedWeightedSessions).toBe(4);
   });
 
-  it('enforces EXAM_ADMIN RBAC boundaries and supports configurable Shifts + Partial vs Full Hall Ticket Policy', async () => {
+  it('enforces 5-role operational boundaries and supports configurable Shifts + Partial vs Full Hall Ticket Policy', async () => {
     const { db, exams, storage } = makeHarness();
 
     const guard = new RolesGuard(new Reflector());
@@ -389,8 +390,22 @@ describe('Tech Spec v2.0 Workflows (EXAM_ADMIN, Shift Configs, Partial HT Policy
         getClass: () => cls,
         switchToHttp: () => ({ getRequest: () => ({ user: { id: 'u', role, name: 'Test', permissions: [] } }) }),
       }) as unknown as ExecutionContext;
-    expect(guard.canActivate(makeCtx(CurriculumController.prototype.reviewElectiveChangeRequest, CurriculumController, UserRole.EXAM_ADMIN))).toBe(true);
-    expect(() => guard.canActivate(makeCtx(ResultsController.prototype.publishResults, ResultsController, UserRole.EXAM_ADMIN))).toThrow(ForbiddenException);
+    // Electives: EXAMINATION owns review, SUPER_ADMIN retains oversight; STUDENT forbidden
+    expect(guard.canActivate(makeCtx(CurriculumController.prototype.reviewElectiveChangeRequest, CurriculumController, UserRole.EXAMINATION))).toBe(true);
+    expect(guard.canActivate(makeCtx(CurriculumController.prototype.reviewElectiveChangeRequest, CurriculumController, UserRole.SUPER_ADMIN))).toBe(true);
+    expect(() => guard.canActivate(makeCtx(CurriculumController.prototype.reviewElectiveChangeRequest, CurriculumController, UserRole.STUDENT))).toThrow(ForbiddenException);
+    // Exam execution vs Admin final approval boundaries
+    expect(guard.canActivate(makeCtx(ExaminationsController.prototype.generateHallTickets, ExaminationsController, UserRole.EXAMINATION))).toBe(true);
+    expect(() => guard.canActivate(makeCtx(ExaminationsController.prototype.generateHallTickets, ExaminationsController, UserRole.SUPER_ADMIN))).toThrow(ForbiddenException);
+    expect(() => guard.canActivate(makeCtx(ResultsController.prototype.publishResults, ResultsController, UserRole.EXAMINATION))).toThrow(ForbiddenException);
+    expect(guard.canActivate(makeCtx(ResultsController.prototype.publishResults, ResultsController, UserRole.SUPER_ADMIN))).toBe(true);
+    // Accounts settlement vs Super Admin financial oversight boundaries
+    expect(guard.canActivate(makeCtx(FeesController.prototype.resolveReconciliation, FeesController, UserRole.ACCOUNTS))).toBe(true);
+    expect(() => guard.canActivate(makeCtx(FeesController.prototype.resolveReconciliation, FeesController, UserRole.SUPER_ADMIN))).toThrow(ForbiddenException);
+    // Admin governance restricted to SUPER_ADMIN
+    expect(guard.canActivate(makeCtx(AdminController.prototype.listUsers, AdminController, UserRole.SUPER_ADMIN))).toBe(true);
+    expect(() => guard.canActivate(makeCtx(AdminController.prototype.listUsers, AdminController, UserRole.FACULTY))).toThrow(ForbiddenException);
+    expect(() => guard.canActivate(makeCtx(AdminController.prototype.listUsers, AdminController, UserRole.ACCOUNTS))).toThrow(ForbiddenException);
 
     // Custom Shift creation
     const shift = await exams.createShift({ shiftCode: 'FN', label: 'Morning 10-1', startTime: '10:00', endTime: '13:00', reportingTime: '09:30' });

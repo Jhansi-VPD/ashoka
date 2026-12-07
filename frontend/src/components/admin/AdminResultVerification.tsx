@@ -213,16 +213,18 @@ export function AdminResultVerification({ onToast, compact = false }: { onToast:
                           >
                             <CheckCircle2 className="h-3.5 w-3.5" /> Verify
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDecisionModal({ item, action: 'APPROVED' });
-                              setComment('');
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700"
-                          >
-                            <ShieldCheck className="h-3.5 w-3.5" /> Approve
-                          </button>
+                          {(item.targetType !== 'EXAM' || currentUser?.role === 'admin') && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDecisionModal({ item, action: 'APPROVED' });
+                                setComment('');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700"
+                            >
+                              <ShieldCheck className="h-3.5 w-3.5" /> Approve
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {

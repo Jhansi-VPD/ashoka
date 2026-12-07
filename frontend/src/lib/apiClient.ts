@@ -17,9 +17,7 @@ export interface BackendAuthUser {
     | 'STUDENT'
     | 'FACULTY'
     | 'EXAMINATION'
-    | 'EXAM_ADMIN'
     | 'ACCOUNTS'
-    | 'COLLEGE_ADMIN'
     | 'SUPER_ADMIN'
     | (string & {});
   mustResetPassword?: boolean;
@@ -30,19 +28,10 @@ export interface BackendAuthUser {
   departmentId?: string | null;
 }
 
-const DEMO_PASSWORDS: Record<string, string> = {
-  'student@ashoka.edu': 'Student@123',
-  'faculty@ashoka.edu': 'Faculty@123',
-  'faculty2@ashoka.edu': 'Faculty@123',
-  'exam@ashoka.edu': 'Exam@123',
-  'accounts@ashoka.edu': 'Accounts@123',
-  'admin@ashoka.edu': 'Admin@123',
-};
-
 export function mapBackendRoleToFrontend(role: BackendAuthUser['role']): Role {
   if (role === 'STUDENT') return 'student';
   if (role === 'FACULTY') return 'faculty';
-  if (role === 'EXAMINATION' || role === 'EXAM_ADMIN') return 'exam';
+  if (role === 'EXAMINATION') return 'exam';
   if (role === 'ACCOUNTS') return 'accounts';
   return 'admin';
 }
@@ -106,28 +95,6 @@ export function clearStoredSession() {
   }
 }
 
-let inflightLogin: Promise<BackendAuthUser | null> | null = null;
-
-export async function loginBackend(email: string, password: string): Promise<BackendAuthUser | null> {
-  try {
-    const res = await fetch(`${API_BASE_URL}/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { accessToken: string; user: BackendAuthUser };
-    if (data.accessToken && data.user) {
-      setStoredSession(data.accessToken, data.user);
-      return data.user;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
 export async function ensureBackendSession(email?: string): Promise<BackendAuthUser | null> {
   const existingToken = getStoredJwt();
   const existingUser = getStoredBackendUser();
@@ -138,17 +105,7 @@ export async function ensureBackendSession(email?: string): Promise<BackendAuthU
   ) {
     return existingUser;
   }
-
-  const targetEmail = email?.trim().toLowerCase();
-  if (targetEmail && DEMO_PASSWORDS[targetEmail]) {
-    if (!inflightLogin) {
-      inflightLogin = loginBackend(targetEmail, DEMO_PASSWORDS[targetEmail]).finally(() => {
-        inflightLogin = null;
-      });
-    }
-    return inflightLogin;
-  }
-  return existingUser;
+  return null;
 }
 
 export async function logoutBackend(): Promise<void> {
@@ -1226,7 +1183,7 @@ export const getMyMarksMemosApi = () =>
   >('/results/me/history');
 
 // ============================================================================
-// Tech Spec v2.0: EXAM_ADMIN Elective Queue, Configurable Shifts, Draft Batches, Passed-Out Archives
+// Tech Spec v2.0: Examination Elective Queue, Configurable Shifts, Draft Batches, Passed-Out Archives
 // ============================================================================
 
 export interface EnrichedElectiveChangeRequestApi {
@@ -2830,6 +2787,26 @@ export const verifyInternshipAdminApi = (internshipId: string, verified: boolean
     method: 'POST',
     body: JSON.stringify({ verified, facultyId }),
   });
+
+export const addProjectMilestoneApi = (
+  projectId: string,
+  payload: { title: string; description?: string; dueDate?: string; sortOrder?: number },
+) => apiRequest(`/sem8/projects/${projectId}/milestones`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const addProjectReviewApi = (
+  projectId: string,
+  payload: { milestoneId?: string; reviewDate: string; feedback: string; progressPct: number; status?: string },
+) => apiRequest(`/sem8/projects/${projectId}/reviews`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const evaluateMajorProjectApi = (
+  projectId: string,
+  payload: { marksAwarded: number; maxMarks?: number; remarks?: string; internalAssessmentComponentId?: string },
+) => apiRequest(`/sem8/projects/${projectId}/evaluate`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const evaluateInternshipApi = (
+  internshipId: string,
+  payload: { supervisorMarks: number; vivaMarks: number; reportMarks: number; maxMarks?: number; feedback?: string; finalized?: boolean; internalAssessmentComponentId?: string },
+) => apiRequest(`/sem8/internships/${internshipId}/evaluate`, { method: 'POST', body: JSON.stringify(payload) });
 
 export const autoGenerateClassTimetableApi = (versionId: string) =>
   apiRequest(`/timetables/versions/${versionId}/generate`, { method: 'POST', body: JSON.stringify({}) });

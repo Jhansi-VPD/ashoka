@@ -50,6 +50,8 @@ import {
 } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import {
+  addProjectMilestoneApi,
+  addProjectReviewApi,
   apiRequest,
   createAssignmentApi,
   createAttendanceCorrectionApi,
@@ -57,6 +59,8 @@ import {
   createDocumentRequestApi,
   createTimetableChangeRequestApi,
   evaluateAssignmentApi,
+  evaluateInternshipApi,
+  evaluateMajorProjectApi,
   finalizeAssignmentEvaluationApi,
   getStoredApiToken,
   getAssignmentSubmissionsApi,
@@ -67,6 +71,9 @@ import {
   listDocumentRequestsApi,
   listDocumentSubmissionsApi,
   listFacultyAssignmentsApi,
+  listInternshipsAdminApi,
+  listMajorProjectsAdminApi,
+  publishAssignmentApi,
   publishAssignmentEvaluationApi,
   reviewAttendanceCorrectionApi,
   reviewDocumentSubmissionApi,
@@ -499,27 +506,29 @@ export default function FacultyDashboardPage() {
 
     const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
     const subName = state.subjects.find((s) => s.id === regSubjectId)?.code ?? regSubjectId;
+    if (!getStoredApiToken()) {
+      setToast('Backend session required. Please sign in again.');
+      return;
+    }
     let persistedSessionId: string | undefined;
-    if (getStoredApiToken()) {
-      try {
-        const saved = await createAttendanceSessionApi({
-          subjectId: regSubjectId,
-          batchId: regBatchId,
-          timetableEntryId: regTimetableEntryId || undefined,
-          date: regDate,
-          period: regPeriod,
-          periodCount: Math.max(1, Number(regPeriodCount) || 1),
-          status: mode === 'Submitted' ? 'SUBMITTED' : 'DRAFT',
-          records: Object.entries(finalRecords).map(([studentId, status]) => ({
-            studentId,
-            status: toAttendanceStatusCode(status),
-          })),
-        });
-        persistedSessionId = saved.id;
-      } catch (error) {
-        setToast(error instanceof Error ? error.message : 'Unable to save attendance to the backend.');
-        return;
-      }
+    try {
+      const saved = await createAttendanceSessionApi({
+        subjectId: regSubjectId,
+        batchId: regBatchId,
+        timetableEntryId: regTimetableEntryId || undefined,
+        date: regDate,
+        period: regPeriod,
+        periodCount: Math.max(1, Number(regPeriodCount) || 1),
+        status: mode === 'Submitted' ? 'SUBMITTED' : 'DRAFT',
+        records: Object.entries(finalRecords).map(([studentId, status]) => ({
+          studentId,
+          status: toAttendanceStatusCode(status),
+        })),
+      });
+      persistedSessionId = saved.id;
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Unable to save attendance to the backend.');
+      return;
     }
 
     const directEditDiffs =
@@ -654,25 +663,27 @@ export default function FacultyDashboardPage() {
     const oldStatus = sess.records[studentId];
     if (oldStatus === newStatus) return;
     const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-    if (getStoredApiToken()) {
-      try {
-        await createAttendanceSessionApi({
-          subjectId: sess.subjectId,
-          batchId: sess.batchId,
-          timetableEntryId: sess.timetableEntryId,
-          date: sess.date,
-          period: sess.period,
-          periodCount: sess.periodCount,
-          status: sess.status === 'Submitted' ? 'SUBMITTED' : 'DRAFT',
-          records: Object.entries({ ...sess.records, [studentId]: newStatus }).map(([recordStudentId, status]) => ({
-            studentId: recordStudentId,
-            status: toAttendanceStatusCode(status),
-          })),
-        });
-      } catch (error) {
-        setToast(error instanceof Error ? error.message : 'Unable to update attendance in the backend.');
-        return;
-      }
+    if (!getStoredApiToken()) {
+      setToast('Backend session required. Please sign in again.');
+      return;
+    }
+    try {
+      await createAttendanceSessionApi({
+        subjectId: sess.subjectId,
+        batchId: sess.batchId,
+        timetableEntryId: sess.timetableEntryId,
+        date: sess.date,
+        period: sess.period,
+        periodCount: sess.periodCount,
+        status: sess.status === 'Submitted' ? 'SUBMITTED' : 'DRAFT',
+        records: Object.entries({ ...sess.records, [studentId]: newStatus }).map(([recordStudentId, status]) => ({
+          studentId: recordStudentId,
+          status: toAttendanceStatusCode(status),
+        })),
+      });
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Unable to update attendance in the backend.');
+      return;
     }
     updateState((prev) => ({
       ...prev,
@@ -714,32 +725,34 @@ export default function FacultyDashboardPage() {
   const handleFacultyReviewCorrection = async (corrId: string, decision: 'Approved' | 'Rejected') => {
     const corr = state.attendanceCorrections.find((c) => c.id === corrId);
     if (!corr) return;
-    if (getStoredApiToken()) {
-      try {
-        const backendCorrections = await listAttendanceCorrectionsApi();
-        let backendCorrection = backendCorrections.find((item) => item.id === corrId);
-        if (!backendCorrection) {
-          const localSession = state.attendanceSessions.find((session) => session.id === corr.sessionId);
-          if (localSession) {
-            const backendSessions = await listAttendanceSessionsApi(localSession.subjectId, localSession.batchId);
-            const backendSession = backendSessions.find(
-              (session) => session.date.slice(0, 10) === localSession.date.slice(0, 10) && session.period === localSession.period,
-            );
-            backendCorrection = backendCorrections.find(
-              (item) =>
-                item.sessionId === backendSession?.id &&
-                item.studentId === corr.studentId &&
-                item.correctedStatus === toAttendanceStatusCode(corr.correctedStatus) &&
-                item.reason === corr.reason,
-            );
-          }
+    if (!getStoredApiToken()) {
+      setToast('Backend session required. Please sign in again.');
+      return;
+    }
+    try {
+      const backendCorrections = await listAttendanceCorrectionsApi();
+      let backendCorrection = backendCorrections.find((item) => item.id === corrId);
+      if (!backendCorrection) {
+        const localSession = state.attendanceSessions.find((session) => session.id === corr.sessionId);
+        if (localSession) {
+          const backendSessions = await listAttendanceSessionsApi(localSession.subjectId, localSession.batchId);
+          const backendSession = backendSessions.find(
+            (session) => session.date.slice(0, 10) === localSession.date.slice(0, 10) && session.period === localSession.period,
+          );
+          backendCorrection = backendCorrections.find(
+            (item) =>
+              item.sessionId === backendSession?.id &&
+              item.studentId === corr.studentId &&
+              item.correctedStatus === toAttendanceStatusCode(corr.correctedStatus) &&
+              item.reason === corr.reason,
+          );
         }
-        if (!backendCorrection) throw new Error('Correction request is not available in the backend.');
-        await reviewAttendanceCorrectionApi(backendCorrection.id, decision === 'Approved' ? 'APPROVED' : 'REJECTED');
-      } catch (error) {
-        setToast(error instanceof Error ? error.message : 'Unable to review correction in the backend.');
-        return;
       }
+      if (!backendCorrection) throw new Error('Correction request is not available in the backend.');
+      await reviewAttendanceCorrectionApi(backendCorrection.id, decision === 'Approved' ? 'APPROVED' : 'REJECTED');
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Unable to review correction in the backend.');
+      return;
     }
     const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
     updateState((prev) => ({
@@ -780,25 +793,27 @@ export default function FacultyDashboardPage() {
 
     const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
     const direct = state.settings.facultyDirectCorrection;
+    if (!getStoredApiToken()) {
+      setToast('Backend session required. Please sign in again.');
+      return;
+    }
     let correctionId = uid('corr');
-    if (getStoredApiToken()) {
-      try {
-        const backendSessions = await listAttendanceSessionsApi(session.subjectId, session.batchId);
-        const backendSession = backendSessions.find(
-          (item) => item.date.slice(0, 10) === session.date.slice(0, 10) && item.period === session.period,
-        );
-        if (!backendSession) throw new Error('Attendance session is not available in the backend.');
-        const created = await createAttendanceCorrectionApi({
-          sessionId: backendSession.id,
-          studentId: corrStudentId,
-          correctedStatus: toAttendanceStatusCode(corrNewStatus),
-          reason: corrReason.trim(),
-        });
-        correctionId = created.id;
-      } catch (error) {
-        setToast(error instanceof Error ? error.message : 'Unable to submit correction to the backend.');
-        return;
-      }
+    try {
+      const backendSessions = await listAttendanceSessionsApi(session.subjectId, session.batchId);
+      const backendSession = backendSessions.find(
+        (item) => item.date.slice(0, 10) === session.date.slice(0, 10) && item.period === session.period,
+      );
+      if (!backendSession) throw new Error('Attendance session is not available in the backend.');
+      const created = await createAttendanceCorrectionApi({
+        sessionId: backendSession.id,
+        studentId: corrStudentId,
+        correctedStatus: toAttendanceStatusCode(corrNewStatus),
+        reason: corrReason.trim(),
+      });
+      correctionId = created.id;
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Unable to submit correction to the backend.');
+      return;
     }
 
     updateState((prev) => ({
@@ -858,24 +873,26 @@ export default function FacultyDashboardPage() {
     }
     const alloc = myAllocations.find((a) => a.subjectId === docSubjectId);
     const ts = new Date().toISOString().slice(0, 10);
+    if (!getStoredApiToken()) {
+      setToast('Backend session required. Please sign in again.');
+      return;
+    }
     let requestId = uid('dreq');
-    if (getStoredApiToken()) {
-      try {
-        const created = await createDocumentRequestApi({
-          title: docTitle.trim(),
-          description: docDesc.trim() || 'Academic submission requested by faculty.',
-          category: 'Academic Assignment',
-          subjectId: docSubjectId || undefined,
-          targetBatchId: alloc?.batchId,
-          deadline: docDeadline,
-          allowedFormats: docFormats,
-          maxSizeMb: 5,
-        });
-        requestId = created.id;
-      } catch (error) {
-        setToast(error instanceof Error ? error.message : 'Unable to create document request in the backend.');
-        return;
-      }
+    try {
+      const created = await createDocumentRequestApi({
+        title: docTitle.trim(),
+        description: docDesc.trim() || 'Academic submission requested by faculty.',
+        category: 'Academic Assignment',
+        subjectId: docSubjectId || undefined,
+        targetBatchId: alloc?.batchId,
+        deadline: docDeadline,
+        allowedFormats: docFormats,
+        maxSizeMb: 5,
+      });
+      requestId = created.id;
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Unable to create document request in the backend.');
+      return;
     }
     updateState((prev) => ({
       ...prev,
@@ -916,40 +933,42 @@ export default function FacultyDashboardPage() {
 
   const handleReviewSubmission = async (subId: string, decision: 'Approved' | 'Rejected') => {
     const remarks = reviewRemarks[subId] ?? '';
-    if (getStoredApiToken()) {
-      try {
-        const submission = state.documentSubmissions.find((item) => item.id === subId);
-        const localRequest = state.documentRequests.find((item) => item.id === submission?.requestId);
-        if (!submission || !localRequest) throw new Error('Document submission is no longer available.');
-        const [backendRequests, backendSubmissions] = await Promise.all([
-          listDocumentRequestsApi(),
-          listDocumentSubmissionsApi(),
-        ]);
-        const backendRequest = backendRequests.find(
-          (item) =>
-            item.id === localRequest.id ||
-            (item.title === localRequest.title &&
-            item.category === localRequest.category &&
-              item.subjectId === localRequest.subjectId &&
-            item.targetBatchId === localRequest.targetBatchId &&
-            item.deadline.slice(0, 10) === localRequest.deadline.slice(0, 10)),
-        );
-        const backendSubmission = backendSubmissions.find(
-          (item) =>
-            (item.id === subId ||
-              (backendRequest?.id === item.requestId && item.fileName === submission.fileName)) &&
-            item.studentId === submission.studentId,
-        );
-        if (!backendSubmission) throw new Error('Document submission is not available in the backend.');
-        await reviewDocumentSubmissionApi(backendSubmission.id, {
-          status: decision === 'Approved' ? 'APPROVED' : 'REJECTED',
-          remarks: remarks || (decision === 'Approved' ? 'Verified' : 'Please resubmit'),
-          allowResubmit: decision === 'Rejected',
-        });
-      } catch (error) {
-        setToast(error instanceof Error ? error.message : 'Unable to review submission in the backend.');
-        return;
-      }
+    if (!getStoredApiToken()) {
+      setToast('Backend session required. Please sign in again.');
+      return;
+    }
+    try {
+      const submission = state.documentSubmissions.find((item) => item.id === subId);
+      const localRequest = state.documentRequests.find((item) => item.id === submission?.requestId);
+      if (!submission || !localRequest) throw new Error('Document submission is no longer available.');
+      const [backendRequests, backendSubmissions] = await Promise.all([
+        listDocumentRequestsApi(),
+        listDocumentSubmissionsApi(),
+      ]);
+      const backendRequest = backendRequests.find(
+        (item) =>
+          item.id === localRequest.id ||
+          (item.title === localRequest.title &&
+          item.category === localRequest.category &&
+            item.subjectId === localRequest.subjectId &&
+          item.targetBatchId === localRequest.targetBatchId &&
+          item.deadline.slice(0, 10) === localRequest.deadline.slice(0, 10)),
+      );
+      const backendSubmission = backendSubmissions.find(
+        (item) =>
+          (item.id === subId ||
+            (backendRequest?.id === item.requestId && item.fileName === submission.fileName)) &&
+          item.studentId === submission.studentId,
+      );
+      if (!backendSubmission) throw new Error('Document submission is not available in the backend.');
+      await reviewDocumentSubmissionApi(backendSubmission.id, {
+        status: decision === 'Approved' ? 'APPROVED' : 'REJECTED',
+        remarks: remarks || (decision === 'Approved' ? 'Verified' : 'Please resubmit'),
+        allowResubmit: decision === 'Rejected',
+      });
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Unable to review submission in the backend.');
+      return;
     }
     updateState((prev) => ({
       ...prev,
@@ -1337,32 +1356,34 @@ export default function FacultyDashboardPage() {
                           setToast('Select a class and provide a reason.');
                           return;
                         }
+                        if (!getStoredApiToken()) {
+                          setToast('Backend session required. Please sign in again.');
+                          return;
+                        }
                         let timetableRequestId = uid('ttcr');
-                        if (getStoredApiToken()) {
-                          try {
-                            const selectedEntry = myEntries.find((entry) => entry.id === targetEntryId);
-                            const timetable = await getMyFacultyTimetableApi();
-                            const backendEntry = timetable.entries.find(
-                              (entry) =>
-                                entry.id === targetEntryId ||
-                                (selectedEntry &&
-                                  entry.subject.id === selectedEntry.subjectId &&
-                                  entry.dayOfWeek === selectedEntry.dayOfWeek &&
-                                  entry.periodNumbers.join(',') === selectedEntry.periodNumbers.join(',')),
-                            );
-                            if (!backendEntry) throw new Error('Selected timetable entry is not available in the backend.');
-                            const created = await createTimetableChangeRequestApi({
-                              entryId: backendEntry.id,
-                              proposedDay: ttReqDay,
-                              proposedPeriods: [Number(ttReqPeriod)],
-                              proposedRoom: ttReqRoom.trim() || 'Room A-101',
-                              reason: ttReqReason.trim(),
-                            });
-                            timetableRequestId = created.id;
-                          } catch (error) {
-                            setToast(error instanceof Error ? error.message : 'Unable to submit timetable change request.');
-                            return;
-                          }
+                        try {
+                          const selectedEntry = myEntries.find((entry) => entry.id === targetEntryId);
+                          const timetable = await getMyFacultyTimetableApi();
+                          const backendEntry = timetable.entries.find(
+                            (entry) =>
+                              entry.id === targetEntryId ||
+                              (selectedEntry &&
+                                entry.subject.id === selectedEntry.subjectId &&
+                                entry.dayOfWeek === selectedEntry.dayOfWeek &&
+                                entry.periodNumbers.join(',') === selectedEntry.periodNumbers.join(',')),
+                          );
+                          if (!backendEntry) throw new Error('Selected timetable entry is not available in the backend.');
+                          const created = await createTimetableChangeRequestApi({
+                            entryId: backendEntry.id,
+                            proposedDay: ttReqDay,
+                            proposedPeriods: [Number(ttReqPeriod)],
+                            proposedRoom: ttReqRoom.trim() || 'Room A-101',
+                            reason: ttReqReason.trim(),
+                          });
+                          timetableRequestId = created.id;
+                        } catch (error) {
+                          setToast(error instanceof Error ? error.message : 'Unable to submit timetable change request.');
+                          return;
                         }
                         const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
                         updateState((prev) => ({
@@ -1653,12 +1674,26 @@ export default function FacultyDashboardPage() {
                             />
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={async () => {
                                 const title = (milestoneTitleByProj[proj.id] ?? '').trim();
                                 if (!title) return;
-                                addProjectMilestone(proj.id, { title });
-                                setMilestoneTitleByProj((p) => ({ ...p, [proj.id]: '' }));
-                                setToast('Milestone added.');
+                                if (!getStoredApiToken()) {
+                                  setToast('Backend session required. Please sign in again.');
+                                  return;
+                                }
+                                try {
+                                  const backendProjects = await listMajorProjectsAdminApi();
+                                  const bp = backendProjects.find(
+                                    (x) => x.id === proj.id || (x.student.id === proj.studentId && x.title === proj.title),
+                                  );
+                                  if (!bp) throw new Error('Major project not found in PostgreSQL.');
+                                  await addProjectMilestoneApi(bp.id, { title, sortOrder: milestones.length + 1 });
+                                  addProjectMilestone(proj.id, { title });
+                                  setMilestoneTitleByProj((p) => ({ ...p, [proj.id]: '' }));
+                                  setToast('Milestone saved to PostgreSQL.');
+                                } catch (err) {
+                                  setToast(err instanceof Error ? err.message : 'Unable to save milestone to backend.');
+                                }
                               }}
                               className="rounded border border-slate-300 bg-white px-2.5 py-1 font-semibold hover:bg-slate-100"
                             >
@@ -1687,18 +1722,39 @@ export default function FacultyDashboardPage() {
                             />
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={async () => {
                                 const fb = (reviewFeedbackByProj[proj.id] ?? '').trim();
                                 if (!fb) return;
-                                addProjectReview(proj.id, {
-                                  facultyId: faculty.id,
-                                  reviewDate: new Date().toISOString().slice(0, 10),
-                                  feedback: fb,
-                                  progressPct: reviewPctByProj[proj.id] ?? 60,
-                                  status: 'Satisfactory',
-                                });
-                                setReviewFeedbackByProj((p) => ({ ...p, [proj.id]: '' }));
-                                setToast('Progress review saved.');
+                                if (!getStoredApiToken()) {
+                                  setToast('Backend session required. Please sign in again.');
+                                  return;
+                                }
+                                const reviewDate = new Date().toISOString().slice(0, 10);
+                                const progressPct = reviewPctByProj[proj.id] ?? 60;
+                                try {
+                                  const backendProjects = await listMajorProjectsAdminApi();
+                                  const bp = backendProjects.find(
+                                    (x) => x.id === proj.id || (x.student.id === proj.studentId && x.title === proj.title),
+                                  );
+                                  if (!bp) throw new Error('Major project not found in PostgreSQL.');
+                                  await addProjectReviewApi(bp.id, {
+                                    reviewDate,
+                                    feedback: fb,
+                                    progressPct,
+                                    status: 'SATISFACTORY',
+                                  });
+                                  addProjectReview(proj.id, {
+                                    facultyId: faculty.id,
+                                    reviewDate,
+                                    feedback: fb,
+                                    progressPct,
+                                    status: 'Satisfactory',
+                                  });
+                                  setReviewFeedbackByProj((p) => ({ ...p, [proj.id]: '' }));
+                                  setToast('Progress review saved to PostgreSQL.');
+                                } catch (err) {
+                                  setToast(err instanceof Error ? err.message : 'Unable to save review to backend.');
+                                }
                               }}
                               className="rounded bg-[#0061F2] px-3 py-1 font-semibold text-white"
                             >
@@ -1720,7 +1776,26 @@ export default function FacultyDashboardPage() {
                             />
                             <button
                               type="button"
-                              onClick={() => setToast(evaluateMajorProject(proj.id, { marksAwarded: marksVal, maxMarks: proj.maxMarks }).message)}
+                              onClick={async () => {
+                                if (!getStoredApiToken()) {
+                                  setToast('Backend session required. Please sign in again.');
+                                  return;
+                                }
+                                try {
+                                  const backendProjects = await listMajorProjectsAdminApi();
+                                  const bp = backendProjects.find(
+                                    (x) => x.id === proj.id || (x.student.id === proj.studentId && x.title === proj.title),
+                                  );
+                                  if (!bp) throw new Error('Major project not found in PostgreSQL.');
+                                  await evaluateMajorProjectApi(bp.id, {
+                                    marksAwarded: marksVal,
+                                    maxMarks: proj.maxMarks,
+                                  });
+                                  setToast(evaluateMajorProject(proj.id, { marksAwarded: marksVal, maxMarks: proj.maxMarks }).message);
+                                } catch (err) {
+                                  setToast(err instanceof Error ? err.message : 'Unable to evaluate major project in backend.');
+                                }
+                              }}
                               className="rounded bg-emerald-600 px-3 py-1 font-semibold text-white"
                             >
                               Finalize &amp; Sync IA
@@ -1773,17 +1848,37 @@ export default function FacultyDashboardPage() {
                           </div>
                           <button
                             type="button"
-                            onClick={() =>
-                              setToast(
-                                evaluateInternshipRecord(rec.id, {
+                            onClick={async () => {
+                              if (!getStoredApiToken()) {
+                                setToast('Backend session required. Please sign in again.');
+                                return;
+                              }
+                              try {
+                                const backendInternships = await listInternshipsAdminApi();
+                                const bi = backendInternships.find(
+                                  (x) => x.id === rec.id || (x.student.id === rec.studentId && x.organizationName === rec.organizationName),
+                                );
+                                if (!bi) throw new Error('Internship record not found in PostgreSQL.');
+                                await evaluateInternshipApi(bi.id, {
                                   supervisorMarks: vals.sup,
                                   vivaMarks: vals.viva,
                                   reportMarks: vals.rep,
                                   maxMarks: rec.maxMarks,
                                   finalized: true,
-                                }).message
-                              )
-                            }
+                                });
+                                setToast(
+                                  evaluateInternshipRecord(rec.id, {
+                                    supervisorMarks: vals.sup,
+                                    vivaMarks: vals.viva,
+                                    reportMarks: vals.rep,
+                                    maxMarks: rec.maxMarks,
+                                    finalized: true,
+                                  }).message
+                                );
+                              } catch (err) {
+                                setToast(err instanceof Error ? err.message : 'Unable to evaluate internship in backend.');
+                              }
+                            }}
                             className="rounded bg-emerald-600 px-2.5 py-1.5 font-semibold text-white"
                           >
                             Finalize
@@ -2301,43 +2396,45 @@ export default function FacultyDashboardPage() {
             assignedAt: ts.slice(0, 10),
             submissionStatus: 'Assigned' as const,
           }));
-          if (getStoredApiToken()) {
-            try {
-              const attachmentContentBase64 = asgnAttachment ? await fileToBase64(asgnAttachment) : undefined;
-              const created = await createAssignmentApi({
-                title: newAsgn.title,
-                description: newAsgn.description,
-                subjectId: asgnSubjectId,
-                batchId: asgnBatchId,
-                academicYearId: newAsgn.academicYearId,
-                semesterId: newAsgn.semesterId,
-                internalAssessmentComponentId: compId || undefined,
-                maxMarks: newAsgn.maxMarks,
-                assignedDate: newAsgn.assignedDate,
-                dueDate: newAsgn.dueDate,
-                selectedStudentIds: asgnAssignAll ? undefined : chosenRecipients.map((student) => student.id),
-                allowedFileTypes: [...ASSIGNMENT_ALLOWED_FORMATS],
-                maxFileSizeMb: newAsgn.maxFileSizeMb,
-                allowResubmission: newAsgn.allowResubmission,
-                allowLateSubmission: newAsgn.allowLateSubmission,
-                publishNow,
-                ...(asgnAttachment && attachmentContentBase64
-                  ? {
-                      attachmentFileName: asgnAttachment.name,
-                      attachmentFileType: asgnAttachment.type || undefined,
-                      attachmentContentBase64,
-                    }
-                  : {}),
-              });
-              asgnId = created.id;
-              newAsgn.id = created.id;
-              newRecipients.forEach((recipient) => {
-                recipient.assignmentId = created.id;
-              });
-            } catch (error) {
-              setToast(error instanceof Error ? error.message : 'Unable to save assignment to the backend.');
-              return;
-            }
+          if (!getStoredApiToken()) {
+            setToast('Backend session required. Please sign in again.');
+            return;
+          }
+          try {
+            const attachmentContentBase64 = asgnAttachment ? await fileToBase64(asgnAttachment) : undefined;
+            const created = await createAssignmentApi({
+              title: newAsgn.title,
+              description: newAsgn.description,
+              subjectId: asgnSubjectId,
+              batchId: asgnBatchId,
+              academicYearId: newAsgn.academicYearId,
+              semesterId: newAsgn.semesterId,
+              internalAssessmentComponentId: compId || undefined,
+              maxMarks: newAsgn.maxMarks,
+              assignedDate: newAsgn.assignedDate,
+              dueDate: newAsgn.dueDate,
+              selectedStudentIds: asgnAssignAll ? undefined : chosenRecipients.map((student) => student.id),
+              allowedFileTypes: [...ASSIGNMENT_ALLOWED_FORMATS],
+              maxFileSizeMb: newAsgn.maxFileSizeMb,
+              allowResubmission: newAsgn.allowResubmission,
+              allowLateSubmission: newAsgn.allowLateSubmission,
+              publishNow,
+              ...(asgnAttachment && attachmentContentBase64
+                ? {
+                    attachmentFileName: asgnAttachment.name,
+                    attachmentFileType: asgnAttachment.type || undefined,
+                    attachmentContentBase64,
+                  }
+                : {}),
+            });
+            asgnId = created.id;
+            newAsgn.id = created.id;
+            newRecipients.forEach((recipient) => {
+              recipient.assignmentId = created.id;
+            });
+          } catch (error) {
+            setToast(error instanceof Error ? error.message : 'Unable to save assignment to the backend.');
+            return;
           }
           updateState((prev) => ({
             ...prev,
@@ -2378,18 +2475,20 @@ export default function FacultyDashboardPage() {
             return;
           }
           const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-          if (getStoredApiToken()) {
-            try {
-              const backendAssignmentId = await resolveBackendAssignmentId(activeAsgn);
-              await grantAssignmentExtensionApi(backendAssignmentId, {
-                studentId: extStudentId,
-                extendedDeadline: extDate,
-                extensionReason: extReason.trim(),
-              });
-            } catch (error) {
-              setToast(error instanceof Error ? error.message : 'Unable to save extension to the backend.');
-              return;
-            }
+          if (!getStoredApiToken()) {
+            setToast('Backend session required. Please sign in again.');
+            return;
+          }
+          try {
+            const backendAssignmentId = await resolveBackendAssignmentId(activeAsgn);
+            await grantAssignmentExtensionApi(backendAssignmentId, {
+              studentId: extStudentId,
+              extendedDeadline: extDate,
+              extensionReason: extReason.trim(),
+            });
+          } catch (error) {
+            setToast(error instanceof Error ? error.message : 'Unable to save extension to the backend.');
+            return;
           }
           updateState((prev) => ({
             ...prev,
@@ -2441,27 +2540,29 @@ export default function FacultyDashboardPage() {
           const latestSub = activeSubs.find((s) => s.studentId === studentId && s.isLatestVersion);
           const existingEval = activeEvals.find((ev) => ev.studentId === studentId);
           const nextEvalId = existingEval?.id ?? uid('aev');
-          if (getStoredApiToken()) {
-            try {
-              const backendAssignmentId = await resolveBackendAssignmentId(activeAsgn);
-              const submissions = await getAssignmentSubmissionsApi(backendAssignmentId);
-              const submission = submissions.find((item) => item.recipient.studentId === studentId);
-              const evaluation = await evaluateAssignmentApi(backendAssignmentId, {
-                studentId,
-                marksAwarded: marksVal,
-                feedback,
-                submissionId: submission?.latestSubmission?.id,
-              });
-              if (action === 'Finalized' || existingEval?.evaluationStatus === 'Published') {
-                await finalizeAssignmentEvaluationApi(evaluation.id);
-              }
-              if (existingEval?.evaluationStatus === 'Published') {
-                await publishAssignmentEvaluationApi(evaluation.id);
-              }
-            } catch (error) {
-              setToast(error instanceof Error ? error.message : 'Unable to save evaluation to the backend.');
-              return;
+          if (!getStoredApiToken()) {
+            setToast('Backend session required. Please sign in again.');
+            return;
+          }
+          try {
+            const backendAssignmentId = await resolveBackendAssignmentId(activeAsgn);
+            const submissions = await getAssignmentSubmissionsApi(backendAssignmentId);
+            const submission = submissions.find((item) => item.recipient.studentId === studentId);
+            const evaluation = await evaluateAssignmentApi(backendAssignmentId, {
+              studentId,
+              marksAwarded: marksVal,
+              feedback,
+              submissionId: submission?.latestSubmission?.id,
+            });
+            if (action === 'Finalized' || existingEval?.evaluationStatus === 'Published') {
+              await finalizeAssignmentEvaluationApi(evaluation.id);
             }
+            if (existingEval?.evaluationStatus === 'Published') {
+              await publishAssignmentEvaluationApi(evaluation.id);
+            }
+          } catch (error) {
+            setToast(error instanceof Error ? error.message : 'Unable to save evaluation to the backend.');
+            return;
           }
           updateState((prev) => {
             const nextEvals = [...(prev.assignmentEvaluations ?? [])];
@@ -2633,12 +2734,22 @@ export default function FacultyDashboardPage() {
                         {activeAsgn.status === 'Draft' && (
                           <button
                             type="button"
-                            onClick={() => {
-                              updateState((prev) => ({
-                                ...prev,
-                                assignments: (prev.assignments ?? []).map((x) => (x.id === activeAsgn.id ? { ...x, status: 'Published' } : x)),
-                              }));
-                              setToast(`Published ${activeAsgn.title}.`);
+                            onClick={async () => {
+                              if (!getStoredApiToken()) {
+                                setToast('Backend session required. Please sign in again.');
+                                return;
+                              }
+                              try {
+                                const backendAssignmentId = await resolveBackendAssignmentId(activeAsgn);
+                                await publishAssignmentApi(backendAssignmentId);
+                                updateState((prev) => ({
+                                  ...prev,
+                                  assignments: (prev.assignments ?? []).map((x) => (x.id === activeAsgn.id ? { ...x, status: 'Published' } : x)),
+                                }));
+                                setToast(`Published ${activeAsgn.title} in PostgreSQL.`);
+                              } catch (err) {
+                                setToast(err instanceof Error ? err.message : 'Unable to publish assignment in backend.');
+                              }
                             }}
                             className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-700"
                           >
@@ -2732,9 +2843,34 @@ export default function FacultyDashboardPage() {
                                   {ev && (
                                     <button
                                       type="button"
-                                      onClick={() => {
-                                        const res = publishAssignmentEvaluation(ev.id, faculty.name);
-                                        setToast(res.message);
+                                      onClick={async () => {
+                                        if (!getStoredApiToken()) {
+                                          setToast('Backend session required. Please sign in again.');
+                                          return;
+                                        }
+                                        try {
+                                          const backendAssignmentId = await resolveBackendAssignmentId(activeAsgn);
+                                          const submissions = await getAssignmentSubmissionsApi(backendAssignmentId);
+                                          const subRow = submissions.find((item) => item.recipient.studentId === r.studentId);
+                                          let evalId = subRow?.evaluation?.id;
+                                          if (!evalId) {
+                                            const createdEval = await evaluateAssignmentApi(backendAssignmentId, {
+                                              studentId: r.studentId,
+                                              marksAwarded: ev.marksAwarded,
+                                              feedback: ev.feedback,
+                                              submissionId: subRow?.latestSubmission?.id,
+                                            });
+                                            evalId = createdEval.id;
+                                          }
+                                          if (!subRow?.evaluation || subRow.evaluation.evaluationStatus === 'DRAFT') {
+                                            await finalizeAssignmentEvaluationApi(evalId);
+                                          }
+                                          await publishAssignmentEvaluationApi(evalId);
+                                          const res = publishAssignmentEvaluation(ev.id, faculty.name);
+                                          setToast(res.message);
+                                        } catch (err) {
+                                          setToast(err instanceof Error ? err.message : 'Unable to publish evaluation to backend.');
+                                        }
                                       }}
                                       className="rounded bg-emerald-600 px-2 py-1 font-semibold text-white hover:bg-emerald-700"
                                     >
@@ -3000,19 +3136,21 @@ export default function FacultyDashboardPage() {
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  if (getStoredApiToken()) {
-                    try {
-                      await updateMyFacultyMobileApi(facMobile);
-                    } catch (error) {
-                      setToast(error instanceof Error ? error.message : 'Unable to update faculty contact number.');
-                      return;
-                    }
+                  if (!getStoredApiToken()) {
+                    setToast('Backend session required. Please sign in again.');
+                    return;
+                  }
+                  try {
+                    await updateMyFacultyMobileApi(facMobile);
+                  } catch (error) {
+                    setToast(error instanceof Error ? error.message : 'Unable to update faculty contact number.');
+                    return;
                   }
                   updateState((prev) => ({
                     ...prev,
                     faculty: prev.faculty.map((f) => (f.id === faculty.id ? { ...f, mobile: facMobile } : f)),
                   }));
-                  setToast('Faculty contact number updated.');
+                  setToast('Faculty contact number updated in PostgreSQL.');
                 }}
                 className="space-y-3"
               >

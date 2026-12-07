@@ -374,8 +374,8 @@ export class ExamPlanningService {
       type: NotificationType.EXAM,
       targetRoles:
         created.status === ExamStatus.REGISTRATION_OPEN
-          ? [UserRole.STUDENT, UserRole.FACULTY, UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN]
-          : [UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN],
+          ? [UserRole.STUDENT, UserRole.FACULTY, UserRole.EXAMINATION, UserRole.SUPER_ADMIN]
+          : [UserRole.EXAMINATION, UserRole.SUPER_ADMIN],
       targetExamId: created.id,
       targetCourseId: created.courseId,
       targetBranchId: created.branchId,
@@ -956,7 +956,7 @@ export class ExamPlanningService {
       title: `Timetable Approval Required: ${version.examination.name} (v${version.versionNumber})`,
       message: `${user.name} submitted Timetable v${version.versionNumber} (${version.sessions.length} subject sessions) for Admin review & approval.`,
       type: NotificationType.EXAM,
-      targetRoles: [UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN],
+      targetRoles: [UserRole.SUPER_ADMIN],
       targetExamId: version.examinationId,
       targetCourseId: version.examination.courseId,
       targetBranchId: version.examination.branchId,
@@ -1212,7 +1212,7 @@ export class ExamPlanningService {
         ? `Timetable updated (${version.revisionReason ?? 'schedule revision'}). Check your Examination Schedule for updated dates & times.`
         : `Official schedule for ${version.examination.branch.code} ${version.examination.semester.label} (${version.sessions.length} subject(s)) is now published.`,
       type: NotificationType.EXAM,
-      targetRoles: [UserRole.STUDENT, UserRole.FACULTY, UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN],
+      targetRoles: [UserRole.STUDENT, UserRole.FACULTY, UserRole.EXAMINATION, UserRole.SUPER_ADMIN],
       targetExamId: version.examinationId,
       targetCourseId: version.examination.courseId,
       targetBranchId: version.examination.branchId,
