@@ -171,7 +171,10 @@ export default function AccountsDashboardPage() {
   }, [apiToken]);
 
   useEffect(() => {
-    void loadAllAccounts();
+    const id = window.setTimeout(() => {
+      void loadAllAccounts();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [loadAllAccounts]);
 
   const totalAssignedPaise = reportSummary?.totalAssignedPaise ?? studentFees.reduce((a, f) => a + f.assignedPaise, 0);

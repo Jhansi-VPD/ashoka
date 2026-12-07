@@ -1969,6 +1969,18 @@ export class ExaminationsController {
       where: { id: ticketId },
       data: { status: 'Revoked', revokeReason: dto.reason },
     });
+    const revNotif = await this.prisma.notification.create({
+      data: {
+        title: `Hall Ticket Revoked (${updated.ticketNumber})`,
+        message: `Your hall ticket ${updated.ticketNumber} was revoked: ${dto.reason}. Contact Examination Cell or Administration.`,
+        type: NotificationType.EXAM,
+        targetRoles: [UserRole.STUDENT],
+        targetStudentId: updated.studentId,
+        targetExamId: updated.examId,
+        createdBy: user.name,
+      },
+    });
+    await this.notifier.dispatch(revNotif.id);
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
@@ -2064,28 +2076,20 @@ export class ExaminationsController {
 
   @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Post('exam-centres')
-  createExamCentre(@Body() body: { code: string; name: string; address: string; city?: string }) {
-    return this.prisma.examCentre.create({
-      data: {
-        code: body.code.trim().toUpperCase(),
+  createExamCentre(@Body() body: { code?: string; name?: string; address?: string; city?: string }) {
+    if (!body?.code?.trim() || !body?.name?.trim() || !body?.address?.trim()) {
+      throw new BadRequestException('Exam centre code, name, and address are required');
+    }
+    const code = body.code.trim().toUpperCase();
+    return this.prisma.examCentre.upsert({
+      where: { code },
+      update: {},
+      create: {
+        code,
         name: body.name.trim(),
         address: body.address.trim(),
         city: body.city?.trim() || 'Gurugram',
       },
-    });
-  }
-
-  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
-  @Get('examinations/:id/seating')
-  getExamSeating(@Param('id') examId: string) {
-    return this.prisma.seatingAllocation.findMany({
-      where: { examId },
-      include: {
-        room: true,
-        slot: { include: { subject: true } },
-        student: { select: { id: true, rollNumber: true, name: true } },
-      },
-      orderBy: [{ roomId: 'asc' }, { seatNumber: 'asc' }],
     });
   }
 }

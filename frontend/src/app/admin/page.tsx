@@ -26,6 +26,7 @@ import { AdminFeeExtensionsPanel, AdminResultApprovalPanel } from '@/components/
 import { ExamAdminElectiveQueuePanel, PassedOutArchiveSearchPanel, PendingPolicyConfigPanel } from '@/components/exam/TechSpecV2Panels';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
 import { AdminResultVerification } from '@/components/admin/AdminResultVerification';
+import { ExamFacultyBridge } from '@/components/admin/ExamFacultyBridge';
 import {
   ActionTile,
   Badge,
@@ -43,6 +44,7 @@ import { useCms } from '@/context/CmsContext';
 import {
   addClassTimetableEntryApi,
   addElectiveOptionApi,
+  adjustStudentFeeApi,
   approveClassTimetableApi,
   approveStudentRequestAdminApi,
   approveTimetableChangeRequestApi,
@@ -51,22 +53,34 @@ import {
   autoLockAttendanceSessionsApi,
   confirmElectiveSelectionsApi,
   confirmStudentImportApi,
+  createAcademicYearApi,
+  createAdminUserApi,
+  createBatchApi,
+  createBranchApi,
   createClassTimetableVersionApi,
   createCircularApi,
+  createCourseApi,
   createDepartmentApi,
+  createDocumentRequestApi,
   createElectiveGroupApi,
+  createExamCentreApi,
   createExamRoomApi,
   createFacultyAdminApi,
   createFacultyAllocationAdminApi,
+  createFeeStructureApi,
+  createSemesterApi,
   createStudentAdminApi,
   createSubjectApi,
+  createTimetablePeriodApi,
   dispatchNotificationApi,
+  downloadAdminReportCsvApi,
   enrolStudentAcademicApi,
   fetchBackendNotificationsApi,
   fetchMasterRefsApi,
   getAdminAssignmentsOverviewApi,
   getInstitutionSettingsApi,
   issueCertificateAdminApi,
+  listAdminQueriesApi,
   listAdminUsersApi,
   listAllCertificatesAdminApi,
   listAttendanceCorrectionsApi,
@@ -78,13 +92,23 @@ import {
   listClassTimetableVersionsApi,
   listCurriculumStructuresApi,
   listDepartmentsApi,
+  listDocumentRequestsAdminApi,
   listElectiveOverviewApi,
+  listExamEligibilityApi,
+  listExamRegistrationsApi,
   listExamRoomsApi,
+  listExamSeatingApi,
+  listExamTimetableSlotsApi,
   listFacultyAdminApi,
   listFacultyAllocationsAdminApi,
+  listFeeExtensionRequestsApi,
+  listFeeStructuresApi,
+  listFeeTransactionsAdminApi,
   listInternshipsAdminApi,
   listMajorProjectsAdminApi,
+  listNotificationDeliveriesApi,
   listRollConfigsApi,
+  listStudentDocumentsAdminApi,
   listStudentFeesAdminApi,
   listStudentImportBatchesApi,
   listStudentRequestsAdminApi,
@@ -98,9 +122,11 @@ import {
   rejectStudentRequestAdminApi,
   rejectTimetableChangeRequestApi,
   removeClassTimetableEntryApi,
+  resolveFeeReconciliationAdminApi,
   reviewAttendanceCorrectionApi,
-  reviewElectiveChangeApi,
+  reviewDocumentSubmissionApi,
   submitClassTimetableApi,
+  updateAdminQueryStatusApi,
   updateAdminUserApi,
   updateCurriculumSemesterApi,
   updateExamRoomApi,
@@ -118,6 +144,7 @@ import {
   DEFAULT_INITIAL_PASSWORD,
   detectClassTimetableConflicts,
   downloadCsv,
+  fileToBase64,
   formatCurrency,
   formatRollNumberFromConfig,
   parseStudentSpreadsheetFile,
@@ -134,15 +161,18 @@ import {
   ElectiveChangeRequest,
   ElectiveGroup,
   ElectiveOption,
+  FeeStructure,
   GradeBand,
   InstitutionSettings,
   NotificationChannelsConfig,
+  NotificationDelivery,
   NotificationItem,
   Role,
   RollNumberConfig,
   Student,
   StudentImportBatch,
   StudentLifecycleStatus,
+  StudentStatusHistoryItem,
   TimetablePeriod,
 } from '@/types/cms';
 
@@ -175,11 +205,11 @@ const toUiStatus = (val?: string | null): string => {
   return STATUS_LABEL_MAP[val] ?? val;
 };
 
-const toBackendLifecycleStatus = (label: StudentLifecycleStatus): 'ACTIVE' | 'DISCONTINUED' | 'PASSED_OUT' | 'SUSPENDED' | 'DETAINED' => {
+const toBackendLifecycleStatus = (label: StudentLifecycleStatus): 'ACTIVE' | 'DISCONTINUED' | 'PASSED_OUT' | 'SUSPENDED' | 'TRANSFERRED' => {
   if (label === 'Passed Out') return 'PASSED_OUT';
   if (label === 'Discontinued') return 'DISCONTINUED';
   if (label === 'Suspended') return 'SUSPENDED';
-  if (label === 'Transferred') return 'DETAINED';
+  if (label === 'Transferred') return 'TRANSFERRED';
   return 'ACTIVE';
 };
 
@@ -307,6 +337,8 @@ export default function AdminDashboardPage() {
 
   // Student management sub-navigation & forms
   const [stuView, setStuView] = useState<'directory' | 'register' | 'bulk' | 'rollconfig' | 'enrolments' | 'certificates'>('directory');
+  const [stuPage, setStuPage] = useState(1);
+  const [stuTotal, setStuTotal] = useState(0);
   const [stuQuery, setStuQuery] = useState('');
   const [stuStatusFilter, setStuStatusFilter] = useState<string>('all');
   const [newStuName, setNewStuName] = useState('');
@@ -341,7 +373,6 @@ export default function AdminDashboardPage() {
   } | null>(null);
 
   // Roll Number configuration state
-  const defaultRollCfg = state.rollNumberConfigs?.[0];
   const [cfgPrefix, setCfgPrefix] = useState('ASH');
   const [cfgYear, setCfgYear] = useState('26');
   const [cfgBranch, setCfgBranch] = useState('CSE');
@@ -359,6 +390,9 @@ export default function AdminDashboardPage() {
   const [certTitle, setCertTitle] = useState('Course Completion / Bonafide Certificate');
   const [certMethod, setCertMethod] = useState<'Template' | 'Uploaded'>('Template');
   const [certFileName, setCertFileName] = useState('');
+  const [certFileMime, setCertFileMime] = useState('');
+  const [certFileBase64, setCertFileBase64] = useState('');
+  const [inspectStatusHistory, setInspectStatusHistory] = useState<StudentStatusHistoryItem[]>([]);
 
   // Profile & Lifecycle modal (Admin edit authority)
   const [inspectStudentId, setInspectStudentId] = useState<string | null>(null);
@@ -382,11 +416,23 @@ export default function AdminDashboardPage() {
   const [newDeptCode, setNewDeptCode] = useState('');
   const [newDeptName, setNewDeptName] = useState('');
 
-  // Academic subject & curriculum / elective / Sem 8 management
+  // Academic subject & curriculum / elective / Sem 8 / master config management
   const [newSubCode, setNewSubCode] = useState('');
   const [newSubName, setNewSubName] = useState('');
+  const [newSubBranchId, setNewSubBranchId] = useState('');
   const [newSubSemId, setNewSubSemId] = useState('');
+  const [newSubCredits, setNewSubCredits] = useState(3);
+  const [newSubMaxMarks, setNewSubMaxMarks] = useState(100);
   const [newSubElective, setNewSubElective] = useState(false);
+  const [masterEntityType, setMasterEntityType] = useState<'ACADEMIC_YEAR' | 'COURSE' | 'BRANCH' | 'SEMESTER' | 'BATCH' | 'EXAM_CENTRE'>('ACADEMIC_YEAR');
+  const [masterCode, setMasterCode] = useState('');
+  const [masterName, setMasterName] = useState('');
+  const [masterExtra, setMasterExtra] = useState('');
+  const [masterDeptId, setMasterDeptId] = useState('');
+  const [masterCourseId, setMasterCourseId] = useState('');
+  const [masterBranchId, setMasterBranchId] = useState('');
+  const [masterSemId, setMasterSemId] = useState('');
+  const [masterAyId, setMasterAyId] = useState('');
   const [newGrpCurSemId, setNewGrpCurSemId] = useState('');
   const [newGrpName, setNewGrpName] = useState('');
   const [newGrpMin, setNewGrpMin] = useState(1);
@@ -404,6 +450,10 @@ export default function AdminDashboardPage() {
   const [newRoomFloor, setNewRoomFloor] = useState('Floor 1');
   const [newRoomRows, setNewRoomRows] = useState(5);
   const [newRoomCols, setNewRoomCols] = useState(6);
+  const [editRoomId, setEditRoomId] = useState<string | null>(null);
+  const [editRoomRows, setEditRoomRows] = useState(5);
+  const [editRoomCols, setEditRoomCols] = useState(6);
+  const [editRoomFloor, setEditRoomFloor] = useState('');
 
   // Faculty allocation form
   const [allocFacId, setAllocFacId] = useState('');
@@ -416,12 +466,52 @@ export default function AdminDashboardPage() {
   // Class Timetable Studio state
   const [ttVersionId, setTtVersionId] = useState<string>('');
   const [ttBatchId, setTtBatchId] = useState<string>('');
+  const [ttEffectiveFrom, setTtEffectiveFrom] = useState<string>('2026-07-01');
+  const [ttEffectiveTo, setTtEffectiveTo] = useState<string>('2026-12-20');
   const [ttDay, setTtDay] = useState<ClassTimetableEntry['dayOfWeek']>('Monday');
   const [ttSubId, setTtSubId] = useState<string>('');
   const [ttFacId, setTtFacId] = useState<string>('');
   const [ttRoom, setTtRoom] = useState<string>('A-204');
   const [ttClassType, setTtClassType] = useState<ClassTimetableEntry['classType']>('THEORY');
   const [ttPeriods, setTtPeriods] = useState<number[]>([1]);
+  const [newPeriodNo, setNewPeriodNo] = useState(1);
+  const [newPeriodName, setNewPeriodName] = useState('');
+  const [newPeriodStart, setNewPeriodStart] = useState('09:00');
+  const [newPeriodEnd, setNewPeriodEnd] = useState('10:00');
+  const [newPeriodType, setNewPeriodType] = useState<'CLASS' | 'BREAK'>('CLASS');
+
+  // Documents, Escalated Queries, Fee Extensions/Concessions, Users & Settings Admin state
+  const [pendingFeeExtCount, setPendingFeeExtCount] = useState(0);
+  const [adminQueries, setAdminQueries] = useState<Awaited<ReturnType<typeof listAdminQueriesApi>>>([]);
+  const [docReqTitle, setDocReqTitle] = useState('');
+  const [docReqDesc, setDocReqDesc] = useState('');
+  const [docReqCat, setDocReqCat] = useState('Identity');
+  const [docReqDeadline, setDocReqDeadline] = useState('2026-12-31');
+  const [docReqBatchId, setDocReqBatchId] = useState('');
+  const [docReviewRemarks, setDocReviewRemarks] = useState<Record<string, string>>({});
+  const [reconTxs, setReconTxs] = useState<Awaited<ReturnType<typeof listFeeTransactionsAdminApi>>>([]);
+  const [feeStructName, setFeeStructName] = useState('');
+  const [feeStructCat, setFeeStructCat] = useState<'SEMESTER_FEE' | 'EXAMINATION_FEE' | 'CONDONATION_FEE' | 'REVALUATION_FEE'>('SEMESTER_FEE');
+  const [feeStructAmt, setFeeStructAmt] = useState(5000);
+  const [feeStructDue, setFeeStructDue] = useState('2026-12-31');
+  const [feeStructBranchId, setFeeStructBranchId] = useState('');
+  const [feeStructSemId, setFeeStructSemId] = useState('');
+  const [adjustFeeId, setAdjustFeeId] = useState('');
+  const [adjustFeeAmt, setAdjustFeeAmt] = useState(0);
+  const [adjustFeeReason, setAdjustFeeReason] = useState('');
+  const [userSearch, setUserSearch] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState('ALL');
+  const [newUserName, setNewUserName] = useState('');
+  const [newUserEmail, setNewUserEmail] = useState('');
+  const [newUserPassword, setNewUserPassword] = useState('');
+  const [newUserRole, setNewUserRole] = useState('FACULTY');
+  const [newUserPerms, setNewUserPerms] = useState('');
+  const [editUserId, setEditUserId] = useState<string | null>(null);
+  const [editUserRole, setEditUserRole] = useState('FACULTY');
+  const [editUserPerms, setEditUserPerms] = useState('');
+  const [instName, setInstName] = useState(state.settings.institutionName);
+  const [auditSearch, setAuditSearch] = useState('');
+  const [auditModuleFilter, setAuditModuleFilter] = useState('ALL');
 
   // Attendance monitoring filters & rules form
   const [attBatchFilter, setAttBatchFilter] = useState('all');
@@ -494,11 +584,17 @@ export default function AdminDashboardPage() {
         auditsRes,
         asgnOverviewRes,
         examsRes,
+        feeStructsRes,
+        feeTxsRes,
+        docReqsRes,
+        docSubsRes,
+        feeExtRes,
+        queriesRes,
       ] = await Promise.allSettled([
         fetchMasterRefsApi(),
         listDepartmentsApi(),
         listBatchesApi(),
-        listStudentsAdminApi(200),
+        listStudentsAdminApi(200, stuPage),
         listFacultyAdminApi(),
         listFacultyAllocationsAdminApi(),
         listCurriculumStructuresApi(),
@@ -523,12 +619,19 @@ export default function AdminDashboardPage() {
         listAuditLogsApi(),
         getAdminAssignmentsOverviewApi(),
         listBackendExaminationsApi(),
+        listFeeStructuresApi(),
+        listFeeTransactionsAdminApi(),
+        listDocumentRequestsAdminApi(),
+        listStudentDocumentsAdminApi(),
+        listFeeExtensionRequestsApi('PENDING'),
+        listAdminQueriesApi(),
       ]);
 
       const master = masterRes.status === 'fulfilled' ? masterRes.value : null;
       const depts = deptsRes.status === 'fulfilled' ? deptsRes.value : [];
       const batches = batchesRes.status === 'fulfilled' ? batchesRes.value : [];
       const studentsRaw = studentsRes.status === 'fulfilled' ? studentsRes.value.data : [];
+      const totalStudentsCount = studentsRes.status === 'fulfilled' ? studentsRes.value.total : studentsRaw.length;
       const facultyRaw = facultyRes.status === 'fulfilled' ? facultyRes.value : [];
       const allocsRaw = allocsRes.status === 'fulfilled' ? allocsRes.value : [];
       const currRaw = currRes.status === 'fulfilled' ? currRes.value : [];
@@ -553,11 +656,60 @@ export default function AdminDashboardPage() {
       const auditsRaw = auditsRes.status === 'fulfilled' ? auditsRes.value : [];
       const asgnOverview = asgnOverviewRes.status === 'fulfilled' ? asgnOverviewRes.value : [];
       const examsRaw = examsRes.status === 'fulfilled' ? examsRes.value : [];
+      const feeStructsRaw = feeStructsRes.status === 'fulfilled' ? feeStructsRes.value : [];
+      const feeTxsRaw = feeTxsRes.status === 'fulfilled' ? feeTxsRes.value : [];
+      const docReqsRaw = docReqsRes.status === 'fulfilled' ? docReqsRes.value : [];
+      const docSubsRaw = docSubsRes.status === 'fulfilled' ? docSubsRes.value : [];
+      const feeExtPending = feeExtRes.status === 'fulfilled' ? feeExtRes.value.length : 0;
+      const queriesRaw = queriesRes.status === 'fulfilled' ? queriesRes.value : [];
+
+      setStuTotal(totalStudentsCount);
+      setPendingFeeExtCount(feeExtPending);
+      setReconTxs(feeTxsRaw);
+      setAdminQueries(queriesRaw);
+      setBackendAuditLogs(auditsRaw);
+
+      // Hydrate cross-dashboard examination datasets (registrations, eligibility, timetable slots, seating) + notification deliveries
+      const examIds = examsRaw.map((e) => e.id);
+      const [examDetailSettled, deliverySettled] = await Promise.all([
+        Promise.allSettled(
+          examIds.slice(0, 5).map(async (eid) => {
+            const [regs, eligs, slots, seatings] = await Promise.allSettled([
+              listExamRegistrationsApi(eid),
+              listExamEligibilityApi(eid),
+              listExamTimetableSlotsApi(eid),
+              listExamSeatingApi(eid),
+            ]);
+            return {
+              examId: eid,
+              regs: regs.status === 'fulfilled' ? regs.value : [],
+              eligs: eligs.status === 'fulfilled' ? eligs.value : [],
+              slots: slots.status === 'fulfilled' ? slots.value : [],
+              seatings: seatings.status === 'fulfilled' ? seatings.value : [],
+            };
+          }),
+        ),
+        Promise.allSettled(notifsRaw.slice(0, 8).map((n) => listNotificationDeliveriesApi(n.id))),
+      ]);
+      const hydratedExams = examDetailSettled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+      const hydratedDeliveries: NotificationDelivery[] = deliverySettled.flatMap((r) =>
+        r.status === 'fulfilled'
+          ? r.value.deliveries.map((d) => ({
+              id: d.id,
+              notificationId: d.notificationId,
+              channel: d.channel,
+              recipient: d.recipientAddress ?? d.targetRole ?? '',
+              status: toUiStatus(d.status) as NotificationDelivery['status'],
+              error: d.failureReason ?? undefined,
+              createdAt: d.attemptedAt ?? '',
+            }))
+          : [],
+      );
 
       const settingMap = Object.fromEntries(settingsRaw.map((s) => [s.key, s.value]));
       const nextSettings: InstitutionSettings = {
         ...EMPTY_ADMIN_STATE.settings,
-        institutionName: String(settingMap.institutionName ?? EMPTY_ADMIN_STATE.settings.institutionName),
+        institutionName: String(settingMap['institution.name'] ?? settingMap.institutionName ?? EMPTY_ADMIN_STATE.settings.institutionName),
         academicYear: master?.academicYears.find((a) => a.isCurrent)?.label ?? EMPTY_ADMIN_STATE.settings.academicYear,
         minAttendancePct: Number(settingMap['attendance.minAttendancePct'] ?? settingMap.minAttendancePct ?? 75),
         condonationThresholdPct: Number(settingMap['attendance.condonationMinPct'] ?? 65),
@@ -572,6 +724,7 @@ export default function AdminDashboardPage() {
         condonationFeeAmount: Math.round(Number(settingMap['fees.condonationFeePaise'] ?? 150000) / 100),
         revaluationFeeAmount: Math.round(Number(settingMap['fees.revaluationFeePaise'] ?? 150000) / 100),
         revaluationWindowDays: Number(settingMap['exams.revaluationWindowDays'] ?? 7),
+        revaluationDiffThreshold: Number(settingMap['exams.revaluationDiffThreshold'] ?? 5),
         notificationChannels: (settingMap['notifications.channels'] as NotificationChannelsConfig) ?? { IN_APP: true, EMAIL: false, SMS: false, PUSH: false },
         attendanceStatusConfigs: (settingMap['attendance.statusConfigs'] as AttendanceStatusConfig[]) ?? DEFAULT_ATTENDANCE_STATUS_CONFIGS,
         gradeBands: (settingMap['grading.gradeBands'] as GradeBand[]) ?? DEFAULT_GRADE_BANDS,
@@ -788,6 +941,20 @@ export default function AdminDashboardPage() {
         curriculumSemesters: normCurrSemesters,
         electiveGroups: normElectiveGroups,
         electiveOptions: normElectiveOptions,
+        studentElectiveSelections: (electivesRaw?.groups ?? []).flatMap((g) =>
+          g.options.flatMap((o) =>
+            (o.selections ?? []).map((sel) => ({
+              id: sel.id,
+              studentId: sel.studentId,
+              semesterId: g.semesterId ?? '',
+              electiveGroupId: g.id,
+              electiveOptionId: o.id,
+              subjectId: o.subjectId,
+              status: (toUiStatus(sel.status) as 'Draft' | 'Submitted' | 'Confirmed' | 'Changed') || 'Confirmed',
+              selectedAt: '',
+            })),
+          ),
+        ),
         electiveChangeRequests: normElectiveChanges,
         majorProjects: projectsRaw.map((p) => ({
           id: p.id,
@@ -857,7 +1024,9 @@ export default function AdminDashboardPage() {
         timetableChangeRequests: ttChangesRaw.map((r) => ({
           id: r.id,
           entryId: r.entryId,
-          requestedBy: r.entry?.subject?.code ? `${r.entry.subject.code} Faculty` : 'Faculty',
+          requestedBy:
+            (r.entry as { faculty?: { name?: string }; subject?: { code?: string } } | undefined)?.faculty?.name ??
+            (r.entry?.subject?.code ? `${r.entry.subject.code} Faculty` : 'Faculty'),
           proposedDay: r.proposedDay as ClassTimetableEntry['dayOfWeek'],
           proposedPeriods: r.proposedPeriods,
           proposedRoom: r.proposedRoom,
@@ -877,17 +1046,44 @@ export default function AdminDashboardPage() {
           requestedAt: c.requestedAt ?? c.session?.date ?? '',
           status: toUiStatus(c.status) as 'Pending' | 'Approved' | 'Rejected',
         })),
-        studentRequests: requestsRaw.map((r) => ({
-          id: r.id,
-          studentId: r.studentId,
-          type: r.type === 'CONDONATION' ? 'Condonation' : 'Elective Change',
-          examId: r.examId ?? undefined,
-          currentSubjectId: undefined,
-          requestedSubjectId: undefined,
-          reason: r.reason,
-          status: toUiStatus(r.status) as 'Pending' | 'Approved' | 'Rejected',
-          submittedAt: r.submittedAt.slice(0, 10),
+        documentRequests: docReqsRaw.map((dr) => ({
+          id: dr.id,
+          title: dr.title,
+          description: dr.description,
+          category: dr.category,
+          subjectId: dr.subjectId ?? undefined,
+          targetBatchId: dr.targetBatchId ?? undefined,
+          deadline: dr.deadline,
+          allowedFormats: dr.allowedFormats,
+          maxSizeMb: dr.maxSizeMb,
+          createdBy: dr.createdBy,
+          createdAt: dr.createdAt,
         })),
+        documentSubmissions: docSubsRaw.map((ds) => ({
+          id: ds.id,
+          requestId: ds.documentRequestId,
+          studentId: ds.studentId,
+          fileName: ds.fileName,
+          fileSizeKb: ds.fileSizeKb ?? 0,
+          submittedAt: ds.submittedAt,
+          status: (toUiStatus(ds.status) as 'Submitted' | 'Approved' | 'Rejected') || 'Submitted',
+          remarks: ds.remarks ?? undefined,
+          allowResubmit: false,
+        })),
+        studentRequests: requestsRaw.map((r) => {
+          const rExtra = r as { currentSubjectId?: string | null };
+          return {
+            id: r.id,
+            studentId: r.studentId,
+            type: r.type === 'CONDONATION' ? 'Condonation' : 'Elective Change',
+            examId: r.examId ?? undefined,
+            currentSubjectId: rExtra.currentSubjectId ?? undefined,
+            requestedSubjectId: r.subjectId ?? undefined,
+            reason: r.reason,
+            status: toUiStatus(r.status) as 'Pending' | 'Approved' | 'Rejected',
+            submittedAt: r.submittedAt.slice(0, 10),
+          };
+        }),
         certificates: certsRaw.map((c) => ({
           id: c.id,
           studentId: c.studentId,
@@ -898,6 +1094,20 @@ export default function AdminDashboardPage() {
           source: (c.source as 'Template' | 'Uploaded') ?? 'Template',
           fileName: c.fileName,
           signedUrl: c.signedUrl ?? undefined,
+        })),
+        feeStructures: feeStructsRaw.map((fs): FeeStructure => ({
+          id: fs.id,
+          name: fs.name,
+          category: (toUiStatus(fs.category) as FeeStructure['category']) ?? 'Semester Fee',
+          academicYearId: fs.academicYearId,
+          courseId: fs.courseId,
+          branchId: fs.branchId,
+          semesterId: fs.semesterId,
+          amount: Math.round(fs.amountPaise / 100),
+          dueDate: fs.dueDate,
+          description: '',
+          version: fs.version ?? '1.0',
+          status: 'Active',
         })),
         studentFeeRecords: feesRaw.map((f) => ({
           id: f.id,
@@ -920,14 +1130,14 @@ export default function AdminDashboardPage() {
           name: u.name,
           role: (u.role === 'COLLEGE_ADMIN' || u.role === 'SUPER_ADMIN'
             ? 'admin'
-            : u.role === 'EXAMINATION'
+            : u.role === 'EXAMINATION' || u.role === 'EXAM_ADMIN'
             ? 'exam'
             : u.role === 'ACCOUNTS'
             ? 'accounts'
             : u.role === 'FACULTY'
             ? 'faculty'
             : 'student') as Role,
-          password: '',
+          password: u.role,
           refId: u.id,
           active: u.active,
           permissions: u.permissions ?? [],
@@ -943,6 +1153,58 @@ export default function AdminDashboardPage() {
           createdAt: n.createdAt.slice(0, 16).replace('T', ' '),
           readBy: n.read && currentUser ? [currentUser.id] : [],
         })),
+        notificationDeliveries: hydratedDeliveries,
+        examRegistrations: hydratedExams.flatMap((h) =>
+          h.regs.map((r) => ({
+            id: r.id,
+            examId: h.examId,
+            studentId: r.studentId,
+            applicationNo: r.applicationNo,
+            subjectIds: [],
+            feePaid: r.feePaid,
+            registeredAt: '',
+            status: (r.status === 'CONFIRMED' ? 'Confirmed' : 'Pending Payment') as 'Confirmed' | 'Pending Payment',
+          })),
+        ),
+        eligibilityRecords: hydratedExams.flatMap((h) =>
+          h.eligs.map((el) => ({
+            id: el.id,
+            examId: h.examId,
+            studentId: el.studentId,
+            subjectId: el.subjectId,
+            attendedClasses: el.attendedClasses ?? 0,
+            conductedClasses: el.conductedClasses ?? 0,
+            attendancePct: el.attendancePct,
+            requiredPct: el.requiredPct ?? 75,
+            outstandingFeeAmount: Math.round((el.outstandingFeePaise ?? 0) / 100),
+            feeCleared: el.feeCleared,
+            status: (toUiStatus(el.status) as 'Eligible' | 'Approved Override') || 'Eligible',
+            reasonCode: el.reasonCode ?? '',
+            condonationStatus: (toUiStatus(el.condonationStatus) as 'None' | 'Requested' | 'Approved & Paid' | 'Rejected') || 'None',
+            evaluatedAt: '',
+          })),
+        ),
+        timetableSlots: hydratedExams.flatMap((h) =>
+          h.slots.map((sl) => ({
+            id: sl.id,
+            examId: h.examId,
+            subjectId: sl.subjectId,
+            date: sl.date,
+            shift: sl.shift as 'Morning (09:30 - 12:30)',
+            approved: sl.approved,
+          })),
+        ),
+        seatingAllocations: hydratedExams.flatMap((h) =>
+          h.seatings.map((st) => ({
+            id: st.id,
+            examId: h.examId,
+            slotId: st.slotId,
+            roomId: st.roomId,
+            studentId: st.studentId,
+            seatNumber: st.seatNumber,
+            approved: st.approved,
+          })),
+        ),
         auditLogs: auditsRaw.map((a): AuditLog => ({
           id: a.id,
           timestamp: a.timestamp.slice(0, 16).replace('T', ' '),
@@ -974,6 +1236,7 @@ export default function AdminDashboardPage() {
         })),
       });
 
+      setInstName(nextSettings.institutionName);
       setMinAtt(nextSettings.minAttendancePct);
       setCondPct(nextSettings.condonationThresholdPct);
       setRounding(nextSettings.roundingMethod);
@@ -988,6 +1251,7 @@ export default function AdminDashboardPage() {
       setCondFeeAmt(nextSettings.condonationFeeAmount ?? 1500);
       setRevalFeeAmt(nextSettings.revaluationFeeAmount ?? 1500);
       setRevalWindowDays(nextSettings.revaluationWindowDays ?? 7);
+      setRevalDiffThreshold(nextSettings.revaluationDiffThreshold ?? 5);
       setChannelCfg(nextSettings.notificationChannels ?? { IN_APP: true, EMAIL: false, SMS: false, PUSH: false });
       setBandsText(JSON.stringify(nextSettings.gradeBands ?? DEFAULT_GRADE_BANDS, null, 2));
 
@@ -999,68 +1263,57 @@ export default function AdminDashboardPage() {
         setCfgNextSeq(rollCfgRaw[0].nextSequence);
         setCfgSuffix(rollCfgRaw[0].suffix ?? '');
       }
+
+      const defaultBranch = master?.branches[0]?.id ?? '';
+      const defaultStu = normStudents[0]?.id ?? '';
+      const defaultSem = master?.semesters[0]?.id ?? '';
+      const defaultSem5 = (master?.semesters.find((s) => s.number === 5) ?? master?.semesters[0])?.id ?? '';
+      const defaultBatch = batches[0]?.id ?? '';
+      const defaultDept = depts[0]?.id ?? '';
+      const defaultElecSem = normCurrSemesters.find((cs) => cs.hasElectives)?.id ?? '';
+      const defaultElecGrp = normElectiveGroups[0]?.id ?? '';
+      const defaultElecSub = (master?.subjects.find((s) => s.isElective) ?? master?.subjects[0])?.id ?? '';
+      const defaultSub = master?.subjects[0]?.id ?? '';
+      const defaultFac = facultyRaw[0]?.id ?? '';
+      const defaultVer = normVersions[0]?.id ?? '';
+
+      setNewStuBranchId((p) => p || defaultBranch);
+      setNewSubBranchId((p) => p || defaultBranch);
+      setFeeStructBranchId((p) => p || defaultBranch);
+      setFeeStructSemId((p) => p || defaultSem);
+      setMasterDeptId((p) => p || defaultDept);
+      setMasterCourseId((p) => p || (master?.courses[0]?.id ?? ''));
+      setMasterBranchId((p) => p || defaultBranch);
+      setMasterSemId((p) => p || defaultSem);
+      setMasterAyId((p) => p || (master?.academicYears[0]?.id ?? ''));
+      setEnrolStuId((p) => p || defaultStu);
+      setEnrolSemId((p) => p || defaultSem);
+      setEnrolBatchId((p) => p || defaultBatch);
+      setCertStudentId((p) => p || defaultStu);
+      setNewFacDeptId((p) => p || defaultDept);
+      setNewSubSemId((p) => p || defaultSem5);
+      setNewGrpCurSemId((p) => p || defaultElecSem);
+      setNewOptGroupId((p) => p || defaultElecGrp);
+      setNewOptSubId((p) => p || defaultElecSub);
+      setNewOptFacId((p) => p || defaultFac);
+      setAllocFacId((p) => p || defaultFac);
+      setAllocSubId((p) => p || defaultSub);
+      setAllocBatchId((p) => p || defaultBatch);
+      setTtVersionId((p) => p || defaultVer);
+      setTtBatchId((p) => p || defaultBatch);
+      setTtSubId((p) => p || defaultSub);
+      setTtFacId((p) => p || defaultFac);
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'Unable to load admin workspace from backend.');
     }
-  }, [currentUser]);
+  }, [currentUser, stuPage]);
 
   useEffect(() => {
-    void reloadAdminData();
+    const id = window.setTimeout(() => {
+      void reloadAdminData();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [reloadAdminData]);
-
-  useEffect(() => {
-    if (!newStuBranchId && state.branches[0]) setNewStuBranchId(state.branches[0].id);
-    if (!enrolStuId && state.students[0]) setEnrolStuId(state.students[0].id);
-    if (!enrolSemId && state.semesters[0]) setEnrolSemId(state.semesters[0].id);
-    if (!enrolBatchId && state.batches[0]) setEnrolBatchId(state.batches[0].id);
-    if (!certStudentId && state.students[0]) setCertStudentId(state.students[0].id);
-    if (!newFacDeptId && state.departments[0]) setNewFacDeptId(state.departments[0].id);
-    if (!newSubSemId && (state.semesters.find((s) => s.number === 5) ?? state.semesters[0])) {
-      setNewSubSemId((state.semesters.find((s) => s.number === 5) ?? state.semesters[0]).id);
-    }
-    const elecSem = (state.curriculumSemesters ?? []).find((cs) => cs.hasElectives);
-    if (!newGrpCurSemId && elecSem) setNewGrpCurSemId(elecSem.id);
-    if (!newOptGroupId && (state.electiveGroups ?? [])[0]) setNewOptGroupId((state.electiveGroups ?? [])[0].id);
-    const elecSub = state.subjects.find((s) => s.isElective) ?? state.subjects[0];
-    if (!newOptSubId && elecSub) setNewOptSubId(elecSub.id);
-    if (!newOptFacId && state.faculty[0]) setNewOptFacId(state.faculty[0].id);
-    if (!allocFacId && state.faculty[0]) setAllocFacId(state.faculty[0].id);
-    if (!allocSubId && state.subjects[0]) setAllocSubId(state.subjects[0].id);
-    if (!allocBatchId && state.batches[0]) setAllocBatchId(state.batches[0].id);
-    if (!ttVersionId && state.classTimetableVersions[0]) setTtVersionId(state.classTimetableVersions[0].id);
-    if (!ttBatchId && state.batches[0]) setTtBatchId(state.batches[0].id);
-    if (!ttSubId && state.subjects[0]) setTtSubId(state.subjects[0].id);
-    if (!ttFacId && state.faculty[0]) setTtFacId(state.faculty[0].id);
-  }, [
-    state.branches,
-    state.students,
-    state.semesters,
-    state.batches,
-    state.departments,
-    state.curriculumSemesters,
-    state.electiveGroups,
-    state.subjects,
-    state.faculty,
-    state.classTimetableVersions,
-    newStuBranchId,
-    enrolStuId,
-    enrolSemId,
-    enrolBatchId,
-    certStudentId,
-    newFacDeptId,
-    newSubSemId,
-    newGrpCurSemId,
-    newOptGroupId,
-    newOptSubId,
-    newOptFacId,
-    allocFacId,
-    allocSubId,
-    allocBatchId,
-    ttVersionId,
-    ttBatchId,
-    ttSubId,
-    ttFacId,
-  ]);
 
   const handlePublishCircular = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1113,33 +1366,11 @@ export default function AdminDashboardPage() {
 
   const pendingCorrections = state.attendanceCorrections.filter((c) => c.status === 'Pending');
   const pendingRequests = state.studentRequests.filter((r) => r.status === 'Pending');
+  const pendingElectiveReqs = (state.electiveChangeRequests ?? []).filter((r) => r.status === 'Pending');
+  const pendingDocsCount = (state.documentSubmissions ?? []).filter((d) => d.status === 'Submitted').length;
+  const escalatedQueriesCount = adminQueries.filter((q) => q.status === 'ESCALATED').length;
+  const totalPendingApprovalsCount = pendingRequests.length + pendingElectiveReqs.length + pendingFeeExtCount + pendingDocsCount + escalatedQueriesCount;
   const pendingTtRequests = (state.timetableChangeRequests ?? []).filter((r) => r.status === 'Pending');
-
-  // PRD §5 report lookups
-  const deptName = (id: string) => state.departments.find((d) => d.id === id)?.name ?? id;
-  const courseName = (id: string) => state.courses.find((c) => c.id === id)?.name ?? id;
-  const branchLabel = (id: string) => {
-    const b = state.branches.find((x) => x.id === id);
-    return b ? `${b.code} — ${b.name}` : id;
-  };
-  const semesterLabel = (id: string) => state.semesters.find((s) => s.id === id)?.label ?? id;
-  const batchLabel = (id: string) => state.batches.find((b) => b.id === id)?.name ?? id;
-  const subjectLabel = (id: string) => {
-    const s = state.subjects.find((x) => x.id === id);
-    return s ? `${s.code} — ${s.name}` : id;
-  };
-  const facultyName = (id: string) => state.faculty.find((f) => f.id === id)?.name ?? id;
-  const studentRoll = (id: string) => state.students.find((s) => s.id === id)?.rollNumber ?? id;
-  const studentName = (id: string) => state.students.find((s) => s.id === id)?.name ?? id;
-  const examLabel = (id: string) => state.examinations.find((e) => e.id === id)?.name ?? id;
-  const roomLabel = (id: string) => {
-    const r = state.examRooms.find((x) => x.id === id);
-    return r ? `${r.building} ${r.roomNumber}` : id;
-  };
-  const slotLabel = (id: string) => {
-    const s = state.timetableSlots.find((x) => x.id === id);
-    return s ? `${s.date} · ${s.shift}` : id;
-  };
 
   const navItems: NavItem[] = [
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
@@ -1152,7 +1383,7 @@ export default function AdminDashboardPage() {
     { id: 'assignments', label: 'Assignment Oversight', icon: <FileCheck2 className="h-4 w-4" />, badge: assignmentOverview.length },
     { id: 'allocations', label: 'Faculty Allocation', icon: <UserCheck className="h-4 w-4" /> },
     { id: 'attendance', label: 'Attendance Monitoring', icon: <ClipboardCheck className="h-4 w-4" />, badge: pendingCorrections.length },
-    { id: 'requests', label: 'Student Requests', icon: <Inbox className="h-4 w-4" />, badge: pendingRequests.length },
+    { id: 'requests', label: 'Student Requests', icon: <Inbox className="h-4 w-4" />, badge: totalPendingApprovalsCount },
     { id: 'fees', label: 'Fee Oversight', icon: <CreditCard className="h-4 w-4" /> },
     { id: 'results', label: 'Result Verification', icon: <CheckCircle2 className="h-4 w-4" /> },
     { id: 'reports', label: 'Reports', icon: <BarChart3 className="h-4 w-4" /> },
@@ -1420,6 +1651,8 @@ export default function AdminDashboardPage() {
       await updateStudentAdminApi(stu.id, {
         name: editStuName.trim(),
         mobile: editStuMobile.trim(),
+        ...(editStuEmail.trim() ? { institutionalEmail: editStuEmail.trim().toLowerCase() } : {}),
+        ...(editStuGuardian.trim() ? { guardianName: editStuGuardian.trim() } : {}),
         branchId: editStuBranchId,
         courseId: nextBranch?.courseId ?? stu.courseId,
         departmentId: nextBranch?.departmentId ?? stu.departmentId,
@@ -1457,8 +1690,8 @@ export default function AdminDashboardPage() {
     e.preventDefault();
     const st = state.students.find((s) => s.id === certStudentId);
     if (!st || !certTitle.trim()) return;
-    if (certMethod === 'Uploaded' && !certFileName.trim()) {
-      setToast('Provide the certificate PDF/image filename when uploading an existing certificate.');
+    if (certMethod === 'Uploaded' && (!certFileName.trim() || !certFileBase64)) {
+      setToast('Select a real certificate PDF/PNG/JPG file to upload.');
       return;
     }
     try {
@@ -1467,8 +1700,13 @@ export default function AdminDashboardPage() {
         title: certTitle.trim(),
         type: 'Official',
         source: certMethod,
+        ...(certMethod === 'Uploaded'
+          ? { fileName: certFileName.trim(), mimeType: certFileMime || 'application/pdf', contentBase64: certFileBase64 }
+          : {}),
       });
       setCertFileName('');
+      setCertFileMime('');
+      setCertFileBase64('');
       await reloadAdminData();
       setToast(`Issued certificate ${created.certificateNo} (${created.fileName}) for ${st.name}.`);
     } catch (err) {
@@ -1536,14 +1774,20 @@ export default function AdminDashboardPage() {
   const totalOutstandingFees = state.studentFeeRecords.reduce((a, f) => a + f.outstandingAmount, 0);
 
   return (
-    <DashboardShell role="admin" navItems={navItems} activeTab={tab} onSelectTab={setTab}>
+    <DashboardShell
+      role="admin"
+      navItems={navItems}
+      activeTab={tab}
+      onSelectTab={setTab}
+      institutionName={state.settings.institutionName}
+      academicYear={state.settings.academicYear}
+    >
       <Toast message={toast} onClear={() => setToast(null)} />
 
       {/* ACADEMIC CALENDAR & EXAM OVERSIGHT */}
       {tab === 'calendar' && (
         <div className="space-y-6">
           <AdminCalendarOversightPanel onToast={setToast} />
-          <AdminResultApprovalPanel onToast={setToast} />
         </div>
       )}
 
@@ -1585,9 +1829,9 @@ export default function AdminDashboardPage() {
             <StatCard
               tag="Approvals"
               label="Pending Requests"
-              value={pendingCorrections.length + pendingRequests.length}
-              subtext={`${pendingCorrections.length} corrections · ${pendingRequests.length} requests`}
-              progress={pendingCorrections.length + pendingRequests.length === 0 ? 100 : 45}
+              value={pendingCorrections.length + totalPendingApprovalsCount}
+              subtext={`${pendingCorrections.length} corrections · ${totalPendingApprovalsCount} requests/escalations`}
+              progress={pendingCorrections.length + totalPendingApprovalsCount === 0 ? 100 : 45}
               icon={<Inbox className="h-5 w-5" />}
               accent="cyan"
               onClick={() => setTab('requests')}
@@ -1623,7 +1867,7 @@ export default function AdminDashboardPage() {
                 <div className="flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3">
                   <div>
                     <p className="font-bold text-amber-900">Pending Approvals</p>
-                    <p className="text-amber-700">{pendingRequests.length} student req(s) · {pendingCorrections.length} correction(s)</p>
+                    <p className="text-amber-700">{totalPendingApprovalsCount} student req(s)/escalations · {pendingCorrections.length} correction(s)</p>
                   </div>
                   <button type="button" onClick={() => setTab('requests')} className="rounded-lg bg-[#FFA800] px-3 py-1.5 font-semibold text-white">Queue</button>
                 </div>
@@ -1656,7 +1900,7 @@ export default function AdminDashboardPage() {
                   setToast(err instanceof Error ? err.message : 'Unable to mark notification read.');
                 }
               }}
-              onViewAll={() => setTab('settings')}
+              onViewAll={() => setTab('calendar')}
             />
           </div>
 
@@ -1921,6 +2165,22 @@ export default function AdminDashboardPage() {
                                 setEditStuBranchId(s.branchId);
                                 setEditStuSemId(s.semesterId);
                                 setEditStuBatchId(s.batchId);
+                                setInspectStatusHistory([]);
+                                void apiRequest<{ statusHistory?: Array<{ id: string; previousStatus: string; newStatus: string; effectiveDate?: string; reason: string; changedBy: string; changedAt: string }> }>(`/students/${s.id}`)
+                                  .then((detail) => {
+                                    setInspectStatusHistory(
+                                      (detail.statusHistory ?? []).map((sh) => ({
+                                        id: sh.id,
+                                        previousStatus: toUiStatus(sh.previousStatus) as StudentLifecycleStatus,
+                                        newStatus: toUiStatus(sh.newStatus) as StudentLifecycleStatus,
+                                        effectiveDate: sh.effectiveDate ?? '',
+                                        reason: sh.reason,
+                                        changedBy: sh.changedBy,
+                                        changedAt: String(sh.changedAt).slice(0, 10),
+                                      })),
+                                    );
+                                  })
+                                  .catch(() => {});
                               }}
                               className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-[#0052CC] hover:bg-blue-50"
                             >
@@ -1932,6 +2192,29 @@ export default function AdminDashboardPage() {
                     })}
                 </tbody>
               </TableWrap>
+              <div className="mt-3 flex items-center justify-between text-xs text-slate-600">
+                <span>
+                  Showing page {stuPage} · Loaded {state.students.length} of {Math.max(stuTotal, state.students.length)} total student(s)
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={stuPage <= 1}
+                    onClick={() => setStuPage((p) => Math.max(1, p - 1))}
+                    className="rounded border border-slate-300 px-2.5 py-1 font-semibold hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    disabled={stuPage * 200 >= stuTotal}
+                    onClick={() => setStuPage((p) => p + 1)}
+                    className="rounded border border-slate-300 px-2.5 py-1 font-semibold hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
             </Card>
           )}
 
@@ -2275,7 +2558,26 @@ export default function AdminDashboardPage() {
                 </select>
                 <input value={certTitle} onChange={(e) => setCertTitle(e.target.value)} placeholder="Certificate Title" className="rounded-lg border border-slate-300 px-3 py-2" />
                 {certMethod === 'Uploaded' ? (
-                  <input value={certFileName} onChange={(e) => setCertFileName(e.target.value)} placeholder="Uploaded File Name (e.g. bonafide_signed.pdf)" className="rounded-lg border border-slate-300 px-3 py-2" />
+                  <div className="flex flex-col gap-1">
+                    <input
+                      type="file"
+                      accept=".pdf,.png,.jpg,.jpeg"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        try {
+                          const base64 = await fileToBase64(file);
+                          setCertFileName(file.name);
+                          setCertFileMime(file.type || 'application/pdf');
+                          setCertFileBase64(base64);
+                        } catch {
+                          setToast('Failed to read selected certificate file.');
+                        }
+                      }}
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5"
+                    />
+                    {certFileName && <span className="text-[11px] text-emerald-700">Ready to upload: {certFileName}</span>}
+                  </div>
                 ) : (
                   <div className="flex items-center px-3 text-slate-500">Auto-assigns unique certificate number</div>
                 )}
@@ -2492,6 +2794,89 @@ export default function AdminDashboardPage() {
             </TableWrap>
           </Card>
 
+          <Card title="Academic Master Configuration (Years, Courses, Branches, Semesters, Batches & Centres)" topAccent="cyan">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                try {
+                  if (masterEntityType === 'ACADEMIC_YEAR') {
+                    await createAcademicYearApi({ label: masterName.trim(), isCurrent: masterExtra === 'true' });
+                  } else if (masterEntityType === 'COURSE') {
+                    await createCourseApi({ code: masterCode.trim().toUpperCase(), name: masterName.trim(), departmentId: masterDeptId });
+                  } else if (masterEntityType === 'BRANCH') {
+                    await createBranchApi({ code: masterCode.trim().toUpperCase(), name: masterName.trim(), courseId: masterCourseId, departmentId: masterDeptId });
+                  } else if (masterEntityType === 'SEMESTER') {
+                    await createSemesterApi({ number: Math.max(1, Number(masterCode) || 1), label: masterName.trim() });
+                  } else if (masterEntityType === 'BATCH') {
+                    await createBatchApi({ name: masterName.trim(), branchId: masterBranchId, semesterId: masterSemId, academicYearId: masterAyId });
+                  } else {
+                    await createExamCentreApi({ code: masterCode.trim().toUpperCase(), name: masterName.trim(), address: masterExtra.trim() || 'Main Campus', city: 'Gurugram' });
+                  }
+                  setMasterCode('');
+                  setMasterName('');
+                  setMasterExtra('');
+                  await reloadAdminData();
+                  setToast(`Created ${masterEntityType.replace('_', ' ')} in PostgreSQL.`);
+                } catch (err) {
+                  setToast(err instanceof Error ? err.message : 'Failed to create master record.');
+                }
+              }}
+              className="flex flex-wrap items-center gap-2 text-xs"
+            >
+              <select value={masterEntityType} onChange={(e) => setMasterEntityType(e.target.value as typeof masterEntityType)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-semibold">
+                <option value="ACADEMIC_YEAR">Academic Year</option>
+                <option value="COURSE">Course</option>
+                <option value="BRANCH">Branch</option>
+                <option value="SEMESTER">Semester</option>
+                <option value="BATCH">Batch</option>
+                <option value="EXAM_CENTRE">Exam Centre</option>
+              </select>
+              {(masterEntityType === 'COURSE' || masterEntityType === 'BRANCH' || masterEntityType === 'SEMESTER' || masterEntityType === 'EXAM_CENTRE') && (
+                <input
+                  required
+                  value={masterCode}
+                  onChange={(e) => setMasterCode(e.target.value)}
+                  placeholder={masterEntityType === 'SEMESTER' ? 'Sem No (e.g. 9)' : 'Code (e.g. BTECH)'}
+                  className="w-32 rounded-lg border border-slate-300 px-3 py-2"
+                />
+              )}
+              <input
+                required
+                value={masterName}
+                onChange={(e) => setMasterName(e.target.value)}
+                placeholder={masterEntityType === 'ACADEMIC_YEAR' ? 'Label (e.g. 2027-2028)' : 'Name / Label'}
+                className="min-w-[180px] flex-1 rounded-lg border border-slate-300 px-3 py-2"
+              />
+              {(masterEntityType === 'COURSE' || masterEntityType === 'BRANCH') && (
+                <select value={masterDeptId} onChange={(e) => setMasterDeptId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  {state.departments.map((d) => <option key={d.id} value={d.id}>{d.code} — {d.name}</option>)}
+                </select>
+              )}
+              {masterEntityType === 'BRANCH' && (
+                <select value={masterCourseId} onChange={(e) => setMasterCourseId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  {state.courses.map((c) => <option key={c.id} value={c.id}>{c.code} — {c.name}</option>)}
+                </select>
+              )}
+              {masterEntityType === 'BATCH' && (
+                <>
+                  <select value={masterAyId} onChange={(e) => setMasterAyId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    {state.academicYears.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+                  </select>
+                  <select value={masterBranchId} onChange={(e) => setMasterBranchId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    {state.branches.map((b) => <option key={b.id} value={b.id}>{b.code}</option>)}
+                  </select>
+                  <select value={masterSemId} onChange={(e) => setMasterSemId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    {state.semesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                  </select>
+                </>
+              )}
+              {masterEntityType === 'EXAM_CENTRE' && (
+                <input value={masterExtra} onChange={(e) => setMasterExtra(e.target.value)} placeholder="Address" className="min-w-[160px] rounded-lg border border-slate-300 px-3 py-2" />
+              )}
+              <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">Create Master Record</button>
+            </form>
+          </Card>
+
           <Card title="Add Subject or Elective" subtitle="Electives are restricted to semesters configured for Elective structure (Semesters 5–7)." topAccent="blue">
             <form
               onSubmit={async (e) => {
@@ -2502,7 +2887,7 @@ export default function AdminDashboardPage() {
                   setToast(`Semester ${curSem.semesterNumber} is configured as ${curSem.structureType}. Electives are only permitted in Semesters 5–7.`);
                   return;
                 }
-                const targetBranch = state.branches[0];
+                const targetBranch = state.branches.find((b) => b.id === newSubBranchId) ?? state.branches[0];
                 if (!targetBranch || !newSubSemId) {
                   setToast('Configure branches and semesters first.');
                   return;
@@ -2511,11 +2896,11 @@ export default function AdminDashboardPage() {
                   await createSubjectApi({
                     code: newSubCode.trim().toUpperCase(),
                     name: newSubName.trim(),
-                    credits: 3,
+                    credits: Math.max(1, Number(newSubCredits) || 3),
                     branchId: targetBranch.id,
                     semesterId: newSubSemId,
                     isElective: newSubElective,
-                    maxMarks: 100,
+                    maxMarks: Math.max(10, Number(newSubMaxMarks) || 100),
                   });
                   setNewSubCode('');
                   setNewSubName('');
@@ -2527,13 +2912,20 @@ export default function AdminDashboardPage() {
               }}
               className="flex flex-wrap items-center gap-3"
             >
-              <input value={newSubCode} onChange={(e) => setNewSubCode(e.target.value)} placeholder="Code (e.g. CS507E)" className="rounded-lg border border-slate-300 px-3 py-2 text-xs w-36" />
-              <input value={newSubName} onChange={(e) => setNewSubName(e.target.value)} placeholder="Subject Name" className="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+              <input value={newSubCode} onChange={(e) => setNewSubCode(e.target.value)} placeholder="Code (e.g. CS507E)" className="rounded-lg border border-slate-300 px-3 py-2 text-xs w-32" />
+              <input value={newSubName} onChange={(e) => setNewSubName(e.target.value)} placeholder="Subject Name" className="flex-1 min-w-[180px] rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+              <select value={newSubBranchId} onChange={(e) => setNewSubBranchId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs">
+                {state.branches.map((b) => (
+                  <option key={b.id} value={b.id}>{b.code}</option>
+                ))}
+              </select>
               <select value={newSubSemId} onChange={(e) => setNewSubSemId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs">
                 {state.semesters.map((s) => (
                   <option key={s.id} value={s.id}>{s.label}</option>
                 ))}
               </select>
+              <input type="number" min={1} max={10} value={newSubCredits} onChange={(e) => setNewSubCredits(Number(e.target.value))} title="Credits" className="w-16 rounded-lg border border-slate-300 px-2 py-2 text-xs" />
+              <input type="number" min={10} max={500} value={newSubMaxMarks} onChange={(e) => setNewSubMaxMarks(Number(e.target.value))} title="Max Marks" className="w-20 rounded-lg border border-slate-300 px-2 py-2 text-xs" />
               <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={newSubElective} onChange={(e) => setNewSubElective(e.target.checked)} /> Elective</label>
               <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">Add Subject</button>
             </form>
@@ -2685,55 +3077,10 @@ export default function AdminDashboardPage() {
                 })}
               </div>
 
-              {(state.electiveChangeRequests ?? []).filter((r) => r.status === 'Pending').length > 0 && (
-                <div className="space-y-2 pt-2 border-t border-slate-100">
-                  <p className="text-xs font-bold text-slate-800">Pending Elective Change Requests</p>
-                  {(state.electiveChangeRequests ?? [])
-                    .filter((r) => r.status === 'Pending')
-                    .map((r) => {
-                      const stu = state.students.find((s) => s.id === r.studentId);
-                      const cur = state.subjects.find((s) => s.id === r.currentSubjectId);
-                      const req = state.subjects.find((s) => s.id === r.requestedSubjectId);
-                      return (
-                        <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs">
-                          <span>
-                            <strong>{stu?.rollNumber} ({stu?.name})</strong>: {cur?.code} → <strong>{req?.code}</strong> ({r.reason})
-                          </span>
-                          <div className="flex gap-2">
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                try {
-                                  await reviewElectiveChangeApi(r.id, { approve: true });
-                                  await reloadAdminData();
-                                  setToast('Approved elective change request.');
-                                } catch (err) {
-                                  setToast(err instanceof Error ? err.message : 'Failed to approve elective change.');
-                                }
-                              }}
-                              className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white"
-                            >
-                              Approve
-                            </button>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                try {
-                                  await reviewElectiveChangeApi(r.id, { approve: false });
-                                  await reloadAdminData();
-                                  setToast('Rejected elective change request.');
-                                } catch (err) {
-                                  setToast(err instanceof Error ? err.message : 'Failed to reject elective change.');
-                                }
-                              }}
-                              className="rounded bg-rose-600 px-2.5 py-1 font-semibold text-white"
-                            >
-                              Reject
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
+              {pendingElectiveReqs.length > 0 && (
+                <div className="flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs">
+                  <span><strong>{pendingElectiveReqs.length}</strong> pending elective change request(s) awaiting review.</span>
+                  <button type="button" onClick={() => setTab('requests')} className="rounded bg-[#0061F2] px-2.5 py-1 font-semibold text-white">Open Request Queue</button>
                 </div>
               )}
             </div>
@@ -2906,11 +3253,63 @@ export default function AdminDashboardPage() {
                 {state.examRooms.map((r) => (
                   <tr key={r.id}>
                     <td className="px-4 py-2 font-mono font-semibold">{r.roomNumber}</td>
-                    <td className="px-4 py-2">{r.building} · {r.floor ?? 'Floor 1'}</td>
-                    <td className="px-4 py-2">{r.rowsCount ?? 5} rows × {r.columnsCount ?? 6} cols</td>
-                    <td className="px-4 py-2 text-right font-semibold">{r.capacity}</td>
+                    <td className="px-4 py-2">
+                      {editRoomId === r.id ? (
+                        <input value={editRoomFloor} onChange={(e) => setEditRoomFloor(e.target.value)} className="w-24 rounded border border-slate-300 px-2 py-0.5 text-xs" />
+                      ) : (
+                        `${r.building} · ${r.floor ?? 'Floor 1'}`
+                      )}
+                    </td>
+                    <td className="px-4 py-2">
+                      {editRoomId === r.id ? (
+                        <div className="inline-flex items-center gap-1">
+                          <input type="number" min={1} max={15} value={editRoomRows} onChange={(e) => setEditRoomRows(Number(e.target.value))} className="w-12 rounded border border-slate-300 px-1 py-0.5" />
+                          <span>×</span>
+                          <input type="number" min={1} max={15} value={editRoomCols} onChange={(e) => setEditRoomCols(Number(e.target.value))} className="w-12 rounded border border-slate-300 px-1 py-0.5" />
+                        </div>
+                      ) : (
+                        `${r.rowsCount ?? 5} rows × ${r.columnsCount ?? 6} cols`
+                      )}
+                    </td>
+                    <td className="px-4 py-2 text-right font-semibold">{editRoomId === r.id ? editRoomRows * editRoomCols : r.capacity}</td>
                     <td className="px-4 py-2"><Badge tone={r.status === 'Available' ? 'green' : 'red'}>{r.status}</Badge></td>
-                    <td className="px-4 py-2 text-right">
+                    <td className="px-4 py-2 text-right space-x-1.5">
+                      {editRoomId === r.id ? (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await updateExamRoomApi(r.id, {
+                                floor: editRoomFloor || r.floor || 'Floor 1',
+                                rowsCount: editRoomRows,
+                                columnsCount: editRoomCols,
+                                capacity: editRoomRows * editRoomCols,
+                              });
+                              setEditRoomId(null);
+                              await reloadAdminData();
+                              setToast(`Updated geometry for room ${r.roomNumber}.`);
+                            } catch (err) {
+                              setToast(err instanceof Error ? err.message : 'Failed to update room geometry.');
+                            }
+                          }}
+                          className="rounded bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white"
+                        >
+                          Save
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditRoomId(r.id);
+                            setEditRoomFloor(r.floor ?? 'Floor 1');
+                            setEditRoomRows(r.rowsCount ?? 5);
+                            setEditRoomCols(r.columnsCount ?? 6);
+                          }}
+                          className="rounded border border-slate-300 px-2 py-1 text-[11px] font-semibold hover:bg-slate-50"
+                        >
+                          Edit Geometry
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={async () => {
@@ -2968,8 +3367,8 @@ export default function AdminDashboardPage() {
               branchId: branch.id,
               semesterId: batch.semesterId,
               batchId: batch.id,
-              effectiveFrom: '2026-07-01',
-              effectiveTo: '2026-12-20',
+              effectiveFrom: ttEffectiveFrom || '2026-07-01',
+              effectiveTo: ttEffectiveTo || '2026-12-20',
               creationMethod: method,
             });
             if (method === 'AUTO_GENERATED') {
@@ -3097,7 +3496,7 @@ export default function AdminDashboardPage() {
                           Approve Schedule
                         </button>
                       )}
-                      {(activeVer.status === 'Approved' || activeVer.status === 'Draft') && (
+                      {activeVer.status === 'Approved' && (
                         <button type="button" onClick={() => handleVersionTransition('Published')} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700">
                           Publish Timetable
                         </button>
@@ -3107,6 +3506,8 @@ export default function AdminDashboardPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <input type="date" value={ttEffectiveFrom} onChange={(e) => setTtEffectiveFrom(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1 text-xs" title="Effective From" />
+                  <input type="date" value={ttEffectiveTo} onChange={(e) => setTtEffectiveTo(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1 text-xs" title="Effective To" />
                   <select value={ttBatchId} onChange={(e) => setTtBatchId(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs">
                     {state.batches.map((b) => (
                       <option key={b.id} value={b.id}>{b.name}</option>
@@ -3260,6 +3661,45 @@ export default function AdminDashboardPage() {
                   </tbody>
                 </TableWrap>
               </div>
+            </Card>
+
+            <Card className="p-5">
+              <SectionHeader
+                title="Bell Schedule & Timetable Periods"
+                description={`Configured periods (${state.timetablePeriods.length}) used when constructing weekly class schedules.`}
+              />
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newPeriodName.trim()) return;
+                  try {
+                    await createTimetablePeriodApi({
+                      periodNumber: Math.max(1, Number(newPeriodNo) || 1),
+                      name: newPeriodName.trim(),
+                      startTime: newPeriodStart,
+                      endTime: newPeriodEnd,
+                      periodType: newPeriodType,
+                    });
+                    setNewPeriodName('');
+                    setNewPeriodNo((n) => n + 1);
+                    await reloadAdminData();
+                    setToast('Bell timetable period saved to PostgreSQL.');
+                  } catch (err) {
+                    setToast(err instanceof Error ? err.message : 'Failed to create bell period.');
+                  }
+                }}
+                className="mt-3 grid grid-cols-2 sm:grid-cols-6 gap-2 text-xs"
+              >
+                <input type="number" min={1} max={15} value={newPeriodNo} onChange={(e) => setNewPeriodNo(Number(e.target.value))} placeholder="Period #" className="rounded-lg border border-slate-300 px-3 py-1.5" />
+                <input value={newPeriodName} onChange={(e) => setNewPeriodName(e.target.value)} placeholder="Label (e.g. Period 1)" className="rounded-lg border border-slate-300 px-3 py-1.5" />
+                <input type="time" value={newPeriodStart} onChange={(e) => setNewPeriodStart(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5" />
+                <input type="time" value={newPeriodEnd} onChange={(e) => setNewPeriodEnd(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5" />
+                <select value={newPeriodType} onChange={(e) => setNewPeriodType(e.target.value as 'CLASS' | 'BREAK')} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
+                  <option value="CLASS">CLASS</option>
+                  <option value="BREAK">BREAK</option>
+                </select>
+                <button type="submit" className="rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC]">+ Add Period</button>
+              </form>
             </Card>
 
             <Card className="p-5">
@@ -3659,14 +4099,14 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
-      {/* STUDENT REQUESTS */}
+      {/* STUDENT REQUESTS, DOCUMENTS & ESCALATED QUERIES */}
       {tab === 'requests' && (
         <div className="space-y-6">
-          <SectionHeader title="Student Requests & Approvals" description="Approving elective changes updates enrolment while preserving historical attendance on the original elective." />
+          <SectionHeader title="Student Requests, Documents & Escalations" description="Approve elective changes, fee extensions, condonation exceptions, student documents, and escalated queries." />
           <ExamAdminElectiveQueuePanel onToast={setToast} />
           <AdminFeeExtensionsPanel onToast={setToast} />
           {state.studentRequests.length === 0 ? (
-            <EmptyState title="No student requests" description="Elective change and exception requests appear here." />
+            <EmptyState title="No student requests" description="Condonation and general exception requests appear here." />
           ) : (
             <div className="space-y-3">
               {state.studentRequests.map((r) => {
@@ -3699,18 +4139,263 @@ export default function AdminDashboardPage() {
               })}
             </div>
           )}
+
+          <Card title="Document Requests & Student Submissions Verification" topAccent="blue" subtitle={`${state.documentRequests.length} request(s) · ${state.documentSubmissions.length} submission(s)`}>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!docReqTitle.trim() || !docReqDesc.trim()) return;
+                try {
+                  await createDocumentRequestApi({
+                    title: docReqTitle.trim(),
+                    description: docReqDesc.trim(),
+                    category: docReqCat,
+                    deadline: docReqDeadline,
+                    allowedFormats: 'pdf,jpg,png',
+                    maxSizeMb: 5,
+                    ...(docReqBatchId ? { targetBatchId: docReqBatchId } : {}),
+                  });
+                  setDocReqTitle('');
+                  setDocReqDesc('');
+                  await reloadAdminData();
+                  setToast('Document submission request published to students.');
+                } catch (err) {
+                  setToast(err instanceof Error ? err.message : 'Failed to create document request.');
+                }
+              }}
+              className="grid grid-cols-1 sm:grid-cols-5 gap-2 mb-4 text-xs"
+            >
+              <input required value={docReqTitle} onChange={(e) => setDocReqTitle(e.target.value)} placeholder="Request Title (e.g. Scholarship Verification)" className="rounded-lg border border-slate-300 px-3 py-1.5" />
+              <input required value={docReqDesc} onChange={(e) => setDocReqDesc(e.target.value)} placeholder="Description / instructions" className="rounded-lg border border-slate-300 px-3 py-1.5" />
+              <select value={docReqCat} onChange={(e) => setDocReqCat(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
+                <option value="Identity">Identity</option>
+                <option value="Academic">Academic</option>
+                <option value="Scholarship">Scholarship</option>
+                <option value="Medical">Medical</option>
+              </select>
+              <select value={docReqBatchId} onChange={(e) => setDocReqBatchId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
+                <option value="">All Batches</option>
+                {state.batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
+              <div className="flex gap-2">
+                <input type="date" value={docReqDeadline} onChange={(e) => setDocReqDeadline(e.target.value)} className="flex-1 rounded-lg border border-slate-300 px-2 py-1.5" />
+                <button type="submit" className="rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC]">Publish</button>
+              </div>
+            </form>
+            {state.documentSubmissions.length > 0 && (
+              <TableWrap>
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2">Student</th>
+                    <th className="px-4 py-2">Document File</th>
+                    <th className="px-4 py-2">Status</th>
+                    <th className="px-4 py-2 text-right">Review</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {state.documentSubmissions.map((ds) => {
+                    const st = state.students.find((s) => s.id === ds.studentId);
+                    return (
+                      <tr key={ds.id}>
+                        <td className="px-4 py-2 font-medium">{st?.rollNumber ?? ds.studentId} — {st?.name ?? ''}</td>
+                        <td className="px-4 py-2 font-mono">{ds.fileName}</td>
+                        <td className="px-4 py-2"><Badge tone={ds.status === 'Approved' ? 'green' : ds.status === 'Rejected' ? 'red' : 'amber'}>{ds.status}</Badge></td>
+                        <td className="px-4 py-2 text-right space-x-1.5">
+                          <input
+                            value={docReviewRemarks[ds.id] ?? ''}
+                            onChange={(e) => setDocReviewRemarks((p) => ({ ...p, [ds.id]: e.target.value }))}
+                            placeholder="Remarks..."
+                            className="rounded border border-slate-300 px-2 py-1 text-[11px]"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await reviewDocumentSubmissionApi(ds.id, { status: 'APPROVED', remarks: docReviewRemarks[ds.id] || 'Verified by Admin' });
+                                await reloadAdminData();
+                                setToast('Approved student document submission.');
+                              } catch (err) {
+                                setToast(err instanceof Error ? err.message : 'Failed to approve document.');
+                              }
+                            }}
+                            className="rounded bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await reviewDocumentSubmissionApi(ds.id, { status: 'REJECTED', remarks: docReviewRemarks[ds.id] || 'Rejected', allowResubmit: true });
+                                await reloadAdminData();
+                                setToast('Rejected document submission (resubmission allowed).');
+                              } catch (err) {
+                                setToast(err instanceof Error ? err.message : 'Failed to reject document.');
+                              }
+                            }}
+                            className="rounded bg-rose-600 px-2 py-1 text-[11px] font-semibold text-white"
+                          >
+                            Reject
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </TableWrap>
+            )}
+          </Card>
+
+          <Card title="Escalated & Institutional Student Queries" topAccent="coral" subtitle={`${escalatedQueriesCount} escalated · ${adminQueries.length} total query thread(s)`}>
+            {adminQueries.length === 0 ? (
+              <EmptyState title="No student queries" description="Escalated faculty queries and direct student query threads appear here." />
+            ) : (
+              <div className="space-y-2 text-xs">
+                {adminQueries.map((q) => (
+                  <div key={q.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+                    <div>
+                      <p className="font-semibold text-slate-900">
+                        {q.title} <span className="font-normal text-slate-500">({q.student?.rollNumber} · {q.subject?.code ?? q.category})</span>
+                      </p>
+                      {q.escalatedNote && <p className="text-[11px] text-rose-700">Escalation Note: {q.escalatedNote}</p>}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge tone={q.status === 'ESCALATED' ? 'red' : q.status === 'RESOLVED' ? 'green' : 'amber'}>{q.status}</Badge>
+                      {q.status !== 'RESOLVED' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await updateAdminQueryStatusApi(q.id, 'RESOLVED', 'Resolved by Administration');
+                              await reloadAdminData();
+                              setToast('Marked escalated query as RESOLVED.');
+                            } catch (err) {
+                              setToast(err instanceof Error ? err.message : 'Failed to resolve query.');
+                            }
+                          }}
+                          className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white"
+                        >
+                          Resolve
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
         </div>
       )}
 
-      {/* FEE OVERSIGHT */}
+      {/* FEE ADMINISTRATION & RECONCILIATION */}
       {tab === 'fees' && (
         <div className="space-y-6">
-          <SectionHeader title="Fee Oversight (Read-Only)" description="Financial visibility consumed from Accounts Dashboard. Fee configuration and reconciliation remain with Accounts." />
+          <SectionHeader title="Fee Administration, Concessions & Reconciliation" description="Configure institutional fee structures, authorize student fee adjustments/concessions, and supervise gateway reconciliation." />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <StatCard tag="Assigned" label="Total Assigned" value={formatCurrency(totalAssignedFees)} accent="blue" icon={<CreditCard className="h-5 w-5" />} />
             <StatCard tag="Collected" label="Verified Collection" value={formatCurrency(totalCollectedFees)} icon={<CheckCircle2 className="h-5 w-5" />} accent="green" />
             <StatCard tag="Dues" label="Outstanding Dues" value={formatCurrency(totalOutstandingFees)} icon={<AlertTriangle className="h-5 w-5" />} accent="amber" />
           </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <Card title="Create Institutional Fee Structure" topAccent="blue">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const br = state.branches.find((b) => b.id === feeStructBranchId) ?? state.branches[0];
+                  const ay = state.academicYears.find((a) => a.isCurrent) ?? state.academicYears[0];
+                  if (!feeStructName.trim() || !br || !ay || !feeStructSemId) return;
+                  try {
+                    await createFeeStructureApi({
+                      name: feeStructName.trim(),
+                      category: feeStructCat,
+                      academicYearId: ay.id,
+                      courseId: br.courseId,
+                      branchId: br.id,
+                      semesterId: feeStructSemId,
+                      amountPaise: Math.round(Number(feeStructAmt) * 100),
+                      dueDate: feeStructDue,
+                      description: feeStructName.trim(),
+                      autoAssign: false,
+                    });
+                    setFeeStructName('');
+                    await reloadAdminData();
+                    setToast('Fee structure created in PostgreSQL.');
+                  } catch (err) {
+                    setToast(err instanceof Error ? err.message : 'Fee structure creation requires Accounts or Super Admin authorization.');
+                  }
+                }}
+                className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs"
+              >
+                <input required value={feeStructName} onChange={(e) => setFeeStructName(e.target.value)} placeholder="Fee Name (e.g. Sem 5 Tuition)" className="rounded-lg border border-slate-300 px-3 py-2" />
+                <select value={feeStructCat} onChange={(e) => setFeeStructCat(e.target.value as typeof feeStructCat)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  <option value="SEMESTER_FEE">Semester Fee</option>
+                  <option value="EXAMINATION_FEE">Examination Fee</option>
+                  <option value="CONDONATION_FEE">Condonation Fee</option>
+                  <option value="REVALUATION_FEE">Revaluation Fee</option>
+                </select>
+                <select value={feeStructBranchId} onChange={(e) => setFeeStructBranchId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  {state.branches.map((b) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}
+                </select>
+                <select value={feeStructSemId} onChange={(e) => setFeeStructSemId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  {state.semesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                </select>
+                <input type="number" min={0} value={feeStructAmt} onChange={(e) => setFeeStructAmt(Number(e.target.value))} placeholder="Amount (₹)" className="rounded-lg border border-slate-300 px-3 py-2" />
+                <input type="date" value={feeStructDue} onChange={(e) => setFeeStructDue(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2" />
+                <button type="submit" className="sm:col-span-2 rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
+                  Create Fee Structure
+                </button>
+              </form>
+            </Card>
+
+            <Card title="Authorize Fee Concession / Adjustment" topAccent="amber">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!adjustFeeId || !adjustFeeReason.trim()) {
+                    setToast('Select a fee record and provide a mandatory concession/adjustment reason.');
+                    return;
+                  }
+                  try {
+                    await adjustStudentFeeApi(adjustFeeId, {
+                      assignedPaise: Math.round(Math.max(0, Number(adjustFeeAmt)) * 100),
+                      reason: adjustFeeReason.trim(),
+                    });
+                    setAdjustFeeReason('');
+                    await reloadAdminData();
+                    setToast('Fee adjustment applied and audited in PostgreSQL.');
+                  } catch (err) {
+                    setToast(err instanceof Error ? err.message : 'Failed to adjust student fee.');
+                  }
+                }}
+                className="space-y-2 text-xs"
+              >
+                <select
+                  value={adjustFeeId}
+                  onChange={(e) => {
+                    const f = state.studentFeeRecords.find((x) => x.id === e.target.value);
+                    setAdjustFeeId(e.target.value);
+                    if (f) setAdjustFeeAmt(f.assignedAmount);
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                >
+                  <option value="">Select Student Fee Record...</option>
+                  {state.studentFeeRecords.map((f) => {
+                    const st = state.students.find((s) => s.id === f.studentId);
+                    return <option key={f.id} value={f.id}>{st?.rollNumber} — {f.feeName} (Due: {formatCurrency(f.outstandingAmount)})</option>;
+                  })}
+                </select>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input type="number" min={0} value={adjustFeeAmt} onChange={(e) => setAdjustFeeAmt(Number(e.target.value))} placeholder="Revised Assigned Amount (₹)" className="rounded-lg border border-slate-300 px-3 py-2" />
+                  <input required value={adjustFeeReason} onChange={(e) => setAdjustFeeReason(e.target.value)} placeholder="Mandatory concession / adjustment reason" className="rounded-lg border border-slate-300 px-3 py-2" />
+                </div>
+                <button type="submit" className="rounded-lg bg-amber-600 px-4 py-2 font-semibold text-white hover:bg-amber-700">
+                  Apply Authorized Adjustment
+                </button>
+              </form>
+            </Card>
+          </div>
+
           <Card title="Student Fee Summary" topAccent="blue">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
@@ -3738,11 +4423,62 @@ export default function AdminDashboardPage() {
               </tbody>
             </TableWrap>
           </Card>
+
+          {reconTxs.length > 0 && (
+            <Card title="Payment Transactions & Reconciliation Oversight" topAccent="cyan">
+              <TableWrap>
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2">Tx ID</th>
+                    <th className="px-4 py-2">Student</th>
+                    <th className="px-4 py-2 text-right">Amount</th>
+                    <th className="px-4 py-2">Status</th>
+                    <th className="px-4 py-2 text-right">Reconcile</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {reconTxs.slice(0, 20).map((tx) => (
+                    <tr key={tx.id}>
+                      <td className="px-4 py-2 font-mono">{tx.gatewayTxId}</td>
+                      <td className="px-4 py-2">{tx.student?.rollNumber} — {tx.student?.name}</td>
+                      <td className="px-4 py-2 text-right">{formatCurrency(Math.round(tx.amountPaise / 100))}</td>
+                      <td className="px-4 py-2"><Badge>{toUiStatus(tx.status)}</Badge></td>
+                      <td className="px-4 py-2 text-right space-x-1.5">
+                        {tx.status !== 'SUCCESS' && tx.status !== 'RECONCILED' && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await resolveFeeReconciliationAdminApi(tx.id, 'RECONCILED', 'Verified by Admin Oversight');
+                                await reloadAdminData();
+                                setToast('Transaction marked RECONCILED and downstream fee/exam records synced.');
+                              } catch (err) {
+                                setToast(err instanceof Error ? err.message : 'Reconciliation failed.');
+                              }
+                            }}
+                            className="rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white"
+                          >
+                            Mark Reconciled
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </TableWrap>
+            </Card>
+          )}
         </div>
       )}
 
-      {/* ADMIN RESULT VERIFICATION & APPROVAL */}
-      {tab === 'results' && <AdminResultVerification onToast={setToast} />}
+      {/* ADMIN RESULT VERIFICATION, APPROVAL, PUBLICATION & FACULTY BRIDGE */}
+      {tab === 'results' && (
+        <div className="space-y-6">
+          <AdminResultApprovalPanel onToast={setToast} />
+          <AdminResultVerification onToast={setToast} />
+          <ExamFacultyBridge onToast={setToast} />
+        </div>
+      )}
 
       {/* REPORTS */}
       {tab === 'reports' && (
@@ -3792,191 +4528,61 @@ export default function AdminDashboardPage() {
             </TableWrap>
           </Card>
 
-          <Card title="PRD §5 Report Downloads" subtitle="Faculty · Course · Branch · Batch · Semester · Class Timetable · Exam Rooms · Seating Allocations" topAccent="amber">
+          <Card title="Institutional Server Reports (Live PostgreSQL CSV Exports)" subtitle="Downloads authoritative backend datasets directly from /api/v1/reports/*" topAccent="amber">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4 text-xs">
+              {(
+                [
+                  { label: 'Students Directory', sub: `${stuTotal || state.students.length} total records`, path: '/reports/students', file: 'report_students.csv' },
+                  { label: 'Faculty Workload', sub: `${state.faculty.length} faculty · allocations`, path: '/reports/faculty', file: 'report_faculty_workload.csv' },
+                  { label: 'Courses', sub: `${state.courses.length} courses · branch counts`, path: '/reports/courses', file: 'report_courses.csv' },
+                  { label: 'Branches', sub: `${state.branches.length} branches · enrolments`, path: '/reports/branches', file: 'report_branches.csv' },
+                  { label: 'Batches', sub: `${state.batches.length} batches`, path: '/reports/batches', file: 'report_batches.csv' },
+                  { label: 'Semesters', sub: `${state.semesters.length} semesters`, path: '/reports/semesters', file: 'report_semesters.csv' },
+                  { label: 'Class Timetable', sub: `${state.classTimetableEntries.length} slots`, path: '/reports/class-timetable', file: 'report_class_timetable.csv' },
+                  { label: 'Exam Rooms', sub: `${state.examRooms.length} rooms`, path: '/reports/rooms', file: 'report_exam_rooms.csv' },
+                  { label: 'Exam Registrations', sub: `${state.examRegistrations.length} registrations`, path: '/reports/exam-registrations', file: 'report_exam_registrations.csv' },
+                  { label: 'Hall Ticket Eligibility', sub: `${state.eligibilityRecords.length} eligibility rows`, path: '/reports/hall-ticket-eligibility', file: 'report_eligibility.csv' },
+                  { label: 'Seating Allocations', sub: `${state.seatingAllocations.length} seatings`, path: '/reports/seating-allocations', file: 'report_seating_allocations.csv' },
+                  { label: 'Examination Results', sub: 'Marks & grades export', path: '/reports/results', file: 'report_results.csv' },
+                  { label: 'Fee Collections', sub: `${state.studentFeeRecords.length} fee records`, path: '/reports/fee-collections', file: 'report_fee_collections.csv' },
+                ] as const
+              ).map((rep) => (
+                <button
+                  key={rep.path}
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await downloadAdminReportCsvApi(rep.path, rep.file);
+                      setToast(`Downloaded ${rep.file} from backend.`);
+                    } catch (err) {
+                      setToast(err instanceof Error ? err.message : `Failed to export ${rep.label}.`);
+                    }
+                  }}
+                  className="rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-[#0061F2] hover:shadow-sm"
+                >
+                  <p className="font-semibold text-slate-800">{rep.label}</p>
+                  <p className="mt-1 text-[11px] text-slate-500">{rep.sub}</p>
+                </button>
+              ))}
               <button
                 type="button"
-                onClick={() => {
-                  downloadCsv(
-                    'report_faculty_workload.csv',
-                    ['Faculty Code', 'Name', 'Department', 'Designation', 'Status', 'Active Allocations', 'Subjects'],
-                    state.faculty.map((f) => {
-                      const allocs = state.facultyAllocations.filter((a) => a.facultyId === f.id && a.status === 'Active');
-                      return [
-                        f.facultyCode,
-                        f.name,
-                        deptName(f.departmentId),
-                        f.designation,
-                        f.status,
-                        allocs.length,
-                        Array.from(new Set(allocs.map((a) => subjectLabel(a.subjectId)))).join('; '),
-                      ];
-                    })
-                  );
-                  setToast('Faculty workload report downloaded.');
+                onClick={async () => {
+                  try {
+                    const supp = await apiRequest<Array<{ id: string; name: string; status: string; registrations?: unknown[] }>>('/reports/supplementary');
+                    downloadCsv(
+                      'report_supplementary_exams.csv',
+                      ['Exam', 'Status', 'Registrations'],
+                      supp.map((x) => [x.name, x.status, x.registrations?.length ?? 0]),
+                    );
+                    setToast('Downloaded report_supplementary_exams.csv.');
+                  } catch (err) {
+                    setToast(err instanceof Error ? err.message : 'Failed to export supplementary report.');
+                  }
                 }}
                 className="rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-[#0061F2] hover:shadow-sm"
               >
-                <p className="font-semibold text-slate-800">Faculty Workload</p>
-                <p className="mt-1 text-[11px] text-slate-500">{state.faculty.length} faculty · allocations & subjects</p>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  downloadCsv(
-                    'report_courses.csv',
-                    ['Code', 'Name', 'Department', 'Branches', 'Enrolled Students'],
-                    state.courses.map((c) => [
-                      c.code,
-                      c.name,
-                      deptName(c.departmentId),
-                      state.branches.filter((b) => b.courseId === c.id).length,
-                      state.students.filter((s) => s.courseId === c.id).length,
-                    ])
-                  );
-                  setToast('Course report downloaded.');
-                }}
-                className="rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-[#0061F2] hover:shadow-sm"
-              >
-                <p className="font-semibold text-slate-800">Courses</p>
-                <p className="mt-1 text-[11px] text-slate-500">{state.courses.length} courses · branch & enrolment counts</p>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  downloadCsv(
-                    'report_branches.csv',
-                    ['Code', 'Name', 'Course', 'Department', 'Enrolled Students'],
-                    state.branches.map((b) => [
-                      b.code,
-                      b.name,
-                      courseName(b.courseId),
-                      deptName(b.departmentId),
-                      state.students.filter((s) => s.branchId === b.id).length,
-                    ])
-                  );
-                  setToast('Branch report downloaded.');
-                }}
-                className="rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-[#0061F2] hover:shadow-sm"
-              >
-                <p className="font-semibold text-slate-800">Branches</p>
-                <p className="mt-1 text-[11px] text-slate-500">{state.branches.length} branches · enrolment counts</p>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  downloadCsv(
-                    'report_batches.csv',
-                    ['Batch', 'Branch', 'Semester', 'Academic Year', 'Enrolled Students'],
-                    [...state.batches]
-                      .sort((a, b) => a.name.localeCompare(b.name))
-                      .map((b) => [
-                        b.name,
-                        branchLabel(b.branchId),
-                        semesterLabel(b.semesterId),
-                        state.academicYears.find((a) => a.id === b.academicYearId)?.label ?? b.academicYearId,
-                        state.students.filter((s) => s.batchId === b.id).length,
-                      ])
-                  );
-                  setToast('Batch report downloaded.');
-                }}
-                className="rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-[#0061F2] hover:shadow-sm"
-              >
-                <p className="font-semibold text-slate-800">Batches</p>
-                <p className="mt-1 text-[11px] text-slate-500">{state.batches.length} batches · branch & semester mapping</p>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  downloadCsv(
-                    'report_semesters.csv',
-                    ['Number', 'Label', 'Batches'],
-                    [...state.semesters]
-                      .sort((a, b) => a.number - b.number)
-                      .map((s) => [s.number, s.label, state.batches.filter((b) => b.semesterId === s.id).length])
-                  );
-                  setToast('Semester report downloaded.');
-                }}
-                className="rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-[#0061F2] hover:shadow-sm"
-              >
-                <p className="font-semibold text-slate-800">Semesters</p>
-                <p className="mt-1 text-[11px] text-slate-500">{state.semesters.length} semesters · batch counts</p>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  downloadCsv(
-                    'report_class_timetable.csv',
-                    ['Version Status', 'Batch', 'Semester', 'Day', 'Periods', 'Time', 'Subject', 'Faculty', 'Room', 'Class Type'],
-                    state.classTimetableEntries.map((e) => {
-                      const version = state.classTimetableVersions.find((v) => v.id === e.versionId);
-                      return [
-                        version?.status ?? '',
-                        batchLabel(e.batchId),
-                        version ? semesterLabel(version.semesterId) : '',
-                        e.dayOfWeek,
-                        e.periodNumbers.join('-'),
-                        `${e.startTime} - ${e.endTime}`,
-                        subjectLabel(e.subjectId),
-                        facultyName(e.facultyId),
-                        e.roomLabel,
-                        e.classType,
-                      ];
-                    })
-                  );
-                  setToast('Class timetable report downloaded.');
-                }}
-                className="rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-[#0061F2] hover:shadow-sm"
-              >
-                <p className="font-semibold text-slate-800">Class Timetable</p>
-                <p className="mt-1 text-[11px] text-slate-500">{state.classTimetableEntries.length} scheduled entries</p>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  downloadCsv(
-                    'report_exam_rooms.csv',
-                    ['Room', 'Building', 'Floor', 'Rows', 'Columns', 'Capacity', 'Accessible', 'Status'],
-                    state.examRooms.map((r) => [
-                      r.roomNumber,
-                      r.building,
-                      r.floor ?? '',
-                      r.rowsCount ?? '',
-                      r.columnsCount ?? '',
-                      r.capacity,
-                      r.accessible ? 'Yes' : 'No',
-                      r.status,
-                    ])
-                  );
-                  setToast('Exam room report downloaded.');
-                }}
-                className="rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-[#0061F2] hover:shadow-sm"
-              >
-                <p className="font-semibold text-slate-800">Exam Rooms</p>
-                <p className="mt-1 text-[11px] text-slate-500">{state.examRooms.length} rooms · capacity & status</p>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  downloadCsv(
-                    'report_seating_allocations.csv',
-                    ['Exam', 'Date & Shift', 'Room', 'Seat', 'Roll No', 'Student', 'Approved'],
-                    state.seatingAllocations.map((a) => [
-                      examLabel(a.examId),
-                      slotLabel(a.slotId),
-                      roomLabel(a.roomId),
-                      a.seatNumber,
-                      studentRoll(a.studentId),
-                      studentName(a.studentId),
-                      a.approved ? 'Yes' : 'No',
-                    ])
-                  );
-                  setToast('Seating allocation report downloaded.');
-                }}
-                className="rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-[#0061F2] hover:shadow-sm"
-              >
-                <p className="font-semibold text-slate-800">Seating Allocations</p>
-                <p className="mt-1 text-[11px] text-slate-500">{state.seatingAllocations.length} seat assignments</p>
+                <p className="font-semibold text-slate-800">Supplementary Exams</p>
+                <p className="mt-1 text-[11px] text-slate-500">{state.examinations.filter((e) => e.type === 'Supplementary').length} supplementary exam(s)</p>
               </button>
             </div>
           </Card>
@@ -3988,9 +4594,71 @@ export default function AdminDashboardPage() {
         <div className="space-y-6">
           <SectionHeader
             title="User & Role Management"
-            description="Manage system accounts, roles, permissions, and active status."
+            description="Create user accounts, assign roles & granular permissions, and manage active status."
           />
-          <Card title="System User Accounts & Granular Permissions" topAccent="blue">
+          <Card title="Provision New User Account" topAccent="blue">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!newUserName.trim() || !newUserEmail.trim() || !newUserPassword) return;
+                try {
+                  await createAdminUserApi({
+                    name: newUserName.trim(),
+                    email: newUserEmail.trim().toLowerCase(),
+                    password: newUserPassword,
+                    role: newUserRole,
+                    permissions: newUserPerms.split(',').map((p) => p.trim()).filter(Boolean),
+                  });
+                  setNewUserName('');
+                  setNewUserEmail('');
+                  setNewUserPassword('');
+                  setNewUserPerms('');
+                  await reloadAdminData();
+                  setToast('Created user account in PostgreSQL.');
+                } catch (err) {
+                  setToast(err instanceof Error ? err.message : 'Failed to create user.');
+                }
+              }}
+              className="grid grid-cols-1 sm:grid-cols-6 gap-2 text-xs"
+            >
+              <input required value={newUserName} onChange={(e) => setNewUserName(e.target.value)} placeholder="Full Name" className="rounded-lg border border-slate-300 px-3 py-2" />
+              <input required type="email" value={newUserEmail} onChange={(e) => setNewUserEmail(e.target.value)} placeholder="Email" className="rounded-lg border border-slate-300 px-3 py-2" />
+              <input required type="password" value={newUserPassword} onChange={(e) => setNewUserPassword(e.target.value)} placeholder="Initial Password" className="rounded-lg border border-slate-300 px-3 py-2" />
+              <select value={newUserRole} onChange={(e) => setNewUserRole(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                <option value="STUDENT">STUDENT</option>
+                <option value="FACULTY">FACULTY</option>
+                <option value="EXAMINATION">EXAMINATION</option>
+                <option value="EXAM_ADMIN">EXAM_ADMIN</option>
+                <option value="ACCOUNTS">ACCOUNTS</option>
+                <option value="COLLEGE_ADMIN">COLLEGE_ADMIN</option>
+                {currentUser?.email?.includes('super') && <option value="SUPER_ADMIN">SUPER_ADMIN</option>}
+              </select>
+              <input value={newUserPerms} onChange={(e) => setNewUserPerms(e.target.value)} placeholder="Permissions (comma-sep)" className="rounded-lg border border-slate-300 px-3 py-2" />
+              <button type="submit" className="rounded-lg bg-[#0061F2] px-3 py-2 font-semibold text-white hover:bg-[#0052CC]">
+                + Create User
+              </button>
+            </form>
+          </Card>
+
+          <Card
+            title="System User Accounts & Granular Permissions"
+            topAccent="blue"
+            action={
+              <div className="flex flex-wrap gap-2">
+                <select value={userRoleFilter} onChange={(e) => setUserRoleFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                  <option value="ALL">All Roles</option>
+                  <option value="STUDENT">STUDENT</option>
+                  <option value="FACULTY">FACULTY</option>
+                  <option value="EXAMINATION">EXAMINATION</option>
+                  <option value="EXAM_ADMIN">EXAM_ADMIN</option>
+                  <option value="ACCOUNTS">ACCOUNTS</option>
+                  <option value="COLLEGE_ADMIN">COLLEGE_ADMIN</option>
+                  <option value="SUPER_ADMIN">SUPER_ADMIN</option>
+                </select>
+                <input value={userSearch} onChange={(e) => setUserSearch(e.target.value)} placeholder="Search user name/email..." className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs" />
+              </div>
+            }
+          >
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -4003,36 +4671,106 @@ export default function AdminDashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {state.users.map((u) => (
-                  <tr key={u.id}>
-                    <td className="px-4 py-2.5 font-medium text-slate-900">{u.name}</td>
-                    <td className="px-4 py-2.5 font-mono">{u.email}</td>
-                    <td className="px-4 py-2.5 uppercase font-semibold text-[#0052CC]">
-                      {u.role}
-                    </td>
-                    <td className="px-4 py-2.5 text-slate-500">{u.permissions.slice(0, 3).join(', ')}{u.permissions.length > 3 ? ` +${u.permissions.length - 3}` : ''}</td>
-                    <td className="px-4 py-2.5"><Badge tone={u.active ? 'green' : 'red'}>{u.active ? 'Active' : 'Inactive'}</Badge></td>
-                    <td className="px-4 py-2.5 text-right">
-                      {u.id !== currentUser?.id && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await updateAdminUserApi(u.id, { active: !u.active });
-                              await reloadAdminData();
-                              setToast(`Updated active status for ${u.email} in PostgreSQL.`);
-                            } catch (err) {
-                              setToast(err instanceof Error ? err.message : 'Failed to update user.');
-                            }
-                          }}
-                          className="text-[#0061F2] font-semibold hover:underline"
-                        >
-                          {u.active ? 'Deactivate' : 'Activate'}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {state.users
+                  .filter((u) => {
+                    const q = userSearch.trim().toLowerCase();
+                    const matchQ = !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
+                    const matchR = userRoleFilter === 'ALL' || u.password === userRoleFilter;
+                    return matchQ && matchR;
+                  })
+                  .map((u) => {
+                    const backendRole = u.password || toBackendRole(u.role);
+                    const isEditing = editUserId === u.id;
+                    return (
+                      <tr key={u.id}>
+                        <td className="px-4 py-2.5 font-medium text-slate-900">{u.name}</td>
+                        <td className="px-4 py-2.5 font-mono">{u.email}</td>
+                        <td className="px-4 py-2.5 uppercase font-semibold text-[#0052CC]">
+                          {isEditing ? (
+                            <select value={editUserRole} onChange={(e) => setEditUserRole(e.target.value)} className="rounded border border-slate-300 bg-white px-2 py-1 text-xs">
+                              <option value="STUDENT">STUDENT</option>
+                              <option value="FACULTY">FACULTY</option>
+                              <option value="EXAMINATION">EXAMINATION</option>
+                              <option value="EXAM_ADMIN">EXAM_ADMIN</option>
+                              <option value="ACCOUNTS">ACCOUNTS</option>
+                              <option value="COLLEGE_ADMIN">COLLEGE_ADMIN</option>
+                              <option value="SUPER_ADMIN">SUPER_ADMIN</option>
+                            </select>
+                          ) : (
+                            backendRole
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 text-slate-500">
+                          {isEditing ? (
+                            <input value={editUserPerms} onChange={(e) => setEditUserPerms(e.target.value)} placeholder="student.sensitive.read, ..." className="w-full rounded border border-slate-300 px-2 py-1 text-xs" />
+                          ) : (
+                            <>
+                              {u.permissions.slice(0, 3).join(', ')}
+                              {u.permissions.length > 3 ? ` +${u.permissions.length - 3}` : ''}
+                            </>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5"><Badge tone={u.active ? 'green' : 'red'}>{u.active ? 'Active' : 'Inactive'}</Badge></td>
+                        <td className="px-4 py-2.5 text-right space-x-2">
+                          {u.id !== currentUser?.id && (
+                            <>
+                              {isEditing ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      try {
+                                        await updateAdminUserApi(u.id, {
+                                          role: editUserRole,
+                                          permissions: editUserPerms.split(',').map((p) => p.trim()).filter(Boolean),
+                                        });
+                                        setEditUserId(null);
+                                        await reloadAdminData();
+                                        setToast(`Updated role/permissions for ${u.email}.`);
+                                      } catch (err) {
+                                        setToast(err instanceof Error ? err.message : 'Failed to update user access.');
+                                      }
+                                    }}
+                                    className="rounded bg-emerald-600 px-2 py-1 font-semibold text-white"
+                                  >
+                                    Save
+                                  </button>
+                                  <button type="button" onClick={() => setEditUserId(null)} className="text-slate-500 hover:underline">Cancel</button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditUserId(u.id);
+                                    setEditUserRole(backendRole);
+                                    setEditUserPerms(u.permissions.join(', '));
+                                  }}
+                                  className="text-slate-700 font-semibold hover:underline"
+                                >
+                                  Edit Role/Perms
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await updateAdminUserApi(u.id, { active: !u.active });
+                                    await reloadAdminData();
+                                    setToast(`Updated active status for ${u.email} in PostgreSQL.`);
+                                  } catch (err) {
+                                    setToast(err instanceof Error ? err.message : 'Failed to update user.');
+                                  }
+                                }}
+                                className="text-[#0061F2] font-semibold hover:underline"
+                              >
+                                {u.active ? 'Deactivate' : 'Activate'}
+                              </button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
               </tbody>
             </TableWrap>
           </Card>
@@ -4066,6 +4804,8 @@ export default function AdminDashboardPage() {
                   }
                   try {
                     await Promise.all([
+                      putInstitutionSettingApi('institution.name', instName.trim() || state.settings.institutionName),
+                      putInstitutionSettingApi('institutionName', instName.trim() || state.settings.institutionName),
                       putInstitutionSettingApi('attendance.minAttendancePct', Number(minAtt)),
                       putInstitutionSettingApi('minAttendancePct', Number(minAtt)),
                       putInstitutionSettingApi('attendance.condonationMinPct', Number(condPct)),
@@ -4093,6 +4833,10 @@ export default function AdminDashboardPage() {
                 }}
                 className="space-y-3 text-xs"
               >
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Institution Name</label>
+                  <input value={instName} onChange={(e) => setInstName(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                </div>
                 <div className="grid grid-cols-3 gap-3">
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Min Attendance %</label>
@@ -4231,45 +4975,67 @@ export default function AdminDashboardPage() {
               title="Recent Global Audit Log"
               topAccent="cyan"
               action={
-                <button
-                  type="button"
-                  onClick={() => {
-                    void apiRequest<typeof backendAuditLogs>('/admin/audit-logs', { emailHint: currentUser?.email })
-                      .then((rows) => setBackendAuditLogs(rows.slice(0, 20)))
-                      .catch(() => {});
-                  }}
-                  className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  Sync DB Audit Logs
-                </button>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      downloadCsv(
+                        'admin_audit_logs.csv',
+                        ['Timestamp', 'Actor', 'Module', 'Action', 'Details'],
+                        backendAuditLogs.map((a) => [String(a.timestamp).slice(0, 19), a.actorName, a.module, a.action, a.details]),
+                      );
+                      setToast('Audit logs CSV exported.');
+                    }}
+                    className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Export CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void apiRequest<typeof backendAuditLogs>('/admin/audit-logs', { emailHint: currentUser?.email })
+                        .then((rows) => setBackendAuditLogs(rows))
+                        .catch(() => {});
+                    }}
+                    className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Refresh DB Logs
+                  </button>
+                </div>
               }
             >
+              <div className="mb-3 flex flex-wrap gap-2 text-xs">
+                <select value={auditModuleFilter} onChange={(e) => setAuditModuleFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
+                  <option value="ALL">All Modules</option>
+                  {Array.from(new Set(backendAuditLogs.map((a) => a.module))).map((m) => (
+                    <option key={m} value={m}>{m}</option>
+                  ))}
+                </select>
+                <input value={auditSearch} onChange={(e) => setAuditSearch(e.target.value)} placeholder="Filter action, actor, or details..." className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5" />
+              </div>
               <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 text-xs">
-                {backendAuditLogs.map((a) => (
-                  <div key={a.id} className="py-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[#0061F2]">{a.action}</span>
-                      <span className="text-[11px] text-slate-400 font-mono">{String(a.timestamp).slice(0, 19).replace('T', ' ')}</span>
+                {backendAuditLogs
+                  .filter((a) => {
+                    const q = auditSearch.trim().toLowerCase();
+                    const matchM = auditModuleFilter === 'ALL' || a.module === auditModuleFilter;
+                    const matchQ = !q || a.action.toLowerCase().includes(q) || a.actorName.toLowerCase().includes(q) || a.details.toLowerCase().includes(q);
+                    return matchM && matchQ;
+                  })
+                  .map((a) => (
+                    <div key={a.id} className="py-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#0061F2]">{a.action}</span>
+                        <span className="text-[11px] text-slate-400 font-mono">{String(a.timestamp).slice(0, 19).replace('T', ' ')}</span>
+                      </div>
+                      <p className="text-slate-700">{a.details}</p>
+                      {(a.oldValue || a.newValue) && (
+                        <p className="text-[11px] font-mono text-amber-700">
+                          {a.oldValue ?? '—'} → {a.newValue ?? '—'}
+                        </p>
+                      )}
+                      <p className="text-[11px] text-slate-400">{a.actorName} ({a.module}){a.ipAddress ? ` · IP ${a.ipAddress}` : ''}</p>
                     </div>
-                    <p className="text-slate-700">{a.details}</p>
-                    {(a.oldValue || a.newValue) && (
-                      <p className="text-[11px] font-mono text-amber-700">
-                        {a.oldValue ?? '—'} → {a.newValue ?? '—'}
-                      </p>
-                    )}
-                    <p className="text-[11px] text-slate-400">{a.actorName} ({a.module}){a.ipAddress ? ` · IP ${a.ipAddress}` : ''}</p>
-                  </div>
-                ))}
-                {state.auditLogs.slice(0, 10).map((a) => (
-                  <div key={a.id} className="py-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-slate-900">{a.action}</span>
-                      <span className="text-[11px] text-slate-400 font-mono">{a.timestamp}</span>
-                    </div>
-                    <p className="text-slate-600">{a.details}</p>
-                    <p className="text-[11px] text-slate-400">{a.actor} ({a.module})</p>
-                  </div>
-                ))}
+                  ))}
               </div>
             </Card>
           </div>
@@ -4340,9 +5106,9 @@ export default function AdminDashboardPage() {
               </form>
 
               <div>
-                <p className="font-semibold text-slate-700 mb-1">Profile & Status History ({stu.profileHistory.length + (stu.statusHistory?.length ?? 0)})</p>
+                <p className="font-semibold text-slate-700 mb-1">Profile & Status History ({stu.profileHistory.length + inspectStatusHistory.length})</p>
                 <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 rounded border border-slate-200 px-3">
-                  {(stu.statusHistory ?? []).map((sh) => (
+                  {inspectStatusHistory.map((sh) => (
                     <div key={sh.id} className="py-1.5">
                       <span className="font-semibold">{sh.previousStatus} → {sh.newStatus}</span> · {sh.reason} ({sh.changedBy}, {sh.changedAt})
                     </div>

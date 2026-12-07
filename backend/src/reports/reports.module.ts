@@ -61,7 +61,7 @@ export class ReportsController {
     );
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Get('exam-registrations')
   async examRegistrations(@Query('examId') examId: string | undefined, @Query('format') format: string | undefined, @Res() res: Response) {
     const data = await this.prisma.examRegistration.findMany({
@@ -78,7 +78,7 @@ export class ReportsController {
     );
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Get('hall-ticket-eligibility')
   async eligibility(@Query('examId') examId: string | undefined, @Query('format') format: string | undefined, @Res() res: Response) {
     const data = await this.prisma.eligibilityRecord.findMany({
@@ -95,7 +95,7 @@ export class ReportsController {
     );
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Get('results')
   async results(@Query('examId') examId: string | undefined, @Query('format') format: string | undefined, @Res() res: Response) {
     const data = await this.prisma.marksRecord.findMany({
@@ -112,7 +112,7 @@ export class ReportsController {
     );
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.EXAMINATION, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Get('supplementary')
   supplementary() {
     return this.prisma.examination.findMany({

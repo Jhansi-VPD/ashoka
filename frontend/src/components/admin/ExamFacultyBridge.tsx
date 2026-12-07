@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, RefreshCw, ShieldAlert, UserCheck } from 'lucide-react';
+import { RefreshCw, ShieldAlert, UserCheck } from 'lucide-react';
 import { Badge, Card, EmptyState, SectionHeader, SubTabs, TableWrap } from '@/components/ui/SharedUI';
 import { AdminResultVerification } from './AdminResultVerification';
 import { useCms } from '@/context/CmsContext';
@@ -200,7 +200,10 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
   }, [emailHint]);
 
   useEffect(() => {
-    void loadAll();
+    const id = window.setTimeout(() => {
+      void loadAll();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [loadAll]);
 
   const handleAssignEvaluator = async (e: React.FormEvent) => {

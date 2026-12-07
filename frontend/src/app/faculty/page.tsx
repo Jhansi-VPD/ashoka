@@ -7,7 +7,6 @@ import {
   Bell,
   BookOpen,
   Calendar,
-  CheckCircle2,
   CheckSquare,
   ClipboardCheck,
   Download,
@@ -211,20 +210,26 @@ export default function FacultyDashboardPage() {
     } catch {
       // Ignore if backend unavailable
     }
-  }, [currentUser?.email]);
+  }, [currentUser]);
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const param = new URLSearchParams(window.location.search).get('tab');
-      if (param) setTab(param);
-    }
+    if (typeof window === 'undefined') return;
+    const param = new URLSearchParams(window.location.search).get('tab');
+    if (!param) return;
+    const id = window.setTimeout(() => setTab(param), 0);
+    return () => window.clearTimeout(id);
   }, [setTab]);
 
   useEffect(() => {
-    void loadOverviewSummary();
+    const id = window.setTimeout(() => {
+      void loadOverviewSummary();
+    }, 0);
     const onAuthReady = () => void loadOverviewSummary();
     window.addEventListener('ashoka-auth-ready', onAuthReady);
-    return () => window.removeEventListener('ashoka-auth-ready', onAuthReady);
+    return () => {
+      window.clearTimeout(id);
+      window.removeEventListener('ashoka-auth-ready', onAuthReady);
+    };
   }, [loadOverviewSummary]);
 
   const [toast, setToast] = useState<string | null>(null);

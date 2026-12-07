@@ -101,7 +101,6 @@ import {
 import {
   ASSIGNMENT_ALLOWED_FORMATS,
   fileToBase64,
-  formatCurrency,
   formatPaiseInr,
   isEligibilityPassingStatus,
   pseudoQrCells,
@@ -302,13 +301,15 @@ export default function StudentDashboardPage() {
   }, [apiToken]);
 
   useEffect(() => {
-    void loadAllStudentData();
+    const id = window.setTimeout(() => {
+      void loadAllStudentData();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [loadAllStudentData]);
 
   // Helper to sync profile editor fields cleanly if student clicks reset/reload
   const enrolledEnrolments = profile?.subjectEnrolments?.filter((e) => e.active) ?? [];
   const enrolledSubjects = enrolledEnrolments.map((e) => e.subject);
-  const coreSubjects = enrolledSubjects.filter((s) => !s.isElective);
   const electiveSubjects = enrolledSubjects.filter((s) => s.isElective);
   const totalCredits = enrolledSubjects.reduce((sum, s) => sum + s.credits, 0);
 

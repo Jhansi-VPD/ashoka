@@ -76,7 +76,10 @@ export function AdminResultVerification({ onToast, compact = false }: { onToast:
   }, [deptFilter, emailHint]);
 
   useEffect(() => {
-    void loadQueue();
+    const id = window.setTimeout(() => {
+      void loadQueue();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [loadQueue]);
 
   const handleDecision = async (e: React.FormEvent) => {

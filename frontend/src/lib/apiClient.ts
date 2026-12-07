@@ -2258,9 +2258,9 @@ export const listDepartmentsApi = () => apiRequest<Array<{ id: string; code: str
 export const listBatchesApi = () =>
   apiRequest<Array<{ id: string; name: string; branchId: string; semesterId: string; academicYearId: string }>>('/batches');
 
-export const listStudentsAdminApi = (size = 100) =>
-  apiRequest<{ data: Array<StudentMeApi & { course?: { name: string }; branch?: { name: string }; semester?: { label: string }; batch?: { name: string } }>; total: number }>(
-    `/students?size=${size}`,
+export const listStudentsAdminApi = (size = 100, page = 1) =>
+  apiRequest<{ data: Array<StudentMeApi & { course?: { name: string }; branch?: { name: string }; semester?: { label: string }; batch?: { name: string } }>; total: number; page?: number; size?: number }>(
+    `/students?size=${size}&page=${page}`,
   );
 
 export const createStudentAdminApi = (payload: {
@@ -2387,7 +2387,16 @@ export const publishClassTimetableVersionApi = (versionId: string) =>
 
 export const listElectiveOverviewApi = (semesterId?: string) =>
   apiRequest<{
-    groups: Array<AvailableElectivesResponseApi['groups'][number] & { semesterId?: string }>;
+    groups: Array<
+      AvailableElectivesResponseApi['groups'][number] & {
+        semesterId?: string;
+        options: Array<
+          AvailableElectivesResponseApi['groups'][number]['options'][number] & {
+            selections?: Array<{ id: string; studentId: string; status: string }>;
+          }
+        >;
+      }
+    >;
     pendingStudents: Array<{ id: string; rollNumber: string; name: string }>;
     changeRequests: AvailableElectivesResponseApi['changeRequests'];
   }>(`/electives/overview${semesterId ? `?semesterId=${encodeURIComponent(semesterId)}` : ''}`);
@@ -2414,7 +2423,15 @@ export const approveStudentRequestAdminApi = (id: string, remarks?: string) =>
 export const rejectStudentRequestAdminApi = (id: string, remarks?: string) =>
   apiRequest(`/requests/${id}/reject`, { method: 'POST', body: JSON.stringify({ remarks }) });
 
-export const issueCertificateAdminApi = (payload: { studentId: string; title: string; type: string; source?: string }) =>
+export const issueCertificateAdminApi = (payload: {
+  studentId: string;
+  title: string;
+  type: string;
+  source?: string;
+  fileName?: string;
+  mimeType?: string;
+  contentBase64?: string;
+}) =>
   apiRequest<CertificateApi>('/certificates', { method: 'POST', body: JSON.stringify(payload) });
 
 export const listAllCertificatesAdminApi = () => apiRequest<CertificateApi[]>('/certificates');
@@ -2608,6 +2625,10 @@ export const updateStudentAdminApi = (
   payload: {
     name?: string;
     mobile?: string;
+    institutionalEmail?: string;
+    personalEmail?: string;
+    emergencyContactName?: string;
+    guardianName?: string;
     branchId?: string;
     courseId?: string;
     departmentId?: string;
@@ -2618,7 +2639,7 @@ export const updateStudentAdminApi = (
 
 export const updateStudentLifecycleStatusApi = (
   id: string,
-  payload: { status: 'ACTIVE' | 'DISCONTINUED' | 'PASSED_OUT' | 'SUSPENDED' | 'DETAINED'; reason: string; effectiveDate?: string },
+  payload: { status: 'ACTIVE' | 'DISCONTINUED' | 'PASSED_OUT' | 'SUSPENDED' | 'TRANSFERRED'; reason: string; effectiveDate?: string },
 ) => apiRequest(`/students/${id}/status`, { method: 'PATCH', body: JSON.stringify(payload) });
 
 export const enrolStudentAcademicApi = (
@@ -2720,8 +2741,10 @@ export const createExamRoomApi = (payload: {
   status?: string;
 }) => apiRequest('/exam-rooms', { method: 'POST', body: JSON.stringify(payload) });
 
-export const updateExamRoomApi = (id: string, payload: { status?: string; floor?: string; capacity?: number }) =>
-  apiRequest(`/exam-rooms/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+export const updateExamRoomApi = (
+  id: string,
+  payload: { status?: string; floor?: string; rowsCount?: number; columnsCount?: number; capacity?: number; unavailableSeats?: string[] },
+) => apiRequest(`/exam-rooms/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
 
 export const listCurriculumStructuresApi = () =>
   apiRequest<
@@ -3060,3 +3083,128 @@ export const getSubjectIaResultsApi = (subjectId: string, semesterId?: string) =
       subject?: { id: string; code: string; name: string };
     }>
   >(`/internal-assessment/subjects/${subjectId}/results${semesterId ? `?semesterId=${encodeURIComponent(semesterId)}` : ''}`);
+
+// ---- Admin Completeness Helpers (Users, Master Config, Docs, Deliveries, Queries, Reports) ----
+
+export const createAdminUserApi = (payload: {
+  email: string;
+  password: string;
+  name: string;
+  role: string;
+  permissions?: string[];
+}) =>
+  apiRequest<{ id: string; email: string; name: string; role: string; active: boolean; permissions: string[] }>('/admin/users', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+
+export const createAcademicYearApi = (payload: { label: string; isCurrent?: boolean }) =>
+  apiRequest('/academic-years', { method: 'POST', body: JSON.stringify(payload) });
+
+export const createCourseApi = (payload: { code: string; name: string; departmentId: string }) =>
+  apiRequest('/courses', { method: 'POST', body: JSON.stringify(payload) });
+
+export const createBranchApi = (payload: { code: string; name: string; courseId: string; departmentId: string }) =>
+  apiRequest('/branches', { method: 'POST', body: JSON.stringify(payload) });
+
+export const createSemesterApi = (payload: { number: number; label: string }) =>
+  apiRequest('/semesters', { method: 'POST', body: JSON.stringify(payload) });
+
+export const createBatchApi = (payload: { name: string; branchId: string; semesterId: string; academicYearId: string }) =>
+  apiRequest('/batches', { method: 'POST', body: JSON.stringify(payload) });
+
+export const createTimetablePeriodApi = (payload: {
+  periodNumber: number;
+  name: string;
+  startTime: string;
+  endTime: string;
+  periodType: 'CLASS' | 'BREAK';
+}) => apiRequest('/timetables/periods', { method: 'POST', body: JSON.stringify(payload) });
+
+export const updateClassTimetableEntryApi = (
+  entryId: string,
+  payload: { subjectId?: string; facultyId?: string; roomLabel?: string; dayOfWeek?: string; periodNumbers?: number[]; startTime?: string; endTime?: string; classType?: string },
+) => apiRequest(`/timetables/entries/${entryId}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
+export const createExamCentreApi = (payload: { code: string; name: string; address: string; city?: string }) =>
+  apiRequest('/exam-centres', { method: 'POST', body: JSON.stringify(payload) });
+
+export const listDocumentRequestsAdminApi = () =>
+  apiRequest<
+    Array<{
+      id: string;
+      title: string;
+      description: string;
+      category: string;
+      deadline: string;
+      allowedFormats: string;
+      maxSizeMb: number;
+      subjectId?: string | null;
+      targetBatchId?: string | null;
+      createdBy: string;
+      createdAt: string;
+    }>
+  >('/document-requests');
+
+export const listStudentDocumentsAdminApi = () =>
+  apiRequest<
+    Array<{
+      id: string;
+      documentRequestId: string;
+      studentId: string;
+      fileName: string;
+      fileSizeKb?: number;
+      fileType?: string;
+      status: string;
+      submittedAt: string;
+      remarks?: string | null;
+      signedUrl?: string | null;
+      student?: { id: string; rollNumber: string; name: string };
+      documentRequest?: { id: string; title: string; category: string };
+    }>
+  >('/student-documents');
+
+export const listNotificationDeliveriesApi = (notificationId: string) =>
+  apiRequest<{
+    notificationId: string;
+    deliveries: Array<{ id: string; notificationId: string; channel: 'IN_APP' | 'EMAIL' | 'SMS' | 'PUSH'; status: string; targetRole?: string | null; recipientAddress?: string | null; failureReason?: string | null; attemptedAt?: string }>;
+  }>(`/notifications/${notificationId}/deliveries`);
+
+export const listAdminQueriesApi = (status?: string) =>
+  apiRequest<
+    Array<{
+      id: string;
+      title: string;
+      category: string;
+      priority: string;
+      status: string;
+      escalatedNote?: string | null;
+      lastUpdatedAt: string;
+      student?: { id: string; rollNumber: string; name: string };
+      subject?: { id: string; code: string; name: string } | null;
+      replies?: Array<{ id: string; senderName: string; senderRole: string; message: string; createdAt: string }>;
+    }>
+  >(`/queries${status ? `?status=${encodeURIComponent(status)}` : ''}`);
+
+export const updateAdminQueryStatusApi = (id: string, status: string, escalatedNote?: string) =>
+  apiRequest(`/queries/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status, escalatedNote }) });
+
+export async function downloadAdminReportCsvApi(reportPath: string, fileName: string): Promise<void> {
+  const token = getStoredApiToken();
+  const sep = reportPath.includes('?') ? '&' : '?';
+  const res = await fetch(`${API_BASE_URL}${reportPath}${sep}format=csv`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    throw new Error(`Report download failed (${res.status})`);
+  }
+  const csvText = await res.text();
+  const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  a.click();
+  URL.revokeObjectURL(url);
+}

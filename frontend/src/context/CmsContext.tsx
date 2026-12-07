@@ -333,12 +333,10 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     const id = window.setTimeout(() => {
       try {
         let loadedState = INITIAL_CMS_STATE;
-        let loadedUsers = INITIAL_CMS_STATE.users;
         const rawState = localStorage.getItem(STATE_KEY);
         if (rawState) {
           const parsed = JSON.parse(rawState) as Partial<CmsState>;
           const merged = mergeParsedCmsState(parsed);
-          loadedUsers = merged.users;
           loadedState = merged;
           latestStateRef.current = merged;
           setState(merged);

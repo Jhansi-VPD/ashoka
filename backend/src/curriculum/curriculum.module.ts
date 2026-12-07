@@ -912,10 +912,35 @@ export class CurriculumController {
             },
           });
         }
+        const prevSel =
+          typeof (tx.studentElectiveSelection as { findFirst?: unknown }).findFirst === 'function'
+            ? await tx.studentElectiveSelection.findFirst({
+                where: { studentId: req.studentId, subjectId: req.currentSubjectId },
+              })
+            : null;
         await tx.studentElectiveSelection.updateMany({
           where: { studentId: req.studentId, subjectId: req.currentSubjectId },
           data: { status: ElectiveSelectionStatus.CHANGED },
         });
+        if (prevSel && req.electiveGroupId && typeof (tx as { electiveOption?: { findFirst?: unknown } }).electiveOption?.findFirst === 'function') {
+          const targetOpt = await tx.electiveOption.findFirst({
+            where: { electiveGroupId: req.electiveGroupId, subjectId: req.requestedSubjectId },
+          });
+          if (targetOpt) {
+            await tx.studentElectiveSelection.create({
+              data: {
+                studentId: req.studentId,
+                academicEnrolmentId: prevSel.academicEnrolmentId,
+                semesterEnrolmentId: prevSel.semesterEnrolmentId,
+                electiveGroupId: req.electiveGroupId,
+                electiveOptionId: targetOpt.id,
+                subjectId: req.requestedSubjectId,
+                status: ElectiveSelectionStatus.CONFIRMED,
+                confirmedAt: new Date(),
+              },
+            });
+          }
+        }
 
         // Sync open non-completed examination registration subjects when permitted
         const openRegs = await tx.examRegistration.findMany({

@@ -75,6 +75,9 @@ class IssueCertificateDto {
   @IsString() title!: string;
   @IsString() type!: string;
   @IsOptional() @IsString() source?: string;
+  @IsOptional() @IsString() fileName?: string;
+  @IsOptional() @IsString() mimeType?: string;
+  @IsOptional() @IsString() contentBase64?: string;
 }
 
 class CreateFeeExtensionDto {
@@ -188,6 +191,17 @@ export class RequestsController {
         },
       });
     }
+    const condReqNotif = await this.prisma.notification.create({
+      data: {
+        title: 'New Attendance Condonation Request',
+        message: `${user.name} submitted an attendance condonation request (${dto.reason}).`,
+        type: NotificationType.EXAM,
+        targetRoles: [UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION],
+        targetExamId: examId,
+        createdBy: user.name,
+      },
+    });
+    await this.dispatcher.dispatch(condReqNotif.id);
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
@@ -275,6 +289,18 @@ export class RequestsController {
           });
         }
       }
+      const condAppNotif = await this.prisma.notification.create({
+        data: {
+          title: 'Attendance Condonation Request Approved',
+          message: `Your attendance condonation request has been approved by ${user.name}. Clear any assigned condonation fee to confirm eligibility.`,
+          type: NotificationType.EXAM,
+          targetRoles: [UserRole.STUDENT],
+          targetStudentId: req.studentId,
+          targetExamId: examId,
+          createdBy: user.name,
+        },
+      });
+      await this.dispatcher.dispatch(condAppNotif.id);
       await this.audit.log({
         actorId: user.id,
         actorName: user.name,
@@ -332,7 +358,7 @@ export class RequestsController {
     return updated;
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.EXAM_ADMIN)
   @Post('requests/:id/reject')
   async reject(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReviewDecisionDto) {
     const req = await this.prisma.studentRequest.findUnique({ where: { id } });
@@ -347,6 +373,33 @@ export class RequestsController {
           { examId, studentId: req.studentId, subjectId: req.subjectId },
           user.name
         );
+        if (this.prisma.condonationRequest?.findFirst) {
+          const cr = await this.prisma.condonationRequest.findFirst({
+            where: { studentId: req.studentId, examId, status: 'PENDING' },
+            orderBy: { createdAt: 'desc' },
+          });
+          if (cr) {
+            await this.prisma.condonationRequest.update({ where: { id: cr.id }, data: { status: 'REJECTED' } });
+            await this.prisma.condonationApproval.upsert({
+              where: { condonationRequestId: cr.id },
+              update: {
+                approved: false,
+                feeClearedSnapshot: false,
+                approverId: user.id,
+                approverRole: user.role,
+                remarks: dto.remarks ?? 'Rejected',
+              },
+              create: {
+                condonationRequestId: cr.id,
+                approved: false,
+                feeClearedSnapshot: false,
+                approverId: user.id,
+                approverRole: user.role,
+                remarks: dto.remarks ?? 'Rejected',
+              },
+            });
+          }
+        }
       }
     }
 
@@ -354,6 +407,17 @@ export class RequestsController {
       where: { id },
       data: { status: ApprovalStatus.REJECTED, reviewedBy: user.name, reviewedAt: new Date(), remarks: dto.remarks || 'Rejected' },
     });
+    const rejNotif = await this.prisma.notification.create({
+      data: {
+        title: `${req.type === StudentRequestType.CONDONATION ? 'Condonation' : 'Student'} Request Rejected`,
+        message: `Your ${req.type.toLowerCase()} request was rejected${dto.remarks ? `: ${dto.remarks}` : '.'}`,
+        type: NotificationType.GENERAL,
+        targetRoles: [UserRole.STUDENT],
+        targetStudentId: req.studentId,
+        createdBy: user.name,
+      },
+    });
+    await this.dispatcher.dispatch(rejNotif.id);
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
@@ -539,32 +603,45 @@ export class RequestsController {
     });
     if (!stu) throw new NotFoundException('Student not found');
     const certNo = `ASH-CERT-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 8999)}`;
-    const fileName = `${certNo.toLowerCase()}.pdf`;
-    const storageUri = this.storage.buildPrivateUri('certificates', dto.studentId, fileName);
-    const issuedDate = new Date().toISOString().slice(0, 10);
-    const pdf = buildPdfDocument({
-      title: dto.title,
-      subtitle: `${dto.type} Certificate`,
-      metaRows: [
-        { label: 'Certificate No', value: certNo },
-        { label: 'Student Name', value: stu.name },
-        { label: 'Roll Number', value: stu.rollNumber },
-        { label: 'Program / Branch', value: `${stu.course.name} - ${stu.branch.name}` },
-        { label: 'Academic Year / Sem', value: `${stu.academicYear.label} / ${stu.semester.label}` },
-        { label: 'Issued Date', value: issuedDate },
-      ],
-      sections: [
-        {
-          heading: 'Certification',
-          paragraphs: [
-            `This is to certify that ${stu.name} (Roll No: ${stu.rollNumber}) is a bona fide student enrolled in ${stu.course.name} (${stu.branch.name}), ${stu.semester.label}.`,
-            `Issued for: ${dto.title} (${dto.type}). Authorized by ${user.name}.`,
-          ],
-        },
-      ],
-      footerNote: `System-verified institutional certificate ${certNo}.`,
-    });
-    await this.storage.putObject(storageUri, pdf, 'application/pdf');
+    let fileName = `${certNo.toLowerCase()}.pdf`;
+    let storageUri = this.storage.buildPrivateUri('certificates', dto.studentId, fileName);
+    if (dto.source === 'Uploaded' && dto.contentBase64?.trim()) {
+      const uploaded = await this.storage.uploadValidatedBase64({
+        folder: 'certificates',
+        ownerId: dto.studentId,
+        fileName: dto.fileName || `${certNo.toLowerCase()}.pdf`,
+        contentBase64: dto.contentBase64,
+        mimeType: dto.mimeType,
+        allowedExtensions: ['pdf', 'png', 'jpg', 'jpeg'],
+      });
+      fileName = dto.fileName || fileName;
+      storageUri = uploaded.storageUri;
+    } else {
+      const issuedDate = new Date().toISOString().slice(0, 10);
+      const pdf = buildPdfDocument({
+        title: dto.title,
+        subtitle: `${dto.type} Certificate`,
+        metaRows: [
+          { label: 'Certificate No', value: certNo },
+          { label: 'Student Name', value: stu.name },
+          { label: 'Roll Number', value: stu.rollNumber },
+          { label: 'Program / Branch', value: `${stu.course.name} - ${stu.branch.name}` },
+          { label: 'Academic Year / Sem', value: `${stu.academicYear.label} / ${stu.semester.label}` },
+          { label: 'Issued Date', value: issuedDate },
+        ],
+        sections: [
+          {
+            heading: 'Certification',
+            paragraphs: [
+              `This is to certify that ${stu.name} (Roll No: ${stu.rollNumber}) is a bona fide student enrolled in ${stu.course.name} (${stu.branch.name}), ${stu.semester.label}.`,
+              `Issued for: ${dto.title} (${dto.type}). Authorized by ${user.name}.`,
+            ],
+          },
+        ],
+        footerNote: `System-verified institutional certificate ${certNo}.`,
+      });
+      await this.storage.putObject(storageUri, pdf, 'application/pdf');
+    }
     const cert = await this.prisma.certificate.create({
       data: {
         studentId: dto.studentId,

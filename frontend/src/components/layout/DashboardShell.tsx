@@ -46,12 +46,16 @@ export function DashboardShell({
   navItems,
   activeTab,
   onSelectTab,
+  institutionName,
+  academicYear,
   children,
 }: {
   role: Role;
   navItems: NavItem[];
   activeTab: string;
   onSelectTab: (id: string) => void;
+  institutionName?: string;
+  academicYear?: string;
   children: React.ReactNode;
 }) {
   const { state, currentUser, theme, apiToken, hydrated, logout, changePassword, markNotificationRead, setFocusedCalendarId } = useCms();
@@ -322,7 +326,7 @@ export function DashboardShell({
                 {activeNav?.label ?? ROLE_LABELS[role]}
               </h1>
               <p className="text-[11px] text-slate-500 hidden md:block truncate">
-                {state.settings.institutionName} · AY {state.settings.academicYear}
+                {institutionName ?? state.settings.institutionName} · AY {academicYear ?? state.settings.academicYear}
               </p>
             </div>
           </div>

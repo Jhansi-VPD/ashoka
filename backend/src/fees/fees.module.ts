@@ -104,7 +104,7 @@ export class FeesController {
     private readonly dispatcher: NotificationDispatchService
   ) {}
 
-  @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.ACCOUNTS, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Get('fee-structures')
   listStructures() {
     return this.prisma.feeStructure.findMany({ orderBy: { createdAt: 'desc' } });
@@ -216,7 +216,7 @@ export class FeesController {
     return { assignedCount: created.length, records: created };
   }
 
-  @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.ACCOUNTS, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Post('student-fees/:id/adjust')
   async adjustStudentFee(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: AdjustStudentFeeDto) {
     const fee = await this.prisma.studentFeeRecord.findUnique({ where: { id } });
@@ -829,7 +829,7 @@ export class FeesController {
     return updated;
   }
 
-  @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.ACCOUNTS, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Get('fees/transactions')
   listTransactions(@Query('status') status?: TransactionStatus) {
     return this.prisma.paymentTransaction.findMany({
@@ -839,7 +839,7 @@ export class FeesController {
     });
   }
 
-  @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.ACCOUNTS, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Post('fees/reconciliation/:txId/resolve')
   async resolveReconciliation(@CurrentUser() user: AuthUser, @Param('txId') txId: string, @Body() dto: ResolveReconDto) {
     const txRecord = await this.prisma.paymentTransaction.findUnique({
@@ -849,31 +849,22 @@ export class FeesController {
     if (!txRecord) throw new NotFoundException('Transaction not found');
 
     const reconciledReceipts: { receiptNumber: string; studentId: string; feeName: string; category: string; amountPaise: number; documentUri: string | null }[] = [];
+    let reconciledNotifId: string | null = null;
     const resolved = await this.prisma.$transaction(async (tx) => {
       const updatedTx = await tx.paymentTransaction.update({
         where: { id: txId },
         data: { status: dto.resolution, reconciliationNote: dto.reason, completedAt: new Date() },
       });
       if (dto.resolution === TransactionStatus.RECONCILED) {
-        const fee = txRecord.studentFeeRecord;
-        await tx.studentFeeRecord.update({
-          where: { id: fee.id },
-          data: { paidPaise: fee.assignedPaise, outstandingPaise: 0, status: FeeDueStatus.PAID },
+        const settled = await this.settleSuccessfulPayment(tx, {
+          id: txRecord.id,
+          studentId: txRecord.studentId,
+          amountPaise: txRecord.amountPaise,
+          studentFeeRecord: txRecord.studentFeeRecord,
         });
+        reconciledNotifId = settled.notificationId;
         if (!txRecord.receipt) {
-          const receiptNumber = `RCP-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 89999)}`;
-          const createdReceipt = await tx.receipt.create({
-            data: {
-              receiptNumber,
-              transactionId: txRecord.id,
-              studentId: txRecord.studentId,
-              feeName: fee.feeName,
-              category: fee.category,
-              amountPaise: txRecord.amountPaise,
-              documentUri: this.storage.buildPrivateUri('receipts', txRecord.studentId, `${receiptNumber}.pdf`),
-            },
-          });
-          reconciledReceipts.push(createdReceipt);
+          reconciledReceipts.push(settled);
         }
       }
       return updatedTx;
@@ -881,6 +872,9 @@ export class FeesController {
 
     for (const receipt of reconciledReceipts) {
       await this.renderReceiptArtifact(receipt);
+    }
+    if (reconciledNotifId) {
+      await this.dispatcher.dispatch(reconciledNotifId);
     }
 
     await this.audit.log({
@@ -906,7 +900,7 @@ export class FeesController {
       id: string;
       studentId: string;
       amountPaise: number;
-      studentFeeRecord: { id: string; feeName: string; category: FeeCategory; assignedPaise: number };
+      studentFeeRecord: { id: string; feeName: string; category: FeeCategory; semesterId: string; assignedPaise: number };
     }
   ): Promise<{ receiptNumber: string; studentId: string; feeName: string; category: string; amountPaise: number; documentUri: string | null; notificationId: string }> {
     const fee = txRecord.studentFeeRecord;
@@ -931,20 +925,60 @@ export class FeesController {
         },
       }));
     if (fee.category === FeeCategory.EXAMINATION_FEE) {
-      await tx.examRegistration.updateMany({
-        where: { studentId: txRecord.studentId, feePaid: false },
-        data: { feePaid: true, transactionId: txRecord.id, status: ExamRegistrationStatus.CONFIRMED },
-      });
+      if (typeof tx.examRegistration?.findMany === 'function') {
+        const unpaidRegs = await tx.examRegistration.findMany({
+          where: { studentId: txRecord.studentId, feePaid: false },
+          include: { exam: { select: { id: true, name: true, semesterId: true } } },
+        });
+        const exactMatch = unpaidRegs.filter((r) => `${r.exam.name} Fee` === fee.feeName);
+        const targetRegIds = (
+          exactMatch.length > 0
+            ? exactMatch
+            : unpaidRegs.filter((r) => r.exam.semesterId === fee.semesterId)
+        ).map((r) => r.id);
+        if (targetRegIds.length > 0) {
+          await tx.examRegistration.updateMany({
+            where: { id: { in: targetRegIds } },
+            data: { feePaid: true, transactionId: txRecord.id, status: ExamRegistrationStatus.CONFIRMED },
+          });
+        }
+      } else {
+        await tx.examRegistration.updateMany({
+          where: { studentId: txRecord.studentId, feePaid: false },
+          data: { feePaid: true, transactionId: txRecord.id, status: ExamRegistrationStatus.CONFIRMED },
+        });
+      }
     }
     if (fee.category === FeeCategory.CONDONATION_FEE) {
-      await tx.eligibilityRecord.updateMany({
-        where: { studentId: txRecord.studentId, condonationStatus: CondonationStatus.REQUESTED },
-        data: {
-          status: EligibilityStatus.APPROVED_OVERRIDE,
-          condonationStatus: CondonationStatus.APPROVED_AND_PAID,
-          reasonCode: 'CONDONATION_PAID_AND_APPROVED',
-        },
-      });
+      // Only activate condonation override if an authorized Admin/Exam Controller previously approved the shortage record
+      if (typeof tx.eligibilityRecord?.findMany === 'function') {
+        const approvedShortages = await tx.eligibilityRecord.findMany({
+          where: {
+            studentId: txRecord.studentId,
+            condonationStatus: CondonationStatus.REQUESTED,
+            approvedBy: { not: null },
+          },
+        });
+        for (const elig of approvedShortages) {
+          await tx.eligibilityRecord.update({
+            where: { id: elig.id },
+            data: {
+              status: elig.feeCleared ? EligibilityStatus.APPROVED_OVERRIDE : EligibilityStatus.ATTENDANCE_AND_FEE_BLOCK,
+              condonationStatus: CondonationStatus.APPROVED_AND_PAID,
+              reasonCode: elig.feeCleared ? 'CONDONATION_PAID_AND_APPROVED' : 'CONDONATION_PAID_OTHER_FEES_DUE',
+            },
+          });
+        }
+      } else {
+        await tx.eligibilityRecord.updateMany({
+          where: { studentId: txRecord.studentId, condonationStatus: CondonationStatus.REQUESTED, approvedBy: { not: null } },
+          data: {
+            status: EligibilityStatus.APPROVED_OVERRIDE,
+            condonationStatus: CondonationStatus.APPROVED_AND_PAID,
+            reasonCode: 'CONDONATION_PAID_AND_APPROVED',
+          },
+        });
+      }
     }
     if (fee.category === FeeCategory.REVALUATION_FEE) {
       await tx.revaluationRequest.updateMany({
@@ -1020,7 +1054,7 @@ export class FeesController {
     );
   }
 
-  @Roles(UserRole.ACCOUNTS, UserRole.STUDENT, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.ACCOUNTS, UserRole.COLLEGE_ADMIN, UserRole.STUDENT, UserRole.SUPER_ADMIN)
   @Get('fees/receipts/:id')
   async getReceipt(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     const receipt = await this.prisma.receipt.findUnique({ where: { id }, include: { student: true, transaction: true } });

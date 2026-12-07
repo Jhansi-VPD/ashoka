@@ -93,7 +93,6 @@ import {
   verifyHallTicketApi,
 } from '@/lib/apiClient';
 import {
-  computeGrade,
   computeGradePoint,
   computeRoomGridSeat,
   computeWeightedSgpa,
@@ -647,28 +646,25 @@ export default function ExaminationDashboardPage() {
           readBy: n.read && currentUser ? [currentUser.id] : [],
         })),
       });
+      setNewExamBranchId((p) => p || master?.branches[0]?.id || '');
+      const sem3 = (master?.semesters.find((s) => s.number === 3) ?? master?.semesters[0])?.id ?? '';
+      setNewExamSem((p) => p || sem3);
+      setMarkStudentId((p) => p || studentsRaw[0]?.id || '');
+      setMarkSubjectId((p) => p || master?.subjects[0]?.id || '');
+      setIaSubId((p) => p || master?.subjects[0]?.id || '');
+      setIaSemId((p) => p || sem3);
+      setIaStuId((p) => p || studentsRaw[0]?.id || '');
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'Unable to load examination portal data.');
     }
   }, [selectedExamId, iaSubId, iaSemId, currentUser]);
 
   useEffect(() => {
-    void loadExamPortalData();
+    const id = window.setTimeout(() => {
+      void loadExamPortalData();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [loadExamPortalData]);
-
-  useEffect(() => {
-    if (!newExamBranchId && state.branches[0]) setNewExamBranchId(state.branches[0].id);
-    if (!newExamSem && (state.semesters.find((s) => s.number === 3) ?? state.semesters[0])) {
-      setNewExamSem((state.semesters.find((s) => s.number === 3) ?? state.semesters[0]).id);
-    }
-    if (!markStudentId && state.students[0]) setMarkStudentId(state.students[0].id);
-    if (!markSubjectId && state.subjects[0]) setMarkSubjectId(state.subjects[0].id);
-    if (!iaSubId && state.subjects[0]) setIaSubId(state.subjects[0].id);
-    if (!iaSemId && (state.semesters.find((s) => s.number === 3) ?? state.semesters[0])) {
-      setIaSemId((state.semesters.find((s) => s.number === 3) ?? state.semesters[0]).id);
-    }
-    if (!iaStuId && state.students[0]) setIaStuId(state.students[0].id);
-  }, [state.branches, state.semesters, state.students, state.subjects, newExamBranchId, newExamSem, markStudentId, markSubjectId, iaSubId, iaSemId, iaStuId]);
 
   const exam = state.examinations.find((e) => e.id === selectedExamId) ?? state.examinations[0];
   const examRegs = state.examRegistrations.filter((r) => r.examId === exam?.id);

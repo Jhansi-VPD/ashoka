@@ -1209,6 +1209,17 @@ export class AcademicCalendarService {
         },
       });
     });
+    const submitNotif = await this.prisma.notification.create({
+      data: {
+        title: `Academic Calendar Submitted for Approval — ${cal.name}`,
+        message: `${user.name} submitted "${cal.name}" (${cal.startDate} to ${cal.endDate}) for publication review.`,
+        type: NotificationType.GENERAL,
+        targetRoles: [UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN],
+        targetCalendarId: id,
+        createdBy: user.name,
+      },
+    });
+    await this.notifier.dispatch(submitNotif.id);
     return this.getCalendar(id);
   }
 

@@ -1109,19 +1109,58 @@ export class ExamPlanningService {
         },
       });
 
-      // Keep legacy ExamTimetableSlot synced so Seating Plans & Hall Tickets use the active official schedule
-      await tx.examTimetableSlot.deleteMany({ where: { examId: version.examinationId } });
-      for (const s of version.sessions) {
-        await tx.examTimetableSlot.create({
-          data: {
-            examId: version.examinationId,
-            subjectId: s.subjectId,
-            date: s.examinationDate,
-            shift: `${s.sessionName} (${s.startTime} - ${s.endTime})`,
-            approved: true,
-            published: true,
-          },
+      // Keep legacy ExamTimetableSlot synced without triggering FK violations if seating/attendance already reference a slot
+      if (typeof (tx.examTimetableSlot as { findMany?: unknown }).findMany === 'function') {
+        const existingSlots = await tx.examTimetableSlot.findMany({
+          where: { examId: version.examinationId },
         });
+        const existingBySubject = new Map(existingSlots.map((slot) => [slot.subjectId, slot]));
+        const nextSubjectIds = new Set(version.sessions.map((s) => s.subjectId));
+        for (const s of version.sessions) {
+          const shiftLabel = `${s.sessionName} (${s.startTime} - ${s.endTime})`;
+          const prevSlot = existingBySubject.get(s.subjectId);
+          if (prevSlot) {
+            await tx.examTimetableSlot.update({
+              where: { id: prevSlot.id },
+              data: { date: s.examinationDate, shift: shiftLabel, approved: true, published: true },
+            });
+          } else {
+            await tx.examTimetableSlot.create({
+              data: {
+                examId: version.examinationId,
+                subjectId: s.subjectId,
+                date: s.examinationDate,
+                shift: shiftLabel,
+                approved: true,
+                published: true,
+              },
+            });
+          }
+        }
+        const obsoleteIds = existingSlots.filter((slot) => !nextSubjectIds.has(slot.subjectId)).map((slot) => slot.id);
+        if (obsoleteIds.length > 0) {
+          await tx.examTimetableSlot.deleteMany({
+            where: {
+              id: { in: obsoleteIds },
+              seatingAllocations: { none: {} },
+              examDayAttendance: { none: {} },
+            },
+          });
+        }
+      } else {
+        await tx.examTimetableSlot.deleteMany({ where: { examId: version.examinationId } });
+        for (const s of version.sessions) {
+          await tx.examTimetableSlot.create({
+            data: {
+              examId: version.examinationId,
+              subjectId: s.subjectId,
+              date: s.examinationDate,
+              shift: `${s.sessionName} (${s.startTime} - ${s.endTime})`,
+              approved: true,
+              published: true,
+            },
+          });
+        }
       }
 
       await tx.examination.update({

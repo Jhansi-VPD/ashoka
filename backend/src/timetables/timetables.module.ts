@@ -273,7 +273,7 @@ export class TimetablesController {
     return this.prisma.classTimetableVersion.update({ where: { id }, data: { status: 'UNDER_REVIEW' } });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Post('timetables/versions/:id/approve')
   approve(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.prisma.classTimetableVersion.update({
@@ -282,7 +282,7 @@ export class TimetablesController {
     });
   }
 
-  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Post('timetables/versions/:id/publish')
   async publish(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     const { conflictCount, conflicts } = await this.validateVersionConflicts(id);

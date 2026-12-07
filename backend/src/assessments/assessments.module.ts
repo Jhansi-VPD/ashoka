@@ -32,7 +32,9 @@ import {
 import type { Request } from 'express';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
+import { computeGrade, computeGradePoint, computeWeightedSgpa } from '../common/domain.util';
 import { getGradeBands, type GradeBand } from '../common/settings.util';
+import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
 
 function getClientIp(req: Request): string {
@@ -132,7 +134,8 @@ const VALID_TRANSITIONS: Record<string, string[]> = {
 export class AssessmentsController {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly audit: AuditService
+    private readonly audit: AuditService,
+    private readonly dispatcher: NotificationDispatchService
   ) {}
 
   private async ensureAllocation(facultyId: string, subjectId: string, batchId: string) {
@@ -914,19 +917,55 @@ export class AssessmentsController {
           },
         });
       } else if (corr.targetType === 'EXAM' && corr.examId) {
-        const pct = corr.requestedMarks;
-        const g = resolveGrade(pct, bands);
+        const existingMark = await this.prisma.marksRecord.findFirst({
+          where: { examId: corr.examId, studentId: corr.studentId, subjectId: corr.subjectId },
+          include: { subject: true },
+        });
+        const maxMarks = existingMark?.maxMarks || 100;
+        const revised = Math.round(corr.requestedMarks);
+        const g = computeGrade(revised, maxMarks, bands);
+        const gp = computeGradePoint(g.grade);
         await this.prisma.marksRecord.updateMany({
           where: { examId: corr.examId, studentId: corr.studentId, subjectId: corr.subjectId },
           data: {
             originalMarks: corr.oldMarks !== null ? Math.round(corr.oldMarks) : undefined,
-            marksObtained: Math.round(corr.requestedMarks),
+            marksObtained: revised,
             grade: g.grade,
+            gradePoints: gp,
             passed: g.passed,
             correctionReason: corr.reason,
             correctionStatus: 'APPROVED',
           },
         });
+        const allStudentMarks = await this.prisma.marksRecord.findMany({
+          where: { examId: corr.examId, studentId: corr.studentId },
+          include: { subject: true },
+        });
+        if (allStudentMarks.length > 0) {
+          const totalMarks = allStudentMarks.reduce((a, b) => a + b.marksObtained, 0);
+          const memoMax = allStudentMarks.reduce((a, b) => a + b.maxMarks, 0);
+          const sgpaSummary = computeWeightedSgpa(
+            allStudentMarks.map((m) => ({
+              credits: m.credits ?? m.subject?.credits ?? 3,
+              grade: m.grade,
+              gradePoints: m.gradePoints ?? computeGradePoint(m.grade),
+              passed: m.passed ?? (m.grade !== 'F' && m.grade !== 'AB' && m.grade !== 'WH'),
+            }))
+          );
+          await this.prisma.marksMemo.updateMany({
+            where: { examId: corr.examId, studentId: corr.studentId },
+            data: {
+              totalMarks,
+              maxMarks: memoMax,
+              sgpa: sgpaSummary.sgpa,
+              totalCredits: sgpaSummary.totalCredits,
+              earnedCredits: sgpaSummary.earnedCredits,
+              backlogCount: sgpaSummary.backlogCount,
+              overallPass: sgpaSummary.overallPass,
+              version: { increment: 1 },
+            },
+          });
+        }
       }
     }
 
@@ -940,7 +979,7 @@ export class AssessmentsController {
       },
     });
 
-    await this.prisma.notification.create({
+    const corrNotif = await this.prisma.notification.create({
       data: {
         title: `Marks Correction ${dto.decision === 'APPROVED' ? 'Approved' : 'Rejected'}`,
         message: `Your marks correction request (${corr.oldMarks ?? 0} -> ${corr.requestedMarks}) was ${dto.decision.toLowerCase()} by ${user.name}.`,
@@ -950,6 +989,7 @@ export class AssessmentsController {
         createdBy: user.name,
       },
     });
+    await this.dispatcher.dispatch(corrNotif.id);
 
     await this.audit.log({
       actorId: user.id,
@@ -969,6 +1009,7 @@ export class AssessmentsController {
 }
 
 @Module({
+  imports: [NotificationsModule],
   controllers: [AssessmentsController],
 })
 export class AssessmentsModule {}

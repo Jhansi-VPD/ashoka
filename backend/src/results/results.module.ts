@@ -544,23 +544,59 @@ export class ResultsController {
   @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Post('examinations/:id/results/approve')
   async approveBatch(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Body() dto?: ResultDecisionDto) {
-    const marks = await this.prisma.marksRecord.findMany({ where: { examId } });
+    const [marks, approvals] = await Promise.all([
+      this.prisma.marksRecord.findMany({ where: { examId } }),
+      this.prisma.resultApproval.findMany({ where: { examId } }),
+    ]);
     if (marks.length === 0) throw new ConflictException('No marks records found to approve');
+    if (marks.some((m) => m.status === MarksWorkflowStatus.DRAFT || m.status === MarksWorkflowStatus.SENT_BACK)) {
+      throw new ConflictException('All marks must be verified and submitted before Admin approval');
+    }
+    const hasPendingOrApproved = approvals.some(
+      (a) => a.status === ApprovalStatus.PENDING || a.status === ApprovalStatus.APPROVED
+    );
+    const allReviewedOrApproved = marks.every(
+      (m) =>
+        m.status === MarksWorkflowStatus.REVIEWED ||
+        m.status === MarksWorkflowStatus.HOD_VERIFIED ||
+        m.status === MarksWorkflowStatus.APPROVED ||
+        m.status === MarksWorkflowStatus.PUBLISHED
+    );
+    if (!hasPendingOrApproved && !allReviewedOrApproved) {
+      throw new ConflictException('Examination Controller must verify & submit results before Admin approval');
+    }
 
     const res = await this.prisma.marksRecord.updateMany({
-      where: { examId },
+      where: { examId, status: { not: MarksWorkflowStatus.PUBLISHED } },
       data: { status: MarksWorkflowStatus.APPROVED, approvedBy: user.name },
     });
-    await this.prisma.resultApproval.updateMany({
-      where: { examId, status: ApprovalStatus.PENDING },
-      data: {
-        status: ApprovalStatus.APPROVED,
-        approverId: user.id,
-        approverName: user.name,
-        comments: dto?.comments ?? 'Approved by Admin for official publication',
-        actionAt: new Date(),
-      },
-    });
+    if (approvals.some((a) => a.status === ApprovalStatus.PENDING)) {
+      await this.prisma.resultApproval.updateMany({
+        where: { examId, status: ApprovalStatus.PENDING },
+        data: {
+          status: ApprovalStatus.APPROVED,
+          approverId: user.id,
+          approverName: user.name,
+          comments: dto?.comments ?? 'Approved by Admin for official publication',
+          actionAt: new Date(),
+        },
+      });
+    } else if (!approvals.some((a) => a.status === ApprovalStatus.APPROVED)) {
+      await this.prisma.resultApproval.create({
+        data: {
+          examId,
+          submittedById: user.id,
+          submittedByName: user.name,
+          totalRecords: marks.length,
+          totalStudents: new Set(marks.map((m) => m.studentId)).size,
+          status: ApprovalStatus.APPROVED,
+          approverId: user.id,
+          approverName: user.name,
+          comments: dto?.comments ?? 'Approved by Admin for official publication',
+          actionAt: new Date(),
+        },
+      });
+    }
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
@@ -619,10 +655,20 @@ export class ResultsController {
   async publishResults(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
     const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
     if (!exam) throw new NotFoundException('Examination not found');
-    const marks = await this.prisma.marksRecord.findMany({ where: { examId }, include: { subject: true } });
+    const [marks, approvals] = await Promise.all([
+      this.prisma.marksRecord.findMany({ where: { examId }, include: { subject: true } }),
+      this.prisma.resultApproval.findMany({ where: { examId } }),
+    ]);
     if (marks.length === 0) throw new ConflictException('No marks records found to publish');
-    if (marks.some((m) => m.status === MarksWorkflowStatus.DRAFT)) {
-      throw new ConflictException('All marks must be verified & approved before final publication');
+    if (
+      marks.some(
+        (m) => m.status !== MarksWorkflowStatus.APPROVED && m.status !== MarksWorkflowStatus.PUBLISHED
+      )
+    ) {
+      throw new ConflictException('All marks must be verified & approved by Admin before final publication');
+    }
+    if (approvals.length > 0 && !approvals.some((a) => a.status === ApprovalStatus.APPROVED)) {
+      throw new ConflictException('ResultApproval batch must be approved by Admin before final publication');
     }
 
     const subjectIds = Array.from(new Set(marks.map((m) => m.subjectId)));
@@ -695,6 +741,39 @@ export class ResultsController {
         if (memo.documentUri) {
           memos.push({ studentId, memoNumber: memo.memoNumber, documentUri: memo.documentUri });
         }
+        // Keep StudentArchiveRecord synchronized when a Passed Out student receives supplementary/re-published memos
+        const stuMeta = await tx.student.findUnique({ where: { id: studentId }, select: { status: true } });
+        if (stuMeta?.status === 'PASSED_OUT' && typeof (tx as { studentArchiveRecord?: { upsert?: unknown } }).studentArchiveRecord?.upsert === 'function') {
+          const allMemos = await tx.marksMemo.findMany({ where: { studentId } });
+          const passedSubjectIds = new Set(
+            (await tx.marksRecord.findMany({ where: { studentId, passed: true, status: MarksWorkflowStatus.PUBLISHED }, select: { subjectId: true } })).map((r) => r.subjectId)
+          );
+          const totalCreditsEarned = allMemos.reduce((s, m) => s + m.earnedCredits, 0);
+          const sgpas = allMemos.map((m) => m.sgpa).filter((x): x is number => typeof x === 'number');
+          const finalCgpa = sgpas.length ? Math.round((sgpas.reduce((a, b) => a + b, 0) / sgpas.length) * 100) / 100 : null;
+          const unresolvedFailed = await tx.marksRecord.count({
+            where: {
+              studentId,
+              status: MarksWorkflowStatus.PUBLISHED,
+              passed: false,
+              subjectId: { notIn: Array.from(passedSubjectIds) },
+            },
+          });
+          await tx.studentArchiveRecord.upsert({
+            where: { studentId },
+            update: { finalCgpa, totalCreditsEarned, backlogsPending: unresolvedFailed, archivedBy: user.name },
+            create: {
+              studentId,
+              graduationAcademicYearId: exam.academicYearId,
+              graduatedAt: new Date().toISOString().slice(0, 10),
+              finalCgpa,
+              totalCreditsEarned,
+              backlogsPending: unresolvedFailed,
+              archivedBy: user.name,
+              readOnlyVerified: true,
+            },
+          });
+        }
       }
 
       const studentNotif = await tx.notification.create({
@@ -760,6 +839,7 @@ export class ResultsController {
     const grade = gradeObj.grade;
     const gradePoints = computeGradePoint(grade);
 
+    let correctionNotifId: string | null = null;
     const updated = await this.prisma.$transaction(async (tx) => {
       const m = await tx.marksRecord.update({
         where: { id: existing.id },
@@ -801,7 +881,7 @@ export class ResultsController {
         },
       });
 
-      await tx.notification.create({
+      const corrNotif = await tx.notification.create({
         data: {
           title: 'Marks Memo Updated (Revised Result)',
           message: `Your result was revised (${dto.reason}). Updated SGPA: ${sgpaSummary.sgpa}.`,
@@ -811,8 +891,12 @@ export class ResultsController {
           createdBy: user.name,
         },
       });
+      correctionNotifId = corrNotif.id;
       return m;
     });
+    if (correctionNotifId) {
+      await this.dispatcher.dispatch(correctionNotifId);
+    }
 
     await this.audit.log({
       actorId: user.id,
@@ -1192,7 +1276,8 @@ export class ResultsController {
       throw new BadRequestException(`Marks must be between 0 and ${marks.maxMarks}`);
     }
     const bands = await getGradeBands(this.prisma);
-    const { grade } = computeGrade(dto.revisedMarks, marks.maxMarks, bands);
+    const { grade, passed } = computeGrade(dto.revisedMarks, marks.maxMarks, bands);
+    const gradePoints = computeGradePoint(grade);
     const typeLabel = req.type === 'RECOUNT' ? 'Recount' : 'Revaluation';
     let completeNotificationId: string | null = null;
 
@@ -1203,16 +1288,37 @@ export class ResultsController {
           originalMarks: marks.originalMarks ?? marks.marksObtained,
           marksObtained: dto.revisedMarks,
           grade,
+          gradePoints,
+          passed,
           correctionReason: `${typeLabel} revised from ${marks.marksObtained} to ${dto.revisedMarks}`,
         },
       });
-      const allStudentMarks = await tx.marksRecord.findMany({ where: { examId: req.examId, studentId: req.studentId } });
+      const allStudentMarks = await tx.marksRecord.findMany({
+        where: { examId: req.examId, studentId: req.studentId },
+        include: { subject: true },
+      });
       const totalMarks = allStudentMarks.reduce((a, b) => a + b.marksObtained, 0);
       const maxMarks = allStudentMarks.reduce((a, b) => a + b.maxMarks, 0);
-      const overallPass = allStudentMarks.every((x) => x.grade !== 'F' && x.grade !== 'AB' && x.grade !== 'WH');
+      const sgpaSummary = computeWeightedSgpa(
+        allStudentMarks.map((x) => ({
+          credits: x.credits ?? x.subject?.credits ?? 3,
+          grade: x.grade,
+          gradePoints: x.gradePoints ?? computeGradePoint(x.grade),
+          passed: x.passed ?? (x.grade !== 'F' && x.grade !== 'AB' && x.grade !== 'WH'),
+        }))
+      );
       await tx.marksMemo.updateMany({
         where: { examId: req.examId, studentId: req.studentId },
-        data: { totalMarks, maxMarks, overallPass, version: { increment: 1 } },
+        data: {
+          totalMarks,
+          maxMarks,
+          sgpa: sgpaSummary.sgpa,
+          totalCredits: sgpaSummary.totalCredits,
+          earnedCredits: sgpaSummary.earnedCredits,
+          backlogCount: sgpaSummary.backlogCount,
+          overallPass: sgpaSummary.overallPass,
+          version: { increment: 1 },
+        },
       });
       await tx.revaluationRequest.update({
         where: { id },
@@ -1547,6 +1653,9 @@ export class ResultsController {
       include: { subject: true, examination: true },
     });
     if (!existing) throw new NotFoundException('Revaluation request not found');
+    if (!existing.feePaid) {
+      throw new ConflictException('Revaluation fee must be paid before assigning to faculty');
+    }
 
     const faculty = await this.prisma.faculty.findUnique({ where: { id: dto.facultyId } });
     if (!faculty) throw new NotFoundException('Faculty not found');
@@ -1562,7 +1671,7 @@ export class ResultsController {
       include: { subject: true, examination: true, assignedFaculty: { select: { id: true, name: true, facultyCode: true } } },
     });
 
-    await this.prisma.notification.create({
+    const assignNotif = await this.prisma.notification.create({
       data: {
         title: `Revaluation Assigned: ${existing.subject.code}`,
         message: `You have been assigned a ${existing.type} request for ${existing.subject.code} (${existing.examination.name}). Deadline: ${updated.revaluationDeadline}.`,
@@ -1572,6 +1681,7 @@ export class ResultsController {
         createdBy: user.name,
       },
     });
+    await this.dispatcher.dispatch(assignNotif.id);
 
     await this.audit.log({
       actorId: user.id,
@@ -1854,6 +1964,9 @@ export class ResultsController {
     @Body() dto: AdminVerificationDecisionDto,
     @Req() req: Request
   ) {
+    if (dto.targetType === 'EXAM' && dto.action === 'APPROVED' && user.role === UserRole.EXAMINATION) {
+      throw new ForbiddenException('Only College/Super Admin can grant final Approved status on examination marks');
+    }
     if ((dto.action === 'REJECTED' || dto.action === 'SENT_BACK') && !dto.comment?.trim()) {
       throw new BadRequestException('A comment is required when rejecting or sending marks back');
     }
@@ -1909,6 +2022,18 @@ export class ResultsController {
           hodRemarks: dto.comment?.trim() || null,
         },
       });
+      if (dto.action === 'APPROVED' || dto.action === 'REJECTED' || dto.action === 'SENT_BACK') {
+        await this.prisma.resultApproval.updateMany({
+          where: { examId: dto.targetId, status: ApprovalStatus.PENDING },
+          data: {
+            status: dto.action === 'APPROVED' ? ApprovalStatus.APPROVED : ApprovalStatus.REJECTED,
+            approverId: user.id,
+            approverName: user.name,
+            comments: dto.comment?.trim() || `Verification decision: ${dto.action}`,
+            actionAt: new Date(),
+          },
+        });
+      }
     }
 
     const log = await this.prisma.resultVerificationLog.create({

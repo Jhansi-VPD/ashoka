@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Module, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import { Body, ConflictException, Controller, ForbiddenException, Get, Module, NotFoundException, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
@@ -12,13 +12,13 @@ class CreateUserDto {
   @IsString() password!: string;
   @IsString() name!: string;
   @IsEnum(UserRole) role!: UserRole;
-  @IsOptional() @IsArray() permissions?: string[];
+  @IsOptional() @IsArray() @IsString({ each: true }) permissions?: string[];
 }
 
 class UpdateUserDto {
   @IsOptional() @IsEnum(UserRole) role?: UserRole;
   @IsOptional() @IsBoolean() active?: boolean;
-  @IsOptional() @IsArray() permissions?: string[];
+  @IsOptional() @IsArray() @IsString({ each: true }) permissions?: string[];
 }
 
 @ApiTags('Admin & Governance')
@@ -69,12 +69,18 @@ export class AdminController {
   @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Post('users')
   async createUser(@CurrentUser() user: AuthUser, @Body() dto: CreateUserDto) {
+    if (dto.role === UserRole.SUPER_ADMIN && user.role !== UserRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Only Super Admin can create Super Admin accounts');
+    }
+    const email = dto.email.trim().toLowerCase();
+    const existing = await this.prisma.user.findUnique({ where: { email } });
+    if (existing) throw new ConflictException(`User with email ${email} already exists`);
     const passwordHash = await bcrypt.hash(dto.password, 10);
     const created = await this.prisma.user.create({
       data: {
-        email: dto.email.toLowerCase(),
+        email,
         passwordHash,
-        name: dto.name,
+        name: dto.name.trim(),
         role: dto.role,
         permissions: dto.permissions ?? [],
       },
@@ -95,6 +101,14 @@ export class AdminController {
   @Roles(UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)
   @Patch('users/:id')
   async updateUser(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateUserDto) {
+    const existing = await this.prisma.user.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('User not found');
+    if ((existing.role === UserRole.SUPER_ADMIN || dto.role === UserRole.SUPER_ADMIN) && user.role !== UserRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Only Super Admin can assign or modify Super Admin accounts');
+    }
+    if (id === user.id && dto.active === false) {
+      throw new ForbiddenException('You cannot deactivate your own active administrator account');
+    }
     const updated = await this.prisma.user.update({
       where: { id },
       data: dto,
@@ -126,6 +140,29 @@ export class AdminController {
       update: { value: value as never, updatedBy: user.name },
       create: { key, value: value as never, updatedBy: user.name },
     });
+    // Keep active AttendanceRule synchronized with InstitutionSetting so policy changes take effect immediately
+    const rulePatch: Record<string, unknown> = {};
+    if (key === 'attendance.minAttendancePct' || key === 'minAttendancePct') {
+      const pct = Number(value);
+      if (Number.isFinite(pct) && pct >= 0 && pct <= 100) rulePatch.minimumAttendancePercentage = pct;
+    } else if (key === 'roundingMethod') {
+      rulePatch.roundingMethod = String(value);
+    } else if (key === 'editWindowHours') {
+      const hrs = Number(value);
+      if (Number.isFinite(hrs) && hrs > 0) rulePatch.correctionWindowHours = Math.round(hrs);
+    } else if (key === 'attendance.overallCalculationMethod') {
+      rulePatch.overallCalculationMethod = String(value);
+    } else if (key === 'attendance.practicalCountingMode') {
+      rulePatch.practicalCountingMode = String(value);
+    } else if (key === 'attendance.autoLockEnabled') {
+      rulePatch.autoLockEnabled = Boolean(value);
+    } else if (key === 'attendance.autoLockAfterHours') {
+      const hrs = Number(value);
+      if (Number.isFinite(hrs) && hrs > 0) rulePatch.autoLockAfterHours = Math.round(hrs);
+    }
+    if (Object.keys(rulePatch).length > 0 && this.prisma.attendanceRule?.updateMany) {
+      await this.prisma.attendanceRule.updateMany({ where: { isActive: true }, data: rulePatch });
+    }
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,

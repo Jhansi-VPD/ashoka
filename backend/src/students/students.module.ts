@@ -15,7 +15,7 @@ import {
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Prisma, StudentStatus, UserRole } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
-import { IsArray, IsBoolean, IsEmail, IsInt, IsOptional, IsString, Min } from 'class-validator';
+import { IsArray, IsBoolean, IsEmail, IsEnum, IsInt, IsOptional, IsString, Min } from 'class-validator';
 import { AuthUser, CurrentUser, Permissions, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
 import { decryptSensitive, encryptSensitive, maskAadhaar } from '../common/crypto.util';
@@ -110,7 +110,7 @@ class EnrolAcademicDto {
 }
 
 class UpdateLifecycleStatusDto {
-  @IsString() status!: StudentStatus;
+  @IsEnum(StudentStatus) status!: StudentStatus;
   @IsString() reason!: string;
   @IsOptional() @IsString() effectiveDate?: string;
 }
@@ -118,7 +118,16 @@ class UpdateLifecycleStatusDto {
 class UpdateStudentAdminDto {
   @IsOptional() @IsString() name?: string;
   @IsOptional() @IsString() mobile?: string;
-  @IsOptional() @IsString() status?: StudentStatus;
+  @IsOptional() @IsEmail() institutionalEmail?: string;
+  @IsOptional() @IsEmail() personalEmail?: string;
+  @IsOptional() @IsString() emergencyContactName?: string;
+  @IsOptional() @IsString() guardianName?: string;
+  @IsOptional() @IsString() departmentId?: string;
+  @IsOptional() @IsString() courseId?: string;
+  @IsOptional() @IsString() branchId?: string;
+  @IsOptional() @IsString() semesterId?: string;
+  @IsOptional() @IsString() batchId?: string;
+  @IsOptional() @IsEnum(StudentStatus) status?: StudentStatus;
 }
 
 @ApiTags('Students')
@@ -259,7 +268,7 @@ export class StudentsController {
     @Query('page') page = '1',
     @Query('size') size = '25'
   ) {
-    const take = Math.min(100, Math.max(1, Number(size) || 25));
+    const take = Math.min(500, Math.max(1, Number(size) || 25));
     const skip = (Math.max(1, Number(page) || 1) - 1) * take;
     const where = {
       ...(branchId ? { branchId } : {}),
@@ -872,7 +881,54 @@ export class StudentsController {
   async updateByAdmin(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateStudentAdminDto) {
     const existing = await this.prisma.student.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Student not found');
-    const updated = await this.prisma.student.update({ where: { id }, data: dto });
+    const data: Prisma.StudentUncheckedUpdateInput = {
+      ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+      ...(dto.mobile !== undefined ? { mobile: dto.mobile.trim() } : {}),
+      ...(dto.institutionalEmail !== undefined ? { institutionalEmail: dto.institutionalEmail.trim().toLowerCase() } : {}),
+      ...(dto.personalEmail !== undefined ? { personalEmail: dto.personalEmail.trim().toLowerCase() } : {}),
+      ...(dto.emergencyContactName !== undefined ? { emergencyContactName: dto.emergencyContactName.trim() } : {}),
+      ...(dto.guardianName !== undefined ? { guardianName: dto.guardianName.trim() } : {}),
+      ...(dto.departmentId !== undefined ? { departmentId: dto.departmentId } : {}),
+      ...(dto.courseId !== undefined ? { courseId: dto.courseId } : {}),
+      ...(dto.branchId !== undefined ? { branchId: dto.branchId } : {}),
+      ...(dto.semesterId !== undefined ? { semesterId: dto.semesterId } : {}),
+      ...(dto.batchId !== undefined ? { batchId: dto.batchId } : {}),
+      ...(dto.status !== undefined ? { status: dto.status } : {}),
+    };
+    const trackedFields: Array<keyof UpdateStudentAdminDto> = [
+      'name',
+      'mobile',
+      'institutionalEmail',
+      'guardianName',
+      'branchId',
+      'semesterId',
+      'batchId',
+    ];
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const saved = await tx.student.update({ where: { id }, data });
+      for (const field of trackedFields) {
+        if (dto[field] !== undefined && String(dto[field]) !== String(existing[field] ?? '')) {
+          await tx.studentProfileHistory.create({
+            data: {
+              studentId: id,
+              field,
+              previousValue: String(existing[field] ?? ''),
+              newValue: String(dto[field]),
+              modifiedBy: user.name,
+            },
+          });
+        }
+      }
+      if (dto.institutionalEmail && existing.userId) {
+        await tx.user.update({
+          where: { id: existing.userId },
+          data: { email: dto.institutionalEmail.trim().toLowerCase(), ...(dto.name ? { name: dto.name.trim() } : {}) },
+        });
+      } else if (dto.name && existing.userId) {
+        await tx.user.update({ where: { id: existing.userId }, data: { name: dto.name.trim() } });
+      }
+      return saved;
+    });
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
