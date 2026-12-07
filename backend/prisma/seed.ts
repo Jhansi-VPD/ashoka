@@ -161,13 +161,18 @@ async function main() {
     update: {},
     create: { number: 5, label: 'Semester 5' },
   });
+  const extraSems = [];
   for (const n of [6, 7, 8]) {
-    await prisma.semester.upsert({
-      where: { number: n },
-      update: {},
-      create: { number: n, label: `Semester ${n}` },
-    });
+    extraSems.push(
+      await prisma.semester.upsert({
+        where: { number: n },
+        update: {},
+        create: { number: n, label: `Semester ${n}` },
+      }),
+    );
   }
+  const [sem6, sem7, sem8] = extraSems;
+  const allSemesters = [sem1, sem2, sem3, sem4, sem5, sem6, sem7, sem8];
 
   const batchA = await prisma.batch.upsert({
     where: {
@@ -1249,11 +1254,12 @@ async function main() {
     });
   }
 
-  const existingCal = await prisma.academicCalendar.findFirst({
+  let existingCal = await prisma.academicCalendar.findFirst({
     where: { name: 'Academic Calendar 2026-2027 (B.Tech CSE)' },
+    include: { events: true },
   });
   if (!existingCal) {
-    await prisma.academicCalendar.create({
+    existingCal = await prisma.academicCalendar.create({
       data: {
         name: 'Academic Calendar 2026-2027 (B.Tech CSE)',
         academicYearId: ay26.id,
@@ -1261,7 +1267,7 @@ async function main() {
         branchId: branchCse.id,
         startDate: '2026-07-01',
         endDate: '2027-01-05',
-        description: 'Official institutional calendar covering Semesters 3 and 5 timelines, internal assessments, practicals, and end-semester exam windows.',
+        description: 'Official institutional calendar covering Semesters 1 to 8 timelines, internal assessments, practicals, and end-semester exam windows.',
         status: 'PUBLISHED',
         createdBy: 'Vikram Desai',
         publishedBy: 'Vikram Desai',
@@ -1285,6 +1291,8 @@ async function main() {
               courseId: courseBtech.id,
               branchId: branchCse.id,
               semesterId: sem5.id,
+              yearNumber: 3,
+              semesterInYear: 1,
               startDate: '2026-09-05',
               endDate: '2026-09-10',
               description: 'First Mid-Semester Internal Assessment window.',
@@ -1296,6 +1304,8 @@ async function main() {
               courseId: courseBtech.id,
               branchId: branchCse.id,
               semesterId: sem5.id,
+              yearNumber: 3,
+              semesterInYear: 1,
               startDate: '2026-11-20',
               endDate: '2026-11-25',
               description: 'Laboratory and practical viva-voce examinations.',
@@ -1307,6 +1317,8 @@ async function main() {
               courseId: courseBtech.id,
               branchId: branchCse.id,
               semesterId: sem5.id,
+              yearNumber: 3,
+              semesterInYear: 1,
               startDate: '2026-12-10',
               endDate: '2026-12-20',
               description: 'Approved Semester-End Examination window for B.Tech CSE Semester 5.',
@@ -1335,7 +1347,57 @@ async function main() {
           },
         },
       },
+      include: { events: true },
     });
+  }
+
+  for (const sem of allSemesters) {
+    if (sem.number === 5) continue;
+    const yr = Math.ceil(sem.number / 2);
+    const semInYr = sem.number % 2 === 1 ? 1 : 2;
+    const hasEndSem = existingCal.events.some(
+      (ev) => ev.semesterId === sem.id && ev.eventType === 'SEMESTER_END_EXAMINATION',
+    );
+    if (!hasEndSem) {
+      await prisma.academicCalendarEvent.create({
+        data: {
+          academicCalendarId: existingCal.id,
+          title: `Semester ${sem.number} — Semester-End Examination Period`,
+          eventType: 'SEMESTER_END_EXAMINATION',
+          courseId: courseBtech.id,
+          branchId: branchCse.id,
+          semesterId: sem.id,
+          yearNumber: yr,
+          semesterInYear: semInYr,
+          startDate: '2026-12-10',
+          endDate: '2026-12-20',
+          description: `Approved Semester-End Examination window for B.Tech CSE Semester ${sem.number}.`,
+          instructions: 'Carry Hall Ticket and Institute ID card 30 minutes prior to shift start.',
+          status: 'PUBLISHED',
+        },
+      });
+    }
+    const hasInternal = existingCal.events.some(
+      (ev) => ev.semesterId === sem.id && ev.eventType === 'INTERNAL_ASSESSMENT',
+    );
+    if (!hasInternal) {
+      await prisma.academicCalendarEvent.create({
+        data: {
+          academicCalendarId: existingCal.id,
+          title: `Semester ${sem.number} — Internal Assessment 1`,
+          eventType: 'INTERNAL_ASSESSMENT',
+          courseId: courseBtech.id,
+          branchId: branchCse.id,
+          semesterId: sem.id,
+          yearNumber: yr,
+          semesterInYear: semInYr,
+          startDate: '2026-09-05',
+          endDate: '2026-09-10',
+          description: `First Mid-Semester Internal Assessment window for B.Tech CSE Semester ${sem.number}.`,
+          status: 'PUBLISHED',
+        },
+      });
+    }
   }
 
   console.log('Seed complete.');

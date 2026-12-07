@@ -157,7 +157,13 @@ export function ExamPlanningTimetablePanel({
       ]);
       setRefs(master);
       setPublishedCalendars(pubCals);
-      setEvents(planningEvs);
+      setEvents(
+        [...planningEvs].sort((a, b) => {
+          const semDiff = (a.semester?.number ?? 99) - (b.semester?.number ?? 99);
+          if (semDiff !== 0) return semDiff;
+          return a.startDate.localeCompare(b.startDate);
+        }),
+      );
       setAllCalendarEvents(calEvs);
       setExams(examList);
       setSelectedExamId((prev) => (examList.some((x) => x.id === prev) ? prev : examList[0]?.id || ''));
