@@ -185,19 +185,203 @@ export function evaluateDualEligibility(input: {
   };
 }
 
-export function downloadCsv(filename: string, headers: string[], rows: (string | number)[][]) {
-  const escapeCell = (v: string | number) => {
-    const s = String(v ?? '');
-    return s.includes(',') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const csv = [headers.map(escapeCell).join(','), ...rows.map((r) => r.map(escapeCell).join(','))].join('\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+function triggerBlobDownload(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+export function downloadCsv(filename: string, headers: string[], rows: (string | number)[][]) {
+  const escapeCell = (v: string | number) => {
+    const s = String(v ?? '');
+    return s.includes(',') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const csv = [headers.map(escapeCell).join(','), ...rows.map((r) => r.map(escapeCell).join(','))].join('\n');
+  triggerBlobDownload(filename, new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+}
+
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    crc ^= bytes[i];
+    for (let j = 0; j < 8; j++) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function buildStoreZip(entries: Array<{ name: string; data: Uint8Array }>): Uint8Array {
+  const enc = new TextEncoder();
+  const localParts: Uint8Array[] = [];
+  const centralParts: Uint8Array[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBytes = enc.encode(entry.name);
+    const data = entry.data;
+    const checksum = crc32(data);
+
+    const localHeader = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(localHeader.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint16(10, 0, true);
+    lv.setUint16(12, 0, true);
+    lv.setUint32(14, checksum, true);
+    lv.setUint32(18, data.length, true);
+    lv.setUint32(22, data.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lv.setUint16(28, 0, true);
+    localHeader.set(nameBytes, 30);
+
+    localParts.push(localHeader, data);
+
+    const centralHeader = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(centralHeader.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, 0, true);
+    cv.setUint16(14, 0, true);
+    cv.setUint32(16, checksum, true);
+    cv.setUint32(20, data.length, true);
+    cv.setUint32(24, data.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
+    centralHeader.set(nameBytes, 46);
+    centralParts.push(centralHeader);
+
+    offset += localHeader.length + data.length;
+  }
+
+  const centralSize = centralParts.reduce((s, p) => s + p.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(4, 0, true);
+  ev.setUint16(6, 0, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+  ev.setUint16(20, 0, true);
+
+  const totalSize = offset + centralSize + eocd.length;
+  const out = new Uint8Array(totalSize);
+  let pos = 0;
+  for (const part of localParts) {
+    out.set(part, pos);
+    pos += part.length;
+  }
+  for (const part of centralParts) {
+    out.set(part, pos);
+    pos += part.length;
+  }
+  out.set(eocd, pos);
+  return out;
+}
+
+/** Downloads an .xlsx spreadsheet using OpenXML inline strings and Store ZIP packaging. */
+export function downloadXlsx(filename: string, sheetName: string, headers: string[], rows: (string | number)[][]) {
+  const escXml = (v: string | number) =>
+    String(v ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+
+  const colRef = (idx: number) => {
+    let n = idx + 1;
+    let s = '';
+    while (n > 0) {
+      const rem = (n - 1) % 26;
+      s = String.fromCharCode(65 + rem) + s;
+      n = Math.floor((n - 1) / 26);
+    }
+    return s;
+  };
+
+  const allRows = [headers, ...rows];
+  const rowsXml = allRows
+    .map((r, rIdx) => {
+      const cellsXml = r
+        .map((val, cIdx) => `<c r="${colRef(cIdx)}${rIdx + 1}" t="inlineStr"><is><t>${escXml(val)}</t></is></c>`)
+        .join('');
+      return `<row r="${rIdx + 1}">${cellsXml}</row>`;
+    })
+    .join('');
+
+  const safeSheet = escXml(sheetName.slice(0, 31) || 'Sheet1');
+  const enc = new TextEncoder();
+  const zipBytes = buildStoreZip([
+    {
+      name: '[Content_Types].xml',
+      data: enc.encode(
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+          '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+          '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+          '<Default Extension="xml" ContentType="application/xml"/>' +
+          '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+          '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+          '</Types>'
+      ),
+    },
+    {
+      name: '_rels/.rels',
+      data: enc.encode(
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+          '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+          '</Relationships>'
+      ),
+    },
+    {
+      name: 'xl/workbook.xml',
+      data: enc.encode(
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+          '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+          `<sheets><sheet name="${safeSheet}" sheetId="1" r:id="rId1"/></sheets>` +
+          '</workbook>'
+      ),
+    },
+    {
+      name: 'xl/_rels/workbook.xml.rels',
+      data: enc.encode(
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+          '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+          '</Relationships>'
+      ),
+    },
+    {
+      name: 'xl/worksheets/sheet1.xml',
+      data: enc.encode(
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+          '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+          `<sheetData>${rowsXml}</sheetData>` +
+          '</worksheet>'
+      ),
+    },
+  ]);
+
+  const xlsxBlob = new Blob([zipBytes.buffer as ArrayBuffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  triggerBlobDownload(filename, xlsxBlob);
 }
 
 export function formatCurrency(amount: number): string {
@@ -239,6 +423,156 @@ export function validateStudentRegistrationFields(input: {
     return { valid: false, field: 'mobile', message: 'Mobile number must be 10-15 digits' };
   }
   return { valid: true };
+}
+
+export const ALLOWED_FACULTY_DESIGNATIONS = [
+  'Assistant Professor',
+  'Associate Professor',
+  'Professor',
+  'Lecturer',
+  'Visiting Faculty',
+] as const;
+
+export type FacultyFormField =
+  | 'name'
+  | 'institutionalEmail'
+  | 'mobile'
+  | 'facultyCode'
+  | 'departmentId'
+  | 'designation';
+
+export type FacultyFieldErrors = Partial<Record<FacultyFormField | 'form', string>>;
+
+const FACULTY_NAME_REGEX = /^[\p{L}][\p{L}\s.'-]{1,119}$/u;
+const FACULTY_CODE_REGEX = /^[A-Za-z0-9][A-Za-z0-9_-]{1,22}[A-Za-z0-9]$/;
+const FACULTY_EMAIL_REGEX =
+  /^[a-z0-9](?:[a-z0-9._%+-]*[a-z0-9])?@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;
+
+export function parseFacultyHodFlag(raw: string): { valid: boolean; value: boolean } {
+  const s = raw.trim().toLowerCase();
+  if (s === '' || s === 'false' || s === 'no' || s === '0') return { valid: true, value: false };
+  if (s === 'true' || s === 'yes' || s === '1' || s === 'hod') return { valid: true, value: true };
+  return { valid: false, value: false };
+}
+
+export function validateFacultyFormFields(
+  input: {
+    name: string;
+    institutionalEmail: string;
+    mobile: string;
+    facultyCode?: string;
+    departmentId?: string;
+    designation: string;
+  },
+  options?: {
+    existingFaculty?: Array<{ id: string; institutionalEmail: string; facultyCode: string }>;
+    editingId?: string | null;
+    skipDepartmentCheck?: boolean;
+  }
+): {
+  valid: boolean;
+  errors: FacultyFieldErrors;
+  firstMessage?: string;
+  canonicalDesignation?: string;
+  normalizedCode?: string;
+} {
+  const errors: FacultyFieldErrors = {};
+
+  const name = input.name.trim();
+  if (!name) {
+    errors.name = 'Faculty name is required.';
+  } else if (name.length < 2 || name.length > 120 || !FACULTY_NAME_REGEX.test(name)) {
+    errors.name =
+      "Enter 2–120 letters only (spaces, periods '.', hyphens '-', and apostrophes '\'' allowed).";
+  }
+
+  const email = input.institutionalEmail.trim().toLowerCase();
+  if (!email) {
+    errors.institutionalEmail = 'Institutional email is required.';
+  } else if (email.length > 160 || email.includes('..') || !FACULTY_EMAIL_REGEX.test(email)) {
+    errors.institutionalEmail = 'Enter a valid institutional email (e.g., meera.k@ashoka.edu).';
+  } else if (options?.existingFaculty) {
+    const dupEmail = options.existingFaculty.find(
+      (f) => f.id !== options.editingId && f.institutionalEmail.trim().toLowerCase() === email
+    );
+    if (dupEmail) {
+      errors.institutionalEmail = `Email "${email}" is already assigned to ${dupEmail.facultyCode}.`;
+    }
+  }
+
+  const mobile = input.mobile.trim();
+  const digits = mobile.replace(/\D/g, '');
+  if (!mobile) {
+    errors.mobile = 'Mobile number is required.';
+  } else if (!/^[+\d\s()-]+$/.test(mobile) || digits.length < 10 || digits.length > 15) {
+    errors.mobile = 'Mobile number must contain 10 to 15 digits (e.g., +91 98201 44510).';
+  } else if (/^(\d)\1+$/.test(digits) || /^(\d)\1+$/.test(digits.slice(-10))) {
+    errors.mobile = 'Enter a valid mobile number; repeated identical digits are not allowed.';
+  }
+
+  const rawCode = (input.facultyCode ?? '').trim().toUpperCase();
+  if (rawCode) {
+    if (!FACULTY_CODE_REGEX.test(rawCode)) {
+      errors.facultyCode =
+        'Faculty code must be 3–24 characters (letters, numbers, "-" or "_" only, no spaces).';
+    } else if (options?.existingFaculty) {
+      const dupCode = options.existingFaculty.find(
+        (f) => f.id !== options.editingId && f.facultyCode.trim().toUpperCase() === rawCode
+      );
+      if (dupCode) {
+        errors.facultyCode = `Faculty code "${rawCode}" is already used by another faculty member.`;
+      }
+    }
+  }
+
+  if (!options?.skipDepartmentCheck && !(input.departmentId ?? '').trim()) {
+    errors.departmentId = 'Please select an active department.';
+  }
+
+  const rawDesig = input.designation.trim();
+  let canonicalDesignation: string | undefined;
+  if (!rawDesig) {
+    errors.designation = 'Designation is required.';
+  } else {
+    const matched = ALLOWED_FACULTY_DESIGNATIONS.find((d) => d.toLowerCase() === rawDesig.toLowerCase());
+    if (!matched) {
+      errors.designation = `Choose one of: ${ALLOWED_FACULTY_DESIGNATIONS.join(', ')}.`;
+    } else {
+      canonicalDesignation = matched;
+    }
+  }
+
+  const firstMessage = Object.values(errors)[0];
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+    firstMessage,
+    canonicalDesignation,
+    normalizedCode: rawCode || undefined,
+  };
+}
+
+export function validateFacultyRegistrationFields(input: {
+  name: string;
+  email: string;
+  mobile: string;
+  designation: string;
+}): { valid: boolean; field?: string; message?: string } {
+  const res = validateFacultyFormFields(
+    {
+      name: input.name,
+      institutionalEmail: input.email,
+      mobile: input.mobile,
+      designation: input.designation,
+    },
+    { skipDepartmentCheck: true }
+  );
+  const firstKey = Object.keys(res.errors)[0] as FacultyFormField | undefined;
+  return {
+    valid: res.valid,
+    field: firstKey === 'institutionalEmail' ? 'email' : firstKey,
+    message: res.firstMessage,
+  };
 }
 
 export function computeRoomGridSeat(
@@ -443,15 +777,44 @@ export function normalizeAttendanceStatusLabel(
   return null;
 }
 
+export function parseCsvLine(line: string): string[] {
+  const cells: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"' && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      cells.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
 export async function parseSpreadsheetMatrix(file: File): Promise<string[][]> {
   const lower = file.name.toLowerCase();
   if (!lower.endsWith('.xlsx')) {
     const text = await file.text();
     return text
+      .replace(/^\uFEFF/, '')
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean)
-      .map((line) => line.split(',').map((c) => c.trim()));
+      .map((line) => parseCsvLine(line));
   }
 
   // Lightweight browser .xlsx parser (reads Stored & Deflate ZIP entries via DecompressionStream)
@@ -558,6 +921,54 @@ export async function parseStudentSpreadsheetFile(file: File): Promise<
     semesterNumber: cell(c, iSem, '1'),
     gender: cell(c, iGender, 'Male'),
   }));
+}
+
+export type ParsedFacultySpreadsheetRow = {
+  name: string;
+  email: string;
+  mobile: string;
+  departmentCode: string;
+  designation: string;
+  facultyCode: string;
+  hodRaw: string;
+  isDepartmentHead: boolean;
+  columnCount: number;
+};
+
+function mapMatrixToFacultyRows(rows: string[][]): ParsedFacultySpreadsheetRow[] {
+  const dataRows = rows[0]?.some((c) => c.toLowerCase().includes('email') || c.toLowerCase().includes('name'))
+    ? rows.slice(1)
+    : rows;
+  return dataRows.map((c) => {
+    const hodRaw = (c[6] ?? '').trim();
+    const parsedHod = parseFacultyHodFlag(hodRaw);
+    return {
+      name: (c[0] ?? '').trim(),
+      email: (c[1] ?? '').trim(),
+      mobile: (c[2] ?? '').trim(),
+      departmentCode: (c[3] ?? '').trim(),
+      designation: (c[4] ?? '').trim(),
+      facultyCode: (c[5] ?? '').trim(),
+      hodRaw,
+      isDepartmentHead: parsedHod.value,
+      columnCount: c.length,
+    };
+  });
+}
+
+export function parseFacultyCsvText(text: string): ParsedFacultySpreadsheetRow[] {
+  const matrix = text
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((line) => parseCsvLine(line));
+  return mapMatrixToFacultyRows(matrix);
+}
+
+export async function parseFacultySpreadsheetFile(file: File): Promise<ParsedFacultySpreadsheetRow[]> {
+  const rows = await parseSpreadsheetMatrix(file);
+  return mapMatrixToFacultyRows(rows);
 }
 
 const FEMALE_FIRST_NAMES = new Set([

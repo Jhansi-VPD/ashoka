@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -51,6 +51,7 @@ import {
   assignProjectSupervisorAdminApi,
   autoGenerateClassTimetableApi,
   autoLockAttendanceSessionsApi,
+  bulkCreateFacultyAdminApi,
   confirmElectiveSelectionsApi,
   confirmStudentImportApi,
   createAcademicYearApi,
@@ -121,6 +122,7 @@ import {
   rejectStudentRequestAdminApi,
   rejectTimetableChangeRequestApi,
   removeClassTimetableEntryApi,
+  resetFacultyPasswordAdminApi,
   reviewAttendanceCorrectionApi,
   reviewDocumentSubmissionApi,
   submitClassTimetableApi,
@@ -128,6 +130,7 @@ import {
   updateAdminUserApi,
   updateCurriculumSemesterApi,
   updateExamRoomApi,
+  updateFacultyAdminApi,
   updateStudentAdminApi,
   updateStudentLifecycleStatusApi,
   upsertRollConfigApi,
@@ -136,16 +139,24 @@ import {
   verifyInternshipAdminApi,
 } from '@/lib/apiClient';
 import {
+  ALLOWED_FACULTY_DESIGNATIONS,
   computeAttendancePct,
   DEFAULT_ATTENDANCE_STATUS_CONFIGS,
   DEFAULT_GRADE_BANDS,
   DEFAULT_INITIAL_PASSWORD,
   detectClassTimetableConflicts,
   downloadCsv,
+  downloadXlsx,
+  type FacultyFieldErrors,
+  type FacultyFormField,
   fileToBase64,
   formatCurrency,
   formatRollNumberFromConfig,
+  parseFacultyCsvText,
+  parseFacultyHodFlag,
+  parseFacultySpreadsheetFile,
   parseStudentSpreadsheetFile,
+  validateFacultyFormFields,
   validateStudentRegistrationFields,
 } from '@/lib/cmsUtils';
 import { apiRequest } from '@/lib/apiClient';
@@ -407,12 +418,340 @@ export default function AdminDashboardPage() {
   const [editStuSemId, setEditStuSemId] = useState('');
   const [editStuBatchId, setEditStuBatchId] = useState('');
 
-  // Faculty creation
+  // Faculty management (directory + add/edit modal + bulk import)
+  const [facView, setFacView] = useState<'directory' | 'bulk'>('directory');
+  const [facModalOpen, setFacModalOpen] = useState(false);
+  const [editingFacultyId, setEditingFacultyId] = useState<string | null>(null);
+  const [facSubmitting, setFacSubmitting] = useState(false);
   const [newFacName, setNewFacName] = useState('');
   const [newFacEmail, setNewFacEmail] = useState('');
-  const [newFacDesig, setNewFacDesig] = useState('Assistant Professor');
+  const [newFacMobile, setNewFacMobile] = useState('');
+  const [newFacCode, setNewFacCode] = useState('');
+  const [newFacDesig, setNewFacDesig] = useState('');
   const [newFacDeptId, setNewFacDeptId] = useState('');
   const [newFacPassword, setNewFacPassword] = useState('');
+  const [newFacHod, setNewFacHod] = useState(false);
+  const [facSearch, setFacSearch] = useState('');
+  const [facDeptFilter, setFacDeptFilter] = useState('');
+  const [facStatusFilter, setFacStatusFilter] = useState<'all' | 'Active' | 'Inactive'>('all');
+  const [facPage, setFacPage] = useState(1);
+  const [facPageSize, setFacPageSize] = useState(5);
+  const [facExportMenuOpen, setFacExportMenuOpen] = useState(false);
+  const [facFieldErrors, setFacFieldErrors] = useState<FacultyFieldErrors>({});
+  const [facActionConfirm, setFacActionConfirm] = useState<{
+    type: 'toggleStatus' | 'resetPassword';
+    faculty: CmsState['faculty'][number];
+  } | null>(null);
+  const [facBulkUploadError, setFacBulkUploadError] = useState<string | null>(null);
+  const [facBulkServerErrors, setFacBulkServerErrors] = useState<Array<{ rowNumber: number; email: string; message: string }>>([]);
+  const facExportMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!facExportMenuOpen) return;
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      if (facExportMenuRef.current && !facExportMenuRef.current.contains(e.target as Node)) {
+        setFacExportMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFacExportMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [facExportMenuOpen]);
+  const [facCsvText, setFacCsvText] = useState(
+    'Name,Institutional Email,Mobile,Department Code,Designation,Faculty Code,HOD\n'
+  );
+  type StagedFacultyBulkRow = {
+    rowNumber: number;
+    name: string;
+    email: string;
+    mobile: string;
+    departmentCode: string;
+    designation: string;
+    facultyCode: string;
+    hodRaw: string;
+    isDepartmentHead: boolean;
+    columnCount?: number;
+  };
+  const [facBulkPreview, setFacBulkPreview] = useState<{ fileName: string; rows: StagedFacultyBulkRow[] } | null>(null);
+
+  const runFacultyFieldCheck = (
+    overrides?: Partial<Record<FacultyFormField, string>>
+  ) => {
+    return validateFacultyFormFields(
+      {
+        name: overrides?.name ?? newFacName,
+        institutionalEmail: overrides?.institutionalEmail ?? newFacEmail,
+        mobile: overrides?.mobile ?? newFacMobile,
+        facultyCode: overrides?.facultyCode ?? newFacCode,
+        departmentId: overrides?.departmentId ?? newFacDeptId,
+        designation: overrides?.designation ?? newFacDesig,
+      },
+      { existingFaculty: state.faculty, editingId: editingFacultyId }
+    );
+  };
+
+  const clearFacultyFieldError = (field: FacultyFormField) => {
+    setFacFieldErrors((prev) =>
+      prev[field] || prev.form ? { ...prev, [field]: undefined, form: undefined } : prev
+    );
+  };
+
+  const openAddFacultyModal = () => {
+    setEditingFacultyId(null);
+    setNewFacName('');
+    setNewFacEmail('');
+    setNewFacMobile('');
+    setNewFacCode('');
+    setNewFacDesig('');
+    setNewFacDeptId('');
+    setNewFacPassword('');
+    setNewFacHod(false);
+    setFacFieldErrors({});
+    setFacModalOpen(true);
+  };
+
+  const openEditFacultyModal = (fac: CmsState['faculty'][number]) => {
+    setEditingFacultyId(fac.id);
+    setNewFacName(fac.name);
+    setNewFacEmail(fac.institutionalEmail);
+    setNewFacMobile(fac.mobile ?? '');
+    setNewFacCode(fac.facultyCode);
+    setNewFacDesig(fac.designation);
+    setNewFacDeptId(fac.departmentId);
+    setNewFacPassword('');
+    setNewFacHod(Boolean(fac.isDepartmentHead));
+    setFacFieldErrors({});
+    setFacModalOpen(true);
+  };
+
+  const evaluateStagedFacultyRows = (rows: StagedFacultyBulkRow[]) => {
+    const existingEmails = new Map(state.faculty.map((f) => [f.institutionalEmail.toLowerCase(), f.facultyCode]));
+    const existingCodes = new Map(state.faculty.map((f) => [f.facultyCode.trim().toUpperCase(), f.name]));
+    const seenEmails = new Map<string, number>();
+    const seenCodes = new Map<string, number>();
+    const validDeptCodes = state.departments.filter((d) => d.status === 'Active').map((d) => d.code).join(', ');
+    const validRows: Array<{
+      facultyCode?: string;
+      name: string;
+      institutionalEmail: string;
+      mobile: string;
+      departmentId: string;
+      designation: string;
+      isDepartmentHead: boolean;
+    }> = [];
+    const errors: Array<{ rowNumber: number; field: string; message: string; name?: string; email?: string }> = [];
+    type BulkCellKey = 'name' | 'email' | 'mobile' | 'departmentCode' | 'designation' | 'facultyCode' | 'hod';
+    const rowStatus = new Map<
+      number,
+      { valid: boolean; error?: string; cellErrors: Partial<Record<BulkCellKey, string>> }
+    >();
+
+    rows.forEach((row) => {
+      const cellErrors: Partial<Record<BulkCellKey, string>> = {};
+      const fieldCheck = validateFacultyFormFields(
+        {
+          name: row.name,
+          institutionalEmail: row.email,
+          mobile: row.mobile,
+          facultyCode: row.facultyCode,
+          designation: row.designation,
+        },
+        { skipDepartmentCheck: true }
+      );
+      if (fieldCheck.errors.name) cellErrors.name = fieldCheck.errors.name;
+      if (fieldCheck.errors.institutionalEmail) cellErrors.email = fieldCheck.errors.institutionalEmail;
+      if (fieldCheck.errors.mobile) cellErrors.mobile = fieldCheck.errors.mobile;
+      if (fieldCheck.errors.facultyCode) cellErrors.facultyCode = fieldCheck.errors.facultyCode;
+      if (fieldCheck.errors.designation) cellErrors.designation = fieldCheck.errors.designation;
+
+      const cleanEmail = row.email.trim().toLowerCase();
+      if (!cellErrors.email) {
+        const existingCodeForEmail = existingEmails.get(cleanEmail);
+        const firstSeenRow = seenEmails.get(cleanEmail);
+        if (existingCodeForEmail) {
+          cellErrors.email = `Email "${cleanEmail}" already exists in directory (${existingCodeForEmail}).`;
+        } else if (firstSeenRow !== undefined) {
+          cellErrors.email = `Duplicate email "${cleanEmail}" in file (same as Row ${firstSeenRow}).`;
+        }
+      }
+
+      const cleanCode = row.facultyCode.trim().toUpperCase();
+      if (cleanCode && !cellErrors.facultyCode) {
+        const existingNameForCode = existingCodes.get(cleanCode);
+        const firstSeenCodeRow = seenCodes.get(cleanCode);
+        if (existingNameForCode) {
+          cellErrors.facultyCode = `Faculty code "${cleanCode}" already exists (${existingNameForCode}).`;
+        } else if (firstSeenCodeRow !== undefined) {
+          cellErrors.facultyCode = `Duplicate faculty code "${cleanCode}" in file (same as Row ${firstSeenCodeRow}).`;
+        }
+      }
+
+      const deptInput = row.departmentCode.trim();
+      const dept = state.departments.find(
+        (d) =>
+          d.code.trim().toUpperCase() === deptInput.toUpperCase() ||
+          d.name.trim().toLowerCase() === deptInput.toLowerCase()
+      );
+      if (!deptInput) {
+        cellErrors.departmentCode = `Department code is required${validDeptCodes ? ` (${validDeptCodes})` : ''}.`;
+      } else if (!dept) {
+        cellErrors.departmentCode = `Unknown department "${deptInput}".${validDeptCodes ? ` Valid codes: ${validDeptCodes}.` : ''}`;
+      } else if (dept.status !== 'Active') {
+        cellErrors.departmentCode = `Department "${dept.code}" is inactive.`;
+      }
+
+      const hodParsed = parseFacultyHodFlag(row.hodRaw);
+      if (!hodParsed.valid) {
+        cellErrors.hod = `Invalid HOD value "${row.hodRaw}". Use true/false or yes/no.`;
+      }
+
+      const rowErrorList = Object.entries(cellErrors) as Array<[BulkCellKey, string]>;
+      if (rowErrorList.length > 0 || !dept) {
+        rowErrorList.forEach(([field, message]) => {
+          errors.push({ rowNumber: row.rowNumber, field, message, name: row.name, email: row.email });
+        });
+        rowStatus.set(row.rowNumber, {
+          valid: false,
+          error: rowErrorList.map(([, msg]) => msg).join(' | '),
+          cellErrors,
+        });
+        return;
+      }
+
+      seenEmails.set(cleanEmail, row.rowNumber);
+      if (cleanCode) seenCodes.set(cleanCode, row.rowNumber);
+      rowStatus.set(row.rowNumber, { valid: true, cellErrors: {} });
+      validRows.push({
+        ...(cleanCode ? { facultyCode: cleanCode } : {}),
+        name: row.name.trim(),
+        institutionalEmail: cleanEmail,
+        mobile: row.mobile.trim(),
+        departmentId: dept.id,
+        designation: fieldCheck.canonicalDesignation ?? row.designation.trim(),
+        isDepartmentHead: hodParsed.value,
+      });
+    });
+
+    return { validRows, errors, rowStatus };
+  };
+
+  const handlePreviewBulkFacultyCsv = () => {
+    setFacBulkUploadError(null);
+    setFacBulkServerErrors([]);
+    if (!facCsvText.trim()) {
+      setFacBulkPreview(null);
+      setFacBulkUploadError('Please paste CSV rows or upload a .csv / .xlsx file before previewing.');
+      return;
+    }
+    const parsed = parseFacultyCsvText(facCsvText);
+    if (parsed.length === 0) {
+      setFacBulkPreview(null);
+      setFacBulkUploadError('No data rows found. Ensure there is at least one faculty row below the header.');
+      return;
+    }
+    if (parsed.length > 500) {
+      setFacBulkPreview(null);
+      setFacBulkUploadError(`Found ${parsed.length} rows. Please split uploads into batches of 500 rows or fewer.`);
+      return;
+    }
+    const shortRow = parsed.findIndex((r) => r.columnCount < 4);
+    if (shortRow >= 0) {
+      setFacBulkUploadError(
+        `Row ${shortRow + 1} has only ${parsed[shortRow].columnCount} column(s). Expected at least 4 comma-separated columns: Name, Institutional Email, Mobile, Department Code.`
+      );
+    }
+    const rows: StagedFacultyBulkRow[] = parsed.map((r, idx) => ({ rowNumber: idx + 1, ...r }));
+    setFacBulkPreview({
+      fileName: `bulk_faculty_${new Date().toISOString().slice(0, 10)}.csv`,
+      rows,
+    });
+  };
+
+  const handleUploadBulkFacultyFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setFacBulkUploadError(null);
+    setFacBulkServerErrors([]);
+    const lower = file.name.toLowerCase();
+    if (!lower.endsWith('.csv') && !lower.endsWith('.xlsx')) {
+      setFacBulkUploadError(`Unsupported file "${file.name}". Only .csv and .xlsx files are accepted.`);
+      setToast('Only .csv and .xlsx files are supported.');
+      return;
+    }
+    if (file.size === 0) {
+      setFacBulkUploadError(`File "${file.name}" is empty.`);
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setFacBulkUploadError(`File "${file.name}" exceeds the 5 MB upload limit.`);
+      return;
+    }
+    try {
+      const parsed = await parseFacultySpreadsheetFile(file);
+      if (parsed.length === 0) {
+        setFacBulkUploadError(`No faculty rows found in "${file.name}". Verify that Sheet1 / CSV contains data rows.`);
+        return;
+      }
+      if (parsed.length > 500) {
+        setFacBulkUploadError(`"${file.name}" has ${parsed.length} rows. Please limit each import to 500 rows.`);
+        return;
+      }
+      const rows: StagedFacultyBulkRow[] = parsed.map((r, idx) => ({ rowNumber: idx + 1, ...r }));
+      setFacCsvText(
+        [
+          'Name,Institutional Email,Mobile,Department Code,Designation,Faculty Code,HOD',
+          ...rows.map((r) => `${r.name},${r.email},${r.mobile},${r.departmentCode},${r.designation},${r.facultyCode},${r.hodRaw || r.isDepartmentHead}`),
+        ].join('\n')
+      );
+      setFacBulkPreview({ fileName: file.name, rows });
+      setToast(`Loaded ${rows.length} faculty row(s) from ${file.name}. Review validation status before importing.`);
+    } catch {
+      setFacBulkUploadError(`Unable to read "${file.name}". Confirm it is a valid UTF-8 CSV or Excel (.xlsx) workbook.`);
+    }
+  };
+
+  const handleConfirmBulkFacultyImport = async () => {
+    if (!facBulkPreview) return;
+    setFacBulkUploadError(null);
+    setFacBulkServerErrors([]);
+    const evaluated = evaluateStagedFacultyRows(facBulkPreview.rows);
+    if (evaluated.validRows.length === 0) {
+      setFacBulkUploadError(
+        `Cannot import: all ${facBulkPreview.rows.length} row(s) have validation errors. Fix the highlighted cells or drop invalid rows.`
+      );
+      return;
+    }
+    setFacSubmitting(true);
+    try {
+      const result = await bulkCreateFacultyAdminApi(evaluated.validRows);
+      await reloadAdminData();
+      if (result.failedCount > 0) {
+        setFacBulkServerErrors(result.errors);
+        setToast(
+          `Imported ${result.importedCount} faculty row(s), while ${result.failedCount} failed on server validation.`
+        );
+      } else {
+        setFacBulkPreview(null);
+        setFacView('directory');
+        setToast(`Bulk faculty import complete: ${result.importedCount} faculty member(s) created in PostgreSQL.`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Bulk faculty import failed.';
+      setFacBulkUploadError(msg);
+      setToast(msg);
+    } finally {
+      setFacSubmitting(false);
+    }
+  };
 
   // Department creation
   const [newDeptCode, setNewDeptCode] = useState('');
@@ -1285,7 +1624,6 @@ export default function AdminDashboardPage() {
       setEnrolSemId((p) => p || defaultSem);
       setEnrolBatchId((p) => p || defaultBatch);
       setCertStudentId((p) => p || defaultStu);
-      setNewFacDeptId((p) => p || defaultDept);
       setNewSubSemId((p) => p || defaultSem5);
       setNewGrpCurSemId((p) => p || defaultElecSem);
       setNewOptGroupId((p) => p || defaultElecGrp);
@@ -1301,7 +1639,66 @@ export default function AdminDashboardPage() {
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'Unable to load admin workspace from backend.');
     }
-  }, [currentUser, stuPage]);
+  }, [
+    currentUser,
+    stuPage,
+    setAdminQueries,
+    setAllocBatchId,
+    setAllocFacId,
+    setAllocSubId,
+    setAssignmentOverview,
+    setAutoLockHrs,
+    setAutoLockOn,
+    setBackendAuditLogs,
+    setBandsText,
+    setCertStudentId,
+    setCfgBranch,
+    setCfgNextSeq,
+    setCfgPrefix,
+    setCfgSeqLen,
+    setCfgSuffix,
+    setCfgYear,
+    setChannelCfg,
+    setCondFeeAmt,
+    setCondPct,
+    setDirectCorr,
+    setEditWinHours,
+    setEnrolBatchId,
+    setEnrolSemId,
+    setEnrolStuId,
+    setExamFeeAmt,
+    setInstName,
+    setLiveState,
+    setMasterAyId,
+    setMasterBranchId,
+    setMasterCourseId,
+    setMasterDeptId,
+    setMasterSemId,
+    setMinAtt,
+    setNewGrpCurSemId,
+    setNewOptFacId,
+    setNewOptGroupId,
+    setNewOptSubId,
+    setNewStuBranchId,
+    setNewSubBranchId,
+    setNewSubSemId,
+    setOverallCalc,
+    setPendingFeeExtCount,
+    setPracticalMode,
+    setReconTxs,
+    setRevalDiffThreshold,
+    setRevalFeeAmt,
+    setRevalWindowDays,
+    setRounding,
+    setShortageRows,
+    setStatusConfigs,
+    setStuTotal,
+    setToast,
+    setTtBatchId,
+    setTtFacId,
+    setTtSubId,
+    setTtVersionId,
+  ]);
 
   useEffect(() => {
     const id = window.setTimeout(() => {
@@ -2658,95 +3055,1018 @@ export default function AdminDashboardPage() {
       )}
 
       {/* FACULTY MANAGEMENT */}
-      {tab === 'faculty' && (
-        <div className="space-y-6">
-          <SectionHeader title="Faculty Management" description="Manage faculty profiles, departments, and account status." />
-          <Card title="Add Faculty Member" topAccent="blue">
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (!newFacName.trim() || !newFacEmail.trim()) return;
-                const email = newFacEmail.trim().toLowerCase();
-                const customPassword = newFacPassword.trim();
-                if (customPassword && customPassword.length < 6) {
-                  setToast('Initial password must be at least 6 characters.');
-                  return;
-                }
-                const selectedDept = state.departments.find((d) => d.id === newFacDeptId) ?? state.departments[0];
-                if (!selectedDept) {
-                  setToast('Configure a department first.');
-                  return;
-                }
-                try {
-                  const created = (await createFacultyAdminApi({
-                    name: newFacName.trim(),
-                    institutionalEmail: email,
-                    departmentId: selectedDept.id,
-                    designation: newFacDesig,
-                    ...(customPassword ? { password: customPassword } : {}),
-                  })) as { facultyCode?: string };
-                  setNewFacName('');
-                  setNewFacEmail('');
-                  setNewFacPassword('');
-                  await reloadAdminData();
-                  setToast(`Added faculty ${created.facultyCode ?? ''} (${selectedDept.name}) & created login (${email} / Password: ${customPassword || DEFAULT_INITIAL_PASSWORD}).`);
-                } catch (err) {
-                  setToast(err instanceof Error ? err.message : 'Failed to create faculty.');
-                }
-              }}
-              className="grid grid-cols-1 sm:grid-cols-6 gap-3"
-            >
-              <input required value={newFacName} onChange={(e) => setNewFacName(e.target.value)} placeholder="Faculty Name" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
-              <input required type="email" value={newFacEmail} onChange={(e) => setNewFacEmail(e.target.value)} placeholder="Institutional Email" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
-              <input value={newFacDesig} onChange={(e) => setNewFacDesig(e.target.value)} placeholder="Designation" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
-              <input type="password" minLength={6} value={newFacPassword} onChange={(e) => setNewFacPassword(e.target.value)} placeholder={`Password (${DEFAULT_INITIAL_PASSWORD})`} className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
-              <select
-                value={newFacDeptId}
-                onChange={(e) => setNewFacDeptId(e.target.value)}
-                aria-label="Department"
-                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
-              >
-                {state.departments
-                  .filter((d) => d.status === 'Active')
-                  .map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.code} — {d.name}
-                    </option>
-                  ))}
-              </select>
-              <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">Create Faculty</button>
-            </form>
-          </Card>
+      {tab === 'faculty' && (() => {
+        const filteredFaculty = state.faculty.filter((f) => {
+          const matchesDept = !facDeptFilter || f.departmentId === facDeptFilter;
+          const matchesStatus = facStatusFilter === 'all' || f.status === facStatusFilter;
+          const q = facSearch.trim().toLowerCase();
+          const matchesSearch =
+            !q ||
+            f.name.toLowerCase().includes(q) ||
+            f.facultyCode.toLowerCase().includes(q) ||
+            f.institutionalEmail.toLowerCase().includes(q);
+          return matchesDept && matchesStatus && matchesSearch;
+        });
+        const activeFacultyCount = state.faculty.filter((f) => f.status === 'Active').length;
+        const hodCount = state.faculty.filter((f) => f.isDepartmentHead).length;
+        const coveredDeptsCount = new Set(state.faculty.map((f) => f.departmentId)).size;
+        const totalFacPages = Math.max(1, Math.ceil(filteredFaculty.length / facPageSize));
+        const safeFacPage = Math.min(facPage, totalFacPages);
+        const facStartIdx = filteredFaculty.length === 0 ? 0 : (safeFacPage - 1) * facPageSize;
+        const paginatedFaculty = filteredFaculty.slice(facStartIdx, facStartIdx + facPageSize);
 
-          <Card title="Faculty Directory" topAccent="cyan">
-            <TableWrap>
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                <tr>
-                  <th className="px-4 py-2.5">Code</th>
-                  <th className="px-4 py-2.5">Name</th>
-                  <th className="px-4 py-2.5">Designation</th>
-                  <th className="px-4 py-2.5">Department</th>
-                  <th className="px-4 py-2.5">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {state.faculty.map((f) => {
-                  const dept = state.departments.find((d) => d.id === f.departmentId);
-                  return (
-                    <tr key={f.id}>
-                      <td className="px-4 py-2.5 font-mono font-semibold">{f.facultyCode}</td>
-                      <td className="px-4 py-2.5 font-medium text-slate-900">{f.name}</td>
-                      <td className="px-4 py-2.5">{f.designation}</td>
-                      <td className="px-4 py-2.5">{dept?.name}</td>
-                      <td className="px-4 py-2.5"><Badge>{f.status}</Badge></td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </TableWrap>
-          </Card>
-        </div>
-      )}
+        const exportFacultyDirectory = (format: 'csv' | 'xlsx') => {
+          setFacExportMenuOpen(false);
+          if (filteredFaculty.length === 0) {
+            setToast('No matching faculty rows to download.');
+            return;
+          }
+          const headers = ['Code', 'Name', 'Institutional Email', 'Mobile', 'Department Code', 'Department', 'Designation', 'HOD', 'Status'];
+          const rows = filteredFaculty.map((f) => {
+            const dept = state.departments.find((d) => d.id === f.departmentId);
+            return [
+              f.facultyCode,
+              f.name,
+              f.institutionalEmail,
+              f.mobile,
+              dept?.code ?? '',
+              dept?.name ?? '',
+              f.designation,
+              f.isDepartmentHead ? 'Yes' : 'No',
+              f.status,
+            ];
+          });
+          const stamp = new Date().toISOString().slice(0, 10);
+          if (format === 'xlsx') {
+            downloadXlsx(`faculty_directory_${stamp}.xlsx`, 'Faculty Directory', headers, rows);
+            setToast(`Downloaded ${rows.length} faculty record(s) as Excel (.xlsx).`);
+          } else {
+            downloadCsv(`faculty_directory_${stamp}.csv`, headers, rows);
+            setToast(`Downloaded ${rows.length} faculty record(s) as CSV (.csv).`);
+          }
+        };
+
+        return (
+          <div className="space-y-6">
+            <SectionHeader
+              title="Faculty Management"
+              description="Manage faculty profiles, contact details, HOD designations, and bulk onboarding."
+              actions={
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setFacView('directory')}
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                        facView === 'directory'
+                          ? 'bg-[#14233C] text-white border-[#14233C] shadow-xs'
+                          : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      Directory
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFacView('bulk')}
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                        facView === 'bulk'
+                          ? 'bg-[#14233C] text-white border-[#14233C] shadow-xs'
+                          : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      Bulk Import (.csv / .xlsx)
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={openAddFacultyModal}
+                    className="rounded-lg bg-[#0061F2] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
+                  >
+                    + Add Faculty
+                  </button>
+                </div>
+              }
+            />
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <StatCard tag="Total" label="Faculty Members" value={state.faculty.length} accent="blue" icon={<Users className="h-5 w-5" />} onClick={() => { setFacView('directory'); setFacStatusFilter('all'); setFacPage(1); }} />
+              <StatCard tag="Active" label="Active Accounts" value={activeFacultyCount} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} onClick={() => { setFacView('directory'); setFacStatusFilter('Active'); setFacPage(1); }} />
+              <StatCard tag="HOD" label="Department Heads" value={hodCount} accent="amber" icon={<UserCheck className="h-5 w-5" />} onClick={() => setFacView('directory')} />
+              <StatCard tag="Depts" label="Departments Covered" value={coveredDeptsCount} accent="cyan" icon={<Building className="h-5 w-5" />} onClick={() => setFacView('directory')} />
+            </div>
+
+            {facView === 'directory' && (
+              <Card title="Faculty Directory" topAccent="cyan">
+                <div className="mb-4 flex flex-col lg:flex-row lg:items-center gap-3">
+                  <div className="relative flex-1 min-w-0">
+                    <input
+                      type="search"
+                      value={facSearch}
+                      onChange={(e) => {
+                        setFacSearch(e.target.value);
+                        setFacPage(1);
+                      }}
+                      placeholder="Search by code, name, or email..."
+                      className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3.5 pr-14 text-xs focus:border-[#0061F2] focus:outline-none"
+                    />
+                    {facSearch && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFacSearch('');
+                          setFacPage(1);
+                        }}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-[11px] font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <select
+                      aria-label="Filter by department"
+                      value={facDeptFilter}
+                      onChange={(e) => {
+                        setFacDeptFilter(e.target.value);
+                        setFacPage(1);
+                      }}
+                      className="h-9 max-w-[240px] rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                    >
+                      <option value="">All Departments</option>
+                      {state.departments.map((d) => (
+                        <option key={d.id} value={d.id}>{d.code} — {d.name}</option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Filter by status"
+                      value={facStatusFilter}
+                      onChange={(e) => {
+                        setFacStatusFilter(e.target.value as 'all' | 'Active' | 'Inactive');
+                        setFacPage(1);
+                      }}
+                      className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                    >
+                      <option value="all">All Statuses</option>
+                      <option value="Active">Active</option>
+                      <option value="Inactive">Inactive</option>
+                    </select>
+
+                    <div ref={facExportMenuRef} className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setFacExportMenuOpen((o) => !o)}
+                        aria-expanded={facExportMenuOpen}
+                        aria-haspopup="menu"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>Download</span>
+                        <span className="text-[10px] text-slate-400">▾</span>
+                      </button>
+                      {facExportMenuOpen && (
+                        <div
+                          role="menu"
+                          className="absolute right-0 z-20 mt-1.5 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
+                        >
+                          <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                            Choose Format ({filteredFaculty.length} row{filteredFaculty.length === 1 ? '' : 's'})
+                          </p>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => exportFacultyDirectory('csv')}
+                            className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            <span>CSV File</span>
+                            <span className="font-mono text-[11px] text-slate-400">.csv</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => exportFacultyDirectory('xlsx')}
+                            className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            <span>Excel Workbook</span>
+                            <span className="font-mono text-[11px] text-emerald-600">.xlsx</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {filteredFaculty.length === 0 ? (
+                  <EmptyState title="No matching faculty" description="Try clearing the search/department filters or add a new faculty member." />
+                ) : (
+                  <>
+                    <TableWrap>
+                      <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                        <tr>
+                          <th className="px-4 py-2.5">Code</th>
+                          <th className="px-4 py-2.5">Name</th>
+                          <th className="px-4 py-2.5">Email</th>
+                          <th className="px-4 py-2.5">Mobile</th>
+                          <th className="px-4 py-2.5">Designation</th>
+                          <th className="px-4 py-2.5">Department</th>
+                          <th className="px-4 py-2.5">Status</th>
+                          <th className="px-4 py-2.5 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-xs">
+                        {paginatedFaculty.map((f) => {
+                          const dept = state.departments.find((d) => d.id === f.departmentId);
+                          return (
+                            <tr key={f.id}>
+                              <td className="px-4 py-2.5 font-mono font-semibold whitespace-nowrap">{f.facultyCode}</td>
+                              <td className="px-4 py-2.5 font-medium text-slate-900 whitespace-nowrap">
+                                {f.name}
+                                {f.isDepartmentHead && (
+                                  <span className="ml-2 rounded bg-blue-50 border border-blue-200 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
+                                    HOD
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-4 py-2.5 text-slate-600 whitespace-nowrap">{f.institutionalEmail}</td>
+                              <td className="px-4 py-2.5 text-slate-600 whitespace-nowrap">{f.mobile}</td>
+                              <td className="px-4 py-2.5 whitespace-nowrap">{f.designation}</td>
+                              <td className="px-4 py-2.5 whitespace-nowrap">
+                                <span
+                                  title={dept?.name ?? ''}
+                                  className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 cursor-help"
+                                >
+                                  {dept?.code ?? dept?.name ?? '—'}
+                                </span>
+                              </td>
+                              <td className="px-4 py-2.5"><Badge>{f.status}</Badge></td>
+                              <td className="px-4 py-2.5 text-right whitespace-nowrap space-x-3">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditFacultyModal(f)}
+                                  className="font-semibold text-[#0061F2] hover:underline"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setFacActionConfirm({ type: 'resetPassword', faculty: f })}
+                                  className="font-semibold text-amber-700 hover:text-amber-900 hover:underline"
+                                >
+                                  Reset Password
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setFacActionConfirm({ type: 'toggleStatus', faculty: f })}
+                                  className={`font-semibold hover:underline ${
+                                    f.status === 'Active' ? 'text-red-600 hover:text-red-800' : 'text-emerald-700 hover:text-emerald-900'
+                                  }`}
+                                >
+                                  {f.status === 'Active' ? 'Deactivate' : 'Activate'}
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </TableWrap>
+
+                    <div className="mt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-t border-slate-200 pt-3 text-xs">
+                      <div className="flex flex-wrap items-center gap-3 text-slate-500">
+                        <span>
+                          Showing {facStartIdx + 1}–{facStartIdx + paginatedFaculty.length} of {filteredFaculty.length} faculty
+                        </span>
+                        <label className="inline-flex items-center gap-1.5">
+                          <span>Rows per page:</span>
+                          <select
+                            aria-label="Faculty rows per page"
+                            value={facPageSize}
+                            onChange={(e) => {
+                              setFacPageSize(Number(e.target.value));
+                              setFacPage(1);
+                            }}
+                            className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700"
+                          >
+                            <option value={5}>5</option>
+                            <option value={10}>10</option>
+                            <option value={25}>25</option>
+                            <option value={50}>50</option>
+                          </select>
+                        </label>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={safeFacPage <= 1}
+                          onClick={() => setFacPage((p) => Math.max(1, p - 1))}
+                          className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                        >
+                          Prev
+                        </button>
+                        {Array.from({ length: totalFacPages }, (_, i) => i + 1).map((pageNum) => (
+                          <button
+                            key={pageNum}
+                            type="button"
+                            onClick={() => setFacPage(pageNum)}
+                            className={`rounded-md border px-2.5 py-1 font-semibold transition ${
+                              pageNum === safeFacPage
+                                ? 'bg-[#14233C] text-white border-[#14233C]'
+                                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                            }`}
+                          >
+                            {pageNum}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          disabled={safeFacPage >= totalFacPages}
+                          onClick={() => setFacPage((p) => Math.min(totalFacPages, p + 1))}
+                          className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </Card>
+            )}
+
+            {facView === 'bulk' && (() => {
+              const evaluated = facBulkPreview ? evaluateStagedFacultyRows(facBulkPreview.rows) : null;
+              const updateStagedFacCell = <K extends keyof StagedFacultyBulkRow>(rowNum: number, field: K, val: StagedFacultyBulkRow[K]) => {
+                setFacBulkPreview((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        rows: prev.rows.map((r) => (r.rowNumber === rowNum ? { ...r, [field]: val } : r)),
+                      }
+                    : null
+                );
+              };
+              const deptCodeExample = state.departments[0]?.code ?? 'CSE';
+
+              return (
+                <div className="space-y-6">
+                  <Card
+                    title="Bulk Faculty Upload (.csv / .xlsx) & Review Staging"
+                    subtitle="Upload a CSV or Excel (.xlsx) file or paste CSV rows, review/edit any cells inline, and confirm to provision faculty accounts in PostgreSQL."
+                    topAccent="blue"
+                  >
+                    <div className="space-y-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 border border-slate-200 p-3">
+                        <div className="space-y-1 text-slate-600">
+                          <p>
+                            Columns: <strong>Name, Institutional Email, Mobile, Department Code ({state.departments.map((d) => d.code).join(' / ') || deptCodeExample}), Designation, Faculty Code (optional), HOD (true/false)</strong>
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            Example row: <code className="font-mono text-slate-700">Dr. Meera Kulkarni,meera.k@ashoka.edu,+91 98201 44510,{deptCodeExample},Associate Professor,,true</code>
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            downloadCsv(
+                              'faculty_import_template.csv',
+                              ['Name', 'Institutional Email', 'Mobile', 'Department Code', 'Designation', 'Faculty Code', 'HOD'],
+                              []
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          <Download className="h-3.5 w-3.5" /> Download CSV Template
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3">
+                        <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-[#0061F2] bg-blue-50/60 px-4 py-2.5 text-xs font-semibold text-[#0061F2] hover:bg-blue-50">
+                          Upload Faculty CSV / XLSX File
+                          <input type="file" accept=".csv,.xlsx" onChange={handleUploadBulkFacultyFile} className="hidden" />
+                        </label>
+                        <span className="text-xs text-slate-500">or paste CSV rows directly below and preview before saving</span>
+                      </div>
+
+                      <textarea
+                        rows={4}
+                        value={facCsvText}
+                        onChange={(e) => setFacCsvText(e.target.value)}
+                        placeholder={`Name,Institutional Email,Mobile,Department Code,Designation,Faculty Code,HOD\nDr. Meera Kulkarni,meera.k@ashoka.edu,+91 98201 44510,${deptCodeExample},Associate Professor,,true`}
+                        className="w-full rounded-lg border border-slate-300 p-2.5 font-mono text-xs"
+                      />
+
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={handlePreviewBulkFacultyCsv}
+                          className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-semibold hover:bg-slate-50"
+                        >
+                          Preview &amp; Validate Rows
+                        </button>
+                        {facBulkPreview && evaluated && evaluated.validRows.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={facSubmitting}
+                            onClick={handleConfirmBulkFacultyImport}
+                            className="rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                          >
+                            {facSubmitting ? 'Importing...' : `Import ${evaluated.validRows.length} Valid Faculty`}
+                          </button>
+                        )}
+                        {facBulkPreview && (
+                          <button
+                            type="button"
+                            onClick={() => setFacBulkPreview(null)}
+                            className="rounded-lg border border-slate-300 px-3 py-2 font-semibold text-slate-600 hover:bg-slate-50"
+                          >
+                            Clear Preview
+                          </button>
+                        )}
+                        {facBulkPreview && evaluated && evaluated.errors.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              downloadCsv(
+                                'faculty_failed_rows.csv',
+                                ['Row', 'Field', 'Error', 'Name', 'Email'],
+                                evaluated.errors.map((er) => [er.rowNumber, er.field, er.message, er.name ?? '', er.email ?? ''])
+                              )
+                            }
+                            className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 font-semibold text-red-700 hover:bg-red-100"
+                          >
+                            Download Failed Rows CSV ({evaluated.errors.length})
+                          </button>
+                        )}
+                      </div>
+
+                      {facBulkUploadError && (
+                        <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+                          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                          <span>{facBulkUploadError}</span>
+                        </div>
+                      )}
+
+                      {facBulkServerErrors.length > 0 && (
+                        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
+                          <p className="font-semibold">Server rejected {facBulkServerErrors.length} row(s):</p>
+                          <ul className="list-disc pl-5 space-y-0.5">
+                            {facBulkServerErrors.map((er, idx) => (
+                              <li key={`${er.rowNumber}-${idx}`}>
+                                Row {er.rowNumber} ({er.email || 'no email'}): {er.message}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {facBulkPreview && evaluated && (
+                        <div className="rounded-lg border border-slate-200 p-3 space-y-2.5 bg-slate-50">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-semibold text-slate-800">
+                              Staged Faculty Review Table — {facBulkPreview.fileName} (Edit any cell directly before import)
+                            </p>
+                            <div className="flex gap-2">
+                              <Badge tone="green">Valid: {evaluated.validRows.length}</Badge>
+                              {evaluated.errors.length > 0 && <Badge tone="red">Invalid Rows: {new Set(evaluated.errors.map((e) => e.rowNumber)).size}</Badge>}
+                            </div>
+                          </div>
+                          {evaluated.errors.length > 0 && (
+                            <div className="rounded-lg border border-red-200 bg-red-50/70 px-3 py-2 text-[11px] text-red-700">
+                              {evaluated.validRows.length > 0
+                                ? `Only the ${evaluated.validRows.length} valid row(s) will be imported unless you fix or drop the highlighted invalid row(s) below.`
+                                : 'All rows currently have validation errors. Fix highlighted cells or drop invalid rows to proceed.'}
+                            </div>
+                          )}
+                          <TableWrap>
+                            <thead className="bg-white text-[11px] uppercase text-slate-500">
+                              <tr>
+                                <th className="px-2.5 py-2">Row</th>
+                                <th className="px-2.5 py-2">Name</th>
+                                <th className="px-2.5 py-2">Email</th>
+                                <th className="px-2.5 py-2">Mobile</th>
+                                <th className="px-2.5 py-2">Dept Code</th>
+                                <th className="px-2.5 py-2">Designation</th>
+                                <th className="px-2.5 py-2">Code (Opt)</th>
+                                <th className="px-2.5 py-2">HOD</th>
+                                <th className="px-2.5 py-2">Validation Status</th>
+                                <th className="px-2.5 py-2">Remove</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 bg-white text-xs">
+                              {facBulkPreview.rows.map((r) => {
+                                const st = evaluated.rowStatus.get(r.rowNumber);
+                                const ce = st?.cellErrors ?? {};
+                                const cellCls = (err?: string, w = 'w-36') =>
+                                  `${w} rounded border px-2 py-1 text-xs ${
+                                    err ? 'border-red-400 bg-red-50/50 text-red-900' : 'border-slate-200'
+                                  }`;
+                                return (
+                                  <tr key={r.rowNumber} className={st?.valid ? '' : 'bg-red-50/30'}>
+                                    <td className="px-2.5 py-1.5 font-mono text-slate-500">{r.rowNumber}</td>
+                                    <td className="px-2 py-1"><input title={ce.name} value={r.name} onChange={(e) => updateStagedFacCell(r.rowNumber, 'name', e.target.value)} className={cellCls(ce.name, 'w-36')} /></td>
+                                    <td className="px-2 py-1"><input title={ce.email} value={r.email} onChange={(e) => updateStagedFacCell(r.rowNumber, 'email', e.target.value)} className={cellCls(ce.email, 'w-44')} /></td>
+                                    <td className="px-2 py-1"><input title={ce.mobile} value={r.mobile} onChange={(e) => updateStagedFacCell(r.rowNumber, 'mobile', e.target.value)} className={cellCls(ce.mobile, 'w-32')} /></td>
+                                    <td className="px-2 py-1"><input title={ce.departmentCode} value={r.departmentCode} onChange={(e) => updateStagedFacCell(r.rowNumber, 'departmentCode', e.target.value)} className={cellCls(ce.departmentCode, 'w-20 uppercase')} /></td>
+                                    <td className="px-2 py-1">
+                                      <select
+                                        title={ce.designation}
+                                        value={ALLOWED_FACULTY_DESIGNATIONS.find((d) => d.toLowerCase() === r.designation.trim().toLowerCase()) ?? r.designation}
+                                        onChange={(e) => updateStagedFacCell(r.rowNumber, 'designation', e.target.value)}
+                                        className={cellCls(ce.designation, 'w-40 bg-white')}
+                                      >
+                                        {!ALLOWED_FACULTY_DESIGNATIONS.some((d) => d.toLowerCase() === r.designation.trim().toLowerCase()) && (
+                                          <option value={r.designation}>{r.designation || 'Select designation...'}</option>
+                                        )}
+                                        {ALLOWED_FACULTY_DESIGNATIONS.map((d) => (
+                                          <option key={d} value={d}>{d}</option>
+                                        ))}
+                                      </select>
+                                    </td>
+                                    <td className="px-2 py-1"><input title={ce.facultyCode} value={r.facultyCode} onChange={(e) => updateStagedFacCell(r.rowNumber, 'facultyCode', e.target.value)} placeholder="Auto" className={cellCls(ce.facultyCode, 'w-24')} /></td>
+                                    <td className="px-2 py-1 text-center">
+                                      <input
+                                        type="checkbox"
+                                        title={ce.hod}
+                                        checked={r.isDepartmentHead}
+                                        onChange={(e) => {
+                                          const checked = e.target.checked;
+                                          setFacBulkPreview((prev) =>
+                                            prev
+                                              ? {
+                                                  ...prev,
+                                                  rows: prev.rows.map((row) =>
+                                                    row.rowNumber === r.rowNumber
+                                                      ? { ...row, isDepartmentHead: checked, hodRaw: checked ? 'true' : 'false' }
+                                                      : row
+                                                  ),
+                                                }
+                                              : null
+                                          );
+                                        }}
+                                        aria-label={`HOD row ${r.rowNumber}`}
+                                        className="h-4 w-4 rounded accent-[#0061F2]"
+                                      />
+                                    </td>
+                                    <td className="px-2.5 py-1.5 max-w-xs">
+                                      {st?.valid ? (
+                                        <Badge tone="green">Ready</Badge>
+                                      ) : (
+                                        <div className="space-y-0.5 text-[11px] font-medium text-red-700">
+                                          {Object.values(ce).map((msg, idx) => (
+                                            <p key={idx}>• {msg}</p>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td className="px-2.5 py-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setFacBulkPreview((prev) =>
+                                            prev ? { ...prev, rows: prev.rows.filter((row) => row.rowNumber !== r.rowNumber) } : null
+                                          )
+                                        }
+                                        className="text-[11px] font-semibold text-red-600 hover:underline"
+                                      >
+                                        Drop
+                                      </button>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </TableWrap>
+                        </div>
+                      )}
+                    </div>
+                  </Card>
+                </div>
+              );
+            })()}
+
+            <Modal
+              open={facModalOpen}
+              onClose={() => setFacModalOpen(false)}
+              title={editingFacultyId ? 'Edit Faculty Member' : 'Add Faculty Member'}
+              maxWidth="max-w-2xl"
+            >
+              <form
+                noValidate
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const selectedDept = state.departments.find((d) => d.id === newFacDeptId && d.status === 'Active');
+                  const check = runFacultyFieldCheck({ departmentId: selectedDept?.id ?? '' });
+                  if (!check.valid) {
+                    setFacFieldErrors({
+                      ...check.errors,
+                      form: 'Please fix the highlighted validation errors before submitting.',
+                    });
+                    return;
+                  }
+                  const email = newFacEmail.trim().toLowerCase();
+                  const customPassword = newFacPassword.trim();
+                  if (!editingFacultyId && customPassword && customPassword.length < 6) {
+                    setFacFieldErrors({ form: 'Initial password must be at least 6 characters.' });
+                    return;
+                  }
+                  setFacFieldErrors({});
+                  setFacSubmitting(true);
+                  try {
+                    if (editingFacultyId) {
+                      const updated = (await updateFacultyAdminApi(editingFacultyId, {
+                        ...(check.normalizedCode ? { facultyCode: check.normalizedCode } : {}),
+                        name: newFacName.trim(),
+                        institutionalEmail: email,
+                        mobile: newFacMobile.trim(),
+                        departmentId: selectedDept!.id,
+                        designation: check.canonicalDesignation ?? newFacDesig.trim(),
+                        isDepartmentHead: newFacHod,
+                      })) as { facultyCode?: string; name?: string };
+                      setFacModalOpen(false);
+                      await reloadAdminData();
+                      setToast(`Updated faculty ${updated.facultyCode ?? ''} (${updated.name ?? newFacName.trim()}).`);
+                    } else {
+                      const created = (await createFacultyAdminApi({
+                        ...(check.normalizedCode ? { facultyCode: check.normalizedCode } : {}),
+                        name: newFacName.trim(),
+                        institutionalEmail: email,
+                        mobile: newFacMobile.trim(),
+                        departmentId: selectedDept!.id,
+                        designation: check.canonicalDesignation ?? newFacDesig.trim(),
+                        isDepartmentHead: newFacHod,
+                        ...(customPassword ? { password: customPassword } : {}),
+                      })) as { facultyCode?: string };
+                      setFacModalOpen(false);
+                      await reloadAdminData();
+                      setToast(
+                          `Added faculty ${created.facultyCode ?? ''} (${selectedDept!.name}) & created login (${email} / Initial password: ${customPassword || DEFAULT_INITIAL_PASSWORD}).`
+                      );
+                    }
+                  } catch (err) {
+                    const msg = err instanceof Error ? err.message : 'Failed to save faculty.';
+                    const lower = msg.toLowerCase();
+                    setFacFieldErrors({
+                      form: msg,
+                      ...(lower.includes('email') ? { institutionalEmail: msg } : {}),
+                      ...(lower.includes('code') ? { facultyCode: msg } : {}),
+                      ...(lower.includes('mobile') ? { mobile: msg } : {}),
+                      ...(lower.includes('department') ? { departmentId: msg } : {}),
+                      ...(lower.includes('designation') ? { designation: msg } : {}),
+                      ...(lower.includes('name') ? { name: msg } : {}),
+                    });
+                  } finally {
+                    setFacSubmitting(false);
+                  }
+                }}
+                className="space-y-4"
+              >
+                {facFieldErrors.form && (
+                  <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+                    <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                    <span>{facFieldErrors.form}</span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <label htmlFor="fac-name" className="block text-xs font-semibold text-slate-700">
+                      Faculty Name <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      id="fac-name"
+                      value={newFacName}
+                      onChange={(e) => {
+                        setNewFacName(e.target.value);
+                        clearFacultyFieldError('name');
+                      }}
+                      onBlur={() => {
+                        const c = runFacultyFieldCheck();
+                        if (c.errors.name) setFacFieldErrors((p) => ({ ...p, name: c.errors.name }));
+                      }}
+                      placeholder="e.g., Dr. Meera Kulkarni"
+                      aria-invalid={Boolean(facFieldErrors.name)}
+                      className={`w-full rounded-lg border px-3 py-2 text-xs ${
+                        facFieldErrors.name ? 'border-red-400 bg-red-50/40 focus:outline-none' : 'border-slate-300'
+                      }`}
+                    />
+                    {facFieldErrors.name && (
+                      <p className="text-[11px] font-medium text-red-600">{facFieldErrors.name}</p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <label htmlFor="fac-email" className="block text-xs font-semibold text-slate-700">
+                      Institutional Email <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      id="fac-email"
+                      type="email"
+                      value={newFacEmail}
+                      onChange={(e) => {
+                        setNewFacEmail(e.target.value);
+                        clearFacultyFieldError('institutionalEmail');
+                      }}
+                      onBlur={() => {
+                        const c = runFacultyFieldCheck();
+                        if (c.errors.institutionalEmail) {
+                          setFacFieldErrors((p) => ({ ...p, institutionalEmail: c.errors.institutionalEmail }));
+                        }
+                      }}
+                      placeholder="e.g., meera.k@ashoka.edu"
+                      aria-invalid={Boolean(facFieldErrors.institutionalEmail)}
+                      className={`w-full rounded-lg border px-3 py-2 text-xs ${
+                        facFieldErrors.institutionalEmail ? 'border-red-400 bg-red-50/40 focus:outline-none' : 'border-slate-300'
+                      }`}
+                    />
+                    {facFieldErrors.institutionalEmail && (
+                      <p className="text-[11px] font-medium text-red-600">{facFieldErrors.institutionalEmail}</p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <label htmlFor="fac-mobile" className="block text-xs font-semibold text-slate-700">
+                      Mobile Number <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      id="fac-mobile"
+                      type="tel"
+                      value={newFacMobile}
+                      onChange={(e) => {
+                        setNewFacMobile(e.target.value);
+                        clearFacultyFieldError('mobile');
+                      }}
+                      onBlur={() => {
+                        const c = runFacultyFieldCheck();
+                        if (c.errors.mobile) setFacFieldErrors((p) => ({ ...p, mobile: c.errors.mobile }));
+                      }}
+                      placeholder="e.g., +91 98201 44510"
+                      aria-invalid={Boolean(facFieldErrors.mobile)}
+                      className={`w-full rounded-lg border px-3 py-2 text-xs ${
+                        facFieldErrors.mobile ? 'border-red-400 bg-red-50/40 focus:outline-none' : 'border-slate-300'
+                      }`}
+                    />
+                    {facFieldErrors.mobile && (
+                      <p className="text-[11px] font-medium text-red-600">{facFieldErrors.mobile}</p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <label htmlFor="fac-code" className="block text-xs font-semibold text-slate-700">
+                      Faculty Code <span className="font-normal text-slate-400">(Optional)</span>
+                    </label>
+                    <input
+                      id="fac-code"
+                      value={newFacCode}
+                      onChange={(e) => {
+                        setNewFacCode(e.target.value);
+                        clearFacultyFieldError('facultyCode');
+                      }}
+                      onBlur={() => {
+                        const c = runFacultyFieldCheck();
+                        if (c.errors.facultyCode) setFacFieldErrors((p) => ({ ...p, facultyCode: c.errors.facultyCode }));
+                      }}
+                      placeholder="Auto-generated if blank (e.g., FAC-004)"
+                      aria-invalid={Boolean(facFieldErrors.facultyCode)}
+                      className={`w-full rounded-lg border px-3 py-2 text-xs uppercase ${
+                        facFieldErrors.facultyCode ? 'border-red-400 bg-red-50/40 focus:outline-none' : 'border-slate-300'
+                      }`}
+                    />
+                    {facFieldErrors.facultyCode && (
+                      <p className="text-[11px] font-medium text-red-600">{facFieldErrors.facultyCode}</p>
+                    )}
+                  </div>
+
+                  {!editingFacultyId && (
+                    <div className="space-y-1">
+                      <label htmlFor="fac-password" className="block text-xs font-semibold text-slate-700">
+                        Initial Password <span className="font-normal text-slate-400">(Optional)</span>
+                      </label>
+                      <input
+                        id="fac-password"
+                        type="password"
+                        minLength={6}
+                        value={newFacPassword}
+                        onChange={(e) => setNewFacPassword(e.target.value)}
+                        placeholder={`Defaults to ${DEFAULT_INITIAL_PASSWORD}`}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                      />
+                    </div>
+                  )}
+
+                  <div className="space-y-1">
+                    <label htmlFor="fac-dept" className="block text-xs font-semibold text-slate-700">
+                      Department <span className="text-red-500">*</span>
+                    </label>
+                    <select
+                      id="fac-dept"
+                      value={newFacDeptId}
+                      onChange={(e) => {
+                        setNewFacDeptId(e.target.value);
+                        clearFacultyFieldError('departmentId');
+                      }}
+                      onBlur={() => {
+                        const c = runFacultyFieldCheck();
+                        if (c.errors.departmentId) setFacFieldErrors((p) => ({ ...p, departmentId: c.errors.departmentId }));
+                      }}
+                      aria-invalid={Boolean(facFieldErrors.departmentId)}
+                      className={`w-full rounded-lg border bg-white px-3 py-2 text-xs ${
+                        facFieldErrors.departmentId
+                          ? 'border-red-400 bg-red-50/40'
+                          : !newFacDeptId
+                            ? 'border-slate-300 text-slate-400'
+                            : 'border-slate-300 text-slate-900'
+                      }`}
+                    >
+                      <option value="">Select department...</option>
+                      {state.departments
+                        .filter((d) => d.status === 'Active')
+                        .map((d) => (
+                          <option key={d.id} value={d.id} className="text-slate-900">
+                            {d.code} — {d.name}
+                          </option>
+                        ))}
+                    </select>
+                    {facFieldErrors.departmentId && (
+                      <p className="text-[11px] font-medium text-red-600">{facFieldErrors.departmentId}</p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <label htmlFor="fac-desig" className="block text-xs font-semibold text-slate-700">
+                      Designation <span className="text-red-500">*</span>
+                    </label>
+                    <select
+                      id="fac-desig"
+                      value={newFacDesig}
+                      onChange={(e) => {
+                        setNewFacDesig(e.target.value);
+                        clearFacultyFieldError('designation');
+                      }}
+                      onBlur={() => {
+                        const c = runFacultyFieldCheck();
+                        if (c.errors.designation) setFacFieldErrors((p) => ({ ...p, designation: c.errors.designation }));
+                      }}
+                      aria-invalid={Boolean(facFieldErrors.designation)}
+                      className={`w-full rounded-lg border bg-white px-3 py-2 text-xs ${
+                        facFieldErrors.designation
+                          ? 'border-red-400 bg-red-50/40'
+                          : !newFacDesig
+                            ? 'border-slate-300 text-slate-400'
+                            : 'border-slate-300 text-slate-900'
+                      }`}
+                    >
+                      <option value="">Select designation...</option>
+                      {ALLOWED_FACULTY_DESIGNATIONS.map((d) => (
+                        <option key={d} value={d} className="text-slate-900">{d}</option>
+                      ))}
+                    </select>
+                    {facFieldErrors.designation && (
+                      <p className="text-[11px] font-medium text-red-600">{facFieldErrors.designation}</p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={newFacHod}
+                      onChange={(e) => setNewFacHod(e.target.checked)}
+                      className="h-4 w-4 rounded accent-[#0061F2]"
+                    />
+                    <span>Assign as Department Head (HOD)</span>
+                  </label>
+                  <span className="text-[11px] text-slate-500">Grants HOD marks verification permissions</span>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200">
+                  {!editingFacultyId && (
+                    <span className="text-[11px] text-slate-500">
+                      Initial password: <code className="font-mono">{DEFAULT_INITIAL_PASSWORD}</code> (forced reset on login)
+                    </span>
+                  )}
+                  <div className="flex items-center gap-2 ml-auto">
+                    <button
+                      type="button"
+                      onClick={() => setFacModalOpen(false)}
+                      className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={facSubmitting}
+                      className="rounded-lg bg-[#0061F2] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50"
+                    >
+                      {facSubmitting ? 'Saving...' : editingFacultyId ? 'Save Changes' : 'Create Faculty'}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </Modal>
+
+            <Modal
+              open={Boolean(facActionConfirm)}
+              onClose={() => !facSubmitting && setFacActionConfirm(null)}
+              title={
+                facActionConfirm?.type === 'resetPassword'
+                  ? 'Reset Faculty Password'
+                  : facActionConfirm?.faculty.status === 'Active'
+                    ? 'Confirm Faculty Deactivation'
+                    : 'Confirm Faculty Activation'
+              }
+              maxWidth="max-w-md"
+            >
+              {facActionConfirm && (() => {
+                const target = facActionConfirm.faculty;
+                const isReset = facActionConfirm.type === 'resetPassword';
+                const nextStatus = target.status === 'Active' ? 'Inactive' : 'Active';
+                const isDeactivating = !isReset && nextStatus === 'Inactive';
+
+                return (
+                  <div className="space-y-4 text-xs">
+                    <div
+                      className={`rounded-lg border p-3.5 ${
+                        isDeactivating
+                          ? 'border-red-200 bg-red-50 text-red-800'
+                          : isReset
+                            ? 'border-amber-200 bg-amber-50 text-amber-900'
+                            : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                      }`}
+                    >
+                      {isReset ? (
+                        <p>
+                          Reset password for <strong>{target.name}</strong> (<span className="font-mono">{target.facultyCode}</span>)?
+                          This sets their password back to <code className="font-mono font-semibold">{DEFAULT_INITIAL_PASSWORD}</code>, revokes active sessions, and forces a password change on next login.
+                        </p>
+                      ) : isDeactivating ? (
+                        <p>
+                          Deactivate <strong>{target.name}</strong> (<span className="font-mono">{target.facultyCode}</span>)?
+                          Their login account will be disabled and active sessions revoked until reactivated.
+                        </p>
+                      ) : (
+                        <p>
+                          Activate <strong>{target.name}</strong> (<span className="font-mono">{target.facultyCode}</span>)?
+                          They will regain portal login access.
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
+                      <button
+                        type="button"
+                        disabled={facSubmitting}
+                        onClick={() => setFacActionConfirm(null)}
+                        className="rounded-lg border border-slate-300 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={facSubmitting}
+                        onClick={async () => {
+                          setFacSubmitting(true);
+                          try {
+                            if (isReset) {
+                              const res = await resetFacultyPasswordAdminApi(target.id);
+                              setFacActionConfirm(null);
+                              setToast(
+                                `Password reset for ${res.facultyCode} (${res.email}) to ${DEFAULT_INITIAL_PASSWORD}.`
+                              );
+                            } else {
+                              await updateFacultyAdminApi(target.id, { status: nextStatus });
+                              setFacActionConfirm(null);
+                              await reloadAdminData();
+                              setToast(`${target.name} marked ${nextStatus}.`);
+                            }
+                          } catch (err) {
+                            setToast(err instanceof Error ? err.message : 'Action failed.');
+                          } finally {
+                            setFacSubmitting(false);
+                          }
+                        }}
+                        className={`rounded-lg px-4 py-2 font-semibold text-white disabled:opacity-50 ${
+                          isDeactivating
+                            ? 'bg-red-600 hover:bg-red-700'
+                            : isReset
+                              ? 'bg-amber-600 hover:bg-amber-700'
+                              : 'bg-emerald-600 hover:bg-emerald-700'
+                        }`}
+                      >
+                        {facSubmitting
+                          ? 'Processing...'
+                          : isReset
+                            ? 'Confirm Reset'
+                            : isDeactivating
+                              ? 'Deactivate Faculty'
+                              : 'Activate Faculty'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+            </Modal>
+          </div>
+        );
+      })()}
 
       {/* DEPARTMENTS */}
       {tab === 'departments' && (
