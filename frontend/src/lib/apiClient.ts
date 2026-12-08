@@ -5,6 +5,43 @@ export const API_BASE_URL =
 
 export const API_BASE = API_BASE_URL;
 
+export function resolveProtectedFileUrl(url?: string | null): string | null {
+  if (!url) return null;
+  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('blob:') || url.startsWith('data:')) {
+    return url;
+  }
+  const backendOrigin = API_BASE_URL.replace(/\/api\/v1$/, '');
+  return url.startsWith('/') ? `${backendOrigin}${url}` : `${backendOrigin}/${url}`;
+}
+
+export async function openProtectedFile(url?: string | null, fileName?: string): Promise<boolean> {
+  const resolved = resolveProtectedFileUrl(url);
+  if (!resolved) return false;
+  if (resolved.startsWith('http') && !resolved.includes('/api/v1/files/object')) {
+    window.open(resolved, '_blank', 'noopener,noreferrer');
+    return true;
+  }
+  const token = getStoredApiToken();
+  const res = await fetch(resolved, {
+    credentials: 'include',
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+  });
+  if (!res.ok) {
+    throw new Error(`Unable to download protected file (${res.status})`);
+  }
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = objectUrl;
+  if (fileName) a.download = fileName;
+  else a.target = '_blank';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
+  return true;
+}
+
 export const API_TOKEN_KEY = 'ashoka_cms_api_token_v1';
 const JWT_KEY = 'ashoka_jwt_access_v1';
 const BACKEND_USER_KEY = 'ashoka_backend_user_v1';
@@ -1435,33 +1472,37 @@ export const getMyClassTimetableApi = () =>
 
 export interface StudentAttendanceSummaryApi {
   studentId: string;
+  thresholdPct: number;
   overall: {
     attended: number;
     conducted: number;
     percentage: number;
-    meetsRequirement: boolean;
+    meetsRequirement?: boolean;
   };
-  minRequiredPct: number;
-  subjectBreakdown: Array<{
-    subjectId: string;
-    subjectCode: string;
-    subjectName: string;
+  overallShortage?: boolean;
+  subjects: Array<{
+    subject: {
+      id: string;
+      code: string;
+      name: string;
+    };
     attended: number;
     conducted: number;
+    absent?: number;
     percentage: number;
-    meetsRequirement: boolean;
-    statusBreakdown?: Record<string, number>;
+    shortage: boolean;
   }>;
   sessions?: Array<{
-    sessionId: string;
-    date: string;
-    period: string;
-    periodCount: number;
-    subjectId: string;
-    subjectCode: string;
-    subjectName: string;
+    id?: string;
     status: string;
-    sessionStatus: string;
+    session?: {
+      id: string;
+      date: string;
+      period: string;
+      periodCount: number;
+      status: string;
+      subject: { id: string; code: string; name: string };
+    };
   }>;
 }
 
@@ -1710,7 +1751,7 @@ export const getMyExamSlotsAndSeatingApi = () =>
       shift: string;
       subject: { id: string; code: string; name: string };
       exam: { id: string; name: string };
-      seatingAllocations: Array<{ id: string; seatLabel: string; room: { roomNumber: string; building: string } }>;
+      seatingAllocations: Array<{ id: string; seatNumber: string; room: { roomNumber: string; building: string } }>;
     }>
   >('/exam-schedule/me');
 
@@ -2033,8 +2074,21 @@ export const getFacultySubjectStudentsApi = (subjectId: string, batchId?: string
     `/faculty/subjects/${subjectId}/students${batchId ? `?batchId=${encodeURIComponent(batchId)}` : ''}`,
   );
 
-export const getMyFacultyTimetableApi = () => apiRequest<StudentClassTimetableResponseApi>('/faculty/me/timetable');
-export const getMyFacultyTodayTimetableApi = () => apiRequest<StudentClassTimetableResponseApi>('/faculty/me/timetable/today');
+export interface FacultyClassTimetableEntryApi {
+  id: string;
+  dayOfWeek: string;
+  periodNumbers: number[];
+  startTime?: string | null;
+  endTime?: string | null;
+  roomLabel: string;
+  classType: string;
+  subject: { id: string; code: string; name: string };
+  batch: { id: string; name: string };
+  version?: { id: string; versionNumber: number; academicYearId?: string; semesterId?: string };
+}
+
+export const getMyFacultyTimetableApi = () => apiRequest<FacultyClassTimetableEntryApi[]>('/faculty/me/timetable');
+export const getMyFacultyTodayTimetableApi = () => apiRequest<FacultyClassTimetableEntryApi[]>('/faculty/me/timetable/today');
 
 export const listAttendanceSessionsApi = (subjectId?: string, batchId?: string) => {
   const q = new URLSearchParams();
@@ -2050,6 +2104,8 @@ export const listAttendanceSessionsApi = (subjectId?: string, batchId?: string) 
       period: string;
       periodCount: number;
       status: string;
+      submittedAt?: string | null;
+      lockedBy?: string | null;
       subject: { id: string; code: string; name: string };
       batch: { id: string; name: string };
       records: Array<{ id: string; studentId: string; status: string; student: { id: string; rollNumber: string; name: string } }>;
@@ -2134,6 +2190,10 @@ export const listFacultyAssignmentsApi = () =>
       assignedDate: string;
       dueDate: string;
       status: string;
+      allowLateSubmission?: boolean;
+      allowResubmission?: boolean;
+      internalAssessmentComponentId?: string | null;
+      internalComponent?: { id: string; name: string } | null;
       subject: { id: string; code: string; name: string };
       batch: { id: string; name: string };
       _count: { recipients: number; submissions: number; evaluations: number };
@@ -2222,6 +2282,18 @@ export const reviewDocumentSubmissionApi = (id: string, payload: { status: 'APPR
 // ---- Admin Provisioning, Timetables, Electives & Certificates ----
 
 export const listDepartmentsApi = () => apiRequest<Array<{ id: string; code: string; name: string }>>('/departments');
+export const listSemestersApi = () => apiRequest<Array<{ id: string; number: number; label: string }>>('/semesters');
+export const getAttendanceRuleApi = () =>
+  apiRequest<{
+    id: string;
+    minimumAttendancePercentage: number;
+    overallCalculationMethod: string;
+    practicalCountingMode: string;
+    correctionWindowHours: number;
+    autoLockEnabled: boolean;
+    autoLockAfterHours: number;
+    roundingMethod: string;
+  }>('/attendance/rules');
 export const listBatchesApi = () =>
   apiRequest<Array<{ id: string; name: string; branchId: string; semesterId: string; academicYearId: string }>>('/batches');
 
@@ -2247,8 +2319,9 @@ export const createStudentAdminApi = (payload: {
   batchId: string;
   academicYearId: string;
   semesterId: string;
-  rollNumber?: string;
+  rollNumber: string;
   provisionAccount?: boolean;
+  password?: string;
 }) =>
   apiRequest('/students', { method: 'POST', body: JSON.stringify(payload) });
 
@@ -2261,6 +2334,7 @@ export const createFacultyAdminApi = (payload: {
   mobile?: string;
   departmentId: string;
   designation: string;
+  password?: string;
 }) =>
   apiRequest('/faculty', { method: 'POST', body: JSON.stringify(payload) });
 
@@ -2760,9 +2834,15 @@ export const listMajorProjectsAdminApi = () =>
     Array<{
       id: string;
       title: string;
+      domain?: string | null;
       status: string;
+      maxMarks?: number;
+      marksAwarded?: number | null;
       student: { id: string; rollNumber: string; name: string };
       supervisors: Array<{ isActive: boolean; facultyId: string; faculty: { id: string; name: string } }>;
+      milestones?: Array<{ id: string; sortOrder: number; title: string; status: string }>;
+      submissions?: Array<{ id: string; submissionType: string; fileName: string }>;
+      reviews?: Array<{ id: string; reviewDate: string; feedback: string; progressPct: number }>;
     }>
   >('/sem8/projects');
 
@@ -2777,8 +2857,10 @@ export const listInternshipsAdminApi = () =>
       roleTitle: string;
       durationWeeks: number;
       status: string;
+      maxMarks?: number;
       student: { id: string; rollNumber: string; name: string };
       supervisors: Array<{ isActive: boolean; facultyId: string; faculty: { id: string; name: string } }>;
+      submissions?: Array<{ id: string; documentType: string; fileName: string }>;
     }>
   >('/sem8/internships');
 
@@ -3079,6 +3161,7 @@ export const createAdminUserApi = (payload: {
   name: string;
   role: string;
   permissions?: string[];
+  rollNumber?: string;
 }) =>
   apiRequest<{ id: string; email: string; name: string; role: string; active: boolean; permissions: string[] }>('/admin/users', {
     method: 'POST',

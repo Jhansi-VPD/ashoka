@@ -109,8 +109,28 @@ import {
 } from '@/lib/cmsUtils';
 import { NotificationItem, RevaluationType } from '@/types/cms';
 
+declare global {
+  interface Window {
+    Razorpay?: new (options: {
+      key: string;
+      amount: number;
+      currency: string;
+      name: string;
+      description: string;
+      order_id: string;
+      prefill?: { name?: string; email?: string; contact?: string };
+      handler: (response: {
+        razorpay_order_id: string;
+        razorpay_payment_id: string;
+        razorpay_signature: string;
+      }) => void;
+      modal?: { ondismiss?: () => void };
+    }) => { open: () => void };
+  }
+}
+
 export default function StudentDashboardPage() {
-  const { state, currentUser, apiToken } = useCms();
+  const { currentUser, apiToken } = useCms();
 
   const [tab, setTab] = useState('overview');
   const [toast, setToast] = useState<string | null>(null);
@@ -319,7 +339,7 @@ export default function StudentDashboardPage() {
     (semNumber >= 8 ? 'FINAL_YEAR' : semNumber >= 5 && semNumber <= 7 ? 'ELECTIVE' : 'REGULAR');
 
   const overallAttPct = attendance?.overall?.percentage ?? 0;
-  const minAttendancePct = attendance?.minRequiredPct ?? state.settings.minAttendancePct ?? 75;
+  const minAttendancePct = attendance?.thresholdPct ?? 75;
   const hasAttendanceData = (attendance?.overall?.conducted ?? 0) > 0;
 
   const totalAssignedPaise = dues.reduce((a, d) => a + d.assignedPaise, 0);
@@ -478,8 +498,65 @@ export default function StudentDashboardPage() {
   const startRzpScan = () => {
     if (!rzpOrder) return;
     if (rzpOrder.mode !== 'dummy') {
-      setRzpError('Live Razorpay keys are enabled. Complete payment through Razorpay Checkout or webhook settlement.');
-      setRzpStage('failed');
+      setRzpError(null);
+      setRzpStage('processing');
+      const existing = document.querySelector<HTMLScriptElement>('script[data-ashoka-razorpay]');
+      const openCheckout = () => {
+        if (!window.Razorpay) {
+          setRzpError('Razorpay Checkout could not load. Check your network connection.');
+          setRzpStage('failed');
+          return;
+        }
+        const checkout = new window.Razorpay({
+          key: rzpOrder.keyId,
+          amount: rzpOrder.amountPaise,
+          currency: rzpOrder.currency,
+          name: 'Ashoka College',
+          description: rzpOrder.feeName,
+          order_id: rzpOrder.orderId,
+          prefill: {
+            name: profile?.name,
+            email: profile?.institutionalEmail,
+            contact: profile?.mobile ?? undefined,
+          },
+          handler: (response) => {
+            setRzpStage('processing');
+            void verifyRazorpayPaymentApi({
+              razorpayOrderId: response.razorpay_order_id,
+              razorpayPaymentId: response.razorpay_payment_id,
+              razorpaySignature: response.razorpay_signature,
+            }).then(async (res) => {
+              setRzpReceiptNo(res.receiptNumber ?? null);
+              setRzpStage('success');
+              setToast(res.receiptNumber ? `Payment verified! Receipt ${res.receiptNumber} generated.` : 'Payment verified!');
+              await loadAllStudentData();
+              setExamRefreshKey((k) => k + 1);
+            }).catch((err) => {
+              setRzpError(err instanceof Error ? err.message : 'Server signature verification failed.');
+              setRzpStage('failed');
+            });
+          },
+          modal: {
+            ondismiss: () => setRzpStage('qr'),
+          },
+        });
+        checkout.open();
+      };
+      if (existing) {
+        if (window.Razorpay) openCheckout();
+        else existing.addEventListener('load', openCheckout, { once: true });
+      } else {
+        const script = document.createElement('script');
+        script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+        script.async = true;
+        script.dataset.ashokaRazorpay = 'true';
+        script.onload = openCheckout;
+        script.onerror = () => {
+          setRzpError('Razorpay Checkout could not load.');
+          setRzpStage('failed');
+        };
+        document.head.appendChild(script);
+      }
       return;
     }
     setRzpError(null);
@@ -695,13 +772,9 @@ export default function StudentDashboardPage() {
     { id: 'history', label: 'Academic History', icon: <History className="h-4 w-4" /> },
   ];
 
-  // Candidate elective subjects from master state not yet enrolled
-  const candidateElectives = state.subjects.filter(
-    (s) => s.isElective && !enrolledSubjects.some((es) => es.code === s.code || es.id === s.id),
-  );
   const effectiveCandidateElectives =
     (electives?.groups ?? []).flatMap((g) => g.options.map((o) => o.subject)).filter((s) => !enrolledSubjects.some((es) => es.id === s.id));
-  const dropdownElectives = effectiveCandidateElectives.length > 0 ? effectiveCandidateElectives : candidateElectives;
+  const dropdownElectives = effectiveCandidateElectives;
 
   return (
     <DashboardShell role="student" navItems={navItems} activeTab={tab} onSelectTab={setTab}>
@@ -781,21 +854,21 @@ export default function StudentDashboardPage() {
               }
             >
               <div className="space-y-3.5">
-                {(attendance?.subjectBreakdown ?? []).length === 0 ? (
+                {(attendance?.subjects ?? []).length === 0 ? (
                   <p className="text-xs text-slate-500">No attendance sessions recorded yet.</p>
                 ) : (
-                  (attendance?.subjectBreakdown ?? []).map((sub) => {
-                    const short = sub.conducted > 0 && sub.percentage < minAttendancePct;
+                  (attendance?.subjects ?? []).map((sub) => {
+                    const short = sub.shortage || (sub.conducted > 0 && sub.percentage < minAttendancePct);
                     return (
                       <button
-                        key={sub.subjectId}
+                        key={sub.subject.id}
                         type="button"
                         onClick={() => setTab('attendance')}
                         className="w-full text-left space-y-1.5 rounded-lg p-1.5 hover:bg-slate-50 transition-colors"
                       >
                         <div className="flex items-center justify-between text-xs">
                           <span className="font-semibold text-slate-800 truncate pr-2">
-                            {sub.subjectCode} — {sub.subjectName}
+                            {sub.subject.code} — {sub.subject.name}
                           </span>
                           <span className={`font-bold shrink-0 ${sub.conducted === 0 ? 'text-slate-500' : short ? 'text-[#F64E60]' : 'text-emerald-700'}`}>
                             {sub.percentage}% ({sub.attended}/{sub.conducted})
@@ -1358,7 +1431,7 @@ export default function StudentDashboardPage() {
                       <td className="px-4 py-2.5">{slot.date}</td>
                       <td className="px-4 py-2.5">{slot.shift}</td>
                       <td className="px-4 py-2.5 font-mono">
-                        {slot.seatingAllocations[0] ? `${slot.seatingAllocations[0].room.roomNumber} (Seat ${slot.seatingAllocations[0].seatLabel})` : 'Pending'}
+                        {slot.seatingAllocations[0] ? `${slot.seatingAllocations[0].room.roomNumber} (Seat ${slot.seatingAllocations[0].seatNumber})` : 'Pending'}
                       </td>
                     </tr>
                   ))}
@@ -1375,11 +1448,11 @@ export default function StudentDashboardPage() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <StatCard tag="Overall" label="Attendance Average" value={hasAttendanceData ? `${overallAttPct}%` : '0%'} subtext={hasAttendanceData ? `Threshold: ${minAttendancePct}%` : 'No sessions conducted yet'} progress={overallAttPct} accent={!hasAttendanceData ? 'cyan' : overallAttPct >= minAttendancePct ? 'blue' : 'coral'} icon={<ClipboardCheck className="h-5 w-5" />} />
             <StatCard tag="Sessions" label="Classes Attended" value={`${attendance?.overall?.attended ?? 0} / ${attendance?.overall?.conducted ?? 0}`} subtext="Weighted across enrolled subjects" accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
-            <StatCard tag="Shortages" label="Subjects Below Threshold" value={(attendance?.subjectBreakdown ?? []).filter((x) => x.conducted > 0 && x.percentage < minAttendancePct).length} subtext="Requires attention or condonation" accent={(attendance?.subjectBreakdown ?? []).some((x) => x.conducted > 0 && x.percentage < minAttendancePct) ? 'coral' : 'cyan'} icon={<Bell className="h-5 w-5" />} />
+            <StatCard tag="Shortages" label="Subjects Below Threshold" value={(attendance?.subjects ?? []).filter((x) => x.shortage || (x.conducted > 0 && x.percentage < minAttendancePct)).length} subtext="Requires attention or condonation" accent={(attendance?.subjects ?? []).some((x) => x.shortage || (x.conducted > 0 && x.percentage < minAttendancePct)) ? 'coral' : 'cyan'} icon={<Bell className="h-5 w-5" />} />
           </div>
           <SectionHeader title="Subject-Wise Attendance (Read-Only)" description={`Live attendance fetched from PostgreSQL (threshold ${minAttendancePct}%). Contact Faculty for official corrections.`} />
           <Card title="Attendance Summary by Subject" topAccent="blue">
-            {(attendance?.subjectBreakdown ?? []).length === 0 ? (
+            {(attendance?.subjects ?? []).length === 0 ? (
               <EmptyState title="No attendance records yet" description="Faculty attendance sessions will appear here once submitted." />
             ) : (
               <TableWrap>
@@ -1393,14 +1466,14 @@ export default function StudentDashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {(attendance?.subjectBreakdown ?? []).map((sub) => (
-                    <tr key={sub.subjectId}>
-                      <td className="px-4 py-2.5 font-medium">{sub.subjectCode} — {sub.subjectName}</td>
+                  {(attendance?.subjects ?? []).map((sub) => (
+                    <tr key={sub.subject.id}>
+                      <td className="px-4 py-2.5 font-medium">{sub.subject.code} — {sub.subject.name}</td>
                       <td className="px-4 py-2.5 text-right">{sub.conducted}</td>
                       <td className="px-4 py-2.5 text-right">{sub.attended}</td>
                       <td className="px-4 py-2.5 text-right font-semibold">{sub.percentage}%</td>
                       <td className="px-4 py-2.5">
-                        {sub.conducted === 0 ? <Badge tone="slate">No Sessions</Badge> : <Badge tone={sub.meetsRequirement ? 'green' : 'red'}>{sub.meetsRequirement ? 'Sufficient' : 'Shortage'}</Badge>}
+                        {sub.conducted === 0 ? <Badge tone="slate">No Sessions</Badge> : <Badge tone={sub.shortage ? 'red' : 'green'}>{sub.shortage ? 'Shortage' : 'Sufficient'}</Badge>}
                       </td>
                     </tr>
                   ))}
@@ -2114,24 +2187,28 @@ export default function StudentDashboardPage() {
 
             {(rzpStage === 'qr' || rzpStage === 'scanning') && (
               <div className="space-y-3">
-                <div className="relative mx-auto w-fit">
-                  <svg viewBox="0 0 21 21" className="h-44 w-44 rounded-lg border border-slate-200 bg-white">
-                    {pseudoQrCells(rzpOrder.orderId, 21).flatMap((row, y) =>
-                      row.map((on, x) => (on ? <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} fill="#0f172a" /> : null)),
-                    )}
-                  </svg>
-                  {rzpStage === 'scanning' && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-lg bg-white/70 backdrop-blur-[1px]">
-                      <p className="animate-pulse font-semibold text-emerald-700">Requesting backend sandbox token…</p>
+                {rzpOrder.mode === 'dummy' && (
+                  <>
+                    <div className="relative mx-auto w-fit">
+                      <svg viewBox="0 0 21 21" className="h-44 w-44 rounded-lg border border-slate-200 bg-white">
+                        {pseudoQrCells(rzpOrder.orderId, 21).flatMap((row, y) =>
+                          row.map((on, x) => (on ? <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} fill="#0f172a" /> : null)),
+                        )}
+                      </svg>
+                      {rzpStage === 'scanning' && (
+                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-lg bg-white/70 backdrop-blur-[1px]">
+                          <p className="animate-pulse font-semibold text-emerald-700">Requesting backend sandbox token…</p>
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-                <p className="truncate rounded border border-slate-200 bg-slate-50 px-2 py-1 text-center font-mono text-[10px] text-slate-600">
-                  {toUpiUri(rzpOrder.orderId, Math.round(rzpOrder.amountPaise / 100))}
-                </p>
+                    <p className="truncate rounded border border-slate-200 bg-slate-50 px-2 py-1 text-center font-mono text-[10px] text-slate-600">
+                      {toUpiUri(rzpOrder.orderId, Math.round(rzpOrder.amountPaise / 100))}
+                    </p>
+                  </>
+                )}
                 {rzpStage === 'qr' && (
                   <button type="button" onClick={startRzpScan} className="w-full rounded-lg bg-emerald-600 px-4 py-2.5 font-semibold text-white hover:bg-emerald-700">
-                    Simulate Sandbox QR Scan (Backend)
+                    {rzpOrder.mode === 'dummy' ? 'Simulate Sandbox QR Scan (Backend)' : 'Pay with Razorpay Checkout'}
                   </button>
                 )}
               </div>

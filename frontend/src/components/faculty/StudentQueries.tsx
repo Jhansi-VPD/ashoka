@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, MessageSquare, Paperclip, Send } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Paperclip, Send } from 'lucide-react';
 import { Badge, Card, ConfirmDialog, EmptyState, SectionHeader } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import { apiRequest } from '@/lib/apiClient';
@@ -69,7 +69,10 @@ export function StudentQueries({ onToast }: { onToast: (msg: string) => void }) 
   }, [emailHint]);
 
   useEffect(() => {
-    void loadQueries();
+    const id = window.setTimeout(() => {
+      void loadQueries();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [loadQueries]);
 
   const filtered = useMemo(() => {

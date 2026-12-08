@@ -148,26 +148,107 @@ export class PortalSyncService {
 
   private scopeStateForViewer(state: Record<string, any>, user: AuthUser): Record<string, any> {
     const clean = this.sanitizeSnapshotForStorage(state);
+    if (user.role === UserRole.SUPER_ADMIN) {
+      return clean;
+    }
+
+    // Never expose user account lists or system audit trails via legacy portal snapshot to non-admins.
+    if (Array.isArray(clean.users)) {
+      clean.users = [];
+    }
+    if (Array.isArray(clean.auditLogs)) {
+      clean.auditLogs = [];
+    }
+
+    if (user.role === UserRole.FACULTY) {
+      const allocs = Array.isArray(clean.facultyAllocations)
+        ? clean.facultyAllocations.filter((a: any) => user.facultyId && a.facultyId === user.facultyId)
+        : [];
+      const batchIds = new Set(allocs.map((a: any) => a.batchId).filter(Boolean));
+      const subjectIds = new Set(allocs.map((a: any) => a.subjectId).filter(Boolean));
+      const allowedStudents = Array.isArray(clean.students)
+        ? clean.students
+            .filter((s: any) => batchIds.has(s.batchId))
+            .map((s: any) => ({
+              ...s,
+              aadhaarMasked: 'XXXX-XXXX-XXXX',
+              emergencyContactName: undefined,
+              emergencyContactNumber: undefined,
+              address: undefined,
+            }))
+        : [];
+      const stuIdSet = new Set(allowedStudents.map((s: any) => s.id));
+      clean.students = allowedStudents;
+      clean.facultyAllocations = allocs;
+      if (Array.isArray(clean.assignments)) {
+        clean.assignments = clean.assignments.filter(
+          (a: any) => (user.facultyId && a.facultyId === user.facultyId) || (batchIds.has(a.batchId) && subjectIds.has(a.subjectId))
+        );
+      }
+      if (Array.isArray(clean.assignmentSubmissions)) {
+        clean.assignmentSubmissions = clean.assignmentSubmissions.filter((sub: any) => stuIdSet.has(sub.studentId));
+      }
+      if (Array.isArray(clean.attendanceSessions)) {
+        clean.attendanceSessions = clean.attendanceSessions.filter(
+          (sess: any) => (user.facultyId && sess.facultyId === user.facultyId) || (batchIds.has(sess.batchId) && subjectIds.has(sess.subjectId))
+        );
+      }
+      if (Array.isArray(clean.attendanceCorrections)) {
+        clean.attendanceCorrections = clean.attendanceCorrections.filter((c: any) => stuIdSet.has(c.studentId));
+      }
+      if (Array.isArray(clean.documentSubmissions)) {
+        clean.documentSubmissions = clean.documentSubmissions.filter((d: any) => stuIdSet.has(d.studentId));
+      }
+      for (const hiddenKey of ['studentFeeRecords', 'transactions', 'receipts', 'paymentOrders', 'feeStructures']) {
+        if (Array.isArray(clean[hiddenKey])) clean[hiddenKey] = [];
+      }
+      return clean;
+    }
+
+    if (user.role === UserRole.EXAMINATION) {
+      for (const hiddenKey of ['transactions', 'receipts', 'paymentOrders']) {
+        if (Array.isArray(clean[hiddenKey])) clean[hiddenKey] = [];
+      }
+      if (Array.isArray(clean.students)) {
+        clean.students = clean.students.map((s: any) => ({
+          ...s,
+          mobile: 'MASKED',
+          personalEmail: undefined,
+          address: undefined,
+          aadhaarMasked: 'XXXX-XXXX-XXXX',
+          emergencyContactName: undefined,
+          emergencyContactNumber: undefined,
+        }));
+      }
+      return clean;
+    }
+
+    if (user.role === UserRole.ACCOUNTS) {
+      for (const hiddenKey of ['marksRecords', 'seatingPlans', 'hallTickets', 'assignments', 'assignmentSubmissions']) {
+        if (Array.isArray(clean[hiddenKey])) clean[hiddenKey] = [];
+      }
+      return clean;
+    }
+
     if (user.role !== UserRole.STUDENT) {
       return clean;
     }
 
     const stuId = user.studentId;
-    const stuMatches = (sId?: string) => Boolean(stuId && sId === stuId) || clean.students?.some((s: any) => s.id === sId && s.institutionalEmail?.toLowerCase() === user.email.toLowerCase());
+    const stuMatches = (sId?: string) =>
+      Boolean(stuId && sId === stuId) ||
+      Boolean(clean.students?.some((s: any) => s.id === sId && s.institutionalEmail?.toLowerCase() === user.email.toLowerCase()));
     if (Array.isArray(clean.students)) {
-      clean.students = clean.students.map((s: any) =>
-        stuMatches(s.id)
-          ? s
-          : {
-              ...s,
-              mobile: 'MASKED',
-              personalEmail: undefined,
-              address: 'Restricted',
-              aadhaarMasked: 'XXXX-XXXX-XXXX',
-              emergencyContactName: 'Restricted',
-              emergencyContactNumber: 'Restricted',
-            }
-      );
+      // Strictly strip other students from legacy snapshot so no cross-student directory info is exposed.
+      clean.students = clean.students.filter((s: any) => stuMatches(s.id));
+    }
+    if (Array.isArray(clean.faculty)) {
+      clean.faculty = clean.faculty.map((f: any) => ({
+        id: f.id,
+        name: f.name,
+        departmentId: f.departmentId,
+        designation: f.designation,
+      }));
     }
     const filterOwn = <T extends { studentId?: string }>(rows: unknown) =>
       Array.isArray(rows) ? (rows as T[]).filter((r) => stuMatches(r.studentId)) : rows;
@@ -204,6 +285,9 @@ export class PortalSyncService {
     if (Array.isArray(clean.assignmentSubmissions)) {
       clean.assignmentSubmissions = filterOwn(clean.assignmentSubmissions);
     }
+    if (Array.isArray(clean.attendanceCorrections)) {
+      clean.attendanceCorrections = filterOwn(clean.attendanceCorrections);
+    }
     if (Array.isArray(clean.revaluationRequests)) {
       clean.revaluationRequests = filterOwn(clean.revaluationRequests);
     }
@@ -214,9 +298,6 @@ export class PortalSyncService {
           ? sess.records.filter((rec: any) => stuMatches(rec.studentId))
           : [],
       }));
-    }
-    if (Array.isArray(clean.auditLogs)) {
-      clean.auditLogs = [];
     }
     if (Array.isArray(clean.marksRecords)) {
       clean.marksRecords = clean.marksRecords.filter((m: any) => stuMatches(m.studentId) && m.status === 'Published');

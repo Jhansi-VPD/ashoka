@@ -19,7 +19,7 @@ import {
 } from '@prisma/client';
 import { AuthUser } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
-import { derivePlanningStatus, validateExaminationTimetable } from '../common/domain.util';
+import { derivePlanningStatus, examTimesOverlap, validateExaminationTimetable } from '../common/domain.util';
 import { getCondonationFeePaise, getExamFeePaise, getMinAttendancePct } from '../common/settings.util';
 import { NotificationDispatchService } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
@@ -246,8 +246,11 @@ export class ExamPlanningService {
         include: { academicCalendar: true },
       });
       if (!ev) throw new NotFoundException('Linked academic calendar event not found');
-      if (ev.academicCalendar.status !== AcademicCalendarStatus.PUBLISHED) {
-        throw new BadRequestException('Only published Academic Calendars may be used for Examination Planning');
+      if (
+        ev.academicCalendar.status !== AcademicCalendarStatus.PUBLISHED ||
+        ev.status !== CalendarEventStatus.PUBLISHED
+      ) {
+        throw new BadRequestException('Only published Academic Calendar events may be used for Examination Planning');
       }
       const outsideWindow = dto.examStart < ev.startDate || dto.examEnd > ev.endDate;
       if (outsideWindow && (!dto.outsideCalendarOverride || !dto.overrideJustification?.trim())) {
@@ -893,6 +896,67 @@ export class ExamPlanningService {
       holidayWindows: holidayEvents,
       studentSubjectSets,
     });
+
+    // Cross-exam student overlap check across other active/published timetables in the same institutional schedule
+    const otherSessionApi = (
+      this.prisma as unknown as {
+        examinationTimetableSession?: {
+          findMany?: (args: unknown) => Promise<
+            Array<{
+              subjectId: string;
+              examinationDate: string;
+              startTime: string;
+              endTime: string;
+              subject?: { code?: string };
+              timetableVersion?: { examinationId: string; status: ExamTimetableVersionStatus; examination?: { name?: string } };
+            }>
+          >;
+        };
+      }
+    ).examinationTimetableSession;
+    if (typeof otherSessionApi?.findMany === 'function' && version.sessions.length > 0) {
+      const otherSessions = await otherSessionApi.findMany({
+        where: {
+          examinationId: { not: version.examinationId },
+          examinationDate: { in: Array.from(new Set(version.sessions.map((s) => s.examinationDate))) },
+          timetableVersion: {
+            status: {
+              in: [
+                ExamTimetableVersionStatus.UNDER_REVIEW,
+                ExamTimetableVersionStatus.APPROVED,
+                ExamTimetableVersionStatus.PUBLISHED,
+              ],
+            },
+          },
+        },
+        include: { subject: true, timetableVersion: { include: { examination: true } } },
+      });
+      const candidateIds = new Set(Array.from(studentMap.keys()));
+      for (const cur of version.sessions) {
+        for (const oth of otherSessions) {
+          if (cur.examinationDate !== oth.examinationDate) continue;
+          if (!examTimesOverlap(cur.startTime, cur.endTime, oth.startTime, oth.endTime)) continue;
+          const overlappingStudents = studentSubjectSets.filter(
+            (st) => candidateIds.has(st.studentId) && st.subjectIds.includes(cur.subjectId) && st.subjectIds.includes(oth.subjectId)
+          ).length;
+          if (overlappingStudents > 0) {
+            result.errors.push({
+              type: 'STUDENT_OVERLAP_CONFLICT',
+              subjectId: cur.subjectId,
+              subjectCode: cur.subject.code,
+              conflictSubjectId: oth.subjectId,
+              conflictSubjectCode: oth.subject?.code ?? oth.subjectId,
+              date: cur.examinationDate,
+              startTime: cur.startTime,
+              endTime: cur.endTime,
+              sharedStudents: overlappingStudents,
+              reason: `${overlappingStudents} student(s) have cross-exam overlap between ${cur.subject.code} and ${oth.subject?.code ?? oth.subjectId} (${oth.timetableVersion?.examination?.name ?? 'other exam'}) on ${cur.examinationDate} (${cur.startTime}-${cur.endTime} vs ${oth.startTime}-${oth.endTime})`,
+            });
+          }
+        }
+      }
+      result.valid = result.errors.length === 0;
+    }
 
     return {
       ...result,

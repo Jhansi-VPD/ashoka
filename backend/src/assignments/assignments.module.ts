@@ -488,7 +488,7 @@ export class AssignmentsController {
 
   @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Get('assignments/:id')
-  async getAssignmentDetails(@Param('id') id: string) {
+  async getAssignmentDetails(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     const assignment = await this.prisma.assignment.findUnique({
       where: { id },
       include: {
@@ -502,6 +502,9 @@ export class AssignmentsController {
       },
     });
     if (!assignment) throw new NotFoundException('Assignment not found');
+    if (user.role === UserRole.FACULTY && assignment.facultyId !== user.facultyId) {
+      throw new ForbiddenException('Not your assignment');
+    }
     return assignment;
   }
 
@@ -646,7 +649,12 @@ export class AssignmentsController {
 
   @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Get('assignments/:id/submissions/:studentId')
-  async viewSingleSubmission(@Param('id') assignmentId: string, @Param('studentId') studentId: string) {
+  async viewSingleSubmission(@CurrentUser() user: AuthUser, @Param('id') assignmentId: string, @Param('studentId') studentId: string) {
+    const assignment = await this.prisma.assignment.findUnique({ where: { id: assignmentId } });
+    if (!assignment) throw new NotFoundException('Assignment not found');
+    if (user.role === UserRole.FACULTY && assignment.facultyId !== user.facultyId) {
+      throw new ForbiddenException('Not your assignment');
+    }
     const versions = await this.prisma.assignmentSubmission.findMany({
       where: { assignmentId, studentId },
       include: { files: true, history: true },
@@ -702,7 +710,12 @@ export class AssignmentsController {
 
   @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Get('assignments/:id/extensions')
-  listExtensions(@Param('id') assignmentId: string) {
+  async listExtensions(@CurrentUser() user: AuthUser, @Param('id') assignmentId: string) {
+    const assignment = await this.prisma.assignment.findUnique({ where: { id: assignmentId } });
+    if (!assignment) throw new NotFoundException('Assignment not found');
+    if (user.role === UserRole.FACULTY && assignment.facultyId !== user.facultyId) {
+      throw new ForbiddenException('Not your assignment');
+    }
     return this.prisma.assignmentExtension.findMany({
       where: { assignmentId },
       include: { student: { select: { id: true, rollNumber: true, name: true } } },

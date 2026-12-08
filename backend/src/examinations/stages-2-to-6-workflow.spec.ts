@@ -7,10 +7,12 @@ import {
   ExamType,
   FeeCategory,
   MarksWorkflowStatus,
+  SessionStatus,
   UserRole,
 } from '@prisma/client';
 import { AuthUser } from '../auth/decorators';
 import { RolesGuard } from '../auth/roles.guard';
+import { SETTING_KEYS } from '../common/settings.util';
 import { RequestsController } from '../requests/requests.module';
 import { ResultsController } from '../results/results.module';
 import { CondonationService, ExaminationsController } from './examinations.module';
@@ -72,7 +74,12 @@ function createStagesPrismaMock() {
     feeExtensionRequests: [] as Array<Record<string, any>>,
     attendanceRules: [{ isActive: true, roundingMethod: 'Round Nearest', practicalCountingMode: 'PERIOD_WISE', minimumAttendancePercentage: 75 }],
     attendanceStatusTypes: [{ isActive: true, code: 'PRESENT', countsAsAttended: true, weight: 1 }],
-    attendanceRecords: [] as Array<Record<string, any>>,
+    attendanceRecords: [
+      { id: 'ar-1', studentId: 'stu-1', status: 'PRESENT', session: { subjectId: 'sub-cn', periodCount: 10, status: SessionStatus.SUBMITTED } },
+      { id: 'ar-2', studentId: 'stu-1', status: 'PRESENT', session: { subjectId: 'sub-db', periodCount: 10, status: SessionStatus.SUBMITTED } },
+      { id: 'ar-3', studentId: 'stu-2', status: 'PRESENT', session: { subjectId: 'sub-cn', periodCount: 10, status: SessionStatus.SUBMITTED } },
+      { id: 'ar-4', studentId: 'stu-2', status: 'PRESENT', session: { subjectId: 'sub-db', periodCount: 10, status: SessionStatus.SUBMITTED } },
+    ] as Array<Record<string, any>>,
     settings: [] as Array<Record<string, any>>,
     registrations: [] as Array<Record<string, any>>,
     eligibilityRecords: [] as Array<Record<string, any>>,
@@ -246,7 +253,7 @@ function createStagesPrismaMock() {
     attendanceRule: { findFirst: async () => db.attendanceRules[0] },
     attendanceStatusType: { findMany: async () => db.attendanceStatusTypes },
     attendanceRecord: { findMany: async () => db.attendanceRecords },
-    institutionSetting: { findUnique: async () => null },
+    institutionSetting: { findUnique: async ({ where }: any) => db.settings.find((s) => s.key === where.key) ?? null },
     examTimetableSlot: {
       findMany: async ({ where }: any) =>
         db.timetableSlots
@@ -476,18 +483,19 @@ describe('Unified Examination Workflow (Stages 2 to 6)', () => {
     await expect(examinations.register(student1, 'exam-1', { subjectIds: ['sub-cn'] })).rejects.toThrow(ConflictException);
 
     // Student 1 submits a Fee Extension Request -> Admin approves deadline extension
+    const futureDate = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
     const ext = await requests.createFeeExtension(student1, {
       examId: 'exam-1',
       reason: 'Scholarship disbursement scheduled next week',
-      requestedPaymentDate: '2026-12-08',
+      requestedPaymentDate: futureDate,
     });
     const reviewed = await requests.reviewFeeExtension(adminUser, ext.id, {
       decision: 'APPROVED',
-      extendedDeadline: '2026-12-08',
+      extendedDeadline: futureDate,
       remarks: 'Pay before hall-ticket generation',
     });
     expect(reviewed.status).toBe(ApprovalStatus.APPROVED);
-    expect(reviewed.extendedDeadline).toBe('2026-12-08');
+    expect(reviewed.extendedDeadline).toBe(futureDate);
 
     // Extension NEVER bypasses Accounts fee clearance; precheck still shows feeCleared=false while unblocked for tentative registration
     const precheckExt = await examinations.precheckRegistrationEligibility(student1, 'exam-1');
@@ -602,5 +610,22 @@ describe('Unified Examination Workflow (Stages 2 to 6)', () => {
     const facRes = await results.getFacultyPublishedResults(facultyUser);
     expect(facRes.subjectSummaries[0].passRatePct).toBe(100);
     expect(facRes.records).toHaveLength(1);
+  });
+
+  it('blocks regular exam registration on zero conducted sessions unless attendance.zeroSessionPolicy is ELIGIBLE', async () => {
+    const { db, examinations } = makeHarness();
+    db.studentFeeRecords = [];
+    db.attendanceRecords = [];
+
+    const preBlocked = await examinations.precheckRegistrationEligibility(student1, 'exam-1');
+    expect(preBlocked.eligibleToRegister).toBe(false);
+    expect(preBlocked.attendanceEligible).toBe(false);
+    await expect(examinations.register(student1, 'exam-1', { subjectIds: ['sub-cn'] })).rejects.toThrow(ConflictException);
+
+    db.settings.push({ key: SETTING_KEYS.zeroSessionPolicy, value: 'ELIGIBLE' });
+    const preAllowed = await examinations.precheckRegistrationEligibility(student1, 'exam-1');
+    expect(preAllowed.eligibleToRegister).toBe(true);
+    const reg = await examinations.register(student1, 'exam-1', { subjectIds: ['sub-cn'] });
+    expect(reg.status).toBe(ExamRegistrationStatus.CONFIRMED);
   });
 });

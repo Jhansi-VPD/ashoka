@@ -65,7 +65,10 @@ export function ExaminationEvaluation({ onToast }: { onToast: (msg: string) => v
   }, [emailHint]);
 
   useEffect(() => {
-    void loadBatches();
+    const id = window.setTimeout(() => {
+      void loadBatches();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [loadBatches]);
 
   const openBatch = useCallback(

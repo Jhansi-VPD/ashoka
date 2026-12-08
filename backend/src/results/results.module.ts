@@ -848,7 +848,7 @@ export class ResultsController {
     return { publishedStudents: studentIds.length };
   }
 
-  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('examinations/:id/results/correct-published')
   async correctPublishedResult(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Body() dto: CorrectPublishedDto) {
     const existing = await this.prisma.marksRecord.findUnique({
@@ -886,7 +886,7 @@ export class ResultsController {
           credits: x.credits ?? x.subject?.credits ?? 3,
           grade: x.grade,
           gradePoints: x.gradePoints ?? computeGradePoint(x.grade),
-          passed: x.passed ?? (x.grade !== 'F' && x.grade !== 'AB' && x.grade !== 'WH'),
+          passed: x.passed ?? (x.grade !== 'F' && x.grade !== 'AB' && x.grade !== 'WH' && x.grade !== 'MP'),
         }))
       );
 
@@ -955,7 +955,7 @@ export class ResultsController {
         credits: r.credits ?? r.subject?.credits ?? 3,
         grade: r.grade,
         gradePoints: r.gradePoints ?? computeGradePoint(r.grade),
-        passed: r.passed ?? (r.grade !== 'F' && r.grade !== 'AB' && r.grade !== 'WH'),
+        passed: r.passed ?? (r.grade !== 'F' && r.grade !== 'AB' && r.grade !== 'WH' && r.grade !== 'MP'),
       }))
     );
     const pdf = buildPdfDocument({
@@ -1028,7 +1028,7 @@ export class ResultsController {
           credits: r.credits ?? r.subject?.credits ?? 3,
           grade: r.grade,
           gradePoints: r.gradePoints ?? computeGradePoint(r.grade),
-          passed: r.passed ?? (r.grade !== 'F' && r.grade !== 'AB' && r.grade !== 'WH'),
+          passed: r.passed ?? (r.grade !== 'F' && r.grade !== 'AB' && r.grade !== 'WH' && r.grade !== 'MP'),
         }))
       );
       return {
@@ -1327,7 +1327,7 @@ export class ResultsController {
           credits: x.credits ?? x.subject?.credits ?? 3,
           grade: x.grade,
           gradePoints: x.gradePoints ?? computeGradePoint(x.grade),
-          passed: x.passed ?? (x.grade !== 'F' && x.grade !== 'AB' && x.grade !== 'WH'),
+          passed: x.passed ?? (x.grade !== 'F' && x.grade !== 'AB' && x.grade !== 'WH' && x.grade !== 'MP'),
         }))
       );
       await tx.marksMemo.updateMany({

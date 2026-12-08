@@ -1,10 +1,10 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Download, FileSpreadsheet, FileText } from 'lucide-react';
 import { Badge, Card, EmptyState, SectionHeader, TableWrap } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
-import { apiRequest, downloadBackendFile } from '@/lib/apiClient';
+import { apiRequest, downloadBackendFile, getMyFacultyAllocationsApi } from '@/lib/apiClient';
 
 interface ReportHistoryRow {
   id: string;
@@ -26,13 +26,14 @@ const PRESET_REPORTS = [
 ];
 
 export function ReportsDownloads({ onToast }: { onToast: (msg: string) => void }) {
-  const { currentUser, state } = useCms();
+  const { currentUser } = useCms();
   const emailHint = currentUser?.email;
 
   const [reportType, setReportType] = useState('ATTENDANCE_REPORT');
   const [format, setFormat] = useState<'PDF' | 'EXCEL' | 'CSV'>('PDF');
   const [subjectId, setSubjectId] = useState('');
-  const [batchId, setBatchId] = useState('');
+  const [batchId] = useState('');
+  const [allocations, setAllocations] = useState<Awaited<ReturnType<typeof getMyFacultyAllocationsApi>>>([]);
 
   const [preview, setPreview] = useState<{
     title: string;
@@ -46,15 +47,28 @@ export function ReportsDownloads({ onToast }: { onToast: (msg: string) => void }
 
   const loadHistory = useCallback(async () => {
     try {
-      const rows = await apiRequest<ReportHistoryRow[]>('/reports/faculty/history', { emailHint });
+      const [rows, allocs] = await Promise.all([
+        apiRequest<ReportHistoryRow[]>('/reports/faculty/history', { emailHint }),
+        getMyFacultyAllocationsApi().catch(() => []),
+      ]);
       setHistory(rows);
+      setAllocations(allocs);
     } catch {
       setHistory([]);
     }
   }, [emailHint]);
 
+  const assignedSubjects = useMemo(() => {
+    const map = new Map<string, { id: string; code: string; name: string }>();
+    allocations.forEach((a) => map.set(a.subject.id, a.subject));
+    return Array.from(map.values());
+  }, [allocations]);
+
   useEffect(() => {
-    void loadHistory();
+    const id = window.setTimeout(() => {
+      void loadHistory();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [loadHistory]);
 
   const handleGenerate = async (e: React.FormEvent) => {
@@ -130,7 +144,7 @@ export function ReportsDownloads({ onToast }: { onToast: (msg: string) => void }
             <label className="block font-semibold text-slate-600 mb-1">Subject (Optional)</label>
             <select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
               <option value="">All My Subjects</option>
-              {state.subjects.filter((s) => ['CS301', 'CS302', 'CS304E'].includes(s.code)).map((s) => (
+              {assignedSubjects.map((s) => (
                 <option key={s.id} value={s.id}>{s.code} — {s.name}</option>
               ))}
             </select>

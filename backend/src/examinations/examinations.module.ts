@@ -54,10 +54,12 @@ import {
   getHallTicketShortagePolicy,
   getMinAttendancePct,
   getSeatingAdjacencyMode,
+  getZeroSessionAttendancePolicy,
 } from '../common/settings.util';
 import { StorageService } from '../common/storage.module';
 import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
+import { recalculateEligibilityForExam } from './eligibility-sync.util';
 import { ExamPlanningController } from './exam-planning.controller';
 import { ExamPlanningService } from './exam-planning.service';
 
@@ -438,7 +440,7 @@ export class ExaminationsController {
   @Get('examinations/:id/eligibility-precheck')
   async precheckRegistrationEligibility(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
     if (!user.studentId) throw new NotFoundException('Student profile not linked');
-    const [exam, student, existingReg, studentFees, activeExt, attendanceRecs, condonations, rule, statusTypes, roundingSetting] = await Promise.all([
+    const [exam, student, existingReg, studentFees, activeExt, attendanceRecs, condonations, rule, statusTypes, roundingSetting, zeroSessionPolicy] = await Promise.all([
       this.prisma.examination.findUnique({ where: { id: examId }, include: { subjects: { include: { subject: true } } } }),
       this.prisma.student.findUnique({ where: { id: user.studentId }, include: { subjectEnrolments: { where: { active: true } } } }),
       this.prisma.examRegistration.findUnique({ where: { examId_studentId: { examId, studentId: user.studentId } } }),
@@ -452,9 +454,10 @@ export class ExaminationsController {
         include: { session: true },
       }),
       this.prisma.eligibilityRecord.findMany({ where: { examId, studentId: user.studentId } }),
-      this.prisma.attendanceRule.findFirst({ where: { isActive: true } }),
+      this.prisma.attendanceRule.findFirst({ where: { isActive: true }, orderBy: { updatedAt: 'desc' } }),
       this.prisma.attendanceStatusType.findMany({ where: { isActive: true } }),
       this.prisma.institutionSetting.findUnique({ where: { key: 'roundingMethod' } }),
+      getZeroSessionAttendancePolicy(this.prisma),
     ]);
     if (!exam) throw new NotFoundException('Examination not found');
     if (!student) throw new NotFoundException('Student profile not found');
@@ -481,6 +484,7 @@ export class ExaminationsController {
         roundingMethod
       );
       const condoned = condonations.some((c) => c.subjectId === es.subjectId && c.condonationStatus === CondonationStatus.APPROVED_AND_PAID);
+      const zeroAllowed = exam.type === ExamType.SUPPLEMENTARY || zeroSessionPolicy === 'ELIGIBLE';
       return {
         subjectId: es.subjectId,
         code: es.subject.code,
@@ -490,7 +494,10 @@ export class ExaminationsController {
         percentage: totals.percentage,
         requiredPct,
         condoned,
-        attendanceOk: totals.conducted === 0 || totals.percentage >= requiredPct || condoned,
+        attendanceOk:
+          totals.conducted === 0
+            ? zeroAllowed || condoned
+            : totals.percentage >= requiredPct || condoned,
       };
     });
 
@@ -498,15 +505,23 @@ export class ExaminationsController {
       subjectBreakdown.map((s) => ({ attended: s.attended, conducted: s.conducted })),
       roundingMethod
     );
-    const attendanceEligible = subjectBreakdown.length > 0 && subjectBreakdown.every((s) => s.attendanceOk) && (overall.conducted === 0 || overall.percentage >= requiredPct || subjectBreakdown.every((s) => s.condoned));
+    const hasMissingSessions = exam.type !== ExamType.SUPPLEMENTARY && subjectBreakdown.some((s) => s.conducted === 0 && !s.attendanceOk);
+    const attendanceEligible =
+      subjectBreakdown.length > 0 &&
+      subjectBreakdown.every((s) => s.attendanceOk) &&
+      (overall.conducted === 0 ? zeroSessionPolicy === 'ELIGIBLE' || exam.type === ExamType.SUPPLEMENTARY : overall.percentage >= requiredPct || subjectBreakdown.every((s) => s.condoned));
     const outstandingFeePaise = studentFees.reduce((s, f) => s + f.outstandingPaise, 0);
     const feeCleared = outstandingFeePaise === 0;
-    const hasApprovedExtension = activeExt?.status === ApprovalStatus.APPROVED;
+    const todayIst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    const hasApprovedExtension =
+      activeExt?.status === ApprovalStatus.APPROVED &&
+      (!activeExt.extendedDeadline || activeExt.extendedDeadline >= todayIst);
 
     const blockReasons: string[] = [];
     if (exam.status !== ExamStatus.REGISTRATION_OPEN) blockReasons.push(`Registration window status is ${exam.status}`);
-    if (!attendanceEligible) blockReasons.push(`Attendance below required ${requiredPct}% threshold in one or more enrolled subjects`);
-    if (!feeCleared && !hasApprovedExtension) blockReasons.push(`Outstanding fee balance of Rs ${Math.round(outstandingFeePaise / 100)} requires payment or an Admin-approved fee extension`);
+    if (hasMissingSessions) blockReasons.push('Attendance sessions have not been recorded yet for enrolled subject(s)');
+    else if (!attendanceEligible) blockReasons.push(`Attendance below required ${requiredPct}% threshold in one or more enrolled subjects`);
+    if (!feeCleared && !hasApprovedExtension) blockReasons.push(`Outstanding fee balance of Rs ${Math.round(outstandingFeePaise / 100)} requires payment or an active Admin-approved fee extension`);
 
     return {
       examId,
@@ -588,7 +603,7 @@ export class ExaminationsController {
     if (existing) throw new ConflictException('Duplicate registration not allowed');
 
     // Stage 2 pre-registration eligibility & fee clearance verification
-    const [priorFees, approvedExtension, attendanceRecs, condonations, rule, statusTypes] = await Promise.all([
+    const [priorFees, approvedExtension, attendanceRecs, condonations, rule, statusTypes, zeroSessionPolicy] = await Promise.all([
       this.prisma.studentFeeRecord.findMany({ where: { studentId: user.studentId, outstandingPaise: { gt: 0 } } }),
       this.prisma.feeExtensionRequest.findFirst({
         where: { studentId: user.studentId, status: ApprovalStatus.APPROVED, OR: [{ examId }, { examId: null }] },
@@ -598,14 +613,18 @@ export class ExaminationsController {
         include: { session: true },
       }),
       this.prisma.eligibilityRecord.findMany({ where: { examId, studentId: user.studentId } }),
-      this.prisma.attendanceRule.findFirst({ where: { isActive: true } }),
+      this.prisma.attendanceRule.findFirst({ where: { isActive: true }, orderBy: { updatedAt: 'desc' } }),
       this.prisma.attendanceStatusType.findMany({ where: { isActive: true } }),
+      getZeroSessionAttendancePolicy(this.prisma),
     ]);
 
     const priorOutstanding = priorFees
       .filter((f) => !(f.category === FeeCategory.EXAMINATION_FEE && f.semesterId === exam.semesterId))
       .reduce((s, f) => s + f.outstandingPaise, 0);
-    if (priorOutstanding > 0 && !approvedExtension) {
+    const validExtension =
+      approvedExtension &&
+      (!approvedExtension.extendedDeadline || approvedExtension.extendedDeadline >= todayIst);
+    if (priorOutstanding > 0 && !validExtension) {
       throw new ConflictException(
         `Outstanding institutional fee dues (Rs ${Math.round(priorOutstanding / 100)}). Clear dues in Accounts or submit a Fee Extension Request for Admin approval before registration.`
       );
@@ -621,6 +640,11 @@ export class ExaminationsController {
         const subRecs = attendanceRecs.filter((r) => r.session.subjectId === subjectId);
         const totals = computeWeightedSessionTotals(subRecs.map((r) => ({ status: r.status, periodCount: r.session.periodCount })), weights);
         const condoned = condonations.some((c) => c.subjectId === subjectId && c.condonationStatus === CondonationStatus.APPROVED_AND_PAID);
+        if (totals.conducted === 0 && !condoned && zeroSessionPolicy !== 'ELIGIBLE') {
+          throw new ConflictException(
+            'Attendance sessions have not been recorded for this subject yet; registration requires recorded attendance.'
+          );
+        }
         if (totals.conducted > 0 && totals.percentage < reqPct && !condoned) {
           throw new ConflictException(
             `Attendance is ${totals.percentage}% (below required ${reqPct}%). Apply for attendance condonation before registering.`
@@ -717,6 +741,7 @@ export class ExaminationsController {
     for (const reg of regs) {
       const stuEligs = evaluated.filter((e) => e.studentId === reg.studentId);
       const hasAttIssue = stuEligs.some((e) => e.status === EligibilityStatus.ATTENDANCE_SHORTAGE || e.status === EligibilityStatus.ATTENDANCE_AND_FEE_BLOCK);
+      const hasUnrecordedAtt = stuEligs.some((e) => e.status === EligibilityStatus.REVIEW_REQUIRED && e.reasonCode === 'ATTENDANCE_NOT_RECORDED');
       const hasFeeIssue = stuEligs.some((e) => e.status === EligibilityStatus.FEE_DUE || e.status === EligibilityStatus.ATTENDANCE_AND_FEE_BLOCK);
       const allEligible = stuEligs.length > 0 && stuEligs.every((e) => e.status === EligibilityStatus.ELIGIBLE || e.status === EligibilityStatus.APPROVED_OVERRIDE);
 
@@ -726,6 +751,11 @@ export class ExaminationsController {
         verificationStatus = 'VERIFIED';
         notes = 'Attendance & Accounts fee clearance verified';
         verifiedCount++;
+      } else if (hasUnrecordedAtt) {
+        verificationStatus = 'INELIGIBLE';
+        notes = 'Attendance sessions not yet recorded for enrolled subject(s)';
+        ineligibleCount++;
+        attendanceShortageCount++;
       } else if (hasAttIssue) {
         verificationStatus = 'INELIGIBLE';
         notes = hasFeeIssue ? 'Blocked by attendance shortage and fee dues' : 'Blocked by attendance shortage';
@@ -816,112 +846,7 @@ export class ExaminationsController {
   private async evaluateExamInternal(examId: string) {
     const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
     if (!exam) throw new NotFoundException('Examination not found');
-    const roundingSetting = await this.prisma.institutionSetting.findUnique({ where: { key: 'roundingMethod' } });
-    const rule = await this.prisma.attendanceRule.findFirst({ where: { isActive: true } });
-    const statusTypes = await this.prisma.attendanceStatusType.findMany({ where: { isActive: true } });
-    const weights: Record<string, number> = { ...DEFAULT_ATTENDANCE_WEIGHTS };
-    statusTypes.forEach((st) => {
-      weights[st.code] = st.countsAsAttended ? st.weight : 0;
-    });
-    const roundingMethod = rule?.roundingMethod ?? String(roundingSetting?.value ?? 'Round Nearest');
-    const practicalMode = rule?.practicalCountingMode === 'SESSION_WISE' ? 'SESSION_WISE' : 'PERIOD_WISE';
-
-    const [regs, allRecords, allFees, transitionPolicy, adjustments] = await Promise.all([
-      this.prisma.examRegistration.findMany({
-        where: { examId, status: { not: ExamRegistrationStatus.WITHDRAWN } },
-      }),
-      this.prisma.attendanceRecord.findMany({
-        where: { session: { status: { in: [SessionStatus.SUBMITTED, SessionStatus.LOCKED] } } },
-        include: { session: true },
-      }),
-      this.prisma.studentFeeRecord.findMany(),
-      getElectiveAttendanceTransitionPolicy(this.prisma),
-      this.prisma.attendanceAdjustment?.findMany
-        ? this.prisma.attendanceAdjustment.findMany({ where: { policyMode: 'CARRY_FORWARD' } })
-        : Promise.resolve([]),
-    ]);
-
-    const results = [];
-    for (const reg of regs) {
-      const studentFees = allFees.filter((f) => f.studentId === reg.studentId);
-      const outstandingFeePaise = studentFees.reduce((acc, f) => acc + f.outstandingPaise, 0);
-      const feeCleared = outstandingFeePaise === 0;
-
-      for (const subjectId of reg.subjectIds) {
-        const subRecs = allRecords.filter((r) => r.studentId === reg.studentId && r.session.subjectId === subjectId);
-        const totals = computeWeightedSessionTotals(
-          subRecs.map((r) => ({ status: r.status, periodCount: r.session.periodCount })),
-          weights,
-          practicalMode,
-          roundingMethod
-        );
-        const adjRows =
-          transitionPolicy === 'CARRY_FORWARD'
-            ? adjustments.filter((a) => a.studentId === reg.studentId && a.targetSubjectId === subjectId)
-            : [];
-        const adjConducted = adjRows.reduce((s, a) => s + a.creditedConductedSessions, 0);
-        const adjAttended = adjRows.reduce((s, a) => s + a.creditedWeightedSessions, 0);
-        const conducted = totals.conducted + adjConducted;
-        const attended = Math.round(totals.attended + adjAttended);
-        const pct =
-          conducted > 0 && adjConducted > 0
-            ? Math.min(100, Math.round(((totals.attended + adjAttended) / conducted) * 1000) / 10)
-            : totals.percentage;
-        const reqPct = exam.type === ExamType.SUPPLEMENTARY ? 0 : (rule?.minimumAttendancePercentage ?? exam.minAttendancePct);
-
-        const prev = await this.prisma.eligibilityRecord.findUnique({
-          where: { examId_studentId_subjectId: { examId, studentId: reg.studentId, subjectId } },
-        });
-        const overridePaid = prev?.condonationStatus === CondonationStatus.APPROVED_AND_PAID;
-        const attendanceOk = pct >= reqPct || overridePaid;
-
-        let status: EligibilityStatus;
-        let reasonCode: string;
-        if (attendanceOk && feeCleared) {
-          status = overridePaid ? EligibilityStatus.APPROVED_OVERRIDE : EligibilityStatus.ELIGIBLE;
-          reasonCode = overridePaid ? 'CONDONATION_AND_FEE_CLEARED' : 'ALL_CONDITIONS_PASSED';
-        } else if (!attendanceOk && !feeCleared) {
-          status = EligibilityStatus.ATTENDANCE_AND_FEE_BLOCK;
-          reasonCode = 'ATTENDANCE_SHORTAGE_AND_FEE_DUE';
-        } else if (!attendanceOk) {
-          status = prev?.condonationStatus === CondonationStatus.REQUESTED ? EligibilityStatus.REVIEW_REQUIRED : EligibilityStatus.ATTENDANCE_SHORTAGE;
-          reasonCode = prev?.condonationStatus === CondonationStatus.REQUESTED ? 'AWAITING_CONDONATION_PAYMENT' : 'ATTENDANCE_BELOW_THRESHOLD';
-        } else {
-          status = EligibilityStatus.FEE_DUE;
-          reasonCode = 'ACCOUNTS_OUTSTANDING_BALANCE';
-        }
-
-        const saved = await this.prisma.eligibilityRecord.upsert({
-          where: { examId_studentId_subjectId: { examId, studentId: reg.studentId, subjectId } },
-          update: {
-            attendedClasses: attended,
-            conductedClasses: conducted,
-            attendancePct: pct,
-            requiredPct: reqPct,
-            outstandingFeePaise,
-            feeCleared,
-            status,
-            reasonCode,
-            evaluatedAt: new Date(),
-          },
-          create: {
-            examId,
-            studentId: reg.studentId,
-            subjectId,
-            attendedClasses: attended,
-            conductedClasses: conducted,
-            attendancePct: pct,
-            requiredPct: reqPct,
-            outstandingFeePaise,
-            feeCleared,
-            status,
-            reasonCode,
-          },
-        });
-        results.push(saved);
-      }
-    }
-    return results;
+    return recalculateEligibilityForExam(this.prisma, examId);
   }
 
   @Roles(UserRole.EXAMINATION)
@@ -1034,7 +959,7 @@ export class ExaminationsController {
     });
   }
 
-  @Roles(UserRole.EXAMINATION)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('examinations/:id/timetable/approve')
   async approveTimetable(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
     const slots = await this.prisma.examTimetableSlot.findMany({ where: { examId } });
@@ -1448,7 +1373,24 @@ export class ExaminationsController {
         examCandidateAttendance?: { count?: (args: { where: { examId: string } }) => Promise<number> };
         invigilationDuty?: { deleteMany?: (args: { where: { examId: string } }) => Promise<unknown> };
         hallAttendanceSubmission?: { deleteMany?: (args: { where: { examId: string } }) => Promise<unknown> };
+        examTimetableSlot?: { count?: (args: { where: { examId: string; published: boolean } }) => Promise<number> };
       };
+      if (typeof txAny.examTimetableSlot?.count === 'function') {
+        const publishedSlots = await txAny.examTimetableSlot.count({ where: { examId, published: true } });
+        if (publishedSlots > 0) {
+          throw new ConflictException(
+            'A timetable is already published for this exam; create a new versioned timetable revision in Exam Planning instead.',
+          );
+        }
+      }
+      if (typeof tx.seatingPlan?.findFirst === 'function') {
+        const publishedPlan = await tx.seatingPlan.findFirst({ where: { examId, status: 'PUBLISHED' } });
+        if (publishedPlan) {
+          throw new ConflictException(
+            'A published seating plan already exists for this exam; preserve published allocations and use versioned revisions.',
+          );
+        }
+      }
       if (typeof txAny.examCandidateAttendance?.count === 'function') {
         const recordedAttendance = await txAny.examCandidateAttendance.count({ where: { examId } });
         if (recordedAttendance > 0) {
@@ -1471,7 +1413,7 @@ export class ExaminationsController {
       for (const cell of cells) {
         slots.push(
           await tx.examTimetableSlot.create({
-            data: { examId, subjectId: cell.subjectId, date: cell.date, shift: cell.shift },
+            data: { examId, subjectId: cell.subjectId, date: cell.date, shift: cell.shift, approved: false, published: false },
           })
         );
       }
@@ -2038,7 +1980,14 @@ export class ExaminationsController {
 
   @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/hall-tickets/:ticketId/verify')
-  async verifyHallTicket(@CurrentUser() user: AuthUser, @Param('ticketId') ticketId: string) {
+  async verifyHallTicket(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Param('ticketId') ticketId: string) {
+    const existing = await this.prisma.hallTicket.findUnique({ where: { id: ticketId } });
+    if (!existing || existing.examId !== examId) {
+      throw new NotFoundException('Hall ticket not found for this examination');
+    }
+    if (existing.status === 'Revoked') {
+      throw new BadRequestException('Cannot verify a revoked hall ticket');
+    }
     const updated = await this.prisma.hallTicket.update({
       where: { id: ticketId },
       data: { status: 'Verified' },
@@ -2057,7 +2006,11 @@ export class ExaminationsController {
 
   @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/hall-tickets/:ticketId/revoke')
-  async revokeHallTicket(@CurrentUser() user: AuthUser, @Param('ticketId') ticketId: string, @Body() dto: RevokeTicketDto) {
+  async revokeHallTicket(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Param('ticketId') ticketId: string, @Body() dto: RevokeTicketDto) {
+    const existing = await this.prisma.hallTicket.findUnique({ where: { id: ticketId } });
+    if (!existing || existing.examId !== examId) {
+      throw new NotFoundException('Hall ticket not found for this examination');
+    }
     const updated = await this.prisma.hallTicket.update({
       where: { id: ticketId },
       data: { status: 'Revoked', revokeReason: dto.reason },

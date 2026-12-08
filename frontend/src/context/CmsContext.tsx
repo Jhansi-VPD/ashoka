@@ -13,6 +13,7 @@ import {
   logoutBackend,
   mapBackendRoleToFrontend,
   setStoredApiToken,
+  setStoredSession,
   syncPortalStateApi,
 } from '@/lib/apiClient';
 import {
@@ -67,6 +68,7 @@ interface CmsContextValue {
   loginWithBackend: (email: string, password: string) => Promise<{ ok: boolean; error?: string; user?: UserAccount }>;
   logout: () => void;
   changePassword: (currentPassword: string, newPassword: string) => { ok: boolean; message: string };
+  clearMustResetPassword: () => void;
   resetDemoData: () => void;
   updateState: (updater: (prev: CmsState) => CmsState) => void;
   addAudit: (action: string, module: string, details: string) => void;
@@ -373,6 +375,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
                 id: me.id,
                 email: me.email,
                 password: '',
+                mustResetPassword: me.mustResetPassword,
                 name: me.name,
                 role,
                 refId:
@@ -569,8 +572,9 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     try {
       const authRes = await authLoginApi(cleanEmail, password);
       const role = mapBackendRoleToFrontend(authRes.user.role);
-      setStoredApiToken(authRes.accessToken);
+      setStoredSession(authRes.accessToken, authRes.user);
       setApiToken(authRes.accessToken);
+      setBackendUser(authRes.user);
       const hydratedBackendState =
         (await hydrateFromBackend(authRes.accessToken, role === 'admin', latestStateRef.current)) ??
         latestStateRef.current;
@@ -681,6 +685,19 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       // Ignore
     }
     return { ok: true, message: 'Password updated successfully.' };
+  };
+
+  const clearMustResetPassword = () => {
+    setCurrentUser((prev) => {
+      if (!prev || !prev.mustResetPassword) return prev;
+      const next = { ...prev, mustResetPassword: false };
+      try {
+        sessionStorage.setItem(USER_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
   };
 
   const resetDemoData = () => {
@@ -2398,6 +2415,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         loginWithBackend,
         logout,
         changePassword,
+        clearMustResetPassword,
         resetDemoData,
         updateState,
         addAudit,

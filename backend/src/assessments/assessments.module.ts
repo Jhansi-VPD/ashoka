@@ -889,6 +889,9 @@ export class AssessmentsController {
     });
     if (!corr) throw new NotFoundException('Correction request not found');
     if (corr.status !== 'PENDING') throw new BadRequestException('Already reviewed');
+    if (corr.targetType === 'EXAM' && user.role !== UserRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Only Super Admin can approve published/final examination marks corrections');
+    }
 
     const bands = await getGradeBands(this.prisma);
 
@@ -949,7 +952,7 @@ export class AssessmentsController {
               credits: m.credits ?? m.subject?.credits ?? 3,
               grade: m.grade,
               gradePoints: m.gradePoints ?? computeGradePoint(m.grade),
-              passed: m.passed ?? (m.grade !== 'F' && m.grade !== 'AB' && m.grade !== 'WH'),
+              passed: m.passed ?? (m.grade !== 'F' && m.grade !== 'AB' && m.grade !== 'WH' && m.grade !== 'MP'),
             }))
           );
           await this.prisma.marksMemo.updateMany({

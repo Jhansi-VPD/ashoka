@@ -413,12 +413,11 @@ describe('PortalSyncService cross-portal DB persistence & scoping', () => {
     };
     const loadedForStudent = await service.getPortalState(studentAuth);
     expect(loadedForStudent.state!.notifications).toHaveLength(1);
-    // Other student's PII masked; own student's mobile visible
+    // Other students must not be returned to a Student at all; own student's mobile visible
     const selfRow = loadedForStudent.state!.students.find((s: any) => s.rollNumber === '24CSE001');
     const otherRow = loadedForStudent.state!.students.find((s: any) => s.rollNumber === '24CSE002');
     expect(selfRow.mobile).toBe('9876543210');
-    expect(otherRow.mobile).toBe('MASKED');
-    expect(otherRow.aadhaarMasked).toBe('XXXX-XXXX-XXXX');
+    expect(otherRow).toBeUndefined();
   });
 
   it('scopes Student syncPortalState strictly to own records and prevents broadcast notification injection', async () => {

@@ -1,18 +1,37 @@
-import { Body, ConflictException, Controller, ForbiddenException, Get, Module, NotFoundException, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Module, NotFoundException, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { UserRole } from '@prisma/client';
+import { Prisma, UserRole } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
-import { IsArray, IsBoolean, IsEmail, IsEnum, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsBoolean, IsEmail, IsEnum, IsOptional, IsString, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
+import { DEFAULT_INITIAL_PASSWORD } from '../common/domain.util';
+import { provisionFacultyInTx } from '../faculty/faculty.module';
 import { PrismaService } from '../prisma/prisma.service';
+import { registerStudentInTx } from '../students/students.module';
+
+const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, string[]> = {
+  STUDENT: ['student.self.view', 'student.self.edit_contact', 'exam.register', 'fee.pay'],
+  FACULTY: ['faculty.self.view', 'attendance.mark', 'attendance.correction.request', 'documents.review'],
+  EXAMINATION: ['exam.configure', 'exam.eligibility', 'exam.schedule', 'exam.hallticket', 'marks.manage'],
+  ACCOUNTS: ['fee.configure', 'fee.assign', 'payment.verify', 'payment.reconcile', 'receipt.generate'],
+  SUPER_ADMIN: ['user.manage', 'system.manage', 'results.approve', 'results.publish'],
+};
 
 class CreateUserDto {
   @IsEmail() email!: string;
-  @IsString() password!: string;
+  @IsString() @MinLength(6) password!: string;
   @IsString() name!: string;
   @IsEnum(UserRole) role!: UserRole;
   @IsOptional() @IsArray() @IsString({ each: true }) permissions?: string[];
+  @IsOptional() @IsString() departmentId?: string;
+  @IsOptional() @IsString() designation?: string;
+  @IsOptional() @IsString() courseId?: string;
+  @IsOptional() @IsString() branchId?: string;
+  @IsOptional() @IsString() academicYearId?: string;
+  @IsOptional() @IsString() semesterId?: string;
+  @IsOptional() @IsString() batchId?: string;
+  @IsOptional() @IsString() rollNumber?: string;
 }
 
 class UpdateUserDto {
@@ -66,6 +85,94 @@ export class AdminController {
     });
   }
 
+  private async ensureRoleProfileInTx(
+    tx: Prisma.TransactionClient,
+    account: { id: string; email: string; name: string; role: UserRole },
+    dto: Partial<CreateUserDto>,
+    actorName: string
+  ) {
+    if (account.role === UserRole.FACULTY) {
+      const existingFac = await tx.faculty.findFirst({
+        where: { OR: [{ userId: account.id }, { institutionalEmail: account.email }] },
+      });
+      if (existingFac) {
+        if (!existingFac.userId) {
+          await tx.faculty.update({ where: { id: existingFac.id }, data: { userId: account.id } });
+        }
+        return;
+      }
+      const dept =
+        (dto.departmentId ? await tx.department.findUnique({ where: { id: dto.departmentId } }) : null) ??
+        (await tx.department.findFirst({ where: { status: 'Active' } })) ??
+        (await tx.department.findFirst());
+      if (!dept) {
+        throw new BadRequestException('Configure at least one Department before creating a Faculty account');
+      }
+      await provisionFacultyInTx(tx, {
+        name: account.name,
+        institutionalEmail: account.email,
+        departmentId: dept.id,
+        designation: dto.designation?.trim() || 'Assistant Professor',
+      });
+      return;
+    }
+
+    if (account.role === UserRole.STUDENT) {
+      const existingStu = await tx.student.findFirst({
+        where: { OR: [{ userId: account.id }, { institutionalEmail: account.email }] },
+      });
+      if (existingStu) {
+        if (!existingStu.userId) {
+          await tx.student.update({ where: { id: existingStu.id }, data: { userId: account.id } });
+        }
+        return;
+      }
+      const [ay, branch, semester] = await Promise.all([
+        dto.academicYearId
+          ? tx.academicYear.findUnique({ where: { id: dto.academicYearId } })
+          : tx.academicYear.findFirst({ where: { isCurrent: true } }).then((r) => r ?? tx.academicYear.findFirst()),
+        dto.branchId ? tx.branch.findUnique({ where: { id: dto.branchId } }) : tx.branch.findFirst(),
+        dto.semesterId
+          ? tx.semester.findUnique({ where: { id: dto.semesterId } })
+          : tx.semester.findFirst({ orderBy: { number: 'asc' } }),
+      ]);
+      const courseId = dto.courseId || branch?.courseId || (await tx.course.findFirst())?.id;
+      const departmentId = dto.departmentId || branch?.departmentId;
+      const batch =
+        (dto.batchId ? await tx.batch.findUnique({ where: { id: dto.batchId } }) : null) ??
+        (branch && semester && ay
+          ? await tx.batch.findFirst({
+              where: { branchId: branch.id, semesterId: semester.id, academicYearId: ay.id },
+            })
+          : null) ??
+        (await tx.batch.findFirst());
+      if (!ay || !courseId || !branch || !semester || !batch || !departmentId) {
+        throw new BadRequestException(
+          'Configure Academic Year, Course, Branch, Semester, and Batch before creating a Student account'
+        );
+      }
+      const rollNumber = dto.rollNumber?.trim();
+      if (!rollNumber) {
+        throw new BadRequestException('Roll number is required when creating a Student account');
+      }
+      await registerStudentInTx(
+        tx,
+        {
+          rollNumber,
+          name: account.name,
+          institutionalEmail: account.email,
+          departmentId,
+          courseId,
+          branchId: branch.id,
+          academicYearId: ay.id,
+          semesterId: semester.id,
+          batchId: batch.id,
+        },
+        actorName
+      );
+    }
+  }
+
   @Roles(UserRole.SUPER_ADMIN)
   @Post('users')
   async createUser(@CurrentUser() user: AuthUser, @Body() dto: CreateUserDto) {
@@ -75,17 +182,28 @@ export class AdminController {
     const email = dto.email.trim().toLowerCase();
     const existing = await this.prisma.user.findUnique({ where: { email } });
     if (existing) throw new ConflictException(`User with email ${email} already exists`);
-    const passwordHash = await bcrypt.hash(dto.password, 10);
-    const created = await this.prisma.user.create({
-      data: {
-        email,
-        passwordHash,
-        name: dto.name.trim(),
-        role: dto.role,
-        permissions: dto.permissions ?? [],
-      },
-      select: { id: true, email: true, name: true, role: true, active: true, permissions: true },
+    const rawPassword = dto.password.trim();
+    const passwordHash = await bcrypt.hash(rawPassword, 10);
+    const permissions =
+      dto.permissions && dto.permissions.length > 0 ? dto.permissions : DEFAULT_ROLE_PERMISSIONS[dto.role] ?? [];
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      const account = await tx.user.create({
+        data: {
+          email,
+          passwordHash,
+          mustResetPassword: rawPassword === DEFAULT_INITIAL_PASSWORD,
+          active: true,
+          name: dto.name.trim(),
+          role: dto.role,
+          permissions,
+        },
+        select: { id: true, email: true, name: true, role: true, active: true, permissions: true },
+      });
+      await this.ensureRoleProfileInTx(tx, account, dto, user.name);
+      return account;
     });
+
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
@@ -109,10 +227,16 @@ export class AdminController {
     if (id === user.id && dto.active === false) {
       throw new ForbiddenException('You cannot deactivate your own active administrator account');
     }
-    const updated = await this.prisma.user.update({
-      where: { id },
-      data: dto,
-      select: { id: true, email: true, name: true, role: true, active: true, permissions: true },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const account = await tx.user.update({
+        where: { id },
+        data: dto,
+        select: { id: true, email: true, name: true, role: true, active: true, permissions: true },
+      });
+      if (account.role === UserRole.FACULTY || account.role === UserRole.STUDENT) {
+        await this.ensureRoleProfileInTx(tx, account, {}, user.name);
+      }
+      return account;
     });
     await this.audit.log({
       actorId: user.id,

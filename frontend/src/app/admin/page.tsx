@@ -339,6 +339,7 @@ export default function AdminDashboardPage() {
   const [stuTotal, setStuTotal] = useState(0);
   const [stuQuery, setStuQuery] = useState('');
   const [stuStatusFilter, setStuStatusFilter] = useState<string>('all');
+  const [newStuRollNo, setNewStuRollNo] = useState('');
   const [newStuName, setNewStuName] = useState('');
   const [newStuEmail, setNewStuEmail] = useState('');
   const [newStuMobile, setNewStuMobile] = useState('');
@@ -350,13 +351,15 @@ export default function AdminDashboardPage() {
   const [newStuPrevQual, setNewStuPrevQual] = useState('Class XII (CBSE)');
   const [newStuBranchId, setNewStuBranchId] = useState('');
   const [newStuEntryType, setNewStuEntryType] = useState<'REGULAR' | 'LATERAL'>('REGULAR');
+  const [newStuPassword, setNewStuPassword] = useState('');
 
   // Bulk CSV / XLSX registration state (staged table awaiting Admin edits & approval)
   const [stuCsvText, setStuCsvText] = useState(
-    'Full Name,Email,Mobile,Admission No,Branch Code,Semester,Gender\nIshaan Kapur,ishaan.k@ashoka.edu,9876501122,ADM2026-101,CSE,1,Male\nNeha Joshi,neha.j@ashoka.edu,bad-mobile,ADM2026-102,CSE,1,Female\nRiya Sharma,aarav.sharma@ashoka.edu,9876501133,ADM2026-103,CSE,3,Female'
+    'Roll Number,Full Name,Email,Mobile,Admission No,Branch Code,Semester,Gender\n26CSE101,Ishaan Kapur,ishaan.k@ashoka.edu,9876501122,ADM2026-101,CSE,1,Male\n26CSE102,Neha Joshi,neha.j@ashoka.edu,bad-mobile,ADM2026-102,CSE,1,Female\n26CSE301,Riya Sharma,aarav.sharma@ashoka.edu,9876501133,ADM2026-103,CSE,3,Female'
   );
   type StagedBulkRow = {
     rowNumber: number;
+    rollNumber: string;
     name: string;
     email: string;
     mobile: string;
@@ -409,6 +412,7 @@ export default function AdminDashboardPage() {
   const [newFacEmail, setNewFacEmail] = useState('');
   const [newFacDesig, setNewFacDesig] = useState('Assistant Professor');
   const [newFacDeptId, setNewFacDeptId] = useState('');
+  const [newFacPassword, setNewFacPassword] = useState('');
 
   // Department creation
   const [newDeptCode, setNewDeptCode] = useState('');
@@ -497,6 +501,7 @@ export default function AdminDashboardPage() {
   const [newUserEmail, setNewUserEmail] = useState('');
   const [newUserPassword, setNewUserPassword] = useState('');
   const [newUserRole, setNewUserRole] = useState('FACULTY');
+  const [newUserRollNo, setNewUserRollNo] = useState('');
   const [newUserPerms, setNewUserPerms] = useState('');
   const [editUserId, setEditUserId] = useState<string | null>(null);
   const [editUserRole, setEditUserRole] = useState('FACULTY');
@@ -1397,16 +1402,28 @@ export default function AdminDashboardPage() {
       return;
     }
 
+    const cleanRoll = newStuRollNo.trim();
+    if (!cleanRoll) {
+      setToast('Roll number is required to enrol a student and create their account.');
+      return;
+    }
     const check = validateStudentRegistrationFields({ name: newStuName, email: newStuEmail, mobile: newStuMobile });
     if (!check.valid) {
       setToast(check.message ?? 'Invalid student registration fields.');
       return;
     }
+    const customPassword = newStuPassword.trim();
+    if (customPassword && customPassword.length < 6) {
+      setToast('Initial password must be at least 6 characters.');
+      return;
+    }
 
     try {
+      const cleanEmail = newStuEmail.trim().toLowerCase();
       await createStudentAdminApi({
+        rollNumber: cleanRoll,
         name: newStuName.trim(),
-        institutionalEmail: newStuEmail.trim().toLowerCase(),
+        institutionalEmail: cleanEmail,
         mobile: newStuMobile.trim(),
         dateOfBirth: newStuDob,
         gender: newStuGender,
@@ -1422,13 +1439,16 @@ export default function AdminDashboardPage() {
         academicYearId: ay.id,
         semesterId: semId,
         provisionAccount: true,
+        ...(customPassword ? { password: customPassword } : {}),
       });
+      setNewStuRollNo('');
       setNewStuName('');
       setNewStuEmail('');
       setNewStuMobile('');
       setNewStuAdmissionNo('');
+      setNewStuPassword('');
       await reloadAdminData();
-      setToast(`Registered student & provisioned login (Initial password: ${DEFAULT_INITIAL_PASSWORD}).`);
+      setToast(`Enrolled ${cleanRoll} & provisioned login (${cleanEmail} / Password: ${customPassword || DEFAULT_INITIAL_PASSWORD}).`);
       setStuView('directory');
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'Student registration failed.');
@@ -1436,6 +1456,7 @@ export default function AdminDashboardPage() {
   };
 
   type ValidatedStudentRow = {
+    rollNumber: string;
     name: string;
     institutionalEmail: string;
     mobile: string;
@@ -1453,13 +1474,27 @@ export default function AdminDashboardPage() {
 
   const evaluateStagedStudentRows = (rows: StagedBulkRow[]) => {
     const existingEmails = new Set(state.students.map((s) => s.institutionalEmail.toLowerCase()));
+    const existingRolls = new Set(state.students.map((s) => s.rollNumber.trim().toLowerCase()));
     const seenEmails = new Set<string>();
+    const seenRolls = new Set<string>();
     const ay = state.academicYears.find((a) => a.isCurrent) ?? state.academicYears[0];
     const validRows: ValidatedStudentRow[] = [];
     const errors: { rowNumber: number; field: string; message: string; name?: string; email?: string }[] = [];
     const rowStatus = new Map<number, { valid: boolean; error?: string }>();
 
     rows.forEach((row) => {
+      const cleanRoll = row.rollNumber.trim();
+      if (!cleanRoll) {
+        errors.push({ rowNumber: row.rowNumber, field: 'rollNumber', message: 'Roll number is required', name: row.name, email: row.email });
+        rowStatus.set(row.rowNumber, { valid: false, error: 'rollNumber: Roll number is required' });
+        return;
+      }
+      const rollKey = cleanRoll.toLowerCase();
+      if (seenRolls.has(rollKey) || existingRolls.has(rollKey)) {
+        errors.push({ rowNumber: row.rowNumber, field: 'rollNumber', message: `Duplicate roll number: ${cleanRoll}`, name: row.name, email: row.email });
+        rowStatus.set(row.rowNumber, { valid: false, error: `Duplicate roll: ${cleanRoll}` });
+        return;
+      }
       const check = validateStudentRegistrationFields({ name: row.name, email: row.email, mobile: row.mobile });
       if (!check.valid) {
         errors.push({ rowNumber: row.rowNumber, field: check.field!, message: check.message!, name: row.name, email: row.email });
@@ -1481,9 +1516,11 @@ export default function AdminDashboardPage() {
         rowStatus.set(row.rowNumber, { valid: false, error: `Unknown Branch/Sem (${row.branchCode}/${row.semesterNumber})` });
         return;
       }
+      seenRolls.add(rollKey);
       seenEmails.add(cleanEmail);
       rowStatus.set(row.rowNumber, { valid: true });
       validRows.push({
+        rollNumber: cleanRoll,
         name: row.name.trim(),
         institutionalEmail: cleanEmail,
         mobile: row.mobile.trim(),
@@ -1505,11 +1542,34 @@ export default function AdminDashboardPage() {
 
   const handlePreviewBulkStudentCsv = () => {
     const lines = stuCsvText.split('\n').map((l) => l.trim()).filter(Boolean);
-    const dataLines = lines[0]?.toLowerCase().includes('email') ? lines.slice(1) : lines;
+    if (lines.length === 0) return;
+    const headerCells = lines[0].split(',').map((c) => c.trim().toLowerCase());
+    const hasHeader = headerCells.some((c) => c.includes('email') || c.includes('name') || c.includes('roll'));
+    const colIdx = (matchers: string[], fallbackIdx: number) =>
+      hasHeader ? headerCells.findIndex((h) => matchers.some((m) => h.includes(m))) : fallbackIdx;
+    const iRoll = colIdx(['roll'], 0);
+    const iName = colIdx(['name'], 1);
+    const iEmail = colIdx(['email'], 2);
+    const iMobile = colIdx(['mobile', 'phone'], 3);
+    const iAdm = colIdx(['admission'], 4);
+    const iBranch = colIdx(['branch'], 5);
+    const iSem = colIdx(['semester', 'sem'], 6);
+    const iGender = colIdx(['gender'], 7);
+    const cell = (parts: string[], idx: number, def = '') => (idx >= 0 ? (parts[idx] ?? '').trim() : '') || def;
+    const dataLines = hasHeader ? lines.slice(1) : lines;
     const rows: StagedBulkRow[] = dataLines.map((line, idx) => {
-      const [name = '', email = '', mobile = '', admissionNumber = '', branchCode = 'CSE', semesterNumber = '1', gender = 'Male'] =
-        line.split(',').map((c) => c.trim());
-      return { rowNumber: idx + 1, name, email, mobile, admissionNumber, branchCode, semesterNumber, gender };
+      const parts = line.split(',');
+      return {
+        rowNumber: idx + 1,
+        rollNumber: cell(parts, iRoll),
+        name: cell(parts, iName),
+        email: cell(parts, iEmail),
+        mobile: cell(parts, iMobile),
+        admissionNumber: cell(parts, iAdm),
+        branchCode: cell(parts, iBranch, 'CSE'),
+        semesterNumber: cell(parts, iSem, '1'),
+        gender: cell(parts, iGender, 'Male'),
+      };
     });
     setStuBulkPreview({
       fileName: `bulk_students_${new Date().toISOString().slice(0, 10)}.csv`,
@@ -1530,8 +1590,8 @@ export default function AdminDashboardPage() {
       const rows: StagedBulkRow[] = parsed.map((r, idx) => ({ rowNumber: idx + 1, ...r }));
       setStuCsvText(
         [
-          'Full Name,Email,Mobile,Admission No,Branch Code,Semester,Gender',
-          ...rows.map((r) => `${r.name},${r.email},${r.mobile},${r.admissionNumber},${r.branchCode},${r.semesterNumber},${r.gender}`),
+          'Roll Number,Full Name,Email,Mobile,Admission No,Branch Code,Semester,Gender',
+          ...rows.map((r) => `${r.rollNumber},${r.name},${r.email},${r.mobile},${r.admissionNumber},${r.branchCode},${r.semesterNumber},${r.gender}`),
         ].join('\n')
       );
       setStuBulkPreview({ fileName: file.name, rows });
@@ -2209,8 +2269,12 @@ export default function AdminDashboardPage() {
           )}
 
           {stuView === 'register' && (
-            <Card title="Single Student Registration & Account Provisioning" topAccent="blue" subtitle="Validates fields + academic structure, generates atomic roll number, creates enrolment, and provisions Student login.">
+            <Card title="Single Student Registration & Account Provisioning" topAccent="blue" subtitle="Enter student Roll Number and details to create academic enrolment and provision Student login.">
               <form onSubmit={handleRegisterStudent} className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Roll Number *</label>
+                  <input required value={newStuRollNo} onChange={(e) => setNewStuRollNo(e.target.value)} placeholder="e.g. 26CSE005" className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono" />
+                </div>
                 <div>
                   <label className="block font-semibold text-slate-600 mb-1">Full Name *</label>
                   <input required value={newStuName} onChange={(e) => setNewStuName(e.target.value)} placeholder="e.g. Kavya Nair" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
@@ -2268,6 +2332,17 @@ export default function AdminDashboardPage() {
                     <option value="LATERAL">Semester 3 — B.Tech Lateral Entry</option>
                   </select>
                 </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Initial Login Password</label>
+                  <input
+                    type="password"
+                    minLength={6}
+                    value={newStuPassword}
+                    onChange={(e) => setNewStuPassword(e.target.value)}
+                    placeholder={`Default: ${DEFAULT_INITIAL_PASSWORD}`}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
                 <div className="flex items-end">
                   <button type="submit" className="w-full rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
                     Register, Enrol & Provision Login
@@ -2301,10 +2376,10 @@ export default function AdminDashboardPage() {
                     onClick={() =>
                       downloadCsv(
                         'student_import_template.csv',
-                        ['Full Name', 'Email', 'Mobile', 'Admission No', 'Branch Code', 'Semester', 'Gender'],
+                        ['Roll Number', 'Full Name', 'Email', 'Mobile', 'Admission No', 'Branch Code', 'Semester', 'Gender'],
                         [
-                          ['Student A', 'student.a@ashoka.edu', '9876543210', 'ADM2026-201', 'CSE', '1', 'Male'],
-                          ['Student B (Lateral)', 'student.b@ashoka.edu', '9876543211', 'LAT2026-301', 'CSE', '3', 'Female'],
+                          ['26CSE201', 'Student A', 'student.a@ashoka.edu', '9876543210', 'ADM2026-201', 'CSE', '1', 'Male'],
+                          ['26CSE301', 'Student B (Lateral)', 'student.b@ashoka.edu', '9876543211', 'LAT2026-301', 'CSE', '3', 'Female'],
                         ]
                       )
                     }
@@ -2365,6 +2440,7 @@ export default function AdminDashboardPage() {
                         <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
                           <tr>
                             <th className="px-2.5 py-2">#</th>
+                            <th className="px-2.5 py-2">Roll No *</th>
                             <th className="px-2.5 py-2">Full Name</th>
                             <th className="px-2.5 py-2">Email</th>
                             <th className="px-2.5 py-2">Mobile</th>
@@ -2382,6 +2458,7 @@ export default function AdminDashboardPage() {
                             return (
                               <tr key={r.rowNumber} className={status?.valid ? '' : 'bg-rose-50/40'}>
                                 <td className="px-2.5 py-1.5 font-mono text-slate-500">{r.rowNumber}</td>
+                                <td className="px-1.5 py-1.5"><input value={r.rollNumber} onChange={(e) => updateStagedCell(r.rowNumber, 'rollNumber', e.target.value)} placeholder="Required" className="w-24 rounded border border-slate-200 px-2 py-1 font-mono" /></td>
                                 <td className="px-1.5 py-1.5"><input value={r.name} onChange={(e) => updateStagedCell(r.rowNumber, 'name', e.target.value)} className="w-32 rounded border border-slate-200 px-2 py-1" /></td>
                                 <td className="px-1.5 py-1.5"><input value={r.email} onChange={(e) => updateStagedCell(r.rowNumber, 'email', e.target.value)} className="w-40 rounded border border-slate-200 px-2 py-1" /></td>
                                 <td className="px-1.5 py-1.5"><input value={r.mobile} onChange={(e) => updateStagedCell(r.rowNumber, 'mobile', e.target.value)} className="w-28 rounded border border-slate-200 px-2 py-1" /></td>
@@ -2590,6 +2667,11 @@ export default function AdminDashboardPage() {
                 e.preventDefault();
                 if (!newFacName.trim() || !newFacEmail.trim()) return;
                 const email = newFacEmail.trim().toLowerCase();
+                const customPassword = newFacPassword.trim();
+                if (customPassword && customPassword.length < 6) {
+                  setToast('Initial password must be at least 6 characters.');
+                  return;
+                }
                 const selectedDept = state.departments.find((d) => d.id === newFacDeptId) ?? state.departments[0];
                 if (!selectedDept) {
                   setToast('Configure a department first.');
@@ -2601,20 +2683,23 @@ export default function AdminDashboardPage() {
                     institutionalEmail: email,
                     departmentId: selectedDept.id,
                     designation: newFacDesig,
+                    ...(customPassword ? { password: customPassword } : {}),
                   })) as { facultyCode?: string };
                   setNewFacName('');
                   setNewFacEmail('');
+                  setNewFacPassword('');
                   await reloadAdminData();
-                  setToast(`Added faculty ${created.facultyCode ?? ''} (${selectedDept.name}) & created login (${email} / Initial password: ${DEFAULT_INITIAL_PASSWORD}).`);
+                  setToast(`Added faculty ${created.facultyCode ?? ''} (${selectedDept.name}) & created login (${email} / Password: ${customPassword || DEFAULT_INITIAL_PASSWORD}).`);
                 } catch (err) {
                   setToast(err instanceof Error ? err.message : 'Failed to create faculty.');
                 }
               }}
-              className="grid grid-cols-1 sm:grid-cols-5 gap-3"
+              className="grid grid-cols-1 sm:grid-cols-6 gap-3"
             >
-              <input value={newFacName} onChange={(e) => setNewFacName(e.target.value)} placeholder="Faculty Name" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
-              <input type="email" value={newFacEmail} onChange={(e) => setNewFacEmail(e.target.value)} placeholder="Institutional Email" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+              <input required value={newFacName} onChange={(e) => setNewFacName(e.target.value)} placeholder="Faculty Name" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+              <input required type="email" value={newFacEmail} onChange={(e) => setNewFacEmail(e.target.value)} placeholder="Institutional Email" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
               <input value={newFacDesig} onChange={(e) => setNewFacDesig(e.target.value)} placeholder="Designation" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+              <input type="password" minLength={6} value={newFacPassword} onChange={(e) => setNewFacPassword(e.target.value)} placeholder={`Password (${DEFAULT_INITIAL_PASSWORD})`} className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
               <select
                 value={newFacDeptId}
                 onChange={(e) => setNewFacDeptId(e.target.value)}
@@ -4548,20 +4633,31 @@ export default function AdminDashboardPage() {
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!newUserName.trim() || !newUserEmail.trim() || !newUserPassword) return;
+                if (newUserPassword.trim().length < 6) {
+                  setToast('Initial password must be at least 6 characters.');
+                  return;
+                }
+                if (newUserRole === 'STUDENT' && !newUserRollNo.trim()) {
+                  setToast('Roll number is required when creating a Student account.');
+                  return;
+                }
+                const cleanEmail = newUserEmail.trim().toLowerCase();
                 try {
                   await createAdminUserApi({
                     name: newUserName.trim(),
-                    email: newUserEmail.trim().toLowerCase(),
-                    password: newUserPassword,
+                    email: cleanEmail,
+                    password: newUserPassword.trim(),
                     role: newUserRole,
                     permissions: newUserPerms.split(',').map((p) => p.trim()).filter(Boolean),
+                    ...(newUserRole === 'STUDENT' ? { rollNumber: newUserRollNo.trim() } : {}),
                   });
                   setNewUserName('');
                   setNewUserEmail('');
                   setNewUserPassword('');
+                  setNewUserRollNo('');
                   setNewUserPerms('');
                   await reloadAdminData();
-                  setToast('Created user account in PostgreSQL.');
+                  setToast(`Created ${newUserRole} login & profile (${cleanEmail}) in PostgreSQL.`);
                 } catch (err) {
                   setToast(err instanceof Error ? err.message : 'Failed to create user.');
                 }
@@ -4570,7 +4666,7 @@ export default function AdminDashboardPage() {
             >
               <input required value={newUserName} onChange={(e) => setNewUserName(e.target.value)} placeholder="Full Name" className="rounded-lg border border-slate-300 px-3 py-2" />
               <input required type="email" value={newUserEmail} onChange={(e) => setNewUserEmail(e.target.value)} placeholder="Email" className="rounded-lg border border-slate-300 px-3 py-2" />
-              <input required type="password" value={newUserPassword} onChange={(e) => setNewUserPassword(e.target.value)} placeholder="Initial Password" className="rounded-lg border border-slate-300 px-3 py-2" />
+              <input required minLength={6} type="password" value={newUserPassword} onChange={(e) => setNewUserPassword(e.target.value)} placeholder="Initial Password (min 6)" className="rounded-lg border border-slate-300 px-3 py-2" />
               <select value={newUserRole} onChange={(e) => setNewUserRole(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                 <option value="STUDENT">STUDENT</option>
                 <option value="FACULTY">FACULTY</option>
@@ -4580,6 +4676,15 @@ export default function AdminDashboardPage() {
                   <option value="SUPER_ADMIN">SUPER_ADMIN</option>
                 )}
               </select>
+              {newUserRole === 'STUDENT' && (
+                <input
+                  required
+                  value={newUserRollNo}
+                  onChange={(e) => setNewUserRollNo(e.target.value)}
+                  placeholder="Roll Number *"
+                  className="rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                />
+              )}
               <input value={newUserPerms} onChange={(e) => setNewUserPerms(e.target.value)} placeholder="Permissions (comma-sep)" className="rounded-lg border border-slate-300 px-3 py-2" />
               <button type="submit" className="rounded-lg bg-[#0061F2] px-3 py-2 font-semibold text-white hover:bg-[#0052CC]">
                 + Create User

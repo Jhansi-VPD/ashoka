@@ -116,7 +116,7 @@ export class AuthService {
         user: {
           include: {
             student: { select: { id: true } },
-            faculty: { select: { id: true } },
+            faculty: { select: { id: true, isDepartmentHead: true, departmentId: true } },
           },
         },
       },
@@ -148,6 +148,8 @@ export class AuthService {
         permissions: stored.user.permissions,
         studentId: stored.user.student?.id ?? null,
         facultyId: stored.user.faculty?.id ?? null,
+        isDepartmentHead: stored.user.faculty?.isDepartmentHead ?? false,
+        departmentId: stored.user.faculty?.departmentId ?? null,
       },
     };
   }

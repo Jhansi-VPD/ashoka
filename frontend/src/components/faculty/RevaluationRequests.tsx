@@ -51,7 +51,10 @@ export function RevaluationRequests({ onToast }: { onToast: (msg: string) => voi
   }, [emailHint]);
 
   useEffect(() => {
-    void loadRevals();
+    const id = window.setTimeout(() => {
+      void loadRevals();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [loadRevals]);
 
   const diff = activeReq && revisedMarks !== '' ? Math.abs(Number(revisedMarks) - activeReq.originalMarks) : 0;

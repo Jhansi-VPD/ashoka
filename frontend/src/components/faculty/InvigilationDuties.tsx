@@ -81,7 +81,10 @@ export function InvigilationDuties({
   }, [emailHint]);
 
   useEffect(() => {
-    void loadDuties();
+    const id = window.setTimeout(() => {
+      void loadDuties();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [loadDuties]);
 
   const today = new Date().toISOString().slice(0, 10);

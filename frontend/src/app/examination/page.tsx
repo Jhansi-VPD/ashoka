@@ -46,7 +46,6 @@ import { useCms } from '@/context/CmsContext';
 import {
   approveExamCondonationApi,
   approveExamSeatingApi,
-  approveExamTimetableSlotsApi,
   approveStudentRequestAdminApi,
   bulkImportExamMarksApi,
   completeRevaluationAdminApi,
@@ -981,18 +980,6 @@ export default function ExaminationDashboardPage() {
       setToast(res.message ?? 'Draft timetable & seating plan generated in PostgreSQL.');
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'Failed to generate draft schedule.');
-    }
-  };
-
-  const handleApproveTimetable = async () => {
-    if (!exam) return;
-    try {
-      await approveExamTimetableSlotsApi(exam.id);
-      setDraftShortfalls((p) => ({ ...p, [exam.id]: [] }));
-      await loadExamPortalData();
-      setToast('Timetable approved and published to Student Dashboard.');
-    } catch (err) {
-      setToast(err instanceof Error ? err.message : 'Timetable approval blocked.');
     }
   };
 
@@ -2202,8 +2189,8 @@ export default function ExaminationDashboardPage() {
                 <button type="button" onClick={handleGenerateDraftSchedule} className="rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
                   Generate Draft Schedule (Timetable + Shifts + Seating)
                 </button>
-                <button type="button" onClick={handleApproveTimetable} className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
-                  Approve & Publish Timetable
+                <button type="button" onClick={() => setTab('exam-planning')} className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
+                  Submit for Admin Approval & Publish (Exam Planning)
                 </button>
               </div>
             }

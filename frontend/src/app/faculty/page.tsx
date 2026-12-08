@@ -58,13 +58,20 @@ import {
   createAttendanceSessionApi,
   createDocumentRequestApi,
   createTimetableChangeRequestApi,
+  editAttendanceRecordBeforeLockApi,
   evaluateAssignmentApi,
   evaluateInternshipApi,
   evaluateMajorProjectApi,
+  fetchBackendNotificationsApi,
   finalizeAssignmentEvaluationApi,
-  getStoredApiToken,
   getAssignmentSubmissionsApi,
+  getAttendanceRuleApi,
+  getFacultySubjectStudentsApi,
+  getMyFacultyAllocationsApi,
+  getMyFacultyProfileApi,
   getMyFacultyTimetableApi,
+  getStoredApiToken,
+  getSubjectIaComponentsApi,
   grantAssignmentExtensionApi,
   listAttendanceCorrectionsApi,
   listAttendanceSessionsApi,
@@ -73,6 +80,9 @@ import {
   listFacultyAssignmentsApi,
   listInternshipsAdminApi,
   listMajorProjectsAdminApi,
+  listTimetableChangeRequestsApi,
+  markBackendNotificationReadApi,
+  openProtectedFile,
   publishAssignmentApi,
   publishAssignmentEvaluationApi,
   reviewAttendanceCorrectionApi,
@@ -83,12 +93,10 @@ import {
   ASSIGNMENT_ALLOWED_FORMATS,
   downloadCsv,
   fileToBase64,
-  isNotificationVisibleToUser,
   normalizeAttendanceStatusLabel,
   parseAttendanceSpreadsheetFile,
-  uid,
 } from '@/lib/cmsUtils';
-import type { AssignmentItem, AttendanceRecordStatus } from '@/types/cms';
+import type { AttendanceRecordStatus } from '@/types/cms';
 
 const PERIODS = [
   'Period 1 (09:00 - 10:00)',
@@ -107,18 +115,25 @@ function toAttendanceStatusCode(status: AttendanceRecordStatus): string {
   return 'PRESENT';
 }
 
+function toUiAttendanceLabel(code: string): AttendanceRecordStatus {
+  const upper = code.toUpperCase();
+  if (upper === 'ABSENT') return 'Absent';
+  if (upper === 'LATE') return 'Late';
+  if (upper === 'ON_DUTY') return 'On Duty';
+  if (upper === 'MEDICAL_LEAVE') return 'Medical Leave';
+  if (upper === 'UNMARKED') return 'Unmarked';
+  return 'Present';
+}
+
+function toUiSessionStatus(code: string): 'Draft' | 'Submitted' | 'Locked' {
+  const upper = code.toUpperCase();
+  if (upper === 'LOCKED') return 'Locked';
+  if (upper === 'SUBMITTED') return 'Submitted';
+  return 'Draft';
+}
+
 export default function FacultyDashboardPage() {
-  const {
-    state,
-    currentUser,
-    updateState,
-    markNotificationRead,
-    publishAssignmentEvaluation,
-    addProjectMilestone,
-    addProjectReview,
-    evaluateMajorProject,
-    evaluateInternshipRecord,
-  } = useCms();
+  const { currentUser } = useCms();
   const [tab, setRawTab] = useState('overview');
   const [subjectsSub, setSubjectsSub] = useState<'subjects' | 'syllabus' | 'classes'>('subjects');
   const [attendanceSub, setAttendanceSub] = useState<'register' | 'history' | 'corrections'>('register');
@@ -166,7 +181,41 @@ export default function FacultyDashboardPage() {
       readStates?: Array<{ userId: string }>;
     }>;
   }
+
+  type FacultyProfileApi = Awaited<ReturnType<typeof getMyFacultyProfileApi>>;
+  type FacultyAllocationApi = Awaited<ReturnType<typeof getMyFacultyAllocationsApi>>[number];
+  type ScopedStudentApi = Awaited<ReturnType<typeof getFacultySubjectStudentsApi>>[number];
+  type AttendanceSessionApi = Awaited<ReturnType<typeof listAttendanceSessionsApi>>[number];
+  type AttendanceCorrectionApi = Awaited<ReturnType<typeof listAttendanceCorrectionsApi>>[number];
+  type FacultyAssignmentApi = Awaited<ReturnType<typeof listFacultyAssignmentsApi>>[number];
+  type AssignmentSubRowApi = Awaited<ReturnType<typeof getAssignmentSubmissionsApi>>[number];
+  type IaComponentApi = Awaited<ReturnType<typeof getSubjectIaComponentsApi>>[number];
+  type DocRequestApi = Awaited<ReturnType<typeof listDocumentRequestsApi>>[number];
+  type DocSubmissionApi = Awaited<ReturnType<typeof listDocumentSubmissionsApi>>[number];
+  type TimetableEntryApi = Awaited<ReturnType<typeof getMyFacultyTimetableApi>>[number];
+  type TimetableChangeReqApi = Awaited<ReturnType<typeof listTimetableChangeRequestsApi>>[number];
+  type Sem8ProjectApi = Awaited<ReturnType<typeof listMajorProjectsAdminApi>>[number];
+  type Sem8InternshipApi = Awaited<ReturnType<typeof listInternshipsAdminApi>>[number];
+  type BackendNotifApi = Awaited<ReturnType<typeof fetchBackendNotificationsApi>>[number];
+
   const [overviewSummary, setOverviewSummary] = useState<OverviewSummary | null>(null);
+  const [profileLoading, setProfileLoading] = useState(true);
+  const [faculty, setFaculty] = useState<FacultyProfileApi | null>(null);
+  const [myAllocations, setMyAllocations] = useState<FacultyAllocationApi[]>([]);
+  const [studentsByAllocKey, setStudentsByAllocKey] = useState<Record<string, ScopedStudentApi[]>>({});
+  const [attendanceSessions, setAttendanceSessions] = useState<AttendanceSessionApi[]>([]);
+  const [attendanceCorrections, setAttendanceCorrections] = useState<AttendanceCorrectionApi[]>([]);
+  const [editWindowHours, setEditWindowHours] = useState(48);
+  const [timetableEntries, setTimetableEntries] = useState<TimetableEntryApi[]>([]);
+  const [timetableChangeReqs, setTimetableChangeReqs] = useState<TimetableChangeReqApi[]>([]);
+  const [assignments, setAssignments] = useState<FacultyAssignmentApi[]>([]);
+  const [activeAsgnSubmissions, setActiveAsgnSubmissions] = useState<AssignmentSubRowApi[]>([]);
+  const [subjectIaComponents, setSubjectIaComponents] = useState<IaComponentApi[]>([]);
+  const [docRequests, setDocRequests] = useState<DocRequestApi[]>([]);
+  const [docSubmissions, setDocSubmissions] = useState<DocSubmissionApi[]>([]);
+  const [sem8Projects, setSem8Projects] = useState<Sem8ProjectApi[]>([]);
+  const [sem8Internships, setSem8Internships] = useState<Sem8InternshipApi[]>([]);
+  const [backendNotifs, setBackendNotifs] = useState<BackendNotifApi[]>([]);
 
   const setTab = useCallback((next: string) => {
     if (next === 'register' || next === 'history' || next === 'corrections') {
@@ -209,36 +258,6 @@ export default function FacultyDashboardPage() {
     }
   }, []);
 
-  const loadOverviewSummary = useCallback(async () => {
-    if (!currentUser?.email) return;
-    try {
-      const data = await apiRequest<OverviewSummary>('/faculty/overview-summary', { emailHint: currentUser.email });
-      setOverviewSummary(data);
-    } catch {
-      // Ignore if backend unavailable
-    }
-  }, [currentUser]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const param = new URLSearchParams(window.location.search).get('tab');
-    if (!param) return;
-    const id = window.setTimeout(() => setTab(param), 0);
-    return () => window.clearTimeout(id);
-  }, [setTab]);
-
-  useEffect(() => {
-    const id = window.setTimeout(() => {
-      void loadOverviewSummary();
-    }, 0);
-    const onAuthReady = () => void loadOverviewSummary();
-    window.addEventListener('ashoka-auth-ready', onAuthReady);
-    return () => {
-      window.clearTimeout(id);
-      window.removeEventListener('ashoka-auth-ready', onAuthReady);
-    };
-  }, [loadOverviewSummary]);
-
   const [toast, setToast] = useState<string | null>(null);
   const [renderNow, setRenderNow] = useState(0);
   React.useEffect(() => {
@@ -246,58 +265,11 @@ export default function FacultyDashboardPage() {
     return () => window.clearTimeout(id);
   }, []);
 
-  const [backendFaculty, setBackendFaculty] = useState<(typeof state.faculty)[number] | null>(null);
-
-  const stateFaculty = state.faculty.find(
-    (f) =>
-      f.id === currentUser?.refId ||
-      (currentUser?.email ? f.institutionalEmail.toLowerCase() === currentUser.email.toLowerCase() : false) ||
-      (currentUser?.name ? f.name.toLowerCase() === currentUser.name.toLowerCase() : false),
-  );
-  const faculty = stateFaculty ?? backendFaculty ?? undefined;
-
-  useEffect(() => {
-    if (stateFaculty || !currentUser || currentUser.role !== 'faculty') return;
-    let cancelled = false;
-    void apiRequest<{
-      id: string;
-      facultyCode: string;
-      name: string;
-      institutionalEmail: string;
-      mobile: string;
-      departmentId: string;
-      designation: string;
-      status: string;
-    }>('/faculty/me', { emailHint: currentUser.email })
-      .then((res) => {
-        if (!cancelled && res?.id) {
-          setBackendFaculty({
-            id: res.id,
-            facultyCode: res.facultyCode,
-            name: res.name,
-            institutionalEmail: res.institutionalEmail,
-            mobile: res.mobile,
-            departmentId: res.departmentId,
-            designation: res.designation,
-            status: res.status === 'Inactive' ? 'Inactive' : 'Active',
-          });
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [stateFaculty, currentUser]);
-  const myAllocations = state.facultyAllocations.filter(
-    (a) => a.facultyId === faculty?.id && a.status === 'Active'
-  );
-  const mySubjectIds = Array.from(new Set(myAllocations.map((a) => a.subjectId)));
-
-  // Attendance Register state
-  const [regSubjectId, setRegSubjectId] = useState(myAllocations[0]?.subjectId ?? '');
-  const [regBatchId, setRegBatchId] = useState(myAllocations[0]?.batchId ?? '');
+  // Register & form states
+  const [regSubjectId, setRegSubjectId] = useState('');
+  const [regBatchId, setRegBatchId] = useState('');
   const [regTimetableEntryId, setRegTimetableEntryId] = useState('');
-  const [regDate, setRegDate] = useState('2026-11-30');
+  const [regDate, setRegDate] = useState('');
   const [regPeriod, setRegPeriod] = useState(PERIODS[0]);
   const [regPeriodCount, setRegPeriodCount] = useState(1);
   const [marksMap, setMarksMap] = useState<Record<string, AttendanceRecordStatus>>({});
@@ -307,9 +279,7 @@ export default function FacultyDashboardPage() {
   const [detailSessionId, setDetailSessionId] = useState<string | null>(null);
 
   // Correction modal state
-  const [corrSessionId, setCorrSessionId] = useState(
-    state.attendanceSessions.find((s) => s.facultyId === faculty?.id)?.id ?? ''
-  );
+  const [corrSessionId, setCorrSessionId] = useState('');
   const [corrStudentId, setCorrStudentId] = useState('');
   const [corrNewStatus, setCorrNewStatus] = useState<Exclude<AttendanceRecordStatus, 'Unmarked'>>('Present');
 
@@ -324,16 +294,16 @@ export default function FacultyDashboardPage() {
   // Document request creation state
   const [docTitle, setDocTitle] = useState('');
   const [docDesc, setDocDesc] = useState('');
-  const [docSubjectId, setDocSubjectId] = useState(myAllocations[0]?.subjectId ?? '');
+  const [docSubjectId, setDocSubjectId] = useState('');
   const [docDeadline, setDocDeadline] = useState('2026-12-12');
   const [docFormats, setDocFormats] = useState('PDF');
   const [reviewRemarks, setReviewRemarks] = useState<Record<string, string>>({});
 
   // Profile mobile edit
-  const [facMobile, setFacMobile] = useState(faculty?.mobile ?? '');
+  const [facMobile, setFacMobile] = useState('');
 
   // Bulk attendance CSV/XLSX import
-  const [attCsvInput, setAttCsvInput] = useState('24CSE001,Present\n24CSE002,Absent\n24CSE003,On Duty\n24CSE004,Late');
+  const [attCsvInput, setAttCsvInput] = useState('Roll Number,Status\n');
   const [attImportPreview, setAttImportPreview] = useState<
     Array<{ row: number; roll: string; status?: Exclude<AttendanceRecordStatus, 'Unmarked'>; studentId?: string; valid: boolean; reason: string }> | null
   >(null);
@@ -351,61 +321,207 @@ export default function FacultyDashboardPage() {
   // Assignment Management state
   const [asgnTitle, setAsgnTitle] = useState('');
   const [asgnDesc, setAsgnDesc] = useState('');
-  const [asgnSubjectId, setAsgnSubjectId] = useState(myAllocations[0]?.subjectId ?? '');
-  const [asgnBatchId, setAsgnBatchId] = useState(myAllocations[0]?.batchId ?? '');
+  const [asgnSubjectId, setAsgnSubjectId] = useState('');
+  const [asgnBatchId, setAsgnBatchId] = useState('');
   const [asgnIaComponentId, setAsgnIaComponentId] = useState('');
   const [asgnMaxMarks, setAsgnMaxMarks] = useState(20);
   const [asgnDueDate, setAsgnDueDate] = useState('2026-12-10');
   const [asgnMaxMb, setAsgnMaxMb] = useState(10);
+  const [asgnAllowResubmit, setAsgnAllowResubmit] = useState(true);
+  const [asgnAllowLate, setAsgnAllowLate] = useState(true);
   const [asgnAttachment, setAsgnAttachment] = useState<File | null>(null);
   const [asgnAssignAll, setAsgnAssignAll] = useState(true);
   const [asgnSelectedStudents, setAsgnSelectedStudents] = useState<string[]>([]);
-  const [activeAsgnId, setActiveAsgnId] = useState<string>((state.assignments ?? [])[0]?.id ?? '');
+  const [activeAsgnId, setActiveAsgnId] = useState<string>('');
   const [extStudentId, setExtStudentId] = useState('');
   const [extDate, setExtDate] = useState('2026-12-14');
   const [extReason, setExtReason] = useState('');
   const [gradeInputs, setGradeInputs] = useState<Record<string, { marks: string; feedback: string }>>({});
 
-  const registerStudents = useMemo(
-    () =>
-      state.students.filter(
-        (s) =>
-          s.status === 'Active' &&
-          s.batchId === regBatchId &&
-          s.enrolledSubjectIds.includes(regSubjectId)
-      ),
-    [state.students, regBatchId, regSubjectId]
+  const loadFacultyWorkspace = useCallback(async () => {
+    if (!currentUser?.email || currentUser.role !== 'faculty' || !getStoredApiToken()) {
+      setProfileLoading(false);
+      return;
+    }
+    try {
+      const [
+        profile,
+        allocs,
+        sessions,
+        corrections,
+        rule,
+        timetable,
+        ttReqs,
+        facAssignments,
+        dReqs,
+        dSubs,
+        projects,
+        internships,
+        notifs,
+        summary,
+      ] = await Promise.all([
+        getMyFacultyProfileApi(),
+        getMyFacultyAllocationsApi().catch(() => [] as FacultyAllocationApi[]),
+        listAttendanceSessionsApi().catch(() => [] as AttendanceSessionApi[]),
+        listAttendanceCorrectionsApi().catch(() => [] as AttendanceCorrectionApi[]),
+        getAttendanceRuleApi().catch(() => null),
+        getMyFacultyTimetableApi().catch(() => [] as TimetableEntryApi[]),
+        listTimetableChangeRequestsApi().catch(() => [] as TimetableChangeReqApi[]),
+        listFacultyAssignmentsApi().catch(() => [] as FacultyAssignmentApi[]),
+        listDocumentRequestsApi().catch(() => [] as DocRequestApi[]),
+        listDocumentSubmissionsApi().catch(() => [] as DocSubmissionApi[]),
+        listMajorProjectsAdminApi().catch(() => [] as Sem8ProjectApi[]),
+        listInternshipsAdminApi().catch(() => [] as Sem8InternshipApi[]),
+        fetchBackendNotificationsApi().catch(() => [] as BackendNotifApi[]),
+        apiRequest<OverviewSummary>('/faculty/overview-summary', { emailHint: currentUser.email }).catch(() => null),
+      ]);
+
+      setFaculty(profile);
+      setFacMobile((prev) => prev || profile.mobile || '');
+      setMyAllocations(allocs);
+      setAttendanceSessions(sessions);
+      setAttendanceCorrections(corrections);
+      if (rule?.correctionWindowHours) setEditWindowHours(rule.correctionWindowHours);
+      setTimetableEntries(Array.isArray(timetable) ? timetable : []);
+      setTimetableChangeReqs(ttReqs);
+      setAssignments(facAssignments);
+      setDocRequests(dReqs);
+      setDocSubmissions(dSubs);
+      setSem8Projects(projects);
+      setSem8Internships(internships);
+      setBackendNotifs(notifs);
+      if (summary) setOverviewSummary(summary);
+
+      if (allocs[0]) {
+        setRegSubjectId((p) => p || allocs[0].subjectId);
+        setRegBatchId((p) => p || allocs[0].batchId);
+        setAsgnSubjectId((p) => p || allocs[0].subjectId);
+        setAsgnBatchId((p) => p || allocs[0].batchId);
+        setDocSubjectId((p) => p || allocs[0].subjectId);
+      }
+      if (facAssignments[0]) {
+        setActiveAsgnId((p) => (p && facAssignments.some((a) => a.id === p) ? p : facAssignments[0].id));
+      }
+      if (sessions.find((s) => toUiSessionStatus(s.status) === 'Submitted')) {
+        setCorrSessionId((p) => p || sessions.find((s) => toUiSessionStatus(s.status) === 'Submitted')!.id);
+      }
+
+      const rosterPairs = await Promise.all(
+        allocs.map(async (a) => {
+          try {
+            const list = await getFacultySubjectStudentsApi(a.subjectId, a.batchId);
+            return [`${a.subjectId}:${a.batchId}`, list] as const;
+          } catch {
+            return [`${a.subjectId}:${a.batchId}`, [] as ScopedStudentApi[]] as const;
+          }
+        })
+      );
+      setStudentsByAllocKey(Object.fromEntries(rosterPairs));
+    } catch {
+      setFaculty(null);
+    } finally {
+      setProfileLoading(false);
+    }
+  }, [currentUser]);
+
+  const loadOverviewSummary = loadFacultyWorkspace;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const param = new URLSearchParams(window.location.search).get('tab');
+    if (!param) return;
+    const id = window.setTimeout(() => setTab(param), 0);
+    return () => window.clearTimeout(id);
+  }, [setTab]);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => setRegDate(new Date().toISOString().slice(0, 10)), 0);
+    return () => window.clearTimeout(id);
+  }, []);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      void loadFacultyWorkspace();
+    }, 0);
+    const onAuthReady = () => void loadFacultyWorkspace();
+    window.addEventListener('ashoka-auth-ready', onAuthReady);
+    return () => {
+      window.clearTimeout(id);
+      window.removeEventListener('ashoka-auth-ready', onAuthReady);
+    };
+  }, [loadFacultyWorkspace]);
+
+  const effectiveAsgnSubjectId = asgnSubjectId || myAllocations[0]?.subjectId || '';
+  useEffect(() => {
+    if (!effectiveAsgnSubjectId || !getStoredApiToken()) return;
+    const semId = myAllocations.find((a) => a.subjectId === effectiveAsgnSubjectId)?.semesterId;
+    let cancelled = false;
+    const id = window.setTimeout(() => {
+      void getSubjectIaComponentsApi(effectiveAsgnSubjectId, semId)
+        .then((comps) => {
+          if (!cancelled) setSubjectIaComponents(comps);
+        })
+        .catch(() => {
+          if (!cancelled) setSubjectIaComponents([]);
+        });
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(id);
+    };
+  }, [effectiveAsgnSubjectId, myAllocations]);
+
+  const effectiveActiveAsgnId = activeAsgnId || assignments[0]?.id || '';
+  const refreshActiveAsgnSubmissions = useCallback(async (asgnId: string) => {
+    if (!asgnId || !getStoredApiToken()) return;
+    try {
+      const rows = await getAssignmentSubmissionsApi(asgnId);
+      setActiveAsgnSubmissions(rows);
+    } catch {
+      setActiveAsgnSubmissions([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!effectiveActiveAsgnId) return;
+    const id = window.setTimeout(() => {
+      void refreshActiveAsgnSubmissions(effectiveActiveAsgnId);
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [effectiveActiveAsgnId, refreshActiveAsgnSubmissions]);
+
+  const mySubjectIds = useMemo(
+    () => Array.from(new Set(myAllocations.map((a) => a.subjectId))),
+    [myAllocations]
   );
 
-  const myNotifs = useMemo(
-    () =>
-      faculty
-        ? state.notifications.filter((n) =>
-            isNotificationVisibleToUser(n, {
-              role: 'faculty',
-              currentUserRefId: currentUser?.refId,
-              faculty,
-              facultyAllocations: state.facultyAllocations,
-              branches: state.branches,
-            }),
-          )
-        : [],
-    [state.notifications, currentUser?.refId, faculty, state.facultyAllocations, state.branches],
+  const registerStudents = useMemo(
+    () => studentsByAllocKey[`${regSubjectId}:${regBatchId}`] ?? [],
+    [studentsByAllocKey, regSubjectId, regBatchId]
   );
+
   const mergedNotifs = useMemo(() => {
-    const backendItems = (overviewSummary?.notifications ?? []).map((n) => ({
+    return backendNotifs.map((n) => ({
       id: n.id,
       title: n.title,
       message: n.message,
-      type: (n.type === 'EXAM' ? 'Exam' : n.type === 'ATTENDANCE' ? 'Attendance' : 'General') as 'Exam' | 'Fee' | 'Attendance' | 'Document' | 'General',
+      type: (n.type === 'EXAM' ? 'Exam' : n.type === 'ATTENDANCE' ? 'Attendance' : n.type === 'FEE' ? 'Fee' : n.type === 'DOCUMENT' ? 'Document' : 'General') as 'Exam' | 'Fee' | 'Attendance' | 'Document' | 'General',
       targetRoles: ['faculty'] as const,
       createdBy: n.createdBy,
-      createdAt: n.createdAt,
-      readBy: n.readStates?.length ? [currentUser?.id ?? ''] : [],
+      createdAt: String(n.createdAt).slice(0, 16).replace('T', ' '),
+      readBy: n.read ? [currentUser?.id ?? ''] : [],
     }));
-    const seenIds = new Set(backendItems.map((x) => x.id));
-    return [...backendItems, ...myNotifs.filter((m) => !seenIds.has(m.id))];
-  }, [overviewSummary?.notifications, myNotifs, currentUser?.id]);
+  }, [backendNotifs, currentUser?.id]);
+
+  if (profileLoading) {
+    return (
+      <DashboardShell role="faculty" navItems={[]} activeTab={tab} onSelectTab={setTab}>
+        <div className="rounded-xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
+          Loading Faculty portal from PostgreSQL...
+        </div>
+      </DashboardShell>
+    );
+  }
 
   if (!faculty) {
     return (
@@ -418,23 +534,8 @@ export default function FacultyDashboardPage() {
     );
   }
 
-  const mySessions = state.attendanceSessions.filter((s) => s.facultyId === faculty.id);
-  const myCorrections = state.attendanceCorrections.filter(
-    (c) => mySubjectIds.includes(c.subjectId) || c.requestedBy === faculty.name
-  );
-  const pendingSubs = state.documentSubmissions.filter((sub) => {
-    const req = state.documentRequests.find((r) => r.id === sub.requestId);
-    return req && (!req.subjectId || mySubjectIds.includes(req.subjectId)) && sub.status === 'Submitted';
-  });
-  const unreadCount = myNotifs.filter((n) => !(n.readBy ?? []).includes(currentUser?.id ?? '')).length;
-
-  const mySupervisedProjects = (state.majorProjects ?? []).filter((p) =>
-    (state.projectSupervisors ?? []).some((ps) => ps.majorProjectId === p.id && ps.facultyId === faculty.id && ps.isActive)
-  );
-  const mySupervisedInternships = (state.internshipRecords ?? []).filter((r) =>
-    (state.internshipSupervisors ?? []).some((isup) => isup.internshipRecordId === r.id && isup.facultyId === faculty.id && isup.isActive)
-  );
-  const myElectiveOptions = (state.electiveOptions ?? []).filter((o) => o.facultyId === faculty.id && o.isActive);
+  const pendingSubs = docSubmissions.filter((sub) => sub.status === 'SUBMITTED');
+  const unreadCount = backendNotifs.filter((n) => !n.read).length;
 
   const totalNotifBadge = unreadCount + (overviewSummary?.badges.openQueries ?? 0);
   const totalMarksBadge =
@@ -446,8 +547,8 @@ export default function FacultyDashboardPage() {
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
     { id: 'schedule', label: 'My Teaching Timetable', icon: <Calendar className="h-4 w-4" /> },
     { id: 'subjects', label: 'Subjects & Syllabus', icon: <BookOpen className="h-4 w-4" /> },
-    { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" />, badge: myCorrections.filter((c) => c.status === 'Pending').length },
-    { id: 'assessments', label: 'Assessments', icon: <FileText className="h-4 w-4" />, badge: pendingSubs.length + mySupervisedProjects.length + mySupervisedInternships.length },
+    { id: 'attendance', label: 'Attendance', icon: <ClipboardCheck className="h-4 w-4" />, badge: attendanceCorrections.filter((c) => c.status === 'PENDING').length },
+    { id: 'assessments', label: 'Assessments', icon: <FileText className="h-4 w-4" />, badge: pendingSubs.length + sem8Projects.length + sem8Internships.length },
     { id: 'marks', label: 'Marks & Examiner Submission', icon: <FileSpreadsheet className="h-4 w-4" />, badge: totalMarksBadge },
     { id: 'duties', label: 'Exam Duties & Seating', icon: <ShieldCheck className="h-4 w-4" />, badge: overviewSummary?.badges.dutiesAwaitingResponse ?? 0 },
     { id: 'analytics', label: 'Analytics & Reports', icon: <BarChart3 className="h-4 w-4" /> },
@@ -456,9 +557,7 @@ export default function FacultyDashboardPage() {
   ];
 
   const handleLoadOrResetRegister = (subjectId: string, batchId: string) => {
-    const enrolled = state.students.filter(
-      (s) => s.status === 'Active' && s.batchId === batchId && s.enrolledSubjectIds.includes(subjectId)
-    );
+    const enrolled = studentsByAllocKey[`${subjectId}:${batchId}`] ?? [];
     const initial: Record<string, AttendanceRecordStatus> = {};
     enrolled.forEach((s) => {
       initial[s.id] = 'Present';
@@ -479,14 +578,14 @@ export default function FacultyDashboardPage() {
       return;
     }
 
-    const existingSession = state.attendanceSessions.find(
+    const existingSession = attendanceSessions.find(
       (s) =>
         s.subjectId === regSubjectId &&
         s.batchId === regBatchId &&
-        s.date === regDate &&
+        s.date.slice(0, 10) === regDate &&
         s.period === regPeriod
     );
-    if (existingSession?.status === 'Locked') {
+    if (existingSession && toUiSessionStatus(existingSession.status) === 'Locked') {
       setToast('Locked by Admin: This session is locked and cannot be edited directly. Submit a Correction Request.');
       return;
     }
@@ -504,15 +603,12 @@ export default function FacultyDashboardPage() {
       }
     }
 
-    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-    const subName = state.subjects.find((s) => s.id === regSubjectId)?.code ?? regSubjectId;
     if (!getStoredApiToken()) {
       setToast('Backend session required. Please sign in again.');
       return;
     }
-    let persistedSessionId: string | undefined;
     try {
-      const saved = await createAttendanceSessionApi({
+      await createAttendanceSessionApi({
         subjectId: regSubjectId,
         batchId: regBatchId,
         timetableEntryId: regTimetableEntryId || undefined,
@@ -525,64 +621,15 @@ export default function FacultyDashboardPage() {
           status: toAttendanceStatusCode(status),
         })),
       });
-      persistedSessionId = saved.id;
+      await loadFacultyWorkspace();
+      setToast(
+        mode === 'Submitted'
+          ? 'Attendance submitted! Editable until Admin locks the session. Synced to Student & Eligibility.'
+          : 'Attendance saved as draft.'
+      );
     } catch (error) {
       setToast(error instanceof Error ? error.message : 'Unable to save attendance to the backend.');
-      return;
     }
-
-    const directEditDiffs =
-      existingSession?.status === 'Submitted'
-        ? Object.entries(finalRecords)
-            .filter(([sid, st]) => existingSession.records[sid] && existingSession.records[sid] !== st)
-            .map(([sid, st]) => ({
-              studentId: sid,
-              oldStatus: existingSession.records[sid],
-              newStatus: st,
-              changedBy: faculty.name,
-              changedAt: ts,
-              reason: 'Direct edit before Admin lock',
-            }))
-        : [];
-
-    updateState((prev) => ({
-      ...prev,
-      attendanceSessions: [
-        {
-          id: persistedSessionId ?? existingSession?.id ?? uid('att'),
-          facultyId: faculty.id,
-          subjectId: regSubjectId,
-          batchId: regBatchId,
-          timetableEntryId: regTimetableEntryId || existingSession?.timetableEntryId,
-          date: regDate,
-          period: regPeriod,
-          periodCount: Math.max(1, Number(regPeriodCount) || 1),
-          status: mode,
-          submittedAt: mode === 'Submitted' ? existingSession?.submittedAt ?? ts : undefined,
-          records: finalRecords,
-          recordHistory: [...(existingSession?.recordHistory ?? []), ...directEditDiffs],
-        },
-        ...prev.attendanceSessions.filter((s) => s.id !== existingSession?.id),
-      ],
-      auditLogs: [
-        {
-          id: uid('aud'),
-          actor: faculty.name,
-          role: 'faculty',
-          action: existingSession?.status === 'Submitted' ? 'EDIT_SUBMITTED_BEFORE_LOCK' : mode === 'Submitted' ? 'SUBMIT_ATTENDANCE' : 'SAVE_ATTENDANCE_DRAFT',
-          module: 'Attendance',
-          details: `${subName} · ${regDate} · ${regPeriod} (${regPeriodCount} period(s), ${registerStudents.length} students)`,
-          timestamp: ts,
-        },
-        ...prev.auditLogs,
-      ],
-    }));
-
-    setToast(
-      mode === 'Submitted'
-        ? 'Attendance submitted! Editable until Admin locks the session. Synced to Student & Eligibility.'
-        : 'Attendance saved as draft.'
-    );
   };
 
   const validateImportRows = (rawRows: Array<{ rollNumber: string; status: string }>) => {
@@ -636,10 +683,10 @@ export default function FacultyDashboardPage() {
       setToast('No valid attendance rows to import.');
       return;
     }
-    const existingSession = state.attendanceSessions.find(
-      (s) => s.subjectId === regSubjectId && s.batchId === regBatchId && s.date === regDate && s.period === regPeriod
+    const existingSession = attendanceSessions.find(
+      (s) => s.subjectId === regSubjectId && s.batchId === regBatchId && s.date.slice(0, 10) === regDate && s.period === regPeriod
     );
-    if (existingSession?.status === 'Locked') {
+    if (existingSession && toUiSessionStatus(existingSession.status) === 'Locked') {
       setToast('Import blocked: Session is locked by Admin.');
       return;
     }
@@ -653,135 +700,58 @@ export default function FacultyDashboardPage() {
     setToast(`Loaded ${valid.length} valid attendance row(s) into register. Review & click Submit Attendance.`);
   };
 
-  const handleEditRecordInRoster = async (sessionId: string, studentId: string, newStatus: Exclude<AttendanceRecordStatus, 'Unmarked'>) => {
-    const sess = state.attendanceSessions.find((x) => x.id === sessionId);
+  const handleEditRecordInRoster = async (sessionId: string, recordId: string, newStatus: Exclude<AttendanceRecordStatus, 'Unmarked'>) => {
+    const sess = attendanceSessions.find((x) => x.id === sessionId);
     if (!sess) return;
-    if (sess.status === 'Locked') {
+    if (toUiSessionStatus(sess.status) === 'Locked') {
       setToast('Locked by Admin: Cannot edit directly.');
       return;
     }
-    const oldStatus = sess.records[studentId];
-    if (oldStatus === newStatus) return;
-    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
     if (!getStoredApiToken()) {
       setToast('Backend session required. Please sign in again.');
       return;
     }
     try {
-      await createAttendanceSessionApi({
-        subjectId: sess.subjectId,
-        batchId: sess.batchId,
-        timetableEntryId: sess.timetableEntryId,
-        date: sess.date,
-        period: sess.period,
-        periodCount: sess.periodCount,
-        status: sess.status === 'Submitted' ? 'SUBMITTED' : 'DRAFT',
-        records: Object.entries({ ...sess.records, [studentId]: newStatus }).map(([recordStudentId, status]) => ({
-          studentId: recordStudentId,
-          status: toAttendanceStatusCode(status),
-        })),
-      });
+      await editAttendanceRecordBeforeLockApi(
+        sessionId,
+        recordId,
+        toAttendanceStatusCode(newStatus),
+        'Direct edit before Admin lock',
+      );
+      await loadFacultyWorkspace();
+      setToast(`Updated status to ${newStatus} in PostgreSQL.`);
     } catch (error) {
       setToast(error instanceof Error ? error.message : 'Unable to update attendance in the backend.');
-      return;
     }
-    updateState((prev) => ({
-      ...prev,
-      attendanceSessions: prev.attendanceSessions.map((s) =>
-        s.id === sessionId
-          ? {
-              ...s,
-              records: { ...s.records, [studentId]: newStatus },
-              recordHistory: [
-                ...(s.recordHistory ?? []),
-                {
-                  studentId,
-                  oldStatus,
-                  newStatus,
-                  changedBy: faculty.name,
-                  changedAt: ts,
-                  reason: 'Direct edit before Admin lock',
-                },
-              ],
-            }
-          : s
-      ),
-      auditLogs: [
-        {
-          id: uid('aud'),
-          actor: faculty.name,
-          role: 'faculty',
-          action: 'EDIT_ATTENDANCE_BEFORE_LOCK',
-          module: 'Attendance',
-          details: `Session ${sess.date} (${sess.period}): ${oldStatus} -> ${newStatus}`,
-          timestamp: ts,
-        },
-        ...prev.auditLogs,
-      ],
-    }));
-    setToast(`Updated status (${oldStatus} → ${newStatus}) and recorded audit history.`);
   };
 
   const handleFacultyReviewCorrection = async (corrId: string, decision: 'Approved' | 'Rejected') => {
-    const corr = state.attendanceCorrections.find((c) => c.id === corrId);
-    if (!corr) return;
     if (!getStoredApiToken()) {
       setToast('Backend session required. Please sign in again.');
       return;
     }
     try {
-      const backendCorrections = await listAttendanceCorrectionsApi();
-      let backendCorrection = backendCorrections.find((item) => item.id === corrId);
-      if (!backendCorrection) {
-        const localSession = state.attendanceSessions.find((session) => session.id === corr.sessionId);
-        if (localSession) {
-          const backendSessions = await listAttendanceSessionsApi(localSession.subjectId, localSession.batchId);
-          const backendSession = backendSessions.find(
-            (session) => session.date.slice(0, 10) === localSession.date.slice(0, 10) && session.period === localSession.period,
-          );
-          backendCorrection = backendCorrections.find(
-            (item) =>
-              item.sessionId === backendSession?.id &&
-              item.studentId === corr.studentId &&
-              item.correctedStatus === toAttendanceStatusCode(corr.correctedStatus) &&
-              item.reason === corr.reason,
-          );
-        }
-      }
-      if (!backendCorrection) throw new Error('Correction request is not available in the backend.');
-      await reviewAttendanceCorrectionApi(backendCorrection.id, decision === 'Approved' ? 'APPROVED' : 'REJECTED');
+      await reviewAttendanceCorrectionApi(corrId, decision === 'Approved' ? 'APPROVED' : 'REJECTED');
+      await loadFacultyWorkspace();
+      setToast(`Faculty correction ${decision.toLowerCase()} in PostgreSQL.`);
     } catch (error) {
       setToast(error instanceof Error ? error.message : 'Unable to review correction in the backend.');
-      return;
     }
-    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-    updateState((prev) => ({
-      ...prev,
-      attendanceCorrections: prev.attendanceCorrections.map((c) =>
-        c.id === corrId ? { ...c, status: decision, reviewedBy: faculty.name, reviewedAt: ts } : c
-      ),
-      attendanceSessions:
-        decision === 'Approved'
-          ? prev.attendanceSessions.map((s) =>
-              s.id === corr.sessionId ? { ...s, records: { ...s.records, [corr.studentId]: corr.correctedStatus } } : s
-            )
-          : prev.attendanceSessions,
-    }));
-    setToast(`Faculty correction ${decision.toLowerCase()} within edit window.`);
   };
 
   const handleSubmitCorrection = async (e: React.FormEvent) => {
     e.preventDefault();
-    const session = state.attendanceSessions.find((s) => s.id === corrSessionId);
+    const session = attendanceSessions.find((s) => s.id === corrSessionId);
     if (!session) {
       setToast('Select a valid submitted session.');
       return;
     }
-    const orig = session.records[corrStudentId];
-    if (!orig || orig === 'Unmarked') {
+    const rec = session.records.find((r) => r.studentId === corrStudentId);
+    if (!rec) {
       setToast('Selected student has no submitted record in this session.');
       return;
     }
+    const orig = toUiAttendanceLabel(rec.status);
     if (orig === corrNewStatus) {
       setToast('New status matches existing status.');
       return;
@@ -790,79 +760,23 @@ export default function FacultyDashboardPage() {
       setToast('Please enter a reason for this attendance correction.');
       return;
     }
-
-    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-    const direct = state.settings.facultyDirectCorrection;
     if (!getStoredApiToken()) {
       setToast('Backend session required. Please sign in again.');
       return;
     }
-    let correctionId = uid('corr');
     try {
-      const backendSessions = await listAttendanceSessionsApi(session.subjectId, session.batchId);
-      const backendSession = backendSessions.find(
-        (item) => item.date.slice(0, 10) === session.date.slice(0, 10) && item.period === session.period,
-      );
-      if (!backendSession) throw new Error('Attendance session is not available in the backend.');
-      const created = await createAttendanceCorrectionApi({
-        sessionId: backendSession.id,
+      await createAttendanceCorrectionApi({
+        sessionId: session.id,
         studentId: corrStudentId,
         correctedStatus: toAttendanceStatusCode(corrNewStatus),
         reason: corrReason.trim(),
       });
-      correctionId = created.id;
+      setCorrReason('');
+      await loadFacultyWorkspace();
+      setToast('Correction request submitted and synced to PostgreSQL.');
     } catch (error) {
       setToast(error instanceof Error ? error.message : 'Unable to submit correction to the backend.');
-      return;
     }
-
-    updateState((prev) => ({
-      ...prev,
-      attendanceSessions: direct
-        ? prev.attendanceSessions.map((s) =>
-            s.id === session.id
-              ? { ...s, records: { ...s.records, [corrStudentId]: corrNewStatus } }
-              : s
-          )
-        : prev.attendanceSessions,
-      attendanceCorrections: [
-        {
-          id: correctionId,
-          sessionId: session.id,
-          studentId: corrStudentId,
-          subjectId: session.subjectId,
-          originalStatus: orig,
-          correctedStatus: corrNewStatus,
-          reason: corrReason.trim(),
-          requestedBy: faculty.name,
-          requestedAt: ts,
-          status: direct ? 'Approved' : 'Pending',
-          reviewedBy: direct ? faculty.name : undefined,
-          reviewedAt: direct ? ts : undefined,
-        },
-        ...prev.attendanceCorrections,
-      ],
-      notifications: [
-        {
-          id: uid('notif'),
-          title: direct ? 'Attendance Correction Applied' : 'New Attendance Correction Request',
-          message: `${faculty.name} requested ${orig} → ${corrNewStatus} for session ${session.date}.`,
-          type: 'Attendance',
-          targetRoles: ['admin', 'faculty'],
-          createdBy: faculty.name,
-          createdAt: ts,
-          readBy: [],
-        },
-        ...prev.notifications,
-      ],
-    }));
-
-    setCorrReason('');
-    setToast(
-      direct
-        ? 'Direct correction applied per institutional policy.'
-        : 'Correction request sent to Admin Attendance Monitoring for approval.'
-    );
   };
 
   const handleCreateDocRequest = async (e: React.FormEvent) => {
@@ -871,15 +785,13 @@ export default function FacultyDashboardPage() {
       setToast('Enter a title for the document request.');
       return;
     }
-    const alloc = myAllocations.find((a) => a.subjectId === docSubjectId);
-    const ts = new Date().toISOString().slice(0, 10);
+    const alloc = myAllocations.find((a) => a.subjectId === docSubjectId) ?? myAllocations[0];
     if (!getStoredApiToken()) {
       setToast('Backend session required. Please sign in again.');
       return;
     }
-    let requestId = uid('dreq');
     try {
-      const created = await createDocumentRequestApi({
+      await createDocumentRequestApi({
         title: docTitle.trim(),
         description: docDesc.trim() || 'Academic submission requested by faculty.',
         category: 'Academic Assignment',
@@ -889,46 +801,13 @@ export default function FacultyDashboardPage() {
         allowedFormats: docFormats,
         maxSizeMb: 5,
       });
-      requestId = created.id;
+      setDocTitle('');
+      setDocDesc('');
+      await loadFacultyWorkspace();
+      setToast('Document request published to Student Dashboard.');
     } catch (error) {
       setToast(error instanceof Error ? error.message : 'Unable to create document request in the backend.');
-      return;
     }
-    updateState((prev) => ({
-      ...prev,
-      documentRequests: [
-        {
-          id: requestId,
-          title: docTitle.trim(),
-          description: docDesc.trim() || 'Academic submission requested by faculty.',
-          category: 'Academic Assignment',
-          subjectId: docSubjectId,
-          targetBatchId: alloc?.batchId,
-          deadline: docDeadline,
-          allowedFormats: docFormats,
-          maxSizeMb: 5,
-          createdBy: faculty.name,
-          createdAt: ts,
-        },
-        ...prev.documentRequests,
-      ],
-      notifications: [
-        {
-          id: uid('notif'),
-          title: `New Document Request: ${docTitle.trim()}`,
-          message: `${faculty.name} requested submission by ${docDeadline}.`,
-          type: 'Document',
-          targetRoles: ['student'],
-          createdBy: faculty.name,
-          createdAt: ts,
-          readBy: [],
-        },
-        ...prev.notifications,
-      ],
-    }));
-    setDocTitle('');
-    setDocDesc('');
-    setToast('Document request published to Student Dashboard.');
   };
 
   const handleReviewSubmission = async (subId: string, decision: 'Approved' | 'Rejected') => {
@@ -938,62 +817,17 @@ export default function FacultyDashboardPage() {
       return;
     }
     try {
-      const submission = state.documentSubmissions.find((item) => item.id === subId);
-      const localRequest = state.documentRequests.find((item) => item.id === submission?.requestId);
-      if (!submission || !localRequest) throw new Error('Document submission is no longer available.');
-      const [backendRequests, backendSubmissions] = await Promise.all([
-        listDocumentRequestsApi(),
-        listDocumentSubmissionsApi(),
-      ]);
-      const backendRequest = backendRequests.find(
-        (item) =>
-          item.id === localRequest.id ||
-          (item.title === localRequest.title &&
-          item.category === localRequest.category &&
-            item.subjectId === localRequest.subjectId &&
-          item.targetBatchId === localRequest.targetBatchId &&
-          item.deadline.slice(0, 10) === localRequest.deadline.slice(0, 10)),
-      );
-      const backendSubmission = backendSubmissions.find(
-        (item) =>
-          (item.id === subId ||
-            (backendRequest?.id === item.requestId && item.fileName === submission.fileName)) &&
-          item.studentId === submission.studentId,
-      );
-      if (!backendSubmission) throw new Error('Document submission is not available in the backend.');
-      await reviewDocumentSubmissionApi(backendSubmission.id, {
+      await reviewDocumentSubmissionApi(subId, {
         status: decision === 'Approved' ? 'APPROVED' : 'REJECTED',
         remarks: remarks || (decision === 'Approved' ? 'Verified' : 'Please resubmit'),
         allowResubmit: decision === 'Rejected',
       });
+      await loadFacultyWorkspace();
+      setToast(`Submission marked as ${decision}.`);
     } catch (error) {
       setToast(error instanceof Error ? error.message : 'Unable to review submission in the backend.');
-      return;
     }
-    updateState((prev) => ({
-      ...prev,
-      documentSubmissions: prev.documentSubmissions.map((s) =>
-        s.id === subId ? { ...s, status: decision, remarks: remarks || (decision === 'Approved' ? 'Verified' : 'Please resubmit') } : s
-      ),
-    }));
-    setToast(`Submission marked as ${decision}.`);
   };
-
-  const resolveBackendAssignmentId = async (assignment: AssignmentItem): Promise<string> => {
-    const assignments = await listFacultyAssignmentsApi();
-    const backendAssignment = assignments.find(
-      (item) =>
-        item.id === assignment.id ||
-        (item.title === assignment.title &&
-          item.subjectId === assignment.subjectId &&
-          item.batchId === assignment.batchId &&
-          item.dueDate.slice(0, 10) === assignment.dueDate.slice(0, 10)),
-    );
-    if (!backendAssignment) throw new Error('Assignment is not available in the backend.');
-    return backendAssignment.id;
-  };
-
-  const dept = state.departments.find((d) => d.id === faculty.departmentId);
 
   return (
     <DashboardShell role="faculty" navItems={navItems} activeTab={tab} onSelectTab={setTab}>
@@ -1021,11 +855,11 @@ export default function FacultyDashboardPage() {
             <StatCard
               tag="Attendance"
               label="Submitted Sessions"
-              value={mySessions.filter((s) => s.status === 'Submitted').length}
+              value={attendanceSessions.filter((s) => toUiSessionStatus(s.status) !== 'Draft').length}
               subtext="Synced to Student & Eligibility"
               progress={
-                mySessions.length > 0
-                  ? Math.round((mySessions.filter((s) => s.status === 'Submitted').length / mySessions.length) * 100)
+                attendanceSessions.length > 0
+                  ? Math.round((attendanceSessions.filter((s) => toUiSessionStatus(s.status) !== 'Draft').length / attendanceSessions.length) * 100)
                   : 100
               }
               icon={<ClipboardCheck className="h-5 w-5" />}
@@ -1035,11 +869,11 @@ export default function FacultyDashboardPage() {
             <StatCard
               tag="Corrections"
               label="Pending Correction Requests"
-              value={myCorrections.filter((c) => c.status === 'Pending').length}
-              subtext={`${myCorrections.length} total correction logs`}
+              value={attendanceCorrections.filter((c) => c.status === 'PENDING').length}
+              subtext={`${attendanceCorrections.length} total correction logs`}
               progress={
-                myCorrections.length > 0
-                  ? Math.round((myCorrections.filter((c) => c.status !== 'Pending').length / myCorrections.length) * 100)
+                attendanceCorrections.length > 0
+                  ? Math.round((attendanceCorrections.filter((c) => c.status !== 'PENDING').length / attendanceCorrections.length) * 100)
                   : 100
               }
               icon={<FileEdit className="h-5 w-5" />}
@@ -1080,8 +914,8 @@ export default function FacultyDashboardPage() {
 
           <WelcomeBanner
             name={faculty.name}
-            subtitle={`${dept?.name} · ${faculty.designation}`}
-            meta={`Faculty ID: ${faculty.facultyCode} · Status: ${faculty.status}`}
+            subtitle={`${faculty.department?.name ?? 'Department'} · ${faculty.designation}`}
+            meta={`Faculty ID: ${faculty.facultyCode} · ${faculty.institutionalEmail}`}
             ctaLabel="Open Attendance Register"
             onCtaClick={() => setTab('register')}
           />
@@ -1103,10 +937,8 @@ export default function FacultyDashboardPage() {
             >
               <div className="space-y-3">
                 {myAllocations.map((a) => {
-                  const sub = state.subjects.find((s) => s.id === a.subjectId);
-                  const bat = state.batches.find((b) => b.id === a.batchId);
-                  const count = mySessions.filter(
-                    (s) => s.subjectId === a.subjectId && s.batchId === a.batchId && s.status === 'Submitted'
+                  const count = attendanceSessions.filter(
+                    (s) => s.subjectId === a.subjectId && s.batchId === a.batchId && toUiSessionStatus(s.status) !== 'Draft'
                   ).length;
                   return (
                     <div
@@ -1115,10 +947,10 @@ export default function FacultyDashboardPage() {
                     >
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-slate-900 truncate">
-                          {sub?.code} — {sub?.name}
+                          {a.subject.code} — {a.subject.name}
                         </p>
                         <p className="text-[11px] text-slate-500">
-                          {a.className} ({bat?.name}) · {count} submitted
+                          {a.className} ({a.batch.name}) · {count} submitted
                         </p>
                       </div>
                       <button
@@ -1155,7 +987,7 @@ export default function FacultyDashboardPage() {
                 tone="amber"
                 icon={<History className="h-5 w-5" />}
                 title="Attendance History"
-                subtitle={`${mySessions.length} recorded sessions`}
+                subtitle={`${attendanceSessions.length} recorded sessions`}
                 onClick={() => setTab('history')}
               />
               <ActionTile
@@ -1262,11 +1094,14 @@ export default function FacultyDashboardPage() {
               </Card>
 
               <NotificationTimeline
-                items={mergedNotifs as unknown as typeof myNotifs}
+                items={mergedNotifs as never}
                 userId={currentUser?.id ?? ''}
                 onMarkRead={(id) => {
-                  markNotificationRead(id);
-                  void apiRequest(`/notifications/${id}/read`, { method: 'POST', emailHint: currentUser?.email }).catch(() => {});
+                  void markBackendNotificationReadApi(id)
+                    .then(() =>
+                      setBackendNotifs((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n))),
+                    )
+                    .catch(() => {});
                 }}
                 onViewAll={() => setTab('notifications')}
               />
@@ -1280,187 +1115,126 @@ export default function FacultyDashboardPage() {
         <div className="space-y-6">
           <SectionHeader
             title="My Published Teaching Timetable"
-            description="Reads from Admin-published schedules. Launch Attendance directly from any scheduled class or request an approved schedule change."
+            description="Reads directly from Admin-published schedules in PostgreSQL. Launch Attendance directly from any scheduled class or request an approved schedule change."
           />
-          {(() => {
-            const publishedVerIds = new Set(
-              (state.classTimetableVersions ?? []).filter((v) => v.status === 'Published').map((v) => v.id)
-            );
-            const myEntries = (state.classTimetableEntries ?? []).filter(
-              (e) => e.facultyId === faculty.id && publishedVerIds.has(e.versionId)
-            );
-            const myChangeReqs = (state.timetableChangeRequests ?? []).filter((r) =>
-              myEntries.some((e) => e.id === r.entryId)
-            );
-            return (
-              <>
-                <Card title={`Weekly Schedule (${myEntries.length} Published Classes)`} topAccent="blue">
-                  {myEntries.length === 0 ? (
-                    <EmptyState title="No published teaching entries" description="Once Admin publishes your batch timetable, scheduled classes appear here." />
-                  ) : (
-                    <TableWrap>
-                      <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                        <tr>
-                          <th className="px-4 py-2.5">Day</th>
-                          <th className="px-4 py-2.5">Time & Periods</th>
-                          <th className="px-4 py-2.5">Subject</th>
-                          <th className="px-4 py-2.5">Batch</th>
-                          <th className="px-4 py-2.5">Room / Type</th>
-                          <th className="px-4 py-2.5 text-right">Attendance Action</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 text-xs">
-                        {myEntries.map((entry) => {
-                          const sub = state.subjects.find((s) => s.id === entry.subjectId);
-                          const bat = state.batches.find((b) => b.id === entry.batchId);
-                          return (
-                            <tr key={entry.id}>
-                              <td className="px-4 py-2.5 font-semibold">{entry.dayOfWeek}</td>
-                              <td className="px-4 py-2.5 font-mono">{entry.startTime}-{entry.endTime} (P{entry.periodNumbers.join('+')})</td>
-                              <td className="px-4 py-2.5 font-medium">{sub?.code} — {sub?.name}</td>
-                              <td className="px-4 py-2.5">{bat?.name}</td>
-                              <td className="px-4 py-2.5">{entry.roomLabel} · <Badge>{entry.classType}</Badge></td>
-                              <td className="px-4 py-2.5 text-right">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setRegSubjectId(entry.subjectId);
-                                    setRegBatchId(entry.batchId);
-                                    setRegTimetableEntryId(entry.id);
-                                    setRegPeriodCount(Math.max(1, entry.periodNumbers.length));
-                                    const pMatch = PERIODS.find((p) => p.includes(`Period ${entry.periodNumbers[0]}`));
-                                    if (pMatch) setRegPeriod(pMatch);
-                                    handleLoadOrResetRegister(entry.subjectId, entry.batchId);
-                                    setTab('register');
-                                  }}
-                                  className="rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
-                                >
-                                  Mark Attendance
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </TableWrap>
-                  )}
-                </Card>
+          <Card title={`Weekly Schedule (${timetableEntries.length} Published Classes)`} topAccent="blue">
+            {timetableEntries.length === 0 ? (
+              <EmptyState title="No published teaching entries" description="Once Admin publishes your batch timetable, scheduled classes appear here." />
+            ) : (
+              <TableWrap>
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2.5">Day</th>
+                    <th className="px-4 py-2.5">Time & Periods</th>
+                    <th className="px-4 py-2.5">Subject</th>
+                    <th className="px-4 py-2.5">Batch</th>
+                    <th className="px-4 py-2.5">Room / Type</th>
+                    <th className="px-4 py-2.5 text-right">Attendance Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {timetableEntries.map((entry) => (
+                    <tr key={entry.id}>
+                      <td className="px-4 py-2.5 font-semibold">{entry.dayOfWeek}</td>
+                      <td className="px-4 py-2.5 font-mono">
+                        {entry.startTime && entry.endTime ? `${entry.startTime}-${entry.endTime} ` : ''}(P{entry.periodNumbers.join('+')})
+                      </td>
+                      <td className="px-4 py-2.5 font-medium">{entry.subject.code} — {entry.subject.name}</td>
+                      <td className="px-4 py-2.5">{entry.batch.name}</td>
+                      <td className="px-4 py-2.5">{entry.roomLabel} · <Badge>{entry.classType}</Badge></td>
+                      <td className="px-4 py-2.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRegSubjectId(entry.subject.id);
+                            setRegBatchId(entry.batch.id);
+                            setRegTimetableEntryId(entry.id);
+                            setRegPeriodCount(Math.max(1, entry.periodNumbers.length));
+                            const pMatch = PERIODS.find((p) => p.includes(`Period ${entry.periodNumbers[0]}`));
+                            if (pMatch) setRegPeriod(pMatch);
+                            handleLoadOrResetRegister(entry.subject.id, entry.batch.id);
+                            setTab('register');
+                          }}
+                          className="rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
+                        >
+                          Mark Attendance
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </TableWrap>
+            )}
+          </Card>
 
-                <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-                  <Card title="Request Timetable Change (Requires Admin Approval)" topAccent="amber">
-                    <form
-                      onSubmit={async (e) => {
-                        e.preventDefault();
-                        const targetEntryId = ttReqEntryId || myEntries[0]?.id;
-                        if (!targetEntryId || !ttReqReason.trim()) {
-                          setToast('Select a class and provide a reason.');
-                          return;
-                        }
-                        if (!getStoredApiToken()) {
-                          setToast('Backend session required. Please sign in again.');
-                          return;
-                        }
-                        let timetableRequestId = uid('ttcr');
-                        try {
-                          const selectedEntry = myEntries.find((entry) => entry.id === targetEntryId);
-                          const timetable = await getMyFacultyTimetableApi();
-                          const backendEntry = timetable.entries.find(
-                            (entry) =>
-                              entry.id === targetEntryId ||
-                              (selectedEntry &&
-                                entry.subject.id === selectedEntry.subjectId &&
-                                entry.dayOfWeek === selectedEntry.dayOfWeek &&
-                                entry.periodNumbers.join(',') === selectedEntry.periodNumbers.join(',')),
-                          );
-                          if (!backendEntry) throw new Error('Selected timetable entry is not available in the backend.');
-                          const created = await createTimetableChangeRequestApi({
-                            entryId: backendEntry.id,
-                            proposedDay: ttReqDay,
-                            proposedPeriods: [Number(ttReqPeriod)],
-                            proposedRoom: ttReqRoom.trim() || 'Room A-101',
-                            reason: ttReqReason.trim(),
-                          });
-                          timetableRequestId = created.id;
-                        } catch (error) {
-                          setToast(error instanceof Error ? error.message : 'Unable to submit timetable change request.');
-                          return;
-                        }
-                        const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-                        updateState((prev) => ({
-                          ...prev,
-                          timetableChangeRequests: [
-                            {
-                              id: timetableRequestId,
-                              entryId: targetEntryId,
-                              requestedBy: faculty.name,
-                              proposedDay: ttReqDay,
-                              proposedPeriods: [Number(ttReqPeriod)],
-                              proposedRoom: ttReqRoom.trim() || 'Room A-101',
-                              reason: ttReqReason.trim(),
-                              status: 'Pending',
-                            },
-                            ...(prev.timetableChangeRequests ?? []),
-                          ],
-                          notifications: [
-                            {
-                              id: uid('notif'),
-                              title: 'Timetable Change Request Submitted',
-                              message: `${faculty.name} requested moving class to ${ttReqDay} Period ${ttReqPeriod} (${ttReqRoom}).`,
-                              type: 'General',
-                              targetRoles: ['admin'],
-                              createdBy: faculty.name,
-                              createdAt: ts,
-                              readBy: [],
-                            },
-                            ...prev.notifications,
-                          ],
-                        }));
-                        setTtReqReason('');
-                        setToast('Timetable change request sent to Admin for review & conflict validation.');
-                      }}
-                      className="space-y-3 text-xs"
-                    >
-                      <select value={ttReqEntryId || myEntries[0]?.id || ''} onChange={(e) => setTtReqEntryId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
-                        {myEntries.map((e) => {
-                          const sub = state.subjects.find((s) => s.id === e.subjectId);
-                          return <option key={e.id} value={e.id}>{e.dayOfWeek} P{e.periodNumbers.join('+')} — {sub?.code}</option>;
-                        })}
-                      </select>
-                      <div className="grid grid-cols-3 gap-2">
-                        <select value={ttReqDay} onChange={(e) => setTtReqDay(e.target.value as typeof ttReqDay)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
-                          {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((d) => <option key={d}>{d}</option>)}
-                        </select>
-                        <input type="number" min={1} max={6} value={ttReqPeriod} onChange={(e) => setTtReqPeriod(Number(e.target.value))} placeholder="Period" className="rounded-lg border border-slate-300 px-2.5 py-2" />
-                        <input value={ttReqRoom} onChange={(e) => setTtReqRoom(e.target.value)} placeholder="Proposed Room" className="rounded-lg border border-slate-300 px-2.5 py-2" />
-                      </div>
-                      <input value={ttReqReason} onChange={(e) => setTtReqReason(e.target.value)} placeholder="Reason for schedule change..." className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-                      <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
-                        Submit Change Request
-                      </button>
-                    </form>
-                  </Card>
-
-                  <Card title="My Timetable Change Requests" topAccent="cyan">
-                    {myChangeReqs.length === 0 ? (
-                      <EmptyState title="No schedule change requests" description="Requests submitted to Admin appear here." />
-                    ) : (
-                      <div className="divide-y divide-slate-100 text-xs">
-                        {myChangeReqs.map((r) => (
-                          <div key={r.id} className="py-2 flex items-center justify-between gap-2">
-                            <div>
-                              <p className="font-semibold">{r.proposedDay} P{r.proposedPeriods.join('+')} · {r.proposedRoom}</p>
-                              <p className="text-slate-500">{r.reason}</p>
-                            </div>
-                            <Badge tone={r.status === 'Approved' ? 'green' : r.status === 'Rejected' ? 'red' : 'amber'}>{r.status}</Badge>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </Card>
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <Card title="Request Timetable Change (Requires Admin Approval)" topAccent="amber">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const targetEntryId = ttReqEntryId || timetableEntries[0]?.id;
+                  if (!targetEntryId || !ttReqReason.trim()) {
+                    setToast('Select a class and provide a reason.');
+                    return;
+                  }
+                  if (!getStoredApiToken()) {
+                    setToast('Backend session required. Please sign in again.');
+                    return;
+                  }
+                  try {
+                    await createTimetableChangeRequestApi({
+                      entryId: targetEntryId,
+                      proposedDay: ttReqDay,
+                      proposedPeriods: [Number(ttReqPeriod)],
+                      proposedRoom: ttReqRoom.trim() || 'Room A-101',
+                      reason: ttReqReason.trim(),
+                    });
+                    setTtReqReason('');
+                    await loadFacultyWorkspace();
+                    setToast('Timetable change request sent to Admin for review & conflict validation.');
+                  } catch (error) {
+                    setToast(error instanceof Error ? error.message : 'Unable to submit timetable change request.');
+                  }
+                }}
+                className="space-y-3 text-xs"
+              >
+                <select value={ttReqEntryId || timetableEntries[0]?.id || ''} onChange={(e) => setTtReqEntryId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+                  {timetableEntries.map((e) => (
+                    <option key={e.id} value={e.id}>{e.dayOfWeek} P{e.periodNumbers.join('+')} — {e.subject.code}</option>
+                  ))}
+                </select>
+                <div className="grid grid-cols-3 gap-2">
+                  <select value={ttReqDay} onChange={(e) => setTtReqDay(e.target.value as typeof ttReqDay)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((d) => <option key={d}>{d}</option>)}
+                  </select>
+                  <input type="number" min={1} max={6} value={ttReqPeriod} onChange={(e) => setTtReqPeriod(Number(e.target.value))} placeholder="Period" className="rounded-lg border border-slate-300 px-2.5 py-2" />
+                  <input value={ttReqRoom} onChange={(e) => setTtReqRoom(e.target.value)} placeholder="Proposed Room" className="rounded-lg border border-slate-300 px-2.5 py-2" />
                 </div>
-              </>
-            );
-          })()}
+                <input value={ttReqReason} onChange={(e) => setTtReqReason(e.target.value)} placeholder="Reason for schedule change..." className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
+                  Submit Change Request
+                </button>
+              </form>
+            </Card>
+
+            <Card title="My Timetable Change Requests" topAccent="cyan">
+              {timetableChangeReqs.length === 0 ? (
+                <EmptyState title="No schedule change requests" description="Requests submitted to Admin appear here." />
+              ) : (
+                <div className="divide-y divide-slate-100 text-xs">
+                  {timetableChangeReqs.map((r) => (
+                    <div key={r.id} className="py-2 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-semibold">{r.proposedDay} P{r.proposedPeriods.join('+')} · {r.proposedRoom}</p>
+                        <p className="text-slate-500">{r.reason}</p>
+                      </div>
+                      <Badge tone={r.status === 'APPROVED' ? 'green' : r.status === 'REJECTED' ? 'red' : 'amber'}>{r.status}</Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+          </div>
         </div>
       )}
 
@@ -1482,21 +1256,17 @@ export default function FacultyDashboardPage() {
               <SectionHeader title="My Assigned Subjects" description="Official allocations are managed by Admin; faculty cannot self-assign subjects." />
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {myAllocations.map((a) => {
-              const sub = state.subjects.find((s) => s.id === a.subjectId);
-              const bat = state.batches.find((b) => b.id === a.batchId);
-              const br = state.branches.find((b) => b.id === a.branchId);
-              const sem = state.semesters.find((s) => s.id === a.semesterId);
-              const subSessions = mySessions.filter((s) => s.subjectId === a.subjectId && s.batchId === a.batchId);
+              const subSessions = attendanceSessions.filter((s) => s.subjectId === a.subjectId && s.batchId === a.batchId);
               return (
                 <Card
                   key={a.id}
-                  title={`${sub?.code} — ${sub?.name}`}
+                  title={`${a.subject.code} — ${a.subject.name}`}
                   topAccent="blue"
-                  subtitle={`${br?.name} · ${sem?.label} · ${bat?.name}`}
-                  action={<Badge>{a.status}</Badge>}
+                  subtitle={`${a.branch.name} · ${a.semester.label} · ${a.batch.name}`}
+                  action={<Badge>Active</Badge>}
                 >
                   <div className="flex items-center justify-between text-xs text-slate-600">
-                    <span>Submitted Sessions: <strong>{subSessions.filter((s) => s.status === 'Submitted').length}</strong></span>
+                    <span>Submitted Sessions: <strong>{subSessions.filter((s) => toUiSessionStatus(s.status) !== 'Draft').length}</strong></span>
                     <button
                       type="button"
                       onClick={() => {
@@ -1514,30 +1284,6 @@ export default function FacultyDashboardPage() {
               );
             })}
           </div>
-
-          {myElectiveOptions.length > 0 && (
-            <Card title="Assigned Elective Subjects (Semesters 5–7)" subtitle="Elective group offerings and current student enrolment counts" topAccent="amber">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                {myElectiveOptions.map((opt) => {
-                  const sub = state.subjects.find((s) => s.id === opt.subjectId);
-                  const grp = (state.electiveGroups ?? []).find((g) => g.id === opt.electiveGroupId);
-                  const sem = state.semesters.find((s) => s.id === grp?.semesterId);
-                  const count = (state.studentElectiveSelections ?? []).filter(
-                    (sel) => sel.electiveOptionId === opt.id && sel.status !== 'Changed'
-                  ).length;
-                  return (
-                    <div key={opt.id} className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex items-center justify-between">
-                      <div>
-                        <p className="font-semibold text-slate-900">{sub?.code} — {sub?.name}</p>
-                        <p className="text-[11px] text-slate-500">{sem?.label} · {grp?.name}</p>
-                      </div>
-                      <Badge tone="purple">{count}{opt.maxCapacity ? `/${opt.maxCapacity}` : ''} enrolled</Badge>
-                    </div>
-                  );
-                })}
-              </div>
-            </Card>
-          )}
             </div>
           )}
 
@@ -1545,7 +1291,7 @@ export default function FacultyDashboardPage() {
             <div className="space-y-6">
               <SectionHeader
                 title="My Classes & Batches"
-                description="Scoped student lists: you only see students enrolled in your assigned teaching groups."
+                description="Scoped student lists from PostgreSQL: you only see students enrolled in your assigned teaching groups."
                 actions={
                   <select
                     value={classSubFilter}
@@ -1554,7 +1300,7 @@ export default function FacultyDashboardPage() {
                   >
                     <option value="all">All Assigned Subjects</option>
                     {mySubjectIds.map((sid) => {
-                      const sub = state.subjects.find((s) => s.id === sid);
+                      const sub = myAllocations.find((a) => a.subjectId === sid)?.subject;
                       return <option key={sid} value={sid}>{sub?.code} — {sub?.name}</option>;
                     })}
                   </select>
@@ -1571,32 +1317,26 @@ export default function FacultyDashboardPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
-                    {state.students
-                      .filter((st) => {
-                        if (st.status !== 'Active') return false;
-                        const inMyBatches = myAllocations.some(
-                          (a) =>
-                            a.batchId === st.batchId &&
-                            st.enrolledSubjectIds.includes(a.subjectId) &&
-                            (classSubFilter === 'all' || a.subjectId === classSubFilter)
-                        );
-                        return inMyBatches;
-                      })
-                      .map((st) => {
-                        const bat = state.batches.find((b) => b.id === st.batchId);
-                        const sharedSubs = st.enrolledSubjectIds
-                          .filter((sid) => mySubjectIds.includes(sid))
-                          .map((sid) => state.subjects.find((s) => s.id === sid)?.code)
-                          .join(', ');
-                        return (
-                          <tr key={st.id}>
-                            <td className="px-4 py-2.5 font-mono font-semibold">{st.rollNumber}</td>
-                            <td className="px-4 py-2.5 font-medium text-slate-900">{st.name}</td>
-                            <td className="px-4 py-2.5">{bat?.name}</td>
-                            <td className="px-4 py-2.5 text-slate-600">{sharedSubs}</td>
-                          </tr>
-                        );
-                      })}
+                    {(() => {
+                      const byStu = new Map<string, { student: ScopedStudentApi; batchName: string; subjects: Set<string> }>();
+                      myAllocations
+                        .filter((a) => classSubFilter === 'all' || a.subjectId === classSubFilter)
+                        .forEach((a) => {
+                          (studentsByAllocKey[`${a.subjectId}:${a.batchId}`] ?? []).forEach((st) => {
+                            const existing = byStu.get(st.id) ?? { student: st, batchName: a.batch.name, subjects: new Set<string>() };
+                            existing.subjects.add(a.subject.code);
+                            byStu.set(st.id, existing);
+                          });
+                        });
+                      return Array.from(byStu.values()).map(({ student: st, batchName, subjects }) => (
+                        <tr key={st.id}>
+                          <td className="px-4 py-2.5 font-mono font-semibold">{st.rollNumber}</td>
+                          <td className="px-4 py-2.5 font-medium text-slate-900">{st.name}</td>
+                          <td className="px-4 py-2.5">{batchName}</td>
+                          <td className="px-4 py-2.5 text-slate-600">{Array.from(subjects).join(', ')}</td>
+                        </tr>
+                      ));
+                    })()}
                   </tbody>
                 </TableWrap>
               </Card>
@@ -1613,9 +1353,9 @@ export default function FacultyDashboardPage() {
             onChange={(id) => setAssessmentsSub(id as typeof assessmentsSub)}
             tabs={[
               { id: 'manage', label: 'Assessment Management' },
-              { id: 'assignments', label: 'Assignments & Grading', badge: (state.assignments ?? []).filter((a) => a.facultyId === faculty.id).length },
+              { id: 'assignments', label: 'Assignments & Grading', badge: assignments.length },
               { id: 'documents', label: 'Document Requests', badge: pendingSubs.length },
-              { id: 'sem8', label: 'Projects & Internships', badge: mySupervisedProjects.length + mySupervisedInternships.length },
+              { id: 'sem8', label: 'Projects & Internships', badge: sem8Projects.length + sem8Internships.length },
             ]}
           />
           {assessmentsSub === 'manage' && (
@@ -1636,25 +1376,25 @@ export default function FacultyDashboardPage() {
               />
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <Card title={`Supervised Major Projects (${mySupervisedProjects.length})`} topAccent="blue">
-              {mySupervisedProjects.length === 0 ? (
+            <Card title={`Supervised Major Projects (${sem8Projects.length})`} topAccent="blue">
+              {sem8Projects.length === 0 ? (
                 <EmptyState title="No assigned Major Projects" description="Admin assigns Semester 8 Major Project supervision under Academic Configuration." />
               ) : (
                 <div className="space-y-4 text-xs">
-                  {mySupervisedProjects.map((proj) => {
-                    const stu = state.students.find((s) => s.id === proj.studentId);
-                    const milestones = (state.projectMilestones ?? []).filter((m) => m.majorProjectId === proj.id);
-                    const reviews = (state.projectReviews ?? []).filter((r) => r.majorProjectId === proj.id);
-                    const subs = (state.projectSubmissions ?? []).filter((s) => s.majorProjectId === proj.id);
+                  {sem8Projects.map((proj) => {
+                    const milestones = proj.milestones ?? [];
+                    const reviews = proj.reviews ?? [];
+                    const subs = proj.submissions ?? [];
+                    const maxMarks = proj.maxMarks ?? 100;
                     const marksVal = projEvalMarks[proj.id] ?? proj.marksAwarded ?? 85;
                     return (
                       <div key={proj.id} className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <p className="font-bold text-slate-900">{proj.title}</p>
-                            <p className="text-slate-600">{stu?.rollNumber} — {stu?.name} · Domain: {proj.domain ?? 'General'}</p>
+                            <p className="text-slate-600">{proj.student.rollNumber} — {proj.student.name} · Domain: {proj.domain ?? 'General'}</p>
                           </div>
-                          <Badge tone={proj.status === 'Evaluated' ? 'green' : 'blue'}>{proj.status}</Badge>
+                          <Badge tone={proj.status === 'EVALUATED' ? 'green' : 'blue'}>{proj.status}</Badge>
                         </div>
 
                         <div className="space-y-1">
@@ -1677,19 +1417,10 @@ export default function FacultyDashboardPage() {
                               onClick={async () => {
                                 const title = (milestoneTitleByProj[proj.id] ?? '').trim();
                                 if (!title) return;
-                                if (!getStoredApiToken()) {
-                                  setToast('Backend session required. Please sign in again.');
-                                  return;
-                                }
                                 try {
-                                  const backendProjects = await listMajorProjectsAdminApi();
-                                  const bp = backendProjects.find(
-                                    (x) => x.id === proj.id || (x.student.id === proj.studentId && x.title === proj.title),
-                                  );
-                                  if (!bp) throw new Error('Major project not found in PostgreSQL.');
-                                  await addProjectMilestoneApi(bp.id, { title, sortOrder: milestones.length + 1 });
-                                  addProjectMilestone(proj.id, { title });
+                                  await addProjectMilestoneApi(proj.id, { title, sortOrder: milestones.length + 1 });
                                   setMilestoneTitleByProj((p) => ({ ...p, [proj.id]: '' }));
+                                  await loadFacultyWorkspace();
                                   setToast('Milestone saved to PostgreSQL.');
                                 } catch (err) {
                                   setToast(err instanceof Error ? err.message : 'Unable to save milestone to backend.');
@@ -1725,32 +1456,17 @@ export default function FacultyDashboardPage() {
                               onClick={async () => {
                                 const fb = (reviewFeedbackByProj[proj.id] ?? '').trim();
                                 if (!fb) return;
-                                if (!getStoredApiToken()) {
-                                  setToast('Backend session required. Please sign in again.');
-                                  return;
-                                }
                                 const reviewDate = new Date().toISOString().slice(0, 10);
                                 const progressPct = reviewPctByProj[proj.id] ?? 60;
                                 try {
-                                  const backendProjects = await listMajorProjectsAdminApi();
-                                  const bp = backendProjects.find(
-                                    (x) => x.id === proj.id || (x.student.id === proj.studentId && x.title === proj.title),
-                                  );
-                                  if (!bp) throw new Error('Major project not found in PostgreSQL.');
-                                  await addProjectReviewApi(bp.id, {
+                                  await addProjectReviewApi(proj.id, {
                                     reviewDate,
                                     feedback: fb,
                                     progressPct,
                                     status: 'SATISFACTORY',
                                   });
-                                  addProjectReview(proj.id, {
-                                    facultyId: faculty.id,
-                                    reviewDate,
-                                    feedback: fb,
-                                    progressPct,
-                                    status: 'Satisfactory',
-                                  });
                                   setReviewFeedbackByProj((p) => ({ ...p, [proj.id]: '' }));
+                                  await loadFacultyWorkspace();
                                   setToast('Progress review saved to PostgreSQL.');
                                 } catch (err) {
                                   setToast(err instanceof Error ? err.message : 'Unable to save review to backend.');
@@ -1764,12 +1480,12 @@ export default function FacultyDashboardPage() {
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2">
-                          <span className="font-semibold text-slate-800">Final Evaluation Marks (/ {proj.maxMarks}):</span>
+                          <span className="font-semibold text-slate-800">Final Evaluation Marks (/ {maxMarks}):</span>
                           <div className="flex items-center gap-2">
                             <input
                               type="number"
                               min={0}
-                              max={proj.maxMarks}
+                              max={maxMarks}
                               value={marksVal}
                               onChange={(e) => setProjEvalMarks((p) => ({ ...p, [proj.id]: Number(e.target.value) }))}
                               className="w-20 rounded border border-slate-300 bg-white px-2 py-1"
@@ -1777,21 +1493,13 @@ export default function FacultyDashboardPage() {
                             <button
                               type="button"
                               onClick={async () => {
-                                if (!getStoredApiToken()) {
-                                  setToast('Backend session required. Please sign in again.');
-                                  return;
-                                }
                                 try {
-                                  const backendProjects = await listMajorProjectsAdminApi();
-                                  const bp = backendProjects.find(
-                                    (x) => x.id === proj.id || (x.student.id === proj.studentId && x.title === proj.title),
-                                  );
-                                  if (!bp) throw new Error('Major project not found in PostgreSQL.');
-                                  await evaluateMajorProjectApi(bp.id, {
+                                  await evaluateMajorProjectApi(proj.id, {
                                     marksAwarded: marksVal,
-                                    maxMarks: proj.maxMarks,
+                                    maxMarks,
                                   });
-                                  setToast(evaluateMajorProject(proj.id, { marksAwarded: marksVal, maxMarks: proj.maxMarks }).message);
+                                  await loadFacultyWorkspace();
+                                  setToast(`Major project evaluated (${marksVal}/${maxMarks}) and synced to IA.`);
                                 } catch (err) {
                                   setToast(err instanceof Error ? err.message : 'Unable to evaluate major project in backend.');
                                 }
@@ -1809,23 +1517,22 @@ export default function FacultyDashboardPage() {
               )}
             </Card>
 
-            <Card title={`Supervised Internships (${mySupervisedInternships.length})`} topAccent="amber">
-              {mySupervisedInternships.length === 0 ? (
+            <Card title={`Supervised Internships (${sem8Internships.length})`} topAccent="amber">
+              {sem8Internships.length === 0 ? (
                 <EmptyState title="No assigned Internships" description="Verified Semester 8 internships assigned to you appear here." />
               ) : (
                 <div className="space-y-4 text-xs">
-                  {mySupervisedInternships.map((rec) => {
-                    const stu = state.students.find((s) => s.id === rec.studentId);
-                    const docs = (state.internshipSubmissions ?? []).filter((d) => d.internshipRecordId === rec.id);
+                  {sem8Internships.map((rec) => {
+                    const docs = rec.submissions ?? [];
                     const vals = internEvalMap[rec.id] ?? { sup: 35, viva: 25, rep: 25 };
                     return (
                       <div key={rec.id} className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <p className="font-bold text-slate-900">{rec.organizationName} — {rec.roleTitle}</p>
-                            <p className="text-slate-600">{stu?.rollNumber} ({stu?.name}) · {rec.durationWeeks} weeks</p>
+                            <p className="text-slate-600">{rec.student.rollNumber} ({rec.student.name}) · {rec.durationWeeks} weeks</p>
                           </div>
-                          <Badge tone={rec.status === 'Evaluated' ? 'green' : 'amber'}>{rec.status}</Badge>
+                          <Badge tone={rec.status === 'EVALUATED' ? 'green' : 'amber'}>{rec.status}</Badge>
                         </div>
                         <div className="space-y-1">
                           <p className="font-semibold text-slate-700">Uploaded Documents ({docs.length})</p>
@@ -1849,32 +1556,16 @@ export default function FacultyDashboardPage() {
                           <button
                             type="button"
                             onClick={async () => {
-                              if (!getStoredApiToken()) {
-                                setToast('Backend session required. Please sign in again.');
-                                return;
-                              }
                               try {
-                                const backendInternships = await listInternshipsAdminApi();
-                                const bi = backendInternships.find(
-                                  (x) => x.id === rec.id || (x.student.id === rec.studentId && x.organizationName === rec.organizationName),
-                                );
-                                if (!bi) throw new Error('Internship record not found in PostgreSQL.');
-                                await evaluateInternshipApi(bi.id, {
+                                await evaluateInternshipApi(rec.id, {
                                   supervisorMarks: vals.sup,
                                   vivaMarks: vals.viva,
                                   reportMarks: vals.rep,
-                                  maxMarks: rec.maxMarks,
+                                  maxMarks: rec.maxMarks ?? 100,
                                   finalized: true,
                                 });
-                                setToast(
-                                  evaluateInternshipRecord(rec.id, {
-                                    supervisorMarks: vals.sup,
-                                    vivaMarks: vals.viva,
-                                    reportMarks: vals.rep,
-                                    maxMarks: rec.maxMarks,
-                                    finalized: true,
-                                  }).message
-                                );
+                                await loadFacultyWorkspace();
+                                setToast('Internship evaluated and finalized in PostgreSQL.');
                               } catch (err) {
                                 setToast(err instanceof Error ? err.message : 'Unable to evaluate internship in backend.');
                               }
@@ -1905,7 +1596,7 @@ export default function FacultyDashboardPage() {
             tabs={[
               { id: 'register', label: 'Attendance Register' },
               { id: 'history', label: 'Attendance History' },
-              { id: 'corrections', label: 'Correction Requests', badge: myCorrections.filter((c) => c.status === 'Pending').length },
+              { id: 'corrections', label: 'Correction Requests', badge: attendanceCorrections.filter((c) => c.status === 'PENDING').length },
             ]}
           />
 
@@ -1933,7 +1624,7 @@ export default function FacultyDashboardPage() {
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                 >
                   {mySubjectIds.map((sid) => {
-                    const sub = state.subjects.find((s) => s.id === sid);
+                    const sub = myAllocations.find((a) => a.subjectId === sid)?.subject;
                     return <option key={sid} value={sid}>{sub?.code} — {sub?.name}</option>;
                   })}
                 </select>
@@ -1949,7 +1640,7 @@ export default function FacultyDashboardPage() {
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                 >
                   {Array.from(new Set(myAllocations.map((a) => a.batchId))).map((bid) => {
-                    const bat = state.batches.find((b) => b.id === bid);
+                    const bat = myAllocations.find((a) => a.batchId === bid)?.batch;
                     return <option key={bid} value={bid}>{bat?.name}</option>;
                   })}
                 </select>
@@ -2145,7 +1836,7 @@ export default function FacultyDashboardPage() {
               >
                 <option value="all">All Subjects</option>
                 {mySubjectIds.map((sid) => {
-                  const sub = state.subjects.find((s) => s.id === sid);
+                  const sub = myAllocations.find((a) => a.subjectId === sid)?.subject;
                   return <option key={sid} value={sid}>{sub?.code} — {sub?.name}</option>;
                 })}
               </select>
@@ -2164,23 +1855,22 @@ export default function FacultyDashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {mySessions
+                {attendanceSessions
                   .filter((s) => histSubjectFilter === 'all' || s.subjectId === histSubjectFilter)
                   .map((s) => {
-                    const sub = state.subjects.find((x) => x.id === s.subjectId);
-                    const vals = Object.values(s.records);
-                    const present = vals.filter((v) => v === 'Present').length;
-                    const absent = vals.filter((v) => v === 'Absent').length;
+                    const uiStatus = toUiSessionStatus(s.status);
+                    const present = s.records.filter((r) => toUiAttendanceLabel(r.status) === 'Present').length;
+                    const absent = s.records.filter((r) => toUiAttendanceLabel(r.status) === 'Absent').length;
                     return (
                       <tr key={s.id}>
                         <td className="px-4 py-2.5">
-                          <div className="font-medium text-slate-900">{s.date}</div>
+                          <div className="font-medium text-slate-900">{s.date.slice(0, 10)}</div>
                           <div className="text-[11px] text-slate-500">{s.period}</div>
                         </td>
-                        <td className="px-4 py-2.5">{sub?.code} — {sub?.name}</td>
+                        <td className="px-4 py-2.5">{s.subject.code} — {s.subject.name}</td>
                         <td className="px-4 py-2.5 text-right font-semibold text-emerald-700">{present}</td>
                         <td className="px-4 py-2.5 text-right font-semibold text-rose-700">{absent}</td>
-                        <td className="px-4 py-2.5"><Badge>{s.status}</Badge></td>
+                        <td className="px-4 py-2.5"><Badge>{uiStatus}</Badge></td>
                         <td className="px-4 py-2.5 text-right">
                           <button
                             type="button"
@@ -2204,7 +1894,7 @@ export default function FacultyDashboardPage() {
         <div className="space-y-6">
           <SectionHeader
             title="Attendance Correction Requests"
-            description={`Policy: ${state.settings.facultyDirectCorrection ? 'Direct Correction Allowed' : 'Admin Approval Required'} (Edit window: ${state.settings.editWindowHours}h).`}
+            description={`Configured Faculty Correction Window: ${editWindowHours}h before escalation to Super Admin.`}
           />
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
             <Card title="Request Correction" topAccent="coral" className="lg:col-span-1">
@@ -2213,15 +1903,18 @@ export default function FacultyDashboardPage() {
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Submitted Session</label>
                   <select
                     value={corrSessionId}
-                    onChange={(e) => setCorrSessionId(e.target.value)}
+                    onChange={(e) => {
+                      setCorrSessionId(e.target.value);
+                      const targetSess = attendanceSessions.find((x) => x.id === e.target.value);
+                      if (targetSess?.records[0]) setCorrStudentId(targetSess.records[0].studentId);
+                    }}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
                   >
-                    {mySessions
-                      .filter((s) => s.status === 'Submitted')
-                      .map((s) => {
-                        const sub = state.subjects.find((x) => x.id === s.subjectId);
-                        return <option key={s.id} value={s.id}>{s.date} · {sub?.code} · {s.period}</option>;
-                      })}
+                    {attendanceSessions
+                      .filter((s) => toUiSessionStatus(s.status) !== 'Draft')
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>{s.date.slice(0, 10)} · {s.subject.code} · {s.period}</option>
+                      ))}
                   </select>
                 </div>
                 <div>
@@ -2231,11 +1924,10 @@ export default function FacultyDashboardPage() {
                     onChange={(e) => setCorrStudentId(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
                   >
-                    {state.students
-                      .filter((st) => st.status === 'Active')
-                      .map((st) => (
-                        <option key={st.id} value={st.id}>{st.rollNumber} — {st.name}</option>
-                      ))}
+                    <option value="">Select student...</option>
+                    {(attendanceSessions.find((s) => s.id === corrSessionId)?.records ?? []).map((r) => (
+                      <option key={r.studentId} value={r.studentId}>{r.student.rollNumber} — {r.student.name}</option>
+                    ))}
                   </select>
                 </div>
                 <div>
@@ -2281,29 +1973,26 @@ export default function FacultyDashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {myCorrections.map((c) => {
-                    const st = state.students.find((s) => s.id === c.studentId);
-                    const sub = state.subjects.find((s) => s.id === c.subjectId);
-                    const sess = state.attendanceSessions.find((x) => x.id === c.sessionId);
-                    const isLocked = sess?.status === 'Locked';
-                    const windowHours = state.settings.editWindowHours ?? 48;
-                    const submittedMs = sess?.submittedAt ? Date.parse(sess.submittedAt.replace(' ', 'T')) : NaN;
-                    const windowExpired = renderNow > 0 && Number.isFinite(submittedMs) && renderNow - submittedMs > windowHours * 3600 * 1000;
-                    const escalated = isLocked || windowExpired || c.reviewLevel === 'Admin';
+                  {attendanceCorrections.map((c) => {
+                    const sess = attendanceSessions.find((x) => x.id === c.sessionId);
+                    const isLocked = sess ? toUiSessionStatus(sess.status) === 'Locked' : false;
+                    const submittedMs = sess?.submittedAt ? Date.parse(sess.submittedAt) : NaN;
+                    const windowExpired = renderNow > 0 && Number.isFinite(submittedMs) && renderNow - submittedMs > editWindowHours * 3600 * 1000;
+                    const escalated = isLocked || windowExpired || c.reviewLevel === 'ADMIN';
                     return (
                       <tr key={c.id}>
-                        <td className="px-3 py-2 font-medium">{st?.rollNumber} — {st?.name}</td>
-                        <td className="px-3 py-2">{sub?.code}</td>
-                        <td className="px-3 py-2">{c.originalStatus} → <strong>{c.correctedStatus}</strong></td>
+                        <td className="px-3 py-2 font-medium">{c.student.rollNumber} — {c.student.name}</td>
+                        <td className="px-3 py-2">{c.subject.code}</td>
+                        <td className="px-3 py-2">{toUiAttendanceLabel(c.originalStatus)} → <strong>{toUiAttendanceLabel(c.correctedStatus)}</strong></td>
                         <td className="px-3 py-2 text-slate-600">{c.reason}</td>
                         <td className="px-3 py-2">
                           <Badge>{c.status}</Badge>
                           <span className="ml-1 text-[10px] text-slate-500">
-                            ({isLocked ? 'Locked → Admin' : windowExpired ? `${windowHours}h Expired → Admin` : `Within ${windowHours}h Faculty Window`})
+                            ({isLocked ? 'Locked → Admin' : windowExpired ? `${editWindowHours}h Expired → Admin` : `Within ${editWindowHours}h Faculty Window`})
                           </span>
                         </td>
                         <td className="px-3 py-2 text-right">
-                          {c.status === 'Pending' && !escalated && (
+                          {c.status === 'PENDING' && !escalated && (
                             <div className="inline-flex gap-1">
                               <button type="button" onClick={() => handleFacultyReviewCorrection(c.id, 'Approved')} className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] font-semibold text-white">Approve</button>
                               <button type="button" onClick={() => handleFacultyReviewCorrection(c.id, 'Rejected')} className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white">Reject</button>
@@ -2324,31 +2013,18 @@ export default function FacultyDashboardPage() {
 
       {/* ASSIGNMENTS & GRADING (mounted inside Assessments tab) */}
       {tab === 'assessments' && assessmentsSub === 'assignments' && (() => {
-        const myAssignments = (state.assignments ?? []).filter((a) => a.facultyId === faculty.id);
-        const targetAssignSub = state.subjects.find((s) => s.id === asgnSubjectId);
-        const subjectComponents = (state.internalAssessmentComponents ?? []).filter(
-          (c) => c.subjectId === asgnSubjectId && (!targetAssignSub || c.semesterId === targetAssignSub.semesterId)
-        );
-        const eligibleBatchStudents = state.students.filter(
-          (s) => s.status === 'Active' && s.batchId === asgnBatchId && s.enrolledSubjectIds.includes(asgnSubjectId)
-        );
+        const myAssignments = assignments;
+        const allocMatch = myAllocations.find((a) => a.subjectId === asgnSubjectId && a.batchId === asgnBatchId) ?? myAllocations[0];
+        const subjectComponents = subjectIaComponents;
+        const eligibleBatchStudents = studentsByAllocKey[`${asgnSubjectId}:${asgnBatchId}`] ?? [];
         const activeAsgn = myAssignments.find((a) => a.id === activeAsgnId) ?? myAssignments[0];
-        const activeRecipients = activeAsgn
-          ? (state.assignmentRecipients ?? []).filter((r) => r.assignmentId === activeAsgn.id)
-          : [];
-        const activeSubs = activeAsgn
-          ? (state.assignmentSubmissions ?? []).filter((s) => s.assignmentId === activeAsgn.id)
-          : [];
-        const activeEvals = activeAsgn
-          ? (state.assignmentEvaluations ?? []).filter((e) => e.assignmentId === activeAsgn.id)
-          : [];
 
         const handleCreateAssignment = async (publishNow: boolean) => {
           if (!asgnTitle.trim() || !asgnSubjectId || !asgnBatchId) {
             setToast('Enter assignment title, subject, and batch.');
             return;
           }
-          const authorized = myAllocations.some((a) => a.subjectId === asgnSubjectId && a.batchId === asgnBatchId);
+          const authorized = myAllocations.find((a) => a.subjectId === asgnSubjectId && a.batchId === asgnBatchId);
           if (!authorized) {
             setToast('You can only create assignments for your allocated subjects and batches.');
             return;
@@ -2366,58 +2042,25 @@ export default function FacultyDashboardPage() {
             setToast('Select at least one enrolled student recipient.');
             return;
           }
-          const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-          let asgnId = uid('asgn');
-          const batchObj = state.batches.find((b) => b.id === asgnBatchId);
-          const newAsgn: AssignmentItem = {
-            id: asgnId,
-            title: asgnTitle.trim(),
-            description: asgnDesc.trim() || 'Complete the task and upload before deadline.',
-            subjectId: asgnSubjectId,
-            batchId: asgnBatchId,
-            facultyId: faculty.id,
-            academicYearId: batchObj?.academicYearId ?? 'ay-26',
-            semesterId: targetAssignSub?.semesterId ?? batchObj?.semesterId ?? 'sem-3',
-            internalAssessmentComponentId: compId || undefined,
-            maxMarks: Math.max(1, Number(asgnMaxMarks) || 20),
-            assignedDate: ts.slice(0, 10),
-            dueDate: asgnDueDate,
-            allowedFileTypes: ASSIGNMENT_ALLOWED_FORMATS,
-            maxFileSizeMb: Math.max(1, Number(asgnMaxMb) || 10),
-            allowResubmission: true,
-            allowLateSubmission: true,
-            attachmentFileName: asgnAttachment?.name,
-            status: publishNow ? 'Published' : 'Draft',
-          };
-          const newRecipients = chosenRecipients.map((s) => ({
-            id: uid('ar'),
-            assignmentId: asgnId,
-            studentId: s.id,
-            assignedAt: ts.slice(0, 10),
-            submissionStatus: 'Assigned' as const,
-          }));
-          if (!getStoredApiToken()) {
-            setToast('Backend session required. Please sign in again.');
-            return;
-          }
+          const assignedDate = new Date().toISOString().slice(0, 10);
           try {
             const attachmentContentBase64 = asgnAttachment ? await fileToBase64(asgnAttachment) : undefined;
             const created = await createAssignmentApi({
-              title: newAsgn.title,
-              description: newAsgn.description,
+              title: asgnTitle.trim(),
+              description: asgnDesc.trim() || 'Complete the task and upload before deadline.',
               subjectId: asgnSubjectId,
               batchId: asgnBatchId,
-              academicYearId: newAsgn.academicYearId,
-              semesterId: newAsgn.semesterId,
+              academicYearId: authorized.academicYearId,
+              semesterId: authorized.semesterId,
               internalAssessmentComponentId: compId || undefined,
-              maxMarks: newAsgn.maxMarks,
-              assignedDate: newAsgn.assignedDate,
-              dueDate: newAsgn.dueDate,
+              maxMarks: Math.max(1, Number(asgnMaxMarks) || 20),
+              assignedDate,
+              dueDate: asgnDueDate,
               selectedStudentIds: asgnAssignAll ? undefined : chosenRecipients.map((student) => student.id),
               allowedFileTypes: [...ASSIGNMENT_ALLOWED_FORMATS],
-              maxFileSizeMb: newAsgn.maxFileSizeMb,
-              allowResubmission: newAsgn.allowResubmission,
-              allowLateSubmission: newAsgn.allowLateSubmission,
+              maxFileSizeMb: Math.max(1, Number(asgnMaxMb) || 10),
+              allowResubmission: asgnAllowResubmit,
+              allowLateSubmission: asgnAllowLate,
               publishNow,
               ...(asgnAttachment && attachmentContentBase64
                 ? {
@@ -2427,45 +2070,20 @@ export default function FacultyDashboardPage() {
                   }
                 : {}),
             });
-            asgnId = created.id;
-            newAsgn.id = created.id;
-            newRecipients.forEach((recipient) => {
-              recipient.assignmentId = created.id;
-            });
+            setActiveAsgnId(created.id);
+            setAsgnTitle('');
+            setAsgnDesc('');
+            setAsgnAttachment(null);
+            await loadFacultyWorkspace();
+            await refreshActiveAsgnSubmissions(created.id);
+            setToast(
+              publishNow
+                ? `Published "${asgnTitle.trim()}" to ${chosenRecipients.length} student(s).`
+                : `Saved draft assignment "${asgnTitle.trim()}".`
+            );
           } catch (error) {
             setToast(error instanceof Error ? error.message : 'Unable to save assignment to the backend.');
-            return;
           }
-          updateState((prev) => ({
-            ...prev,
-            assignments: [newAsgn, ...(prev.assignments ?? [])],
-            assignmentRecipients: [...newRecipients, ...(prev.assignmentRecipients ?? [])],
-            notifications: publishNow
-              ? [
-                  {
-                    id: uid('not'),
-                    title: `New Assignment: ${newAsgn.title}`,
-                    message: `${targetAssignSub?.code ?? ''} · Due ${newAsgn.dueDate} (${newAsgn.maxMarks} marks).`,
-                    type: 'Document',
-                    targetRoles: ['student'],
-                    targetBatchId: asgnBatchId,
-                    createdBy: faculty.name,
-                    createdAt: ts,
-                    readBy: [],
-                  },
-                  ...prev.notifications,
-                ]
-              : prev.notifications,
-          }));
-          setActiveAsgnId(asgnId);
-          setAsgnTitle('');
-          setAsgnDesc('');
-          setAsgnAttachment(null);
-          setToast(
-            publishNow
-              ? `Published "${newAsgn.title}" to ${chosenRecipients.length} student(s).`
-              : `Saved draft assignment "${newAsgn.title}".`
-          );
         };
 
         const handleGrantExtension = async (e: React.FormEvent) => {
@@ -2474,60 +2092,18 @@ export default function FacultyDashboardPage() {
             setToast('Select student, extended date, and reason.');
             return;
           }
-          const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-          if (!getStoredApiToken()) {
-            setToast('Backend session required. Please sign in again.');
-            return;
-          }
           try {
-            const backendAssignmentId = await resolveBackendAssignmentId(activeAsgn);
-            await grantAssignmentExtensionApi(backendAssignmentId, {
+            await grantAssignmentExtensionApi(activeAsgn.id, {
               studentId: extStudentId,
               extendedDeadline: extDate,
               extensionReason: extReason.trim(),
             });
+            setExtReason('');
+            await refreshActiveAsgnSubmissions(activeAsgn.id);
+            setToast(`Granted individual deadline extension until ${extDate}.`);
           } catch (error) {
             setToast(error instanceof Error ? error.message : 'Unable to save extension to the backend.');
-            return;
           }
-          updateState((prev) => ({
-            ...prev,
-            assignmentRecipients: (prev.assignmentRecipients ?? []).map((r) =>
-              r.assignmentId === activeAsgn.id && r.studentId === extStudentId
-                ? { ...r, individualDeadline: extDate }
-                : r
-            ),
-            assignmentExtensions: [
-              {
-                id: uid('aext'),
-                assignmentId: activeAsgn.id,
-                studentId: extStudentId,
-                originalDeadline: activeAsgn.dueDate,
-                extendedDeadline: extDate,
-                extensionReason: extReason.trim(),
-                approvedBy: faculty.name,
-                approvedAt: ts,
-                status: 'Approved',
-              },
-              ...(prev.assignmentExtensions ?? []),
-            ],
-            notifications: [
-              {
-                id: uid('not'),
-                title: `Deadline Extended — ${activeAsgn.title}`,
-                message: `Individual extension granted until ${extDate}: ${extReason.trim()}`,
-                type: 'Document',
-                targetRoles: ['student'],
-                targetStudentId: extStudentId,
-                createdBy: faculty.name,
-                createdAt: ts,
-                readBy: [],
-              },
-              ...prev.notifications,
-            ],
-          }));
-          setExtReason('');
-          setToast(`Granted individual deadline extension until ${extDate}.`);
         };
 
         const handleSaveEvaluation = async (studentId: string, marksVal: number, feedback: string, action: 'Draft' | 'Finalized') => {
@@ -2536,68 +2112,24 @@ export default function FacultyDashboardPage() {
             setToast(`Marks must be between 0 and ${activeAsgn.maxMarks}.`);
             return;
           }
-          const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
-          const latestSub = activeSubs.find((s) => s.studentId === studentId && s.isLatestVersion);
-          const existingEval = activeEvals.find((ev) => ev.studentId === studentId);
-          const nextEvalId = existingEval?.id ?? uid('aev');
-          if (!getStoredApiToken()) {
-            setToast('Backend session required. Please sign in again.');
-            return;
-          }
           try {
-            const backendAssignmentId = await resolveBackendAssignmentId(activeAsgn);
-            const submissions = await getAssignmentSubmissionsApi(backendAssignmentId);
-            const submission = submissions.find((item) => item.recipient.studentId === studentId);
-            const evaluation = await evaluateAssignmentApi(backendAssignmentId, {
+            const subRow = activeAsgnSubmissions.find((item) => item.recipient.studentId === studentId);
+            const evaluation = await evaluateAssignmentApi(activeAsgn.id, {
               studentId,
               marksAwarded: marksVal,
               feedback,
-              submissionId: submission?.latestSubmission?.id,
+              submissionId: subRow?.latestSubmission?.id,
             });
-            if (action === 'Finalized' || existingEval?.evaluationStatus === 'Published') {
+            if (action === 'Finalized' || subRow?.evaluation?.evaluationStatus === 'PUBLISHED') {
               await finalizeAssignmentEvaluationApi(evaluation.id);
             }
-            if (existingEval?.evaluationStatus === 'Published') {
+            if (subRow?.evaluation?.evaluationStatus === 'PUBLISHED') {
               await publishAssignmentEvaluationApi(evaluation.id);
             }
+            await refreshActiveAsgnSubmissions(activeAsgn.id);
+            setToast(`Saved ${action} evaluation (${marksVal}/${activeAsgn.maxMarks}) in PostgreSQL.`);
           } catch (error) {
             setToast(error instanceof Error ? error.message : 'Unable to save evaluation to the backend.');
-            return;
-          }
-          updateState((prev) => {
-            const nextEvals = [...(prev.assignmentEvaluations ?? [])];
-            const histEntry = {
-              previousMarks: existingEval?.marksAwarded,
-              updatedMarks: marksVal,
-              changedBy: faculty.name,
-              reason: existingEval ? 'Faculty updated marks/feedback' : 'Initial Faculty evaluation',
-              changedAt: ts,
-            };
-            const record = {
-              id: nextEvalId,
-              assignmentId: activeAsgn.id,
-              studentId,
-              submissionId: latestSub?.id,
-              internalAssessmentComponentId: activeAsgn.internalAssessmentComponentId,
-              maxMarks: activeAsgn.maxMarks,
-              marksAwarded: marksVal,
-              feedback,
-              evaluationStatus: existingEval?.evaluationStatus === 'Published' ? ('Published' as const) : action,
-              evaluatedBy: faculty.name,
-              evaluatedAt: ts,
-              finalizedAt: action === 'Finalized' ? ts : existingEval?.finalizedAt,
-              publishedAt: existingEval?.publishedAt,
-              history: [histEntry, ...(existingEval?.history ?? [])],
-            };
-            const idx = nextEvals.findIndex((x) => x.id === nextEvalId);
-            if (idx >= 0) nextEvals[idx] = record;
-            else nextEvals.unshift(record);
-            return { ...prev, assignmentEvaluations: nextEvals };
-          });
-          if (existingEval?.evaluationStatus === 'Published') {
-            publishAssignmentEvaluation(nextEvalId, faculty.name);
-          } else {
-            setToast(`Saved ${action} evaluation (${marksVal}/${activeAsgn.maxMarks}).`);
           }
         };
 
@@ -2620,7 +2152,7 @@ export default function FacultyDashboardPage() {
                       <label className="block font-semibold text-slate-600 mb-1">Subject</label>
                       <select value={asgnSubjectId} onChange={(e) => setAsgnSubjectId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                         {mySubjectIds.map((sid) => {
-                          const sub = state.subjects.find((s) => s.id === sid);
+                          const sub = myAllocations.find((a) => a.subjectId === sid)?.subject;
                           return <option key={sid} value={sid}>{sub?.code} — {sub?.name}</option>;
                         })}
                       </select>
@@ -2629,14 +2161,14 @@ export default function FacultyDashboardPage() {
                       <label className="block font-semibold text-slate-600 mb-1">Batch</label>
                       <select value={asgnBatchId} onChange={(e) => setAsgnBatchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                         {Array.from(new Set(myAllocations.map((a) => a.batchId))).map((bid) => {
-                          const bat = state.batches.find((b) => b.id === bid);
+                          const bat = myAllocations.find((a) => a.batchId === bid)?.batch;
                           return <option key={bid} value={bid}>{bat?.name}</option>;
                         })}
                       </select>
                     </div>
                   </div>
                   <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Internal Assessment Component (from Exam Module)</label>
+                    <label className="block font-semibold text-slate-600 mb-1">Internal Assessment Component ({allocMatch?.semester.label ?? 'Exam Module'})</label>
                     <select value={asgnIaComponentId || subjectComponents[0]?.id || ''} onChange={(e) => setAsgnIaComponentId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       {subjectComponents.length === 0 ? (
                         <option value="">No component configured by Examination</option>
@@ -2660,6 +2192,16 @@ export default function FacultyDashboardPage() {
                       <label className="block font-semibold text-slate-600 mb-1">Max MB</label>
                       <input type="number" min={1} max={50} value={asgnMaxMb} onChange={(e) => setAsgnMaxMb(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
                     </div>
+                  </div>
+                  <div className="flex flex-wrap gap-3 text-[11px] font-medium text-slate-700">
+                    <label className="inline-flex items-center gap-1.5">
+                      <input type="checkbox" checked={asgnAllowResubmit} onChange={(e) => setAsgnAllowResubmit(e.target.checked)} />
+                      Allow Resubmission
+                    </label>
+                    <label className="inline-flex items-center gap-1.5">
+                      <input type="checkbox" checked={asgnAllowLate} onChange={(e) => setAsgnAllowLate(e.target.checked)} />
+                      Allow Late Turn-In
+                    </label>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Reference Attachment (Optional)</label>
@@ -2729,23 +2271,17 @@ export default function FacultyDashboardPage() {
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs border border-slate-200">
                         <span>
                           Due: <strong>{activeAsgn.dueDate}</strong> · Max Marks: <strong>{activeAsgn.maxMarks}</strong> · Component:{' '}
-                          <strong>{state.internalAssessmentComponents?.find((c) => c.id === activeAsgn.internalAssessmentComponentId)?.name ?? 'Unmapped'}</strong>
+                          <strong>{activeAsgn.internalComponent?.name ?? 'Unmapped'}</strong> · Late:{' '}
+                          <strong>{activeAsgn.allowLateSubmission ? 'Allowed' : 'Blocked'}</strong>
                         </span>
-                        {activeAsgn.status === 'Draft' && (
+                        {activeAsgn.status === 'DRAFT' && (
                           <button
                             type="button"
                             onClick={async () => {
-                              if (!getStoredApiToken()) {
-                                setToast('Backend session required. Please sign in again.');
-                                return;
-                              }
                               try {
-                                const backendAssignmentId = await resolveBackendAssignmentId(activeAsgn);
-                                await publishAssignmentApi(backendAssignmentId);
-                                updateState((prev) => ({
-                                  ...prev,
-                                  assignments: (prev.assignments ?? []).map((x) => (x.id === activeAsgn.id ? { ...x, status: 'Published' } : x)),
-                                }));
+                                await publishAssignmentApi(activeAsgn.id);
+                                await loadFacultyWorkspace();
+                                await refreshActiveAsgnSubmissions(activeAsgn.id);
                                 setToast(`Published ${activeAsgn.title} in PostgreSQL.`);
                               } catch (err) {
                                 setToast(err instanceof Error ? err.message : 'Unable to publish assignment in backend.');
@@ -2762,43 +2298,55 @@ export default function FacultyDashboardPage() {
                         <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                           <tr>
                             <th className="px-3 py-2">Student</th>
-                            <th className="px-3 py-2">Submission & Versions</th>
+                            <th className="px-3 py-2">Submission & Files</th>
                             <th className="px-3 py-2">Status</th>
                             <th className="px-3 py-2">Marks & Feedback</th>
                             <th className="px-3 py-2 text-right">Evaluate</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 text-xs">
-                          {activeRecipients.map((r) => {
-                            const stu = state.students.find((s) => s.id === r.studentId);
-                            const stuSubs = activeSubs.filter((s) => s.studentId === r.studentId);
-                            const latest = stuSubs.find((s) => s.isLatestVersion) ?? stuSubs[0];
-                            const ev = activeEvals.find((e) => e.studentId === r.studentId);
+                          {activeAsgnSubmissions.map((row) => {
+                            const r = row.recipient;
+                            const latest = row.latestSubmission;
+                            const ev = row.evaluation;
                             const draftInput = gradeInputs[r.studentId] ?? {
                               marks: ev ? String(ev.marksAwarded) : '',
                               feedback: ev?.feedback ?? '',
                             };
                             const effDeadline = r.individualDeadline ?? activeAsgn.dueDate;
                             const isMissing = !latest && renderNow > 0 && Date.parse(`${effDeadline}T23:59:59Z`) < renderNow;
-                            const displayStatus = isMissing ? 'Missing' : ev?.evaluationStatus === 'Published' ? 'Evaluated' : r.submissionStatus;
+                            const displayStatus = isMissing ? 'Missing' : ev?.evaluationStatus === 'PUBLISHED' ? 'Evaluated' : r.submissionStatus;
                             return (
                               <tr key={r.id}>
                                 <td className="px-3 py-2">
-                                  <p className="font-medium text-slate-900">{stu?.rollNumber} — {stu?.name}</p>
+                                  <p className="font-medium text-slate-900">{r.student.rollNumber} — {r.student.name}</p>
                                   {r.individualDeadline && <p className="text-[10px] text-amber-700">Extended: {r.individualDeadline}</p>}
                                 </td>
                                 <td className="px-3 py-2">
                                   {latest ? (
-                                    <div>
-                                      <p className="font-mono text-[#0052CC]">{latest.fileName} (v{latest.versionNumber})</p>
-                                      <p className="text-[10px] text-slate-500">{latest.submittedAt} · {latest.fileSizeKb} KB</p>
+                                    <div className="space-y-1">
+                                      <p className="text-[10px] text-slate-500">v{latest.versionNumber} · {String(latest.submittedAt).slice(0, 16).replace('T', ' ')}</p>
+                                      {latest.files.map((f) => (
+                                        <button
+                                          key={f.id}
+                                          type="button"
+                                          onClick={() =>
+                                            void openProtectedFile(f.signedUrl, f.fileName).catch((err) =>
+                                              setToast(err instanceof Error ? err.message : 'Download failed')
+                                            )
+                                          }
+                                          className="block font-mono text-[#0052CC] hover:underline text-left"
+                                        >
+                                          Download: {f.fileName}
+                                        </button>
+                                      ))}
                                     </div>
                                   ) : (
                                     <span className="text-slate-400">No upload</span>
                                   )}
                                 </td>
                                 <td className="px-3 py-2">
-                                  <Badge tone={displayStatus === 'Evaluated' ? 'green' : displayStatus === 'Missing' ? 'red' : displayStatus === 'Late Submitted' ? 'amber' : 'blue'}>
+                                  <Badge tone={displayStatus === 'Evaluated' ? 'green' : displayStatus === 'Missing' ? 'red' : displayStatus === 'LATE_SUBMITTED' ? 'amber' : 'blue'}>
                                     {displayStatus}
                                   </Badge>
                                   {ev && <p className="text-[10px] text-slate-500 mt-0.5">{ev.evaluationStatus}</p>}
@@ -2844,37 +2392,20 @@ export default function FacultyDashboardPage() {
                                     <button
                                       type="button"
                                       onClick={async () => {
-                                        if (!getStoredApiToken()) {
-                                          setToast('Backend session required. Please sign in again.');
-                                          return;
-                                        }
                                         try {
-                                          const backendAssignmentId = await resolveBackendAssignmentId(activeAsgn);
-                                          const submissions = await getAssignmentSubmissionsApi(backendAssignmentId);
-                                          const subRow = submissions.find((item) => item.recipient.studentId === r.studentId);
-                                          let evalId = subRow?.evaluation?.id;
-                                          if (!evalId) {
-                                            const createdEval = await evaluateAssignmentApi(backendAssignmentId, {
-                                              studentId: r.studentId,
-                                              marksAwarded: ev.marksAwarded,
-                                              feedback: ev.feedback,
-                                              submissionId: subRow?.latestSubmission?.id,
-                                            });
-                                            evalId = createdEval.id;
+                                          if (ev.evaluationStatus === 'DRAFT') {
+                                            await finalizeAssignmentEvaluationApi(ev.id);
                                           }
-                                          if (!subRow?.evaluation || subRow.evaluation.evaluationStatus === 'DRAFT') {
-                                            await finalizeAssignmentEvaluationApi(evalId);
-                                          }
-                                          await publishAssignmentEvaluationApi(evalId);
-                                          const res = publishAssignmentEvaluation(ev.id, faculty.name);
-                                          setToast(res.message);
+                                          await publishAssignmentEvaluationApi(ev.id);
+                                          await refreshActiveAsgnSubmissions(activeAsgn.id);
+                                          setToast(`Published & synced ${r.student.rollNumber} marks to Internal Assessment.`);
                                         } catch (err) {
                                           setToast(err instanceof Error ? err.message : 'Unable to publish evaluation to backend.');
                                         }
                                       }}
                                       className="rounded bg-emerald-600 px-2 py-1 font-semibold text-white hover:bg-emerald-700"
                                     >
-                                      {ev.evaluationStatus === 'Published' ? 'Re-Sync IA' : 'Publish & Sync'}
+                                      {ev.evaluationStatus === 'PUBLISHED' ? 'Re-Sync IA' : 'Publish & Sync'}
                                     </button>
                                   )}
                                 </td>
@@ -2887,10 +2418,11 @@ export default function FacultyDashboardPage() {
                       <form onSubmit={handleGrantExtension} className="grid grid-cols-1 sm:grid-cols-4 gap-2 rounded-lg border border-amber-200 bg-amber-50/40 p-3 text-xs">
                         <select value={extStudentId} onChange={(e) => setExtStudentId(e.target.value)} className="rounded border border-slate-300 bg-white px-2.5 py-1.5">
                           <option value="">Extend Deadline For...</option>
-                          {activeRecipients.map((r) => {
-                            const st = state.students.find((s) => s.id === r.studentId);
-                            return <option key={r.studentId} value={r.studentId}>{st?.rollNumber} — {st?.name}</option>;
-                          })}
+                          {activeAsgnSubmissions.map((row) => (
+                            <option key={row.recipient.studentId} value={row.recipient.studentId}>
+                              {row.recipient.student.rollNumber} — {row.recipient.student.name}
+                            </option>
+                          ))}
                         </select>
                         <input type="date" value={extDate} onChange={(e) => setExtDate(e.target.value)} className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
                         <input value={extReason} onChange={(e) => setExtReason(e.target.value)} placeholder="Extension reason..." className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
@@ -2910,7 +2442,7 @@ export default function FacultyDashboardPage() {
       {/* DOCUMENT REQUESTS & REVIEWS (mounted inside Assessments tab) */}
       {tab === 'assessments' && assessmentsSub === 'documents' && (
         <div className="space-y-6">
-          <SectionHeader title="Academic Document Requests & Reviews" description="Request lab reports or assignments from assigned students and review uploads." />
+          <SectionHeader title="Academic Document Requests & Reviews" description="Request lab reports or assignments from assigned students and review uploaded files." />
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
             <Card title="Create Document Request" topAccent="blue" className="lg:col-span-1">
               <form onSubmit={handleCreateDocRequest} className="space-y-3">
@@ -2922,7 +2454,7 @@ export default function FacultyDashboardPage() {
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Assigned Subject</label>
                   <select value={docSubjectId} onChange={(e) => setDocSubjectId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
                     {mySubjectIds.map((sid) => {
-                      const sub = state.subjects.find((s) => s.id === sid);
+                      const sub = myAllocations.find((a) => a.subjectId === sid)?.subject;
                       return <option key={sid} value={sid}>{sub?.code} — {sub?.name}</option>;
                     })}
                   </select>
@@ -2945,28 +2477,53 @@ export default function FacultyDashboardPage() {
                   Publish Document Request
                 </button>
               </form>
+              {docRequests.length > 0 && (
+                <div className="mt-4 border-t border-slate-200 pt-3 space-y-1.5 text-xs">
+                  <p className="font-semibold text-slate-700">Published Requests ({docRequests.length})</p>
+                  {docRequests.slice(0, 5).map((r) => (
+                    <div key={r.id} className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5">
+                      <p className="font-medium text-slate-900">{r.title}</p>
+                      <p className="text-[11px] text-slate-500">Due {r.deadline} · {r.allowedFormats}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
             </Card>
 
             <Card title="Student Submissions Review Queue" topAccent="amber" className="lg:col-span-2">
-              {state.documentSubmissions.length === 0 ? (
+              {docSubmissions.length === 0 ? (
                 <EmptyState title="No submissions yet" description="Uploaded student documents appear here for approval or rejection." />
               ) : (
                 <div className="space-y-3">
-                  {state.documentSubmissions.map((sub) => {
-                    const req = state.documentRequests.find((r) => r.id === sub.requestId);
-                    const st = state.students.find((s) => s.id === sub.studentId);
+                  {docSubmissions.map((sub) => {
+                    const req = sub.request ?? docRequests.find((r) => r.id === sub.requestId);
                     return (
                       <div key={sub.id} className="rounded-lg border border-slate-200 p-3.5 text-xs space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
-                            <p className="font-semibold text-slate-900">{req?.title}</p>
+                            <p className="font-semibold text-slate-900">{req?.title ?? 'Document Request'}</p>
                             <p className="text-slate-500">
-                              {st?.rollNumber} — {st?.name} · File: <span className="font-mono">{sub.fileName}</span> ({sub.fileSizeKb} KB)
+                              {sub.student?.rollNumber} — {sub.student?.name} · File: <span className="font-mono">{sub.fileName}</span> ({sub.fileSizeKb} KB)
                             </p>
                           </div>
-                          <Badge>{sub.status}</Badge>
+                          <div className="flex items-center gap-2">
+                            {sub.signedUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void openProtectedFile(sub.signedUrl, sub.fileName).catch((err) =>
+                                    setToast(err instanceof Error ? err.message : 'Unable to open file')
+                                  )
+                                }
+                                className="rounded border border-[#0061F2] px-2.5 py-1 font-semibold text-[#0061F2] hover:bg-blue-50"
+                              >
+                                View / Download File
+                              </button>
+                            )}
+                            <Badge tone={sub.status === 'APPROVED' ? 'green' : sub.status === 'REJECTED' ? 'red' : 'amber'}>{sub.status}</Badge>
+                          </div>
                         </div>
-                        {sub.status === 'Submitted' && (
+                        {sub.status === 'SUBMITTED' && (
                           <div className="flex flex-wrap items-center gap-2 pt-1">
                             <input
                               value={reviewRemarks[sub.id] ?? ''}
@@ -3091,8 +2648,11 @@ export default function FacultyDashboardPage() {
                       <button
                         type="button"
                         onClick={() => {
-                          markNotificationRead(n.id);
-                          void apiRequest(`/notifications/${n.id}/read`, { method: 'POST', emailHint: currentUser?.email }).catch(() => {});
+                          void markBackendNotificationReadApi(n.id)
+                            .then(() =>
+                              setBackendNotifs((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: true } : x))),
+                            )
+                            .catch(() => {});
                         }}
                         className="mt-2 font-semibold text-[#0061F2] hover:underline"
                       >
@@ -3127,7 +2687,7 @@ export default function FacultyDashboardPage() {
               <dl className="space-y-3 text-xs">
                 <div><dt className="text-slate-500">Faculty Code</dt><dd className="font-mono font-semibold">{faculty.facultyCode}</dd></div>
                 <div><dt className="text-slate-500">Name</dt><dd className="font-semibold">{faculty.name}</dd></div>
-                <div><dt className="text-slate-500">Department</dt><dd>{dept?.name}</dd></div>
+                <div><dt className="text-slate-500">Department</dt><dd>{faculty.department?.name ?? 'Department'}</dd></div>
                 <div><dt className="text-slate-500">Designation</dt><dd>{faculty.designation}</dd></div>
                 <div><dt className="text-slate-500">Institutional Email</dt><dd>{faculty.institutionalEmail}</dd></div>
               </dl>
@@ -3136,21 +2696,13 @@ export default function FacultyDashboardPage() {
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  if (!getStoredApiToken()) {
-                    setToast('Backend session required. Please sign in again.');
-                    return;
-                  }
                   try {
                     await updateMyFacultyMobileApi(facMobile);
+                    await loadFacultyWorkspace();
+                    setToast('Faculty contact number updated in PostgreSQL.');
                   } catch (error) {
                     setToast(error instanceof Error ? error.message : 'Unable to update faculty contact number.');
-                    return;
                   }
-                  updateState((prev) => ({
-                    ...prev,
-                    faculty: prev.faculty.map((f) => (f.id === faculty.id ? { ...f, mobile: facMobile } : f)),
-                  }));
-                  setToast('Faculty contact number updated in PostgreSQL.');
                 }}
                 className="space-y-3"
               >
@@ -3173,14 +2725,15 @@ export default function FacultyDashboardPage() {
       {/* SESSION ROSTER MODAL (Direct Edit Allowed Before Admin Lock) */}
       <Modal open={!!detailSessionId} onClose={() => setDetailSessionId(null)} title="Session Attendance Roster & Direct Edit">
         {(() => {
-          const s = state.attendanceSessions.find((x) => x.id === detailSessionId);
+          const s = attendanceSessions.find((x) => x.id === detailSessionId);
           if (!s) return null;
-          const isLocked = s.status === 'Locked';
+          const uiStatus = toUiSessionStatus(s.status);
+          const isLocked = uiStatus === 'Locked';
           return (
             <div className="space-y-3">
               <div className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs ${isLocked ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-blue-200 bg-blue-50 text-blue-900'}`}>
                 <span className="inline-flex items-center gap-1.5 font-semibold">
-                  {isLocked ? <><Lock className="h-3.5 w-3.5" /> Locked by Admin ({s.lockedBy ?? 'Admin'}) — Direct Edits Blocked</> : `Session Status: ${s.status} — Assigned Faculty may edit directly until Admin locks`}
+                  {isLocked ? <><Lock className="h-3.5 w-3.5" /> Locked by Admin ({s.lockedBy ?? 'Admin'}) — Direct Edits Blocked</> : `Session Status: ${uiStatus} — Assigned Faculty may edit directly until Admin locks`}
                 </span>
               </div>
               <TableWrap>
@@ -3193,13 +2746,13 @@ export default function FacultyDashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {Object.entries(s.records).map(([sid, status]) => {
-                    const st = state.students.find((x) => x.id === sid);
+                  {s.records.map((rec) => {
+                    const uiLabel = toUiAttendanceLabel(rec.status);
                     return (
-                      <tr key={sid}>
-                        <td className="px-3 py-2 font-mono">{st?.rollNumber}</td>
-                        <td className="px-3 py-2">{st?.name}</td>
-                        <td className="px-3 py-2"><Badge tone={status === 'Present' ? 'green' : 'red'}>{status}</Badge></td>
+                      <tr key={rec.id}>
+                        <td className="px-3 py-2 font-mono">{rec.student.rollNumber}</td>
+                        <td className="px-3 py-2">{rec.student.name}</td>
+                        <td className="px-3 py-2"><Badge tone={uiLabel === 'Present' ? 'green' : 'red'}>{uiLabel}</Badge></td>
                         <td className="px-3 py-2 text-right">
                           {!isLocked && (
                             <div className="inline-flex flex-wrap gap-1 justify-end">
@@ -3207,8 +2760,8 @@ export default function FacultyDashboardPage() {
                                 <button
                                   key={nextSt}
                                   type="button"
-                                  disabled={status === nextSt}
-                                  onClick={() => handleEditRecordInRoster(s.id, sid, nextSt)}
+                                  disabled={uiLabel === nextSt}
+                                  onClick={() => handleEditRecordInRoster(s.id, rec.id, nextSt)}
                                   className="rounded border border-slate-300 px-2 py-0.5 text-[11px] font-semibold disabled:opacity-40 hover:bg-slate-100"
                                 >
                                   {nextSt}

@@ -14,6 +14,7 @@ export interface AuthUser {
   email: string;
   name: string;
   role: UserRole;
+  mustResetPassword?: boolean;
   permissions: string[];
   studentId?: string | null;
   facultyId?: string | null;

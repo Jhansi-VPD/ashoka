@@ -1,10 +1,20 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'crypto';
 
-const DEFAULT_HEX_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+const IS_TEST_ENV = process.env.NODE_ENV === 'test' || Boolean(process.env.JEST_WORKER_ID);
+const TEST_HEX_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
 function getKeyBuffer(): Buffer {
-  const hex = process.env.FIELD_ENCRYPTION_KEY || DEFAULT_HEX_KEY;
-  return Buffer.from(hex.slice(0, 64).padEnd(64, '0'), 'hex');
+  const configured = process.env.FIELD_ENCRYPTION_KEY?.trim();
+  if (!configured) {
+    if (IS_TEST_ENV) {
+      return Buffer.from(TEST_HEX_KEY, 'hex');
+    }
+    throw new Error('FIELD_ENCRYPTION_KEY environment variable is required outside isolated test runs');
+  }
+  if (!/^[0-9a-fA-F]{64}$/.test(configured)) {
+    throw new Error('FIELD_ENCRYPTION_KEY must be a 64-character hexadecimal string (256-bit AES key)');
+  }
+  return Buffer.from(configured, 'hex');
 }
 
 export function encryptSensitive(plainText: string): string {

@@ -522,6 +522,7 @@ export async function parseAttendanceSpreadsheetFile(
 
 export async function parseStudentSpreadsheetFile(file: File): Promise<
   Array<{
+    rollNumber: string;
     name: string;
     email: string;
     mobile: string;
@@ -532,17 +533,30 @@ export async function parseStudentSpreadsheetFile(file: File): Promise<
   }>
 > {
   const rows = await parseSpreadsheetMatrix(file);
-  const dataRows = rows[0]?.some((c) => c.toLowerCase().includes('email') || c.toLowerCase().includes('name'))
-    ? rows.slice(1)
-    : rows;
+  if (rows.length === 0) return [];
+  const headerCells = rows[0].map((c) => c.trim().toLowerCase());
+  const hasHeader = headerCells.some((c) => c.includes('email') || c.includes('name') || c.includes('roll'));
+  const colIdx = (matchers: string[], fallbackIdx: number): number =>
+    hasHeader ? headerCells.findIndex((h) => matchers.some((m) => h.includes(m))) : fallbackIdx;
+  const iRoll = colIdx(['roll'], 0);
+  const iName = colIdx(['name'], 1);
+  const iEmail = colIdx(['email'], 2);
+  const iMobile = colIdx(['mobile', 'phone'], 3);
+  const iAdm = colIdx(['admission'], 4);
+  const iBranch = colIdx(['branch'], 5);
+  const iSem = colIdx(['semester', 'sem'], 6);
+  const iGender = colIdx(['gender'], 7);
+  const cell = (r: string[], idx: number, def = '') => (idx >= 0 ? (r[idx] ?? '').trim() : '') || def;
+  const dataRows = hasHeader ? rows.slice(1) : rows;
   return dataRows.map((c) => ({
-    name: c[0] ?? '',
-    email: c[1] ?? '',
-    mobile: c[2] ?? '',
-    admissionNumber: c[3] ?? '',
-    branchCode: c[4] || 'CSE',
-    semesterNumber: c[5] || '1',
-    gender: c[6] || 'Male',
+    rollNumber: cell(c, iRoll),
+    name: cell(c, iName),
+    email: cell(c, iEmail),
+    mobile: cell(c, iMobile),
+    admissionNumber: cell(c, iAdm),
+    branchCode: cell(c, iBranch, 'CSE'),
+    semesterNumber: cell(c, iSem, '1'),
+    gender: cell(c, iGender, 'Male'),
   }));
 }
 

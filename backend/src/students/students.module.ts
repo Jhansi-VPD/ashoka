@@ -15,7 +15,7 @@ import {
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Prisma, StudentStatus, UserRole } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
-import { IsArray, IsBoolean, IsEmail, IsEnum, IsInt, IsOptional, IsString, Min } from 'class-validator';
+import { IsArray, IsBoolean, IsEmail, IsEnum, IsInt, IsOptional, IsString, Min, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, Permissions, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
 import { decryptSensitive, encryptSensitive, maskAadhaar } from '../common/crypto.util';
@@ -32,7 +32,7 @@ class UpdateSelfProfileDto {
 }
 
 class CreateStudentDto {
-  @IsOptional() @IsString() rollNumber?: string;
+  @IsString() rollNumber!: string;
   @IsOptional() @IsString() registrationNumber?: string;
   @IsOptional() @IsString() admissionNumber?: string;
   @IsOptional() @IsString() admissionDate?: string;
@@ -64,6 +64,7 @@ class CreateStudentDto {
   @IsString() semesterId!: string;
   @IsOptional() @IsArray() subjectIds?: string[];
   @IsOptional() @IsBoolean() provisionAccount?: boolean;
+  @IsOptional() @IsString() @MinLength(6) password?: string;
 }
 
 class RollConfigDto {
@@ -79,6 +80,7 @@ class RollConfigDto {
 }
 
 class BulkImportRowDto {
+  @IsOptional() @IsString() rollNumber?: string;
   @IsOptional() @IsString() name?: string;
   @IsOptional() @IsString() institutionalEmail?: string;
   @IsOptional() @IsString() mobile?: string;
@@ -128,6 +130,185 @@ class UpdateStudentAdminDto {
   @IsOptional() @IsString() semesterId?: string;
   @IsOptional() @IsString() batchId?: string;
   @IsOptional() @IsEnum(StudentStatus) status?: StudentStatus;
+}
+
+export async function registerStudentInTx(
+  tx: Prisma.TransactionClient,
+  dto: CreateStudentDto,
+  actorName: string
+) {
+  const email = dto.institutionalEmail.trim().toLowerCase();
+  const fieldCheck = validateStudentRowInput({
+    name: dto.name,
+    email,
+    mobile: dto.mobile || '9800000000',
+  });
+  if (!fieldCheck.valid) {
+    throw new BadRequestException(`${fieldCheck.field}: ${fieldCheck.message}`);
+  }
+
+  const [ay, course, branch, semester, batch, existingEmail, existingAdm] = await Promise.all([
+    tx.academicYear.findUnique({ where: { id: dto.academicYearId } }),
+    tx.course.findUnique({ where: { id: dto.courseId } }),
+    tx.branch.findUnique({ where: { id: dto.branchId } }),
+    tx.semester.findUnique({ where: { id: dto.semesterId } }),
+    tx.batch.findUnique({ where: { id: dto.batchId } }),
+    tx.student.findUnique({ where: { institutionalEmail: email } }),
+    dto.admissionNumber
+      ? tx.student.findUnique({ where: { admissionNumber: dto.admissionNumber.trim() } })
+      : Promise.resolve(null),
+  ]);
+  if (!ay || !course || !branch || !semester || !batch) {
+    throw new BadRequestException('Invalid or missing Academic Year, Course, Branch, Semester, or Batch');
+  }
+  if (existingEmail) {
+    throw new ConflictException(`Duplicate institutionalEmail: ${email}`);
+  }
+  if (existingAdm) {
+    throw new ConflictException(`Duplicate admissionNumber: ${dto.admissionNumber}`);
+  }
+
+  const roll = (dto.rollNumber ?? '').trim();
+  if (!roll) {
+    throw new BadRequestException('Roll number is required');
+  }
+
+  const dupRoll = await tx.student.findUnique({ where: { rollNumber: roll } });
+  if (dupRoll) throw new ConflictException(`Roll number ${roll} already assigned`);
+
+  const reg =
+    dto.registrationNumber?.trim() ||
+    `REG2026${String(Math.floor(1000 + Math.random() * 8999))}${Date.now().toString().slice(-3)}`;
+
+  const customPassword = dto.password?.trim();
+  const rawPassword = customPassword || DEFAULT_INITIAL_PASSWORD;
+  let userId: string | undefined;
+  if (dto.provisionAccount !== false) {
+    const existingUser = await tx.user.findUnique({ where: { email } });
+    if (!existingUser) {
+      const passwordHash = await bcrypt.hash(rawPassword, 10);
+      const createdUser = await tx.user.create({
+        data: {
+          email,
+          passwordHash,
+          mustResetPassword: !customPassword,
+          active: true,
+          name: dto.name.trim(),
+          role: UserRole.STUDENT,
+          permissions: ['student.self.view', 'student.self.edit_contact', 'exam.register', 'fee.pay'],
+        },
+      });
+      userId = createdUser.id;
+    } else if (existingUser.role !== UserRole.STUDENT) {
+      throw new ConflictException(`Account with email ${email} already exists with role ${existingUser.role}`);
+    } else {
+      const linkedStu = await tx.student.findUnique({ where: { userId: existingUser.id } });
+      if (linkedStu) {
+        throw new ConflictException(`Student account already exists for ${email}`);
+      }
+      userId = existingUser.id;
+      if (!existingUser.active || customPassword) {
+        const passwordHash = customPassword ? await bcrypt.hash(customPassword, 10) : undefined;
+        await tx.user.update({
+          where: { id: existingUser.id },
+          data: {
+            active: true,
+            name: dto.name.trim(),
+            ...(passwordHash ? { passwordHash, mustResetPassword: false } : {}),
+          },
+        });
+      }
+    }
+  }
+
+  const stu = await tx.student.create({
+    data: {
+      userId,
+      rollNumber: roll,
+      registrationNumber: reg,
+      admissionNumber: dto.admissionNumber?.trim() || undefined,
+      admissionDate: dto.admissionDate,
+      admissionCategory: dto.admissionCategory,
+      name: dto.name.trim(),
+      dateOfBirth: dto.dateOfBirth,
+      gender: dto.gender,
+      nationality: dto.nationality ?? 'Indian',
+      institutionalEmail: email,
+      personalEmail: dto.personalEmail,
+      mobile: dto.mobile || '+91 98000 00000',
+      emergencyContactName: dto.emergencyContactName || 'Pending Update',
+      emergencyContactRelation: dto.emergencyContactRelation || 'Guardian',
+      emergencyContactNumber: dto.emergencyContactNumber || '+91 98000 00001',
+      address: dto.address || 'Campus',
+      guardianName: dto.guardianName,
+      guardianRelation: dto.guardianRelation,
+      guardianMobile: dto.guardianMobile,
+      guardianEmail: dto.guardianEmail,
+      previousQualification: dto.previousQualification,
+      previousInstitution: dto.previousInstitution,
+      passingYear: dto.passingYear,
+      aadhaarEncrypted: dto.aadhaar ? encryptSensitive(dto.aadhaar) : null,
+      aadhaarMasked: dto.aadhaar ? maskAadhaar(dto.aadhaar) : 'XXXX-XXXX-0000',
+      departmentId: dto.departmentId,
+      courseId: dto.courseId,
+      branchId: dto.branchId,
+      batchId: dto.batchId,
+      academicYearId: dto.academicYearId,
+      semesterId: dto.semesterId,
+    },
+  });
+
+  const enrolment = await tx.academicEnrolment.create({
+    data: {
+      studentId: stu.id,
+      academicYearId: dto.academicYearId,
+      courseId: dto.courseId,
+      branchId: dto.branchId,
+      batchId: dto.batchId,
+      semesterId: dto.semesterId,
+    },
+  });
+
+  await tx.studentSemesterEnrolment.create({
+    data: {
+      academicEnrolmentId: enrolment.id,
+      studentId: stu.id,
+      semesterId: dto.semesterId,
+      batchId: dto.batchId,
+    },
+  });
+
+  const subjectIds =
+    dto.subjectIds && dto.subjectIds.length > 0
+      ? dto.subjectIds
+      : (
+          await tx.subject.findMany({
+            where: { branchId: dto.branchId, semesterId: dto.semesterId, isElective: false },
+            select: { id: true },
+          })
+        ).map((s) => s.id);
+
+  if (subjectIds.length > 0) {
+    await tx.studentSubjectEnrolment.createMany({
+      data: subjectIds.map((subjectId) => ({
+        academicEnrolmentId: enrolment.id,
+        studentId: stu.id,
+        subjectId,
+      })),
+    });
+  }
+
+  await tx.studentProfileHistory.create({
+    data: {
+      studentId: stu.id,
+      field: 'REGISTRATION',
+      previousValue: 'NONE',
+      newValue: `${roll} (${ay.label} / ${branch.code})`,
+      modifiedBy: actorName,
+    },
+  });
+
+  return stu;
 }
 
 @ApiTags('Students')
@@ -305,185 +486,12 @@ export class StudentsController {
     };
   }
 
-  private async registerStudentTx(
+  private registerStudentTx(
     tx: Prisma.TransactionClient,
     dto: CreateStudentDto,
     actorName: string
   ) {
-    const email = dto.institutionalEmail.trim().toLowerCase();
-    const fieldCheck = validateStudentRowInput({
-      name: dto.name,
-      email,
-      mobile: dto.mobile || '9800000000',
-    });
-    if (!fieldCheck.valid) {
-      throw new BadRequestException(`${fieldCheck.field}: ${fieldCheck.message}`);
-    }
-
-    const [ay, course, branch, semester, batch, existingEmail, existingAdm] = await Promise.all([
-      tx.academicYear.findUnique({ where: { id: dto.academicYearId } }),
-      tx.course.findUnique({ where: { id: dto.courseId } }),
-      tx.branch.findUnique({ where: { id: dto.branchId } }),
-      tx.semester.findUnique({ where: { id: dto.semesterId } }),
-      tx.batch.findUnique({ where: { id: dto.batchId } }),
-      tx.student.findUnique({ where: { institutionalEmail: email } }),
-      dto.admissionNumber
-        ? tx.student.findUnique({ where: { admissionNumber: dto.admissionNumber.trim() } })
-        : Promise.resolve(null),
-    ]);
-    if (!ay || !course || !branch || !semester || !batch) {
-      throw new BadRequestException('Invalid or missing Academic Year, Course, Branch, Semester, or Batch');
-    }
-    if (existingEmail) {
-      throw new ConflictException(`Duplicate institutionalEmail: ${email}`);
-    }
-    if (existingAdm) {
-      throw new ConflictException(`Duplicate admissionNumber: ${dto.admissionNumber}`);
-    }
-
-    let roll = dto.rollNumber?.trim();
-    if (!roll) {
-      const cfg = await tx.rollNumberConfig.findUnique({
-        where: {
-          academicYearId_courseId_branchId: {
-            academicYearId: dto.academicYearId,
-            courseId: dto.courseId,
-            branchId: dto.branchId,
-          },
-        },
-      });
-      if (cfg && cfg.active) {
-        try {
-          roll = formatRollNumber(cfg, cfg.nextSequence);
-        } catch (err) {
-          throw new BadRequestException(err instanceof Error ? err.message : 'Roll sequence exhausted');
-        }
-        await tx.rollNumberConfig.update({
-          where: { id: cfg.id },
-          data: { nextSequence: { increment: 1 } },
-        });
-      } else {
-        const count = await tx.student.count();
-        roll = `ASH26-${branch.code}-${String(count + 1).padStart(3, '0')}`;
-      }
-    }
-
-    const dupRoll = await tx.student.findUnique({ where: { rollNumber: roll } });
-    if (dupRoll) throw new ConflictException(`Roll number ${roll} already assigned`);
-
-    const reg =
-      dto.registrationNumber?.trim() ||
-      `REG2026${String(Math.floor(1000 + Math.random() * 8999))}${Date.now().toString().slice(-3)}`;
-
-    let userId: string | undefined;
-    if (dto.provisionAccount !== false) {
-      const existingUser = await tx.user.findUnique({ where: { email } });
-      if (!existingUser) {
-        const passwordHash = await bcrypt.hash(DEFAULT_INITIAL_PASSWORD, 10);
-        const createdUser = await tx.user.create({
-          data: {
-            email,
-            passwordHash,
-            mustResetPassword: true,
-            name: dto.name.trim(),
-            role: UserRole.STUDENT,
-            permissions: ['student.self.view', 'student.self.edit_contact', 'exam.register', 'fee.pay'],
-          },
-        });
-        userId = createdUser.id;
-      } else if (!existingUser.role || existingUser.role === UserRole.STUDENT) {
-        userId = existingUser.id;
-      }
-    }
-
-    const stu = await tx.student.create({
-      data: {
-        userId,
-        rollNumber: roll,
-        registrationNumber: reg,
-        admissionNumber: dto.admissionNumber?.trim() || undefined,
-        admissionDate: dto.admissionDate,
-        admissionCategory: dto.admissionCategory,
-        name: dto.name.trim(),
-        dateOfBirth: dto.dateOfBirth,
-        gender: dto.gender,
-        nationality: dto.nationality ?? 'Indian',
-        institutionalEmail: email,
-        personalEmail: dto.personalEmail,
-        mobile: dto.mobile || '+91 98000 00000',
-        emergencyContactName: dto.emergencyContactName || 'Pending Update',
-        emergencyContactRelation: dto.emergencyContactRelation || 'Guardian',
-        emergencyContactNumber: dto.emergencyContactNumber || '+91 98000 00001',
-        address: dto.address || 'Campus',
-        guardianName: dto.guardianName,
-        guardianRelation: dto.guardianRelation,
-        guardianMobile: dto.guardianMobile,
-        guardianEmail: dto.guardianEmail,
-        previousQualification: dto.previousQualification,
-        previousInstitution: dto.previousInstitution,
-        passingYear: dto.passingYear,
-        aadhaarEncrypted: dto.aadhaar ? encryptSensitive(dto.aadhaar) : null,
-        aadhaarMasked: dto.aadhaar ? maskAadhaar(dto.aadhaar) : 'XXXX-XXXX-0000',
-        departmentId: dto.departmentId,
-        courseId: dto.courseId,
-        branchId: dto.branchId,
-        batchId: dto.batchId,
-        academicYearId: dto.academicYearId,
-        semesterId: dto.semesterId,
-      },
-    });
-
-    const enrolment = await tx.academicEnrolment.create({
-      data: {
-        studentId: stu.id,
-        academicYearId: dto.academicYearId,
-        courseId: dto.courseId,
-        branchId: dto.branchId,
-        batchId: dto.batchId,
-        semesterId: dto.semesterId,
-      },
-    });
-
-    await tx.studentSemesterEnrolment.create({
-      data: {
-        academicEnrolmentId: enrolment.id,
-        studentId: stu.id,
-        semesterId: dto.semesterId,
-        batchId: dto.batchId,
-      },
-    });
-
-    const subjectIds =
-      dto.subjectIds && dto.subjectIds.length > 0
-        ? dto.subjectIds
-        : (
-            await tx.subject.findMany({
-              where: { branchId: dto.branchId, semesterId: dto.semesterId, isElective: false },
-              select: { id: true },
-            })
-          ).map((s) => s.id);
-
-    if (subjectIds.length > 0) {
-      await tx.studentSubjectEnrolment.createMany({
-        data: subjectIds.map((subjectId) => ({
-          academicEnrolmentId: enrolment.id,
-          studentId: stu.id,
-          subjectId,
-        })),
-      });
-    }
-
-    await tx.studentProfileHistory.create({
-      data: {
-        studentId: stu.id,
-        field: 'REGISTRATION',
-        previousValue: 'NONE',
-        newValue: `${roll} (${ay.label} / ${branch.code})`,
-        modifiedBy: actorName,
-      },
-    });
-
-    return stu;
+    return registerStudentInTx(tx, dto, actorName);
   }
 
   @Roles(UserRole.SUPER_ADMIN)
@@ -552,18 +560,29 @@ export class StudentsController {
     if (!dto.rows || dto.rows.length === 0) {
       throw new BadRequestException('Import file contains zero rows');
     }
-    const existingEmails = new Set(
-      (await this.prisma.student.findMany({ select: { institutionalEmail: true } })).map((s) =>
-        s.institutionalEmail.toLowerCase()
-      )
-    );
+    const existingStudents = await this.prisma.student.findMany({
+      select: { institutionalEmail: true, rollNumber: true },
+    });
+    const existingEmails = new Set(existingStudents.map((s) => s.institutionalEmail.toLowerCase()));
+    const existingRolls = new Set(existingStudents.map((s) => s.rollNumber.trim().toLowerCase()));
     const seenEmails = new Set<string>();
+    const seenRolls = new Set<string>();
     const errors: Array<{ rowNumber: number; field: string; message: string; rawRow: Prisma.InputJsonValue }> = [];
     const validRows: BulkImportRowDto[] = [];
 
     for (let i = 0; i < dto.rows.length; i++) {
       const row = dto.rows[i];
       const rowNum = i + 1;
+      const roll = (row.rollNumber ?? '').trim();
+      if (!roll) {
+        errors.push({ rowNumber: rowNum, field: 'rollNumber', message: 'Roll number is required for bulk import', rawRow: row as unknown as Prisma.InputJsonValue });
+        continue;
+      }
+      const rollKey = roll.toLowerCase();
+      if (seenRolls.has(rollKey) || existingRolls.has(rollKey)) {
+        errors.push({ rowNumber: rowNum, field: 'rollNumber', message: `Duplicate roll number: ${roll}`, rawRow: row as unknown as Prisma.InputJsonValue });
+        continue;
+      }
       const email = (row.institutionalEmail ?? '').trim().toLowerCase();
       const check = validateStudentRowInput({ name: row.name, email, mobile: row.mobile });
       if (!check.valid) {
@@ -578,8 +597,9 @@ export class StudentsController {
         errors.push({ rowNumber: rowNum, field: 'academic', message: 'Missing academic master references', rawRow: row as unknown as Prisma.InputJsonValue });
         continue;
       }
+      seenRolls.add(rollKey);
       seenEmails.add(email);
-      validRows.push(row);
+      validRows.push({ ...row, rollNumber: roll });
     }
 
     const batch = await this.prisma.studentImportBatch.create({

@@ -20,6 +20,7 @@ export const SETTING_KEYS = {
   hallTicketShortagePolicy: 'exams.hallTicketShortagePolicy',
   seatingAdjacencyMode: 'exams.seatingAdjacencyMode',
   electiveAttendanceTransitionPolicy: 'attendance.electiveTransitionPolicy',
+  zeroSessionPolicy: 'attendance.zeroSessionPolicy',
 } as const;
 
 export const DEFAULT_GRADE_BANDS: GradeBand[] = [
@@ -125,5 +126,15 @@ export function getElectiveAttendanceTransitionPolicy(
     prisma,
     SETTING_KEYS.electiveAttendanceTransitionPolicy,
     'SEPARATE_HISTORY'
+  );
+}
+
+export function getZeroSessionAttendancePolicy(
+  prisma: PrismaService
+): Promise<'REQUIRE_SESSIONS' | 'ELIGIBLE'> {
+  return getSetting<'REQUIRE_SESSIONS' | 'ELIGIBLE'>(
+    prisma,
+    SETTING_KEYS.zeroSessionPolicy,
+    'REQUIRE_SESSIONS'
   );
 }

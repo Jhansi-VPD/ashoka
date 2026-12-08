@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { KeyRound, Monitor, Moon, Save, Shield, Sun, Trash2 } from 'lucide-react';
-import { Badge, Card, ConfirmDialog, SectionHeader, TableWrap } from '@/components/ui/SharedUI';
+import { KeyRound, Monitor, Moon, Save, Sun, Trash2 } from 'lucide-react';
+import { Card, ConfirmDialog, SectionHeader, TableWrap } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import { apiRequest } from '@/lib/apiClient';
 
@@ -15,7 +15,7 @@ interface ActiveSessionRow {
 }
 
 export function FacultySettings({ onToast }: { onToast: (msg: string) => void }) {
-  const { currentUser, theme, setTheme, changePassword } = useCms();
+  const { currentUser, theme, setTheme, clearMustResetPassword } = useCms();
   const emailHint = currentUser?.email;
 
   const [inApp, setInApp] = useState(true);
@@ -45,7 +45,10 @@ export function FacultySettings({ onToast }: { onToast: (msg: string) => void })
   }, [emailHint, setTheme]);
 
   useEffect(() => {
-    void loadSettings();
+    const id = window.setTimeout(() => {
+      void loadSettings();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [loadSettings]);
 
   const handleSavePrefs = async (e: React.FormEvent) => {
@@ -73,24 +76,24 @@ export function FacultySettings({ onToast }: { onToast: (msg: string) => void })
       onToast('New password and confirmation do not match.');
       return;
     }
-    const localRes = changePassword(curPw, newPw);
+    if (newPw.trim().length < 6) {
+      onToast('New password must be at least 6 characters.');
+      return;
+    }
     try {
       await apiRequest('/auth/change-password', {
         method: 'POST',
         emailHint,
-        body: JSON.stringify({ currentPassword: curPw, newPassword: newPw }),
+        body: JSON.stringify({ currentPassword: curPw, newPassword: newPw.trim() }),
       });
+      clearMustResetPassword();
       onToast('Password updated across all sessions.');
       setCurPw('');
       setNewPw('');
       setConfirmPw('');
       void loadSettings();
     } catch (err) {
-      if (localRes.ok) {
-        onToast(localRes.message);
-      } else {
-        onToast(err instanceof Error ? err.message : localRes.message);
-      }
+      onToast(err instanceof Error ? err.message : 'Failed to update password.');
     }
   };
 

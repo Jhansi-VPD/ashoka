@@ -99,7 +99,10 @@ export function AssessmentManagement({
   }, [emailHint]);
 
   useEffect(() => {
-    void loadData();
+    const id = window.setTimeout(() => {
+      void loadData();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [loadData]);
 
   const uniqueSubjects = useMemo(() => {

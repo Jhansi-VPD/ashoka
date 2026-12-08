@@ -3,6 +3,7 @@ import {
   Body,
   ConflictException,
   Controller,
+  ForbiddenException,
   Get,
   Module,
   NotFoundException,
@@ -449,8 +450,39 @@ export class RequestsController {
     return req;
   }
 
+  @Roles(UserRole.SUPER_ADMIN, UserRole.FACULTY, UserRole.STUDENT)
   @Get('document-requests')
-  listDocRequests() {
+  async listDocRequests(@CurrentUser() user: AuthUser) {
+    if (user.role === UserRole.STUDENT) {
+      if (!user.studentId) throw new NotFoundException('Student profile not linked');
+      const stu = await this.prisma.student.findUnique({
+        where: { id: user.studentId },
+        select: { batchId: true },
+      });
+      if (!stu) throw new NotFoundException('Student profile not found');
+      return this.prisma.documentRequest.findMany({
+        where: { OR: [{ targetBatchId: null }, { targetBatchId: stu.batchId }] },
+        orderBy: { createdAt: 'desc' },
+      });
+    }
+    if (user.role === UserRole.FACULTY) {
+      if (!user.facultyId) throw new NotFoundException('Faculty profile not linked');
+      const allocs = await this.prisma.facultyAllocation.findMany({
+        where: { facultyId: user.facultyId, status: 'Active' },
+        select: { batchId: true },
+      });
+      const batchIds = [...new Set(allocs.map((a) => a.batchId))];
+      return this.prisma.documentRequest.findMany({
+        where: {
+          OR: [
+            { createdBy: user.name },
+            { targetBatchId: null },
+            ...(batchIds.length > 0 ? [{ targetBatchId: { in: batchIds } }] : []),
+          ],
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+    }
     return this.prisma.documentRequest.findMany({ orderBy: { createdAt: 'desc' } });
   }
 
@@ -460,6 +492,21 @@ export class RequestsController {
     if (!user.studentId) throw new NotFoundException('Student profile not linked');
     const docReq = await this.prisma.documentRequest.findUnique({ where: { id: requestId } });
     if (!docReq) throw new NotFoundException('Document request not found');
+    if (docReq.targetBatchId) {
+      const stu = await this.prisma.student.findUnique({
+        where: { id: user.studentId },
+        select: { batchId: true },
+      });
+      if (stu && stu.batchId !== docReq.targetBatchId) {
+        throw new ForbiddenException('This document request is restricted to another batch');
+      }
+    }
+    if (docReq.deadline) {
+      const todayIst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+      if (/^\d{4}-\d{2}-\d{2}/.test(docReq.deadline) && todayIst > docReq.deadline.slice(0, 10)) {
+        throw new BadRequestException(`Document submission deadline (${docReq.deadline}) has passed`);
+      }
+    }
     const existing = await this.prisma.studentDocumentSubmission.findUnique({
       where: { requestId_studentId: { requestId, studentId: user.studentId } },
     });
@@ -530,9 +577,27 @@ export class RequestsController {
   @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN, UserRole.STUDENT)
   @Get('student-documents')
   async listSubmissions(@CurrentUser() user: AuthUser) {
+    let where: Record<string, any> = {};
+    if (user.role === UserRole.STUDENT) {
+      if (!user.studentId) throw new NotFoundException('Student profile not linked');
+      where = { studentId: user.studentId };
+    } else if (user.role === UserRole.FACULTY) {
+      if (!user.facultyId) throw new NotFoundException('Faculty profile not linked');
+      const allocs = await this.prisma.facultyAllocation.findMany({
+        where: { facultyId: user.facultyId, status: 'Active' },
+        select: { batchId: true },
+      });
+      const batchIds = [...new Set(allocs.map((a) => a.batchId))];
+      where = {
+        OR: [
+          { request: { createdBy: user.name } },
+          ...(batchIds.length > 0 ? [{ student: { batchId: { in: batchIds } } }] : []),
+        ],
+      };
+    }
     const subs = await this.prisma.studentDocumentSubmission.findMany({
-      where: user.role === UserRole.STUDENT && user.studentId ? { studentId: user.studentId } : {},
-      include: { request: true, student: { select: { rollNumber: true, name: true } } },
+      where,
+      include: { request: true, student: { select: { rollNumber: true, name: true, batchId: true } } },
       orderBy: { submittedAt: 'desc' },
     });
     return Promise.all(
@@ -546,6 +611,24 @@ export class RequestsController {
   @Roles(UserRole.FACULTY, UserRole.SUPER_ADMIN)
   @Patch('student-documents/:id/review')
   async reviewDoc(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReviewDocDto) {
+    const existing = await this.prisma.studentDocumentSubmission.findUnique({
+      where: { id },
+      include: { request: true, student: { select: { batchId: true } } },
+    });
+    if (!existing) throw new NotFoundException('Document submission not found');
+    if (user.role === UserRole.FACULTY) {
+      if (!user.facultyId) throw new NotFoundException('Faculty profile not linked');
+      const isCreator = existing.request.createdBy === user.name;
+      const alloc = existing.student?.batchId
+        ? await this.prisma.facultyAllocation.findFirst({
+            where: { facultyId: user.facultyId, status: 'Active', batchId: existing.student.batchId },
+            select: { id: true },
+          })
+        : null;
+      if (!isCreator && !alloc) {
+        throw new ForbiddenException('You are not authorized to review documents for this student batch');
+      }
+    }
     const updated = await this.prisma.studentDocumentSubmission.update({
       where: { id },
       data: {

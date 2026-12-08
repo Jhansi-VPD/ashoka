@@ -327,28 +327,60 @@ export class FeesController {
     return null;
   }
 
-  private razorpaySecret(): string {
-    return this.razorpayKeys()?.keySecret ?? this.DUMMY_RZP_SECRET;
+  private isSandboxModeEnabled(): boolean {
+    return process.env.NODE_ENV !== 'production' && !this.razorpayKeys();
   }
 
-  private razorpaySignature(orderId: string, paymentId: string): string {
-    return createHmac('sha256', this.razorpaySecret()).update(`${orderId}|${paymentId}`).digest('hex');
+  private razorpaySecretForMode(mode: string): string {
+    const keys = this.razorpayKeys();
+    if (keys) return keys.keySecret;
+    if (mode === 'dummy' && process.env.NODE_ENV !== 'production') {
+      return this.DUMMY_RZP_SECRET;
+    }
+    throw new ServiceUnavailableException('Razorpay payment verification key is not configured');
+  }
+
+  private razorpaySignature(orderId: string, paymentId: string, mode = 'live'): string {
+    return createHmac('sha256', this.razorpaySecretForMode(mode)).update(`${orderId}|${paymentId}`).digest('hex');
   }
 
   /**
    * Creates a Razorpay-style payment order for an outstanding fee record.
    * Live mode (RAZORPAY_KEY_ID/RAZORPAY_KEY_SECRET set) calls the Razorpay Orders API;
-   * otherwise a dummy order is generated locally for the simulated QR-scanner checkout.
+   * otherwise a dummy order is generated locally for the non-production sandbox QR flow.
    */
   @Roles(UserRole.STUDENT)
   @Post('fees/razorpay/order')
   async createRazorpayOrder(@CurrentUser() user: AuthUser, @Body() dto: InitiatePaymentDto) {
     if (!user.studentId) throw new NotFoundException('Student profile not linked');
+    if (dto.idempotencyKey) {
+      const existingTx = await this.prisma.paymentTransaction.findUnique({
+        where: { idempotencyKey: dto.idempotencyKey },
+        include: { paymentOrder: true, studentFeeRecord: true },
+      });
+      if (existingTx?.paymentOrder) {
+        if (existingTx.studentId !== user.studentId) {
+          throw new ConflictException('Idempotency key belongs to another student');
+        }
+        return {
+          orderId: existingTx.paymentOrder.orderId,
+          amountPaise: existingTx.paymentOrder.amountPaise,
+          currency: existingTx.paymentOrder.currency,
+          mode: existingTx.paymentOrder.mode,
+          keyId: this.razorpayKeys()?.keyId ?? this.DUMMY_RZP_KEY_ID,
+          gatewayTxId: existingTx.gatewayTxId,
+          feeName: existingTx.studentFeeRecord.feeName,
+        };
+      }
+    }
     const fee = await this.prisma.studentFeeRecord.findUnique({ where: { id: dto.studentFeeRecordId } });
     if (!fee || fee.studentId !== user.studentId) throw new NotFoundException('Fee record not found');
     if (fee.outstandingPaise <= 0) throw new BadRequestException('Fee already cleared');
 
     const keys = this.razorpayKeys();
+    if (!keys && process.env.NODE_ENV === 'production') {
+      throw new ServiceUnavailableException('Online payment gateway is not configured');
+    }
     const mode = keys ? 'live' : 'dummy';
     const gatewayTxId = `GW-PAY-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 899)}`;
 
@@ -440,7 +472,7 @@ export class FeesController {
     if (order.status === 'Paid') throw new BadRequestException('Order already paid');
 
     const paymentId = `pay_dummy_${randomBytes(9).toString('hex')}`;
-    const signature = this.razorpaySignature(order.orderId, paymentId);
+    const signature = this.razorpaySignature(order.orderId, paymentId, 'dummy');
     const [updatedOrder] = await this.prisma.$transaction([
       this.prisma.paymentOrder.update({
         where: { id: order.id },
@@ -475,7 +507,7 @@ export class FeesController {
     if (!order || order.studentId !== user.studentId) throw new NotFoundException('Payment order not found');
     if (order.status === 'Paid') return { verified: true, idempotent: true, orderId: order.orderId };
 
-    const expected = this.razorpaySignature(order.orderId, dto.razorpayPaymentId);
+    const expected = this.razorpaySignature(order.orderId, dto.razorpayPaymentId, order.mode);
     const sigBuf = Buffer.from(dto.razorpaySignature ?? '', 'utf8');
     const expBuf = Buffer.from(expected, 'utf8');
     const sigMatches = sigBuf.length === expBuf.length && timingSafeEqual(sigBuf, expBuf);
@@ -844,17 +876,50 @@ export class FeesController {
   async resolveReconciliation(@CurrentUser() user: AuthUser, @Param('txId') txId: string, @Body() dto: ResolveReconDto) {
     const txRecord = await this.prisma.paymentTransaction.findUnique({
       where: { id: txId },
-      include: { studentFeeRecord: true, receipt: true },
+      include: { studentFeeRecord: true, receipt: true, paymentOrder: true },
     });
     if (!txRecord) throw new NotFoundException('Transaction not found');
+    if (!dto.reason || dto.reason.trim().length < 6) {
+      throw new BadRequestException('Reconciliation requires a detailed verification reason and gateway reference');
+    }
+    if (
+      txRecord.status === TransactionStatus.SUCCESSFUL ||
+      txRecord.status === TransactionStatus.RECONCILED
+    ) {
+      throw new ConflictException(`Transaction ${txRecord.gatewayTxId} is already settled (${txRecord.status})`);
+    }
+    if (
+      dto.resolution === TransactionStatus.RECONCILED &&
+      (txRecord.status === TransactionStatus.FAILED || txRecord.status === TransactionStatus.INITIATED)
+    ) {
+      throw new BadRequestException(
+        `Cannot manually mark ${txRecord.status} transaction as RECONCILED without gateway confirmation event (gatewayEventId)`
+      );
+    }
+    if (
+      dto.resolution !== TransactionStatus.RECONCILED &&
+      dto.resolution !== TransactionStatus.FAILED
+    ) {
+      throw new BadRequestException('Reconciliation resolution must be RECONCILED or FAILED');
+    }
 
     const reconciledReceipts: { receiptNumber: string; studentId: string; feeName: string; category: string; amountPaise: number; documentUri: string | null }[] = [];
     let reconciledNotifId: string | null = null;
     const resolved = await this.prisma.$transaction(async (tx) => {
       const updatedTx = await tx.paymentTransaction.update({
         where: { id: txId },
-        data: { status: dto.resolution, reconciliationNote: dto.reason, completedAt: new Date() },
+        data: {
+          status: dto.resolution,
+          reconciliationNote: `[${txRecord.status}->${dto.resolution} by ${user.name}] ${dto.reason.trim()}`,
+          completedAt: new Date(),
+        },
       });
+      if (txRecord.paymentOrder) {
+        await tx.paymentOrder.update({
+          where: { id: txRecord.paymentOrder.id },
+          data: { status: dto.resolution === TransactionStatus.RECONCILED ? 'Paid' : 'Failed' },
+        });
+      }
       if (dto.resolution === TransactionStatus.RECONCILED) {
         const settled = await this.settleSuccessfulPayment(tx, {
           id: txRecord.id,

@@ -16,9 +16,9 @@ import {
   Req,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { UserRole } from '@prisma/client';
+import { Prisma, UserRole } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
-import { IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, Min } from 'class-validator';
+import { IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, Min, MinLength } from 'class-validator';
 import type { Request } from 'express';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
@@ -53,6 +53,7 @@ class CreateFacultyDto {
   @IsOptional() @IsString() mobile?: string;
   @IsString() departmentId!: string;
   @IsString() designation!: string;
+  @IsOptional() @IsString() @MinLength(6) password?: string;
 }
 
 class CreateAllocationDto {
@@ -64,6 +65,84 @@ class CreateAllocationDto {
   @IsString() semesterId!: string;
   @IsString() batchId!: string;
   @IsString() className!: string;
+}
+
+export async function provisionFacultyInTx(
+  tx: Prisma.TransactionClient,
+  dto: CreateFacultyDto
+) {
+  const email = dto.institutionalEmail.trim().toLowerCase();
+  const [existingFacByEmail, existingUser] = await Promise.all([
+    tx.faculty.findUnique({ where: { institutionalEmail: email } }),
+    tx.user.findUnique({ where: { email } }),
+  ]);
+  if (existingFacByEmail) {
+    throw new ConflictException(`Faculty account with email ${email} already exists`);
+  }
+
+  const customPassword = dto.password?.trim();
+  const rawPassword = customPassword || DEFAULT_INITIAL_PASSWORD;
+  let accountId: string;
+
+  if (!existingUser) {
+    const passwordHash = await bcrypt.hash(rawPassword, 10);
+    const createdAccount = await tx.user.create({
+      data: {
+        email,
+        passwordHash,
+        mustResetPassword: !customPassword,
+        active: true,
+        name: dto.name.trim(),
+        role: UserRole.FACULTY,
+        permissions: ['faculty.self.view', 'attendance.mark', 'attendance.correction.request', 'documents.review'],
+      },
+    });
+    accountId = createdAccount.id;
+  } else if (existingUser.role !== UserRole.FACULTY) {
+    throw new ConflictException(`Account with email ${email} already exists with role ${existingUser.role}`);
+  } else {
+    const existingFacByUser = await tx.faculty.findUnique({ where: { userId: existingUser.id } });
+    if (existingFacByUser) {
+      throw new ConflictException(`Account with email ${email} already exists`);
+    }
+    accountId = existingUser.id;
+    if (!existingUser.active || customPassword) {
+      const passwordHash = customPassword ? await bcrypt.hash(customPassword, 10) : undefined;
+      await tx.user.update({
+        where: { id: existingUser.id },
+        data: {
+          active: true,
+          name: dto.name.trim(),
+          ...(passwordHash ? { passwordHash, mustResetPassword: false } : {}),
+        },
+      });
+    }
+  }
+
+  let code = dto.facultyCode?.trim();
+  if (code) {
+    const dupCode = await tx.faculty.findUnique({ where: { facultyCode: code } });
+    if (dupCode) throw new ConflictException(`Faculty code ${code} is already assigned`);
+  } else {
+    let seq = (await tx.faculty.count()) + 1;
+    code = `FAC-${String(seq).padStart(3, '0')}`;
+    while (await tx.faculty.findUnique({ where: { facultyCode: code } })) {
+      seq += 1;
+      code = `FAC-${String(seq).padStart(3, '0')}`;
+    }
+  }
+
+  return tx.faculty.create({
+    data: {
+      userId: accountId,
+      facultyCode: code,
+      name: dto.name.trim(),
+      institutionalEmail: email,
+      mobile: dto.mobile || '+91 99100 00000',
+      departmentId: dto.departmentId,
+      designation: dto.designation,
+    },
+  });
 }
 
 @ApiTags('Faculty')
@@ -130,37 +209,7 @@ export class FacultyController {
   @Roles(UserRole.SUPER_ADMIN)
   @Post('faculty')
   async createFaculty(@CurrentUser() user: AuthUser, @Body() dto: CreateFacultyDto) {
-    const email = dto.institutionalEmail.trim().toLowerCase();
-    const dupUser = await this.prisma.user.findUnique({ where: { email } });
-    if (dupUser) {
-      throw new ConflictException(`Account with email ${email} already exists`);
-    }
-    const passwordHash = await bcrypt.hash(DEFAULT_INITIAL_PASSWORD, 10);
-    const created = await this.prisma.$transaction(async (tx) => {
-      const count = await tx.faculty.count();
-      const code = dto.facultyCode?.trim() || `FAC-${String(count + 1).padStart(3, '0')}`;
-      const account = await tx.user.create({
-        data: {
-          email,
-          passwordHash,
-          mustResetPassword: true,
-          name: dto.name.trim(),
-          role: UserRole.FACULTY,
-          permissions: ['faculty.self.view', 'attendance.mark', 'attendance.correction.request', 'documents.review'],
-        },
-      });
-      return tx.faculty.create({
-        data: {
-          userId: account.id,
-          facultyCode: code,
-          name: dto.name.trim(),
-          institutionalEmail: email,
-          mobile: dto.mobile || '+91 99100 00000',
-          departmentId: dto.departmentId,
-          designation: dto.designation,
-        },
-      });
-    });
+    const created = await this.prisma.$transaction((tx) => provisionFacultyInTx(tx, dto));
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
@@ -168,7 +217,7 @@ export class FacultyController {
       action: 'CREATE_FACULTY',
       module: 'Faculty',
       entityId: created.id,
-      details: `${created.facultyCode} (${created.name}) with default faculty credentials`,
+      details: `${created.facultyCode} (${created.name}) with provisioned faculty credentials`,
     });
     return created;
   }

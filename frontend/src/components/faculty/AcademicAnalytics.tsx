@@ -1,10 +1,10 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
-import { Award, Download, ShieldAlert, TrendingUp, Users } from 'lucide-react';
-import { Badge, Card, EmptyState, SectionHeader, StatCard, TableWrap } from '@/components/ui/SharedUI';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Award, ShieldAlert, TrendingUp, Users } from 'lucide-react';
+import { Badge, Card, EmptyState, SectionHeader, StatCard } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
-import { apiRequest } from '@/lib/apiClient';
+import { apiRequest, getMyFacultyAllocationsApi } from '@/lib/apiClient';
 import { downloadCsv } from '@/lib/cmsUtils';
 
 interface AnalyticsData {
@@ -36,7 +36,7 @@ function downloadSvgElement(svgId: string, filename: string) {
 }
 
 export function AcademicAnalytics() {
-  const { currentUser, state } = useCms();
+  const { currentUser } = useCms();
   const emailHint = currentUser?.email;
 
   const [semFilter, setSemFilter] = useState('ALL');
@@ -46,6 +46,7 @@ export function AcademicAnalytics() {
 
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [assessmentsList, setAssessmentsList] = useState<Array<{ id: string; title: string }>>([]);
+  const [allocations, setAllocations] = useState<Awaited<ReturnType<typeof getMyFacultyAllocationsApi>>>([]);
   const [loading, setLoading] = useState(true);
 
   const loadAnalytics = useCallback(async () => {
@@ -56,12 +57,14 @@ export function AcademicAnalytics() {
       if (subFilter !== 'ALL') qs.set('subjectId', subFilter);
       if (batchFilter !== 'ALL') qs.set('batchId', batchFilter);
       if (assessFilter !== 'ALL') qs.set('assessmentId', assessFilter);
-      const [res, asgns] = await Promise.all([
+      const [res, asgns, allocs] = await Promise.all([
         apiRequest<AnalyticsData>(`/faculty/analytics?${qs.toString()}`, { emailHint }),
         apiRequest<Array<{ id: string; title: string }>>('/assessments', { emailHint }),
+        getMyFacultyAllocationsApi().catch(() => []),
       ]);
       setData(res);
       setAssessmentsList(asgns);
+      setAllocations(allocs);
     } catch {
       setData(null);
     } finally {
@@ -70,8 +73,29 @@ export function AcademicAnalytics() {
   }, [semFilter, subFilter, batchFilter, assessFilter, emailHint]);
 
   useEffect(() => {
-    void loadAnalytics();
+    const id = window.setTimeout(() => {
+      void loadAnalytics();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [loadAnalytics]);
+
+  const filterSemesters = useMemo(() => {
+    const map = new Map<string, string>();
+    allocations.forEach((a) => map.set(a.semester.id, a.semester.label));
+    return Array.from(map.entries()).map(([id, label]) => ({ id, label }));
+  }, [allocations]);
+
+  const filterSubjects = useMemo(() => {
+    const map = new Map<string, { id: string; code: string; name: string }>();
+    allocations.forEach((a) => map.set(a.subject.id, a.subject));
+    return Array.from(map.values());
+  }, [allocations]);
+
+  const filterBatches = useMemo(() => {
+    const map = new Map<string, { id: string; name: string }>();
+    allocations.forEach((a) => map.set(a.batch.id, a.batch));
+    return Array.from(map.values());
+  }, [allocations]);
 
   return (
     <div className="space-y-6">
@@ -85,17 +109,17 @@ export function AcademicAnalytics() {
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
           <select value={semFilter} onChange={(e) => setSemFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
             <option value="ALL">All Semesters</option>
-            {state.semesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+            {filterSemesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
           </select>
           <select value={subFilter} onChange={(e) => setSubFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
             <option value="ALL">All My Subjects</option>
-            {state.subjects.filter((s) => ['CS301', 'CS302', 'CS304E'].includes(s.code)).map((s) => (
+            {filterSubjects.map((s) => (
               <option key={s.id} value={s.id}>{s.code} — {s.name}</option>
             ))}
           </select>
           <select value={batchFilter} onChange={(e) => setBatchFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
             <option value="ALL">All Batches</option>
-            {state.batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            {filterBatches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
           </select>
           <select value={assessFilter} onChange={(e) => setAssessFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
             <option value="ALL">All Assessments</option>

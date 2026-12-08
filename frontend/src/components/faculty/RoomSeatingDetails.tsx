@@ -48,7 +48,9 @@ export function RoomSeatingDetails({
   const [confirmSubmit, setConfirmSubmit] = useState(false);
 
   useEffect(() => {
-    if (initialDutyId) setSelectedDutyId(initialDutyId);
+    if (!initialDutyId) return;
+    const id = window.setTimeout(() => setSelectedDutyId(initialDutyId), 0);
+    return () => window.clearTimeout(id);
   }, [initialDutyId]);
 
   const loadDuties = useCallback(async () => {
@@ -67,7 +69,10 @@ export function RoomSeatingDetails({
   }, [emailHint]);
 
   useEffect(() => {
-    void loadDuties();
+    const id = window.setTimeout(() => {
+      void loadDuties();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [loadDuties]);
 
   const loadSeating = useCallback(async () => {
@@ -87,7 +92,10 @@ export function RoomSeatingDetails({
   }, [selectedDutyId, emailHint, onToast]);
 
   useEffect(() => {
-    void loadSeating();
+    const id = window.setTimeout(() => {
+      void loadSeating();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [loadSeating]);
 
   const handleSubmitHallAttendance = async () => {

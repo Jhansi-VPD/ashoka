@@ -53,7 +53,10 @@ export function SubjectSyllabusTab({ onToast }: { onToast: (msg: string) => void
   }, [emailHint]);
 
   useEffect(() => {
-    void loadSubjects();
+    const id = window.setTimeout(() => {
+      void loadSubjects();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [loadSubjects]);
 
   const loadSyllabus = useCallback(async () => {
@@ -79,7 +82,10 @@ export function SubjectSyllabusTab({ onToast }: { onToast: (msg: string) => void
   }, [subjectId, emailHint, onToast]);
 
   useEffect(() => {
-    void loadSyllabus();
+    const id = window.setTimeout(() => {
+      void loadSyllabus();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [loadSyllabus]);
 
   const handleToggleTopic = async (topic: SyllabusTopicRow) => {

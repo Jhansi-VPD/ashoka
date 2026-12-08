@@ -526,6 +526,11 @@ export class AcademicCalendarService {
           title: h.title,
           startDate: h.startDate,
           endDate: h.endDate || h.startDate,
+        })),
+        (dto.examWindows ?? []).map((w) => ({
+          title: w.title,
+          startDate: w.startDate,
+          endDate: w.endDate,
         }))
       );
     }
@@ -542,7 +547,8 @@ export class AcademicCalendarService {
       startDate: string;
       endDate: string;
     }>,
-    holidays: Array<{ title: string; startDate: string; endDate: string }>
+    holidays: Array<{ title: string; startDate: string; endDate: string }>,
+    examWindows: Array<{ title: string; startDate: string; endDate: string }> = []
   ) {
     // Group year schedules by (course, year, regulation) to enforce Semester 1 -> Semester 2 and Mid 1 -> Mid 2 -> Sem Exam order
     const byYearGroup = new Map<string, typeof schedules>();
@@ -589,13 +595,14 @@ export class AcademicCalendarService {
       }
     }
 
-    // Reject exam activities starting, ending, or fully contained inside a declared holiday
-    for (const s of schedules) {
+    // Reject schedules or exam windows that overlap any declared holiday interval
+    const windowsToCheck = [
+      ...schedules.map((s) => ({ title: s.title, startDate: s.startDate, endDate: s.endDate })),
+      ...examWindows,
+    ];
+    for (const s of windowsToCheck) {
       for (const h of holidays) {
-        const startsOnHoliday = s.startDate >= h.startDate && s.startDate <= h.endDate;
-        const endsOnHoliday = s.endDate >= h.startDate && s.endDate <= h.endDate;
-        const insideHoliday = s.startDate >= h.startDate && s.endDate <= h.endDate;
-        if (startsOnHoliday || endsOnHoliday || insideHoliday) {
+        if (s.startDate <= h.endDate && s.endDate >= h.startDate) {
           throw new BadRequestException(
             `Date conflict: "${s.title}" (${s.startDate} to ${s.endDate}) overlaps Holiday "${h.title}" (${h.startDate} to ${h.endDate})`
           );
@@ -899,6 +906,11 @@ export class AcademicCalendarService {
   async saveStructuredDraft(user: AuthUser, id: string, dto: SaveStructuredCalendarDto) {
     const existing = await this.prisma.academicCalendar.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Academic calendar not found');
+    if (existing.status === AcademicCalendarStatus.PUBLISHED) {
+      throw new BadRequestException(
+        'Published calendars cannot be modified directly. Create or use the revision workflow instead.'
+      );
+    }
     this.validateStructuredEntries(dto.startDate, dto.endDate, dto, false);
 
     const primaryCourseId =
@@ -1252,9 +1264,12 @@ export class AcademicCalendarService {
     }
 
     const yearSchedules = cal.events.filter((e) => e.eventCategory === 'YEAR_EXAM_SCHEDULE');
+    const examWindows = cal.events.filter(
+      (e) => e.eventCategory === 'EXAM_WINDOW' && e.eventType !== AcademicCalendarEventType.HOLIDAY
+    );
     const holidays = cal.events.filter((e) => e.eventType === AcademicCalendarEventType.HOLIDAY);
-    if (yearSchedules.length > 0) {
-      this.validateChronologyAndHolidayCollisions(yearSchedules, holidays);
+    if (yearSchedules.length > 0 || examWindows.length > 0) {
+      this.validateChronologyAndHolidayCollisions(yearSchedules, holidays, examWindows);
     }
 
     const pubDate = new Date();

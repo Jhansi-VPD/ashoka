@@ -1,0 +1,56 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>
+endobj
+6 0 obj
+<< /Length 1489 >>
+stream
+BT /F2 16 Tf 1 0 0 1 50.00 786.00 Tm (Fee Payment Receipt) Tj ET
+BT /F1 11 Tf 1 0 0 1 50.00 766.00 Tm (Exam Fee Sem 3 \(EXAMINATION_FEE\)) Tj ET
+0.6 w 50 750.00 m 545.00 750.00 l S
+BT /F2 9.5 Tf 1 0 0 1 50.00 736.00 Tm (Receipt Number) Tj ET
+BT /F1 9.5 Tf 1 0 0 1 200.00 736.00 Tm (RCP-2026-67362) Tj ET
+BT /F2 9.5 Tf 1 0 0 1 50.00 722.00 Tm (Roll Number) Tj ET
+BT /F1 9.5 Tf 1 0 0 1 200.00 722.00 Tm (ASH26CSE001) Tj ET
+BT /F2 9.5 Tf 1 0 0 1 50.00 708.00 Tm (Student Name) Tj ET
+BT /F1 9.5 Tf 1 0 0 1 200.00 708.00 Tm (Aarav) Tj ET
+BT /F2 9.5 Tf 1 0 0 1 50.00 694.00 Tm (Course / Branch) Tj ET
+BT /F1 9.5 Tf 1 0 0 1 200.00 694.00 Tm (B.Tech / CSE) Tj ET
+BT /F2 9.5 Tf 1 0 0 1 50.00 680.00 Tm (Amount Paid) Tj ET
+BT /F1 9.5 Tf 1 0 0 1 200.00 680.00 Tm (Rs. 2500.00) Tj ET
+BT /F2 9.5 Tf 1 0 0 1 50.00 666.00 Tm (Issued On) Tj ET
+BT /F1 9.5 Tf 1 0 0 1 200.00 666.00 Tm (2026-12-08) Tj ET
+BT /F2 11.5 Tf 1 0 0 1 50.00 638.00 Tm (Payment Verification) Tj ET
+BT /F1 9.5 Tf 1 0 0 1 50.00 622.00 Tm (Fee collected under category EXAMINATION_FEE. This receipt was issued after the Accounts office) Tj ET
+BT /F1 9.5 Tf 1 0 0 1 50.00 609.00 Tm (verified the payment gateway confirmation server-side.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 50.00 592.00 Tm (Computer-generated receipt. Retain this document for fee clearance and examination eligibility verification.) Tj ET
+BT /F1 8 Tf 1 0 0 1 50.00 32.00 Tm (Ashoka CMS - System Generated Document) Tj ET
+BT /F1 8 Tf 1 0 0 1 485.00 32.00 Tm (Page 1 of 1) Tj ET
+endstream
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000212 00000 n 
+0000000314 00000 n 
+0000000450 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+1991
+%%EOF

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { roleDashboardPath, useCms } from '@/context/CmsContext';
 import {
+  authChangePasswordApi,
   fetchBackendNotificationsApi,
   markBackendNotificationReadApi,
 } from '@/lib/apiClient';
@@ -58,7 +59,7 @@ export function DashboardShell({
   academicYear?: string;
   children: React.ReactNode;
 }) {
-  const { state, currentUser, theme, apiToken, hydrated, logout, changePassword, markNotificationRead, setFocusedCalendarId } = useCms();
+  const { state, currentUser, theme, apiToken, hydrated, logout, changePassword, clearMustResetPassword, markNotificationRead, setFocusedCalendarId } = useCms();
   const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -507,10 +508,26 @@ export function DashboardShell({
 
                     {pwOpen && (
                       <form
-                        onSubmit={(e) => {
+                        onSubmit={async (e) => {
                           e.preventDefault();
                           if (newPw !== confirmPw) {
                             setPwFeedback({ ok: false, text: 'New password and confirmation do not match.' });
+                            return;
+                          }
+                          if (apiToken) {
+                            try {
+                              const backendRes = await authChangePasswordApi(curPw, newPw);
+                              clearMustResetPassword();
+                              setPwFeedback({ ok: true, text: backendRes.message || 'Password updated successfully.' });
+                              setCurPw('');
+                              setNewPw('');
+                              setConfirmPw('');
+                            } catch (err) {
+                              setPwFeedback({
+                                ok: false,
+                                text: err instanceof Error ? err.message : 'Failed to update password.',
+                              });
+                            }
                             return;
                           }
                           const res = changePassword(curPw, newPw);

@@ -111,7 +111,9 @@ export function MarksEntryGradebook({
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
 
   useEffect(() => {
-    if (initialAssessmentId) setSelectedAssessmentId(initialAssessmentId);
+    if (!initialAssessmentId) return;
+    const id = window.setTimeout(() => setSelectedAssessmentId(initialAssessmentId), 0);
+    return () => window.clearTimeout(id);
   }, [initialAssessmentId]);
 
   const loadContext = useCallback(async () => {
@@ -138,7 +140,10 @@ export function MarksEntryGradebook({
   }, [emailHint]);
 
   useEffect(() => {
-    void loadContext();
+    const id = window.setTimeout(() => {
+      void loadContext();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [loadContext]);
 
   const scopedAssessments = useMemo(
@@ -152,12 +157,15 @@ export function MarksEntryGradebook({
   );
 
   useEffect(() => {
-    if (mode === 'ASSESSMENT' && scopedAssessments.length > 0 && !scopedAssessments.some((a) => a.id === selectedAssessmentId)) {
-      setSelectedAssessmentId(scopedAssessments[0].id);
-    }
-    if (mode === 'EXAM' && scopedExams.length > 0 && !scopedExams.some((e) => e.examId === selectedExamId)) {
-      setSelectedExamId(scopedExams[0].examId);
-    }
+    const id = window.setTimeout(() => {
+      if (mode === 'ASSESSMENT' && scopedAssessments.length > 0 && !scopedAssessments.some((a) => a.id === selectedAssessmentId)) {
+        setSelectedAssessmentId(scopedAssessments[0].id);
+      }
+      if (mode === 'EXAM' && scopedExams.length > 0 && !scopedExams.some((e) => e.examId === selectedExamId)) {
+        setSelectedExamId(scopedExams[0].examId);
+      }
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [mode, scopedAssessments, scopedExams, selectedAssessmentId, selectedExamId]);
 
   const loadSheet = useCallback(async () => {
@@ -193,7 +201,11 @@ export function MarksEntryGradebook({
   }, [ctx, mode, selectedAssessmentId, selectedExamId, subjectId, batchId, emailHint, onToast]);
 
   useEffect(() => {
-    if (view === 'entry') void loadSheet();
+    if (view !== 'entry') return;
+    const id = window.setTimeout(() => {
+      void loadSheet();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [view, loadSheet]);
 
   const loadGradebook = useCallback(async () => {
@@ -207,7 +219,11 @@ export function MarksEntryGradebook({
   }, [subjectId, batchId, emailHint]);
 
   useEffect(() => {
-    if (view === 'gradebook') void loadGradebook();
+    if (view !== 'gradebook') return;
+    const id = window.setTimeout(() => {
+      void loadGradebook();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [view, loadGradebook]);
 
   const isLocked = rows.length > 0 && rows.every((r) => r.status === 'SUBMITTED' || r.status === 'HOD_VERIFIED' || r.status === 'APPROVED' || r.status === 'PUBLISHED');
