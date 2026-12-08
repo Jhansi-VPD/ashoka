@@ -18,7 +18,8 @@ import {
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
-import { IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, Min } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, MaxLength, Min, ValidateNested } from 'class-validator';
 import type { Request } from 'express';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
@@ -46,13 +47,143 @@ class UpdateUserPreferenceDto {
   @IsOptional() @IsIn(['light', 'dark']) theme?: 'light' | 'dark';
 }
 
+const ALLOWED_FACULTY_DESIGNATIONS = [
+  'Assistant Professor',
+  'Associate Professor',
+  'Professor',
+  'Lecturer',
+  'Visiting Faculty',
+] as const;
+
+const FACULTY_NAME_REGEX = /^[\p{L}][\p{L}\s.'-]{1,119}$/u;
+const FACULTY_CODE_REGEX = /^[A-Za-z0-9][A-Za-z0-9_-]{1,22}[A-Za-z0-9]$/;
+const FACULTY_EMAIL_REGEX = /^[a-z0-9](?:[a-z0-9._%+-]*[a-z0-9])?@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;
+
+function normalizeAndValidateFacultyInput(input: {
+  name?: string;
+  institutionalEmail?: string;
+  mobile?: string;
+  facultyCode?: string;
+  designation?: string;
+  requireAll?: boolean;
+}) {
+  const errors: string[] = [];
+
+  if (input.requireAll || input.name !== undefined) {
+    const name = (input.name ?? '').trim();
+    if (!name) {
+      errors.push('Faculty name is required.');
+    } else if (name.length < 2 || name.length > 120 || !FACULTY_NAME_REGEX.test(name)) {
+      errors.push("Faculty name must be 2–120 characters and contain only letters, spaces, periods (.), hyphens (-), or apostrophes (').");
+    }
+  }
+
+  if (input.requireAll || input.institutionalEmail !== undefined) {
+    const email = (input.institutionalEmail ?? '').trim().toLowerCase();
+    if (!email) {
+      errors.push('Institutional email is required.');
+    } else if (email.length > 160 || email.includes('..') || !FACULTY_EMAIL_REGEX.test(email)) {
+      errors.push('Enter a valid institutional email address (e.g., meera.k@ashoka.edu).');
+    }
+  }
+
+  if (input.requireAll || input.mobile !== undefined) {
+    const mobile = (input.mobile ?? '').trim();
+    const digits = mobile.replace(/\D/g, '');
+    if (!mobile) {
+      errors.push('Mobile number is required.');
+    } else if (!/^[+\d\s()-]+$/.test(mobile) || digits.length < 10 || digits.length > 15) {
+      errors.push('Mobile number must contain 10 to 15 digits (e.g., +91 98201 44510).');
+    } else if (/^(\d)\1+$/.test(digits) || /^(\d)\1+$/.test(digits.slice(-10))) {
+      errors.push('Enter a valid mobile number; repeated identical digits are not allowed.');
+    }
+  }
+
+  if (input.facultyCode !== undefined && input.facultyCode.trim() !== '') {
+    const code = input.facultyCode.trim().toUpperCase();
+    if (!FACULTY_CODE_REGEX.test(code)) {
+      errors.push('Faculty code must be 3–24 characters using only letters, numbers, hyphens (-), or underscores (_) without spaces.');
+    }
+  }
+
+  let canonicalDesignation: string | undefined;
+  if (input.requireAll || input.designation !== undefined) {
+    const rawDesig = (input.designation ?? '').trim();
+    if (!rawDesig) {
+      errors.push('Designation is required.');
+    } else {
+      const matched = ALLOWED_FACULTY_DESIGNATIONS.find((d) => d.toLowerCase() === rawDesig.toLowerCase());
+      if (!matched) {
+        errors.push(`Designation must be one of: ${ALLOWED_FACULTY_DESIGNATIONS.join(', ')}.`);
+      } else {
+        canonicalDesignation = matched;
+      }
+    }
+  }
+
+  if (errors.length > 0) {
+    throw new BadRequestException(errors.join(' '));
+  }
+
+  return { canonicalDesignation };
+}
+
 class CreateFacultyDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(24, { message: 'Faculty code must be at most 24 characters.' })
+  facultyCode?: string;
+
+  @IsString({ message: 'Faculty name must be text.' })
+  @IsNotEmpty({ message: 'Faculty name is required.' })
+  name!: string;
+
+  @IsEmail({}, { message: 'Enter a valid institutional email address.' })
+  institutionalEmail!: string;
+
+  @IsString({ message: 'Mobile number must be text.' })
+  @IsNotEmpty({ message: 'Mobile number is required.' })
+  mobile!: string;
+
+  @IsString({ message: 'Department is required.' })
+  @IsNotEmpty({ message: 'Please select a department.' })
+  departmentId!: string;
+
+  @IsString({ message: 'Designation is required.' })
+  @IsNotEmpty({ message: 'Designation is required.' })
+  designation!: string;
+
+  @IsOptional()
+  @IsBoolean({ message: 'Department Head flag must be true or false.' })
+  isDepartmentHead?: boolean;
+}
+
+class UpdateFacultyDto {
+  @IsOptional() @IsString() @IsNotEmpty({ message: 'Faculty code cannot be blank.' }) facultyCode?: string;
+  @IsOptional() @IsString() @IsNotEmpty({ message: 'Faculty name cannot be blank.' }) name?: string;
+  @IsOptional() @IsEmail({}, { message: 'Enter a valid institutional email address.' }) institutionalEmail?: string;
+  @IsOptional() @IsString() @IsNotEmpty({ message: 'Mobile number cannot be blank.' }) mobile?: string;
+  @IsOptional() @IsString() @IsNotEmpty({ message: 'Department cannot be blank.' }) departmentId?: string;
+  @IsOptional() @IsString() @IsNotEmpty({ message: 'Designation cannot be blank.' }) designation?: string;
+  @IsOptional() @IsBoolean() isDepartmentHead?: boolean;
+  @IsOptional() @IsIn(['Active', 'Inactive'], { message: 'Status must be Active or Inactive.' }) status?: 'Active' | 'Inactive';
+}
+
+class BulkFacultyRowDto {
   @IsOptional() @IsString() facultyCode?: string;
-  @IsString() name!: string;
-  @IsEmail() institutionalEmail!: string;
+  @IsOptional() @IsString() name?: string;
+  @IsOptional() @IsString() institutionalEmail?: string;
   @IsOptional() @IsString() mobile?: string;
-  @IsString() departmentId!: string;
-  @IsString() designation!: string;
+  @IsOptional() @IsString() departmentId?: string;
+  @IsOptional() @IsString() designation?: string;
+  @IsOptional() @IsBoolean() isDepartmentHead?: boolean;
+}
+
+class BulkCreateFacultyDto {
+  @IsArray({ message: 'rows must be an array of faculty entries.' })
+  @ValidateNested({ each: true })
+  @Type(() => BulkFacultyRowDto)
+  rows!: BulkFacultyRowDto[];
 }
 
 class CreateAllocationDto {
@@ -124,27 +255,79 @@ export class FacultyController {
   @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Get('faculty')
   listFaculty() {
-    return this.prisma.faculty.findMany({ include: { department: true, allocations: true } });
+    return this.prisma.faculty.findMany({
+      include: { department: true, allocations: true },
+      orderBy: { createdAt: 'asc' },
+    });
   }
 
-  @Roles(UserRole.SUPER_ADMIN)
-  @Post('faculty')
-  async createFaculty(@CurrentUser() user: AuthUser, @Body() dto: CreateFacultyDto) {
-    const email = dto.institutionalEmail.trim().toLowerCase();
-    const dupUser = await this.prisma.user.findUnique({ where: { email } });
-    if (dupUser) {
-      throw new ConflictException(`Account with email ${email} already exists`);
+  private async resolveNextFacultyCode(
+    tx: Parameters<Parameters<PrismaService['$transaction']>[0]>[0],
+    providedCode?: string
+  ): Promise<string> {
+    const trimmed = providedCode?.trim().toUpperCase();
+    if (trimmed) {
+      const dupCode = await tx.faculty.findUnique({ where: { facultyCode: trimmed } });
+      if (dupCode) {
+        throw new ConflictException(`Faculty code "${trimmed}" is already assigned to another faculty member.`);
+      }
+      return trimmed;
     }
-    const passwordHash = await bcrypt.hash(DEFAULT_INITIAL_PASSWORD, 10);
-    const created = await this.prisma.$transaction(async (tx) => {
-      const count = await tx.faculty.count();
-      const code = dto.facultyCode?.trim() || `FAC-${String(count + 1).padStart(3, '0')}`;
+
+    const existing = await tx.faculty.findMany({ select: { facultyCode: true } });
+    let nextNum = existing.length + 1;
+    for (const row of existing) {
+      const m = /^FAC-(\d+)$/i.exec(row.facultyCode.trim());
+      if (m) {
+        nextNum = Math.max(nextNum, Number(m[1]) + 1);
+      }
+    }
+    while (true) {
+      const candidate = `FAC-${String(nextNum).padStart(3, '0')}`;
+      const taken = await tx.faculty.findUnique({ where: { facultyCode: candidate } });
+      if (!taken) return candidate;
+      nextNum++;
+    }
+  }
+
+  private async provisionFacultyRecord(dto: BulkFacultyRowDto, passwordHash: string) {
+    const { canonicalDesignation } = normalizeAndValidateFacultyInput({
+      name: dto.name,
+      institutionalEmail: dto.institutionalEmail,
+      mobile: dto.mobile,
+      facultyCode: dto.facultyCode,
+      designation: dto.designation,
+      requireAll: true,
+    });
+    const deptId = (dto.departmentId ?? '').trim();
+    if (!deptId) {
+      throw new BadRequestException('Please select an active department.');
+    }
+
+    const email = (dto.institutionalEmail ?? '').trim().toLowerCase();
+    const [dupUser, dupFaculty, department] = await Promise.all([
+      this.prisma.user.findUnique({ where: { email } }),
+      this.prisma.faculty.findUnique({ where: { institutionalEmail: email } }),
+      this.prisma.department.findUnique({ where: { id: deptId } }),
+    ]);
+    if (dupUser || dupFaculty) {
+      throw new ConflictException(`An account with institutional email "${email}" already exists.`);
+    }
+    if (!department) {
+      throw new NotFoundException('Selected department does not exist.');
+    }
+    if (department.status && department.status.toLowerCase() !== 'active') {
+      throw new BadRequestException(`Department "${department.name}" is inactive.`);
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const code = await this.resolveNextFacultyCode(tx, dto.facultyCode);
       const account = await tx.user.create({
         data: {
           email,
           passwordHash,
           mustResetPassword: true,
-          name: dto.name.trim(),
+          name: (dto.name ?? '').trim(),
           role: UserRole.FACULTY,
           permissions: ['faculty.self.view', 'attendance.mark', 'attendance.correction.request', 'documents.review'],
         },
@@ -153,14 +336,23 @@ export class FacultyController {
         data: {
           userId: account.id,
           facultyCode: code,
-          name: dto.name.trim(),
+          name: (dto.name ?? '').trim(),
           institutionalEmail: email,
-          mobile: dto.mobile || '+91 99100 00000',
-          departmentId: dto.departmentId,
-          designation: dto.designation,
+          mobile: (dto.mobile ?? '').trim(),
+          departmentId: deptId,
+          designation: canonicalDesignation ?? (dto.designation ?? '').trim(),
+          isDepartmentHead: Boolean(dto.isDepartmentHead),
         },
+        include: { department: true },
       });
     });
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Post('faculty')
+  async createFaculty(@CurrentUser() user: AuthUser, @Body() dto: CreateFacultyDto) {
+    const passwordHash = await bcrypt.hash(DEFAULT_INITIAL_PASSWORD, 10);
+    const created = await this.provisionFacultyRecord(dto, passwordHash);
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
@@ -171,6 +363,188 @@ export class FacultyController {
       details: `${created.facultyCode} (${created.name}) with default faculty credentials`,
     });
     return created;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Post('faculty/bulk')
+  async bulkCreateFaculty(@CurrentUser() user: AuthUser, @Body() dto: BulkCreateFacultyDto) {
+    if (!dto.rows || dto.rows.length === 0) {
+      throw new BadRequestException('At least one faculty row is required for bulk import.');
+    }
+    if (dto.rows.length > 500) {
+      throw new BadRequestException('Bulk import is limited to 500 faculty rows per batch.');
+    }
+    const passwordHash = await bcrypt.hash(DEFAULT_INITIAL_PASSWORD, 10);
+    const created: Array<Awaited<ReturnType<FacultyController['provisionFacultyRecord']>>> = [];
+    const errors: Array<{ rowNumber: number; email: string; message: string }> = [];
+
+    for (let i = 0; i < dto.rows.length; i++) {
+      const row = dto.rows[i];
+      try {
+        const record = await this.provisionFacultyRecord(row, passwordHash);
+        created.push(record);
+      } catch (err) {
+        errors.push({
+          rowNumber: i + 1,
+          email: row.institutionalEmail?.trim().toLowerCase() ?? '',
+          message: err instanceof Error ? err.message : 'Failed to create faculty row',
+        });
+      }
+    }
+
+    if (created.length > 0) {
+      await this.audit.log({
+        actorId: user.id,
+        actorName: user.name,
+        role: user.role,
+        action: 'BULK_CREATE_FACULTY',
+        module: 'Faculty',
+        entityId: created[0].id,
+        details: `Bulk created ${created.length} faculty member(s) (${errors.length} failed)`,
+      });
+    }
+
+    return {
+      importedCount: created.length,
+      failedCount: errors.length,
+      created,
+      errors,
+    };
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Patch('faculty/:id')
+  async updateFaculty(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateFacultyDto) {
+    const existing = await this.prisma.faculty.findUnique({ where: { id } });
+    if (!existing) {
+      throw new NotFoundException('Faculty member not found.');
+    }
+
+    const { canonicalDesignation } = normalizeAndValidateFacultyInput({
+      name: dto.name,
+      institutionalEmail: dto.institutionalEmail,
+      mobile: dto.mobile,
+      facultyCode: dto.facultyCode,
+      designation: dto.designation,
+      requireAll: false,
+    });
+
+    const nextEmail = dto.institutionalEmail?.trim().toLowerCase();
+    if (nextEmail && nextEmail !== existing.institutionalEmail.toLowerCase()) {
+      const [dupUser, dupFac] = await Promise.all([
+        this.prisma.user.findUnique({ where: { email: nextEmail } }),
+        this.prisma.faculty.findUnique({ where: { institutionalEmail: nextEmail } }),
+      ]);
+      if ((dupUser && dupUser.id !== existing.userId) || (dupFac && dupFac.id !== existing.id)) {
+        throw new ConflictException(`An account with institutional email "${nextEmail}" already exists.`);
+      }
+    }
+
+    const nextCode = dto.facultyCode?.trim().toUpperCase();
+    if (nextCode && nextCode !== existing.facultyCode) {
+      const dupCode = await this.prisma.faculty.findUnique({ where: { facultyCode: nextCode } });
+      if (dupCode && dupCode.id !== existing.id) {
+        throw new ConflictException(`Faculty code "${nextCode}" is already assigned to another faculty member.`);
+      }
+    }
+
+    if (dto.departmentId) {
+      const dept = await this.prisma.department.findUnique({ where: { id: dto.departmentId } });
+      if (!dept) {
+        throw new NotFoundException('Selected department does not exist.');
+      }
+      if (dept.status && dept.status.toLowerCase() !== 'active') {
+        throw new BadRequestException(`Department "${dept.name}" is inactive.`);
+      }
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (existing.userId) {
+        await tx.user.update({
+          where: { id: existing.userId },
+          data: {
+            ...(dto.name ? { name: dto.name.trim() } : {}),
+            ...(nextEmail ? { email: nextEmail } : {}),
+            ...(dto.status ? { active: dto.status === 'Active' } : {}),
+          },
+        });
+        if (dto.status === 'Inactive') {
+          await tx.refreshToken.updateMany({
+            where: { userId: existing.userId, revokedAt: null },
+            data: { revokedAt: new Date() },
+          });
+        }
+      }
+      return tx.faculty.update({
+        where: { id },
+        data: {
+          ...(nextCode ? { facultyCode: nextCode } : {}),
+          ...(dto.name ? { name: dto.name.trim() } : {}),
+          ...(nextEmail ? { institutionalEmail: nextEmail } : {}),
+          ...(dto.mobile ? { mobile: dto.mobile.trim() } : {}),
+          ...(dto.departmentId ? { departmentId: dto.departmentId } : {}),
+          ...(canonicalDesignation ? { designation: canonicalDesignation } : {}),
+          ...(typeof dto.isDepartmentHead === 'boolean' ? { isDepartmentHead: dto.isDepartmentHead } : {}),
+          ...(dto.status ? { status: dto.status } : {}),
+        },
+        include: { department: true },
+      });
+    });
+
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'UPDATE_FACULTY',
+      module: 'Faculty',
+      entityId: updated.id,
+      details: `Updated ${updated.facultyCode} (${updated.name}, status=${updated.status}, hod=${updated.isDepartmentHead})`,
+    });
+    return updated;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Post('faculty/:id/reset-password')
+  async resetFacultyPassword(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const existing = await this.prisma.faculty.findUnique({ where: { id } });
+    if (!existing) {
+      throw new NotFoundException('Faculty member not found.');
+    }
+    if (!existing.userId) {
+      throw new NotFoundException('No login account is linked to this faculty profile.');
+    }
+
+    const passwordHash = await bcrypt.hash(DEFAULT_INITIAL_PASSWORD, 10);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: existing.userId! },
+        data: {
+          passwordHash,
+          mustResetPassword: true,
+        },
+      });
+      await tx.refreshToken.updateMany({
+        where: { userId: existing.userId!, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    });
+
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'RESET_FACULTY_PASSWORD',
+      module: 'Faculty',
+      entityId: existing.id,
+      details: `Reset password to default initial credentials for ${existing.facultyCode} (${existing.institutionalEmail})`,
+    });
+
+    return {
+      id: existing.id,
+      facultyCode: existing.facultyCode,
+      email: existing.institutionalEmail,
+      mustResetPassword: true,
+    };
   }
 
   @Roles(UserRole.SUPER_ADMIN)

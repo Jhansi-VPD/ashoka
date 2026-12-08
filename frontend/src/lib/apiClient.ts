@@ -2253,16 +2253,69 @@ export const createStudentAdminApi = (payload: {
   apiRequest('/students', { method: 'POST', body: JSON.stringify(payload) });
 
 export const listFacultyAdminApi = () =>
-  apiRequest<Array<{ id: string; facultyCode: string; name: string; institutionalEmail: string; mobile: string; departmentId: string; designation: string; status: string }>>('/faculty');
+  apiRequest<
+    Array<{
+      id: string;
+      facultyCode: string;
+      name: string;
+      institutionalEmail: string;
+      mobile: string;
+      departmentId: string;
+      designation: string;
+      isDepartmentHead?: boolean;
+      status: string;
+    }>
+  >('/faculty');
 
 export const createFacultyAdminApi = (payload: {
+  facultyCode?: string;
   name: string;
   institutionalEmail: string;
   mobile?: string;
   departmentId: string;
   designation: string;
+  isDepartmentHead?: boolean;
 }) =>
   apiRequest('/faculty', { method: 'POST', body: JSON.stringify(payload) });
+
+export const updateFacultyAdminApi = (
+  id: string,
+  payload: {
+    facultyCode?: string;
+    name?: string;
+    institutionalEmail?: string;
+    mobile?: string;
+    departmentId?: string;
+    designation?: string;
+    isDepartmentHead?: boolean;
+    status?: 'Active' | 'Inactive';
+  }
+) =>
+  apiRequest(`/faculty/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
+export const resetFacultyPasswordAdminApi = (id: string) =>
+  apiRequest<{ id: string; facultyCode: string; email: string; mustResetPassword: boolean }>(
+    `/faculty/${id}/reset-password`,
+    { method: 'POST' }
+  );
+
+export const bulkCreateFacultyAdminApi = (
+  rows: Array<{
+    facultyCode?: string;
+    name: string;
+    institutionalEmail: string;
+    mobile?: string;
+    departmentId: string;
+    designation: string;
+    isDepartmentHead?: boolean;
+  }>
+) =>
+  apiRequest<{
+    importedCount: number;
+    failedCount: number;
+    created: Array<{ id: string; facultyCode: string; name: string }>;
+    errors: Array<{ rowNumber: number; email: string; message: string }>;
+  }>('/faculty/bulk', { method: 'POST', body: JSON.stringify({ rows }) });
 
 export const listFacultyAllocationsAdminApi = () =>
   apiRequest<
