@@ -55,6 +55,8 @@ const ALLOWED_SETTING_KEYS = new Set<string>([
   'attendance.autoLockAfterHours',
   'attendance.statusConfigs',
   'attendance.electiveTransitionPolicy',
+  'attendance.zeroSessionPolicy',
+  'exams.maxSupplementaryAttempts',
   'fees.examFeePaise',
   'fees.condonationFeePaise',
   'fees.revaluationFeePaise',
@@ -342,6 +344,17 @@ export class AdminController {
       value !== 'CARRY_FORWARD'
     ) {
       throw new BadRequestException('Invalid electiveTransitionPolicy value');
+    } else if (
+      key === 'attendance.zeroSessionPolicy' &&
+      value !== 'REQUIRE_SESSIONS' &&
+      value !== 'ELIGIBLE'
+    ) {
+      throw new BadRequestException('Invalid zeroSessionPolicy value');
+    } else if (key === 'exams.maxSupplementaryAttempts' && value !== null) {
+      const n = Number(value);
+      if (!Number.isFinite(n) || !Number.isInteger(n) || n < 0) {
+        throw new BadRequestException('exams.maxSupplementaryAttempts must be a non-negative integer or null');
+      }
     }
 
     const saved = await this.prisma.institutionSetting.upsert({
