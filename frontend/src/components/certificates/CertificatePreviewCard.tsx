@@ -120,12 +120,7 @@ export function CertificatePreviewCard({
     );
   }
 
-  const statusClause =
-    studentStatus === 'Passed Out'
-      ? `(${academicYearLabel} · ${semesterLabel}), has successfully completed all academic requirements of the program.`
-      : studentStatus === 'Active'
-        ? `(${academicYearLabel} · ${semesterLabel}), is a bona fide student in good academic standing.`
-        : `(${academicYearLabel} · ${semesterLabel}), holds institutional record status: ${studentStatus}.`;
+  const purposeText = remarks?.trim() || 'Scholarship Application';
 
   return (
     <div className="rounded-lg border-[4px] border-[#5B2324] bg-[#FFFEFA] p-1.5 shadow-lg">
@@ -188,33 +183,117 @@ export function CertificatePreviewCard({
             <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-500">
               To Whomsoever It May Concern
             </p>
-            <p>
-              This is to certify that{' '}
-              <span className="inline-block border-b border-[#C59B27] px-1.5 font-serif text-base sm:text-lg font-bold text-[#5B2324]">
-                Mr./Ms. {studentName}
-              </span>
-              , bearing Roll Number <span className="font-mono font-bold text-slate-900">{rollNumber}</span> and Admission Number{' '}
-              <span className="font-mono font-bold text-slate-900">{registrationNumber}</span>, is a bonafide student of our institution.
-            </p>
-            <p>
-              {studentStatus === 'Passed Out' ? (
-                <>
-                  He/She has completed <strong className="text-slate-900">{courseName} – {branchName}</strong>,{' '}
+            {certificateType === 'Course Completion' ? (
+              <>
+                <p>
+                  This is to certify that{' '}
+                  <span className="inline-block border-b border-[#C59B27] px-1.5 font-serif text-base sm:text-lg font-bold text-[#5B2324]">
+                    Mr./Ms. {studentName}
+                  </span>
+                  , bearing Roll Number <span className="font-mono font-bold text-slate-900">{rollNumber}</span> and Admission Number{' '}
+                  <span className="font-mono font-bold text-slate-900">{registrationNumber}</span>, has successfully completed the prescribed
+                  academic curriculum for <strong className="text-slate-900">{courseName} – {branchName}</strong> ({semesterLabel}) during
+                  the academic year <strong className="text-slate-900">{academicYearLabel}</strong>.
+                </p>
+                <p>
+                  He/She has fulfilled all institutional and academic requirements of the program.
+                </p>
+              </>
+            ) : certificateType === 'Study & Conduct' ? (
+              <>
+                <p>
+                  This is to certify that{' '}
+                  <span className="inline-block border-b border-[#C59B27] px-1.5 font-serif text-base sm:text-lg font-bold text-[#5B2324]">
+                    Mr./Ms. {studentName}
+                  </span>
+                  , bearing Roll Number <span className="font-mono font-bold text-slate-900">{rollNumber}</span> and Admission Number{' '}
+                  <span className="font-mono font-bold text-slate-900">{registrationNumber}</span>, is a student of{' '}
+                  <strong className="text-slate-900">{courseName} – {branchName}</strong>,{' '}
                   <strong className="text-slate-900">{semesterLabel}</strong>, during the academic year{' '}
                   <strong className="text-slate-900">{academicYearLabel}</strong>.
-                </>
-              ) : (
-                <>
-                  He/She is currently pursuing <strong className="text-slate-900">{courseName} – {branchName}</strong>,{' '}
-                  <strong className="text-slate-900">{semesterLabel}</strong>, during the academic year{' '}
-                  <strong className="text-slate-900">{academicYearLabel}</strong>.
-                </>
-              )}
-            </p>
-            <p>
-              This certificate is issued upon the student&apos;s request for the purpose of{' '}
-              <strong className="text-[#5B2324]">{remarks?.trim() || 'Scholarship Application'}</strong>.
-            </p>
+                </p>
+                <p>
+                  During his/her period of study at our institution, his/her character and conduct have been found to be{' '}
+                  <strong className="text-[#5B2324]">Good</strong>.
+                </p>
+              </>
+            ) : certificateType === 'Transfer & Conduct' ? (
+              <>
+                <p>
+                  This is to certify that{' '}
+                  <span className="inline-block border-b border-[#C59B27] px-1.5 font-serif text-base sm:text-lg font-bold text-[#5B2324]">
+                    Mr./Ms. {studentName}
+                  </span>
+                  , bearing Roll Number <span className="font-mono font-bold text-slate-900">{rollNumber}</span> and Admission Number{' '}
+                  <span className="font-mono font-bold text-slate-900">{registrationNumber}</span>, was enrolled in{' '}
+                  <strong className="text-slate-900">{courseName} – {branchName}</strong> ({semesterLabel}, {academicYearLabel}).
+                </p>
+                <p>
+                  His/Her conduct and character during the tenure of study were <strong className="text-[#5B2324]">Good</strong>, and this
+                  certificate is issued for institutional transfer and higher-education purposes.
+                </p>
+              </>
+            ) : certificateType === 'Merit' ? (
+              <>
+                <p>
+                  This is to certify that{' '}
+                  <span className="inline-block border-b border-[#C59B27] px-1.5 font-serif text-base sm:text-lg font-bold text-[#5B2324]">
+                    Mr./Ms. {studentName}
+                  </span>
+                  , bearing Roll Number <span className="font-mono font-bold text-slate-900">{rollNumber}</span> and Admission Number{' '}
+                  <span className="font-mono font-bold text-slate-900">{registrationNumber}</span>, of{' '}
+                  <strong className="text-slate-900">{courseName} – {branchName}</strong> ({semesterLabel}, {academicYearLabel}), is
+                  awarded this Certificate of Academic Merit in recognition of commendable academic performance.
+                </p>
+              </>
+            ) : certificateType === 'Official' ? (
+              <>
+                <p>
+                  This is to certify that{' '}
+                  <span className="inline-block border-b border-[#C59B27] px-1.5 font-serif text-base sm:text-lg font-bold text-[#5B2324]">
+                    Mr./Ms. {studentName}
+                  </span>
+                  , bearing Roll Number <span className="font-mono font-bold text-slate-900">{rollNumber}</span> and Admission Number{' '}
+                  <span className="font-mono font-bold text-slate-900">{registrationNumber}</span>, is a registered student in{' '}
+                  <strong className="text-slate-900">{courseName} – {branchName}</strong> ({semesterLabel}, {academicYearLabel}).
+                </p>
+                {remarks?.trim() && (
+                  <p>
+                    Purpose / Remarks: <strong className="text-[#5B2324]">{remarks.trim()}</strong>.
+                  </p>
+                )}
+              </>
+            ) : (
+              <>
+                <p>
+                  This is to certify that{' '}
+                  <span className="inline-block border-b border-[#C59B27] px-1.5 font-serif text-base sm:text-lg font-bold text-[#5B2324]">
+                    Mr./Ms. {studentName}
+                  </span>
+                  , bearing Roll Number <span className="font-mono font-bold text-slate-900">{rollNumber}</span> and Admission Number{' '}
+                  <span className="font-mono font-bold text-slate-900">{registrationNumber}</span>, is a bonafide student of our institution.
+                </p>
+                <p>
+                  {studentStatus === 'Passed Out' ? (
+                    <>
+                      He/She has completed <strong className="text-slate-900">{courseName} – {branchName}</strong>,{' '}
+                      <strong className="text-slate-900">{semesterLabel}</strong>, during the academic year{' '}
+                      <strong className="text-slate-900">{academicYearLabel}</strong>.
+                    </>
+                  ) : (
+                    <>
+                      He/She is currently pursuing <strong className="text-slate-900">{courseName} – {branchName}</strong>,{' '}
+                      <strong className="text-slate-900">{semesterLabel}</strong>, during the academic year{' '}
+                      <strong className="text-slate-900">{academicYearLabel}</strong>.
+                    </>
+                  )}
+                </p>
+                <p>
+                  This certificate is issued upon the student&apos;s request for the purpose of{' '}
+                  <strong className="text-[#5B2324]">{purposeText}</strong>.
+                </p>
+              </>
+            )}
           </div>
 
           {/* Official Registrar Metadata Table */}

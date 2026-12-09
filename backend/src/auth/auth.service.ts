@@ -66,11 +66,21 @@ export class AuthService {
         faculty: { select: { id: true, facultyCode: true, isDepartmentHead: true, departmentId: true } },
       },
     });
-    const valid = user && user.active ? await bcrypt.compare(password, user.passwordHash) : false;
-    if (!user || !user.active || !valid) {
+    if (!user) {
       attempts.push(Date.now());
       this.loginAttempts.set(key, attempts);
-      throw new UnauthorizedException('Invalid credentials or inactive account');
+      throw new UnauthorizedException('User does not exist');
+    }
+    if (!user.active) {
+      attempts.push(Date.now());
+      this.loginAttempts.set(key, attempts);
+      throw new UnauthorizedException('Account is inactive. Contact Admin.');
+    }
+    const valid = await bcrypt.compare(password, user.passwordHash);
+    if (!valid) {
+      attempts.push(Date.now());
+      this.loginAttempts.set(key, attempts);
+      throw new UnauthorizedException('Invalid password');
     }
     this.loginAttempts.delete(key);
 

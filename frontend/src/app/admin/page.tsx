@@ -348,6 +348,7 @@ export default function AdminDashboardPage() {
   const [stuQuery, setStuQuery] = useState('');
   const [stuDeptFilter, setStuDeptFilter] = useState('');
   const [stuBranchFilter, setStuBranchFilter] = useState('');
+  const [stuBatchFilter, setStuBatchFilter] = useState('');
   const [stuSemFilter, setStuSemFilter] = useState('');
   const [stuStatusFilter, setStuStatusFilter] = useState<string>('Active');
   const [stuDirPage, setStuDirPage] = useState(1);
@@ -2835,8 +2836,9 @@ export default function AdminDashboardPage() {
               const matchStatus = stuStatusFilter === 'all' || s.status === stuStatusFilter;
               const matchDept = !stuDeptFilter || s.departmentId === stuDeptFilter;
               const matchBranch = !stuBranchFilter || s.branchId === stuBranchFilter;
+              const matchBatch = !stuBatchFilter || s.batchId === stuBatchFilter;
               const matchSem = !stuSemFilter || s.semesterId === stuSemFilter;
-              return matchQ && matchStatus && matchDept && matchBranch && matchSem;
+              return matchQ && matchStatus && matchDept && matchBranch && matchBatch && matchSem;
             });
 
             const totalDirPages = Math.max(1, Math.ceil(filteredStudents.length / stuDirPageSize));
@@ -2952,6 +2954,23 @@ export default function AdminDashboardPage() {
                       {state.semesters.map((sm) => (
                         <option key={sm.id} value={sm.id}>{sm.label}</option>
                       ))}
+                    </select>
+
+                    <select
+                      aria-label="Filter by batch"
+                      value={stuBatchFilter}
+                      onChange={(e) => {
+                        setStuBatchFilter(e.target.value);
+                        setStuDirPage(1);
+                      }}
+                      className="h-9 max-w-[200px] rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                    >
+                      <option value="">All Batches</option>
+                      {state.batches
+                        .filter((bt) => !stuBranchFilter || bt.branchId === stuBranchFilter)
+                        .map((bt) => (
+                          <option key={bt.id} value={bt.id}>{bt.name}</option>
+                        ))}
                     </select>
 
                     <select
