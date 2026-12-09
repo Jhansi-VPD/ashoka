@@ -3,6 +3,7 @@ import {
   Body,
   ConflictException,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   Injectable,
@@ -31,7 +32,7 @@ import {
   UserRole,
 } from '@prisma/client';
 import { randomBytes } from 'crypto';
-import { IsArray, IsBoolean, IsEnum, IsInt, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsBoolean, IsEnum, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
 import {
@@ -43,6 +44,7 @@ import {
   DEFAULT_ATTENDANCE_WEIGHTS,
   detectExamScheduleClashes,
   evaluateHallTicketSubjectPolicy,
+  findBlockingLinksMessage,
   packExamSchedule,
   parseGridSeatCode,
   validateHorizontalSeatAdjacency,
@@ -106,23 +108,28 @@ class ExamNotifDto {
 }
 
 class CreateRoomDto {
+  @IsOptional() @IsString() centreId?: string | null;
   @IsString() roomNumber!: string;
   @IsString() building!: string;
   @IsOptional() @IsString() floor?: string;
-  @IsOptional() @IsInt() rowsCount?: number;
-  @IsOptional() @IsInt() columnsCount?: number;
-  @IsInt() capacity!: number;
+  @IsOptional() @IsInt() @Min(1) @Max(20) rowsCount?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(20) columnsCount?: number;
+  @IsInt() @Min(1) capacity!: number;
   @IsOptional() @IsArray() unavailableSeats?: string[];
   @IsOptional() @IsBoolean() accessible?: boolean;
   @IsOptional() @IsString() status?: string;
 }
 
 class UpdateRoomDto {
+  @IsOptional() @IsString() centreId?: string | null;
+  @IsOptional() @IsString() roomNumber?: string;
+  @IsOptional() @IsString() building?: string;
   @IsOptional() @IsString() floor?: string;
-  @IsOptional() @IsInt() rowsCount?: number;
-  @IsOptional() @IsInt() columnsCount?: number;
-  @IsOptional() @IsInt() capacity?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(20) rowsCount?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(20) columnsCount?: number;
+  @IsOptional() @IsInt() @Min(1) capacity?: number;
   @IsOptional() @IsArray() unavailableSeats?: string[];
+  @IsOptional() @IsBoolean() accessible?: boolean;
   @IsOptional() @IsString() status?: string;
 }
 
@@ -1050,32 +1057,169 @@ export class ExaminationsController {
 
   @Get('exam-rooms')
   listRooms() {
-    return this.prisma.examRoom.findMany({ orderBy: { roomNumber: 'asc' } });
+    return this.prisma.examRoom.findMany({
+      include: { centre: { select: { id: true, code: true, name: true } } },
+      orderBy: { roomNumber: 'asc' },
+    });
   }
 
   // Admin maintains institutional examination rooms, capacities & unavailable seats
   @Roles(UserRole.SUPER_ADMIN)
   @Post('exam-rooms')
-  createRoom(@Body() dto: CreateRoomDto) {
-    return this.prisma.examRoom.create({
+  async createRoom(@CurrentUser() user: AuthUser, @Body() dto: CreateRoomDto) {
+    const roomNumber = dto.roomNumber.trim().toUpperCase();
+    const building = dto.building.trim();
+    if (!roomNumber || roomNumber.length < 2 || roomNumber.length > 20 || !/^[A-Z0-9-]+$/.test(roomNumber)) {
+      throw new BadRequestException('Room number must be 2–20 characters (letters, digits, or hyphens).');
+    }
+    if (!building || building.length < 2) {
+      throw new BadRequestException('Building name is required.');
+    }
+    const existing = await this.prisma.examRoom.findFirst({
+      where: { roomNumber: { equals: roomNumber, mode: 'insensitive' } },
+    });
+    if (existing) {
+      throw new ConflictException(`Examination room "${roomNumber}" already exists.`);
+    }
+    const centreId = dto.centreId?.trim() || null;
+    if (centreId) {
+      const centre = await this.prisma.examCentre.findUnique({ where: { id: centreId } });
+      if (!centre) throw new NotFoundException('Selected exam centre not found.');
+    }
+    const rows = dto.rowsCount ?? 5;
+    const cols = dto.columnsCount ?? 6;
+    const created = await this.prisma.examRoom.create({
       data: {
-        roomNumber: dto.roomNumber.trim(),
-        building: dto.building.trim(),
+        centreId,
+        roomNumber,
+        building,
         floor: dto.floor?.trim() || 'Floor 1',
-        rowsCount: dto.rowsCount ?? 5,
-        columnsCount: dto.columnsCount ?? 6,
-        capacity: dto.capacity,
+        rowsCount: rows,
+        columnsCount: cols,
+        capacity: Math.min(dto.capacity, rows * cols),
         unavailableSeats: dto.unavailableSeats ?? [],
         accessible: dto.accessible ?? true,
         status: dto.status ?? 'Available',
       },
+      include: { centre: { select: { id: true, code: true, name: true } } },
     });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'CREATE_EXAM_ROOM',
+      module: 'Examinations',
+      entityId: created.id,
+      details: `${created.roomNumber} (${created.building}, ${created.rowsCount}x${created.columnsCount}, cap=${created.capacity})`,
+    });
+    return created;
   }
 
   @Roles(UserRole.SUPER_ADMIN)
   @Patch('exam-rooms/:id')
-  updateRoom(@Param('id') id: string, @Body() dto: UpdateRoomDto) {
-    return this.prisma.examRoom.update({ where: { id }, data: dto });
+  async updateRoom(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateRoomDto) {
+    const existing = await this.prisma.examRoom.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Examination room not found.');
+
+    let nextRoomNum = existing.roomNumber;
+    if (dto.roomNumber !== undefined) {
+      nextRoomNum = dto.roomNumber.trim().toUpperCase();
+      if (!nextRoomNum || nextRoomNum.length < 2 || nextRoomNum.length > 20 || !/^[A-Z0-9-]+$/.test(nextRoomNum)) {
+        throw new BadRequestException('Room number must be 2–20 characters (letters, digits, or hyphens).');
+      }
+      const dup = await this.prisma.examRoom.findFirst({
+        where: { roomNumber: { equals: nextRoomNum, mode: 'insensitive' }, NOT: { id } },
+      });
+      if (dup) throw new ConflictException(`Examination room "${nextRoomNum}" already exists.`);
+    }
+
+    let nextBuilding = existing.building;
+    if (dto.building !== undefined) {
+      nextBuilding = dto.building.trim();
+      if (!nextBuilding || nextBuilding.length < 2) {
+        throw new BadRequestException('Building name is required.');
+      }
+    }
+
+    let nextCentreId = existing.centreId;
+    if (dto.centreId !== undefined) {
+      nextCentreId = dto.centreId?.trim() || null;
+      if (nextCentreId) {
+        const centre = await this.prisma.examCentre.findUnique({ where: { id: nextCentreId } });
+        if (!centre) throw new NotFoundException('Selected exam centre not found.');
+      }
+    }
+
+    const nextRows = dto.rowsCount ?? existing.rowsCount;
+    const nextCols = dto.columnsCount ?? existing.columnsCount;
+    const nextCap = dto.capacity ?? nextRows * nextCols;
+    const updated = await this.prisma.examRoom.update({
+      where: { id },
+      data: {
+        centreId: nextCentreId,
+        roomNumber: nextRoomNum,
+        building: nextBuilding,
+        ...(dto.floor !== undefined ? { floor: dto.floor.trim() || existing.floor } : {}),
+        ...(dto.rowsCount !== undefined ? { rowsCount: nextRows } : {}),
+        ...(dto.columnsCount !== undefined ? { columnsCount: nextCols } : {}),
+        ...(dto.capacity !== undefined || dto.rowsCount !== undefined || dto.columnsCount !== undefined
+          ? { capacity: Math.min(nextCap, nextRows * nextCols) }
+          : {}),
+        ...(dto.unavailableSeats !== undefined ? { unavailableSeats: dto.unavailableSeats } : {}),
+        ...(dto.accessible !== undefined ? { accessible: dto.accessible } : {}),
+        ...(dto.status !== undefined ? { status: dto.status } : {}),
+      },
+      include: { centre: { select: { id: true, code: true, name: true } } },
+    });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'UPDATE_EXAM_ROOM',
+      module: 'Examinations',
+      entityId: id,
+      details: `Updated room ${updated.roomNumber} (${updated.status}, cap=${updated.capacity})`,
+    });
+    return updated;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Delete('exam-rooms/:id')
+  async deleteRoom(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const room = await this.prisma.examRoom.findUnique({
+      where: { id },
+      include: {
+        _count: {
+          select: {
+            seatingAllocations: true,
+            examDayAttendance: true,
+            classTimetableEntries: true,
+            invigilationDuties: true,
+            hallAttendanceSubmissions: true,
+          },
+        },
+      },
+    });
+    if (!room) throw new NotFoundException('Examination room not found.');
+    const c = room._count;
+    const blocked = findBlockingLinksMessage('Examination Room', room.roomNumber, [
+      ['seating allocation(s)', c.seatingAllocations],
+      ['attendance/timetable record(s)', c.examDayAttendance + c.classTimetableEntries + c.hallAttendanceSubmissions],
+      ['invigilation duty(ies)', c.invigilationDuties],
+    ]);
+    if (blocked) throw new ConflictException(blocked);
+
+    await this.prisma.examRoom.delete({ where: { id } });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'DELETE_EXAM_ROOM',
+      module: 'Examinations',
+      entityId: id,
+      details: `Deleted unused exam room ${room.roomNumber}`,
+    });
+    return { deleted: true, id };
   }
 
   private groupSlotsBySession<T extends { date: string; shift: string }>(slots: T[]): T[][] {
@@ -2230,21 +2374,108 @@ export class ExaminationsController {
 
   @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Post('exam-centres')
-  createExamCentre(@Body() body: { code?: string; name?: string; address?: string; city?: string }) {
+  async createExamCentre(@CurrentUser() user: AuthUser, @Body() body: { code?: string; name?: string; address?: string }) {
     if (!body?.code?.trim() || !body?.name?.trim() || !body?.address?.trim()) {
       throw new BadRequestException('Exam centre code, name, and address are required');
     }
     const code = body.code.trim().toUpperCase();
-    return this.prisma.examCentre.upsert({
-      where: { code },
-      update: {},
-      create: {
+    if (!/^[A-Z0-9_-]{2,16}$/.test(code)) {
+      throw new BadRequestException('Exam centre code must be 2–16 letters, digits, hyphens, or underscores.');
+    }
+    const existing = await this.prisma.examCentre.findUnique({ where: { code } });
+    if (existing) {
+      throw new ConflictException(`Exam centre code "${code}" already exists (${existing.name}).`);
+    }
+    const created = await this.prisma.examCentre.create({
+      data: {
         code,
         name: body.name.trim(),
         address: body.address.trim(),
-        city: body.city?.trim() || 'Gurugram',
       },
     });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'CREATE_EXAM_CENTRE',
+      module: 'Examinations',
+      entityId: created.id,
+      details: `${created.code} — ${created.name}`,
+    });
+    return created;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Patch('exam-centres/:id')
+  async updateExamCentre(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() body: { code?: string; name?: string; address?: string }
+  ) {
+    const existing = await this.prisma.examCentre.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Exam centre not found.');
+
+    const nextCode = (body.code ?? existing.code).trim().toUpperCase();
+    const nextName = (body.name ?? existing.name).trim();
+    const nextAddr = (body.address ?? existing.address).trim();
+
+    if (!/^[A-Z0-9_-]{2,16}$/.test(nextCode)) {
+      throw new BadRequestException('Exam centre code must be 2–16 letters, digits, hyphens, or underscores.');
+    }
+    if (!nextName || nextName.length < 2) {
+      throw new BadRequestException('Exam centre name must be at least 2 characters.');
+    }
+    if (!nextAddr || nextAddr.length < 3) {
+      throw new BadRequestException('Exam centre address must be at least 3 characters.');
+    }
+    const dup = await this.prisma.examCentre.findFirst({
+      where: { code: { equals: nextCode, mode: 'insensitive' }, NOT: { id } },
+    });
+    if (dup) {
+      throw new ConflictException(`Exam centre code "${nextCode}" already exists (${dup.name}).`);
+    }
+
+    const updated = await this.prisma.examCentre.update({
+      where: { id },
+      data: { code: nextCode, name: nextName, address: nextAddr },
+    });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'UPDATE_EXAM_CENTRE',
+      module: 'Examinations',
+      entityId: id,
+      details: `Updated exam centre ${updated.code} — ${updated.name}`,
+    });
+    return updated;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Delete('exam-centres/:id')
+  async deleteExamCentre(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const centre = await this.prisma.examCentre.findUnique({
+      where: { id },
+      include: { _count: { select: { rooms: true, invigilationDuties: true } } },
+    });
+    if (!centre) throw new NotFoundException('Exam centre not found.');
+    const blocked = findBlockingLinksMessage('Exam Centre', `${centre.code} — ${centre.name}`, [
+      ['exam room(s)', centre._count.rooms],
+      ['invigilation duty(ies)', centre._count.invigilationDuties],
+    ]);
+    if (blocked) throw new ConflictException(blocked);
+
+    await this.prisma.examCentre.delete({ where: { id } });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'DELETE_EXAM_CENTRE',
+      module: 'Examinations',
+      entityId: id,
+      details: `Deleted unused exam centre ${centre.code} — ${centre.name}`,
+    });
+    return { deleted: true, id };
   }
 }
 

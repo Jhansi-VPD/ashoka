@@ -1074,3 +1074,136 @@ export function computeWeightedSgpa(
     overallPass: backlogCount === 0 && records.length > 0,
   };
 }
+
+const ACADEMIC_CODE_REGEX = /^[A-Z0-9][A-Z0-9_-]{0,14}[A-Z0-9]$/;
+const ACADEMIC_TITLE_REGEX = /^[\p{L}][\p{L}0-9\s&.,'()+/:_-]{1,119}$/u;
+const SUBJECT_TITLE_REGEX = /^[\p{L}0-9][\p{L}0-9\s&.,'()+/:_-]{1,119}$/u;
+const SECTION_NAME_REGEX = /^[A-Za-z0-9][A-Za-z0-9\s._/-]{0,38}[A-Za-z0-9]$|^[A-Za-z0-9]$/;
+
+/**
+ * Validates and normalizes short academic code + display name across Departments,
+ * Courses, Branches, and Subjects.
+ */
+export function validateAcademicCodeAndName(
+  input: { code: string; name: string },
+  entityLabel = 'Record',
+  options?: { allowNumericStartName?: boolean }
+): {
+  valid: boolean;
+  field?: 'code' | 'name';
+  message?: string;
+  normalizedCode?: string;
+  normalizedName?: string;
+} {
+  const code = (input.code ?? '').trim().toUpperCase();
+  if (!code) {
+    return { valid: false, field: 'code', message: `${entityLabel} code is required.` };
+  }
+  if (!ACADEMIC_CODE_REGEX.test(code)) {
+    return {
+      valid: false,
+      field: 'code',
+      message: `${entityLabel} code must be 2–16 characters (letters, digits, hyphens, or underscores, no spaces).`,
+    };
+  }
+  const name = (input.name ?? '').trim();
+  const titleRegex = options?.allowNumericStartName ? SUBJECT_TITLE_REGEX : ACADEMIC_TITLE_REGEX;
+  const hasLetter = /\p{L}/u.test(name);
+  if (!name) {
+    return { valid: false, field: 'name', message: `${entityLabel} name is required.` };
+  }
+  if (name.length < 2 || name.length > 120 || !titleRegex.test(name) || !hasLetter) {
+    return {
+      valid: false,
+      field: 'name',
+      message: `${entityLabel} name must be 2–120 characters and include letters.`,
+    };
+  }
+  return { valid: true, normalizedCode: code, normalizedName: name };
+}
+
+/**
+ * Validates and normalizes department code and display name fields.
+ */
+export function validateDepartmentFields(input: {
+  code: string;
+  name: string;
+}) {
+  return validateAcademicCodeAndName(input, 'Department');
+}
+
+/**
+ * Validates an academic year / cohort range string such as "2026-2027" or "2024-2028".
+ */
+export function validateAcademicYearLabel(raw: string): {
+  valid: boolean;
+  normalizedLabel?: string;
+  message?: string;
+} {
+  const label = (raw ?? '').trim();
+  const m = /^(\d{4})-(\d{4})$/.exec(label);
+  if (!m) {
+    return {
+      valid: false,
+      message: 'Academic year must be in YYYY-YYYY format (e.g., 2026-2027).',
+    };
+  }
+  const start = Number(m[1]);
+  const end = Number(m[2]);
+  if (start < 2000 || end > 2100 || end <= start || end - start > 6) {
+    return {
+      valid: false,
+      message: 'Academic year end year must be 1–6 years after start year (2000–2100).',
+    };
+  }
+  return { valid: true, normalizedLabel: `${start}-${end}` };
+}
+
+/**
+ * Parses and validates comma-separated or single section / batch names.
+ */
+export function validateSectionNamesInput(rawList: string[]): {
+  valid: boolean;
+  normalizedNames?: string[];
+  message?: string;
+} {
+  const cleaned = rawList.map((v) => v.trim()).filter(Boolean);
+  if (cleaned.length === 0) {
+    return { valid: false, message: 'At least one section / batch name is required.' };
+  }
+  if (cleaned.length > 20) {
+    return { valid: false, message: 'Cannot create more than 20 sections in one batch.' };
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const name of cleaned) {
+    if (name.length > 40 || !SECTION_NAME_REGEX.test(name)) {
+      return {
+        valid: false,
+        message: `Invalid section / batch name "${name}". Use 1–40 letters, digits, spaces, ".", "-", "_", or "/".`,
+      };
+    }
+    const key = name.toUpperCase();
+    if (seen.has(key)) {
+      return { valid: false, message: `Duplicate section name "${name}" in submission.` };
+    }
+    seen.add(key);
+    out.push(name);
+  }
+  return { valid: true, normalizedNames: out };
+}
+
+/**
+ * Formats a clear conflict message when deleting an academic master entity
+ * that still has linked records; returns null when all counts are zero.
+ */
+export function findBlockingLinksMessage(
+  entityLabel: string,
+  entityName: string,
+  links: Array<[string, number]>
+): string | null {
+  const active = links.filter(([, count]) => count > 0);
+  if (active.length === 0) return null;
+  const summary = active.map(([label, count]) => `${count} ${label}`).join(', ');
+  return `Cannot delete ${entityLabel} "${entityName}" because it is linked to ${summary}.`;
+}

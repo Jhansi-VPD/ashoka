@@ -2282,7 +2282,8 @@ export const reviewDocumentSubmissionApi = (id: string, payload: { status: 'APPR
 
 // ---- Admin Provisioning, Timetables, Electives & Certificates ----
 
-export const listDepartmentsApi = () => apiRequest<Array<{ id: string; code: string; name: string }>>('/departments');
+export const listDepartmentsApi = () =>
+  apiRequest<Array<{ id: string; code: string; name: string; status?: string; createdAt?: string }>>('/departments');
 export const listSemestersApi = () => apiRequest<Array<{ id: string; number: number; label: string }>>('/semesters');
 export const getAttendanceRuleApi = () =>
   apiRequest<{
@@ -2806,7 +2807,19 @@ export const listStudentImportBatchesApi = () =>
   >('/students/import/batches');
 
 export const createDepartmentApi = (payload: { code: string; name: string }) =>
-  apiRequest('/departments', { method: 'POST', body: JSON.stringify(payload) });
+  apiRequest<{ id: string; code: string; name: string; status?: string }>('/departments', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+
+export const updateDepartmentApi = (
+  id: string,
+  payload: { code?: string; name?: string; status?: 'Active' | 'Inactive'; hodFacultyId?: string | null }
+) =>
+  apiRequest<{ id: string; code: string; name: string; status: string }>(`/departments/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
 
 export const createSubjectApi = (payload: {
   code: string;
@@ -2818,10 +2831,28 @@ export const createSubjectApi = (payload: {
   maxMarks?: number;
 }) => apiRequest('/subjects', { method: 'POST', body: JSON.stringify(payload) });
 
+export const updateSubjectApi = (
+  id: string,
+  payload: {
+    code?: string;
+    name?: string;
+    credits?: number;
+    branchId?: string;
+    semesterId?: string;
+    isElective?: boolean;
+    maxMarks?: number;
+  }
+) => apiRequest(`/subjects/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
+export const deleteSubjectApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/subjects/${id}`, { method: 'DELETE' });
+
 export const listExamRoomsApi = () =>
   apiRequest<
     Array<{
       id: string;
+      centreId?: string | null;
+      centre?: { id: string; code: string; name: string } | null;
       roomNumber: string;
       building: string;
       floor?: string | null;
@@ -2829,24 +2860,41 @@ export const listExamRoomsApi = () =>
       columnsCount: number;
       capacity: number;
       unavailableSeats?: string[];
+      accessible?: boolean;
       status: string;
     }>
   >('/exam-rooms');
 
 export const createExamRoomApi = (payload: {
+  centreId?: string | null;
   roomNumber: string;
   building: string;
   floor?: string;
   rowsCount?: number;
   columnsCount?: number;
   capacity: number;
+  accessible?: boolean;
   status?: string;
 }) => apiRequest('/exam-rooms', { method: 'POST', body: JSON.stringify(payload) });
 
 export const updateExamRoomApi = (
   id: string,
-  payload: { status?: string; floor?: string; rowsCount?: number; columnsCount?: number; capacity?: number; unavailableSeats?: string[] },
+  payload: {
+    centreId?: string | null;
+    roomNumber?: string;
+    building?: string;
+    floor?: string;
+    rowsCount?: number;
+    columnsCount?: number;
+    capacity?: number;
+    unavailableSeats?: string[];
+    accessible?: boolean;
+    status?: string;
+  },
 ) => apiRequest(`/exam-rooms/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
+export const deleteExamRoomApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/exam-rooms/${id}`, { method: 'DELETE' });
 
 export const listCurriculumStructuresApi = () =>
   apiRequest<
@@ -2871,9 +2919,21 @@ export const listCurriculumStructuresApi = () =>
         selectionStartDate?: string | null;
         selectionEndDate?: string | null;
         changeDeadlineDate?: string | null;
+        notes?: string | null;
       }>;
     }>
   >('/curriculum/structures');
+
+export const createCurriculumStructureApi = (payload: {
+  academicYearId: string;
+  courseId: string;
+  branchId?: string;
+  regulationName?: string;
+  name: string;
+}) => apiRequest<{ id: string; name: string }>('/curriculum/structures', { method: 'POST', body: JSON.stringify(payload) });
+
+export const deleteCurriculumStructureApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/curriculum/structures/${id}`, { method: 'DELETE' });
 
 export const updateCurriculumSemesterApi = (id: string, payload: Record<string, unknown>) =>
   apiRequest(`/curriculum/semesters/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
@@ -2885,10 +2945,16 @@ export const createElectiveGroupApi = (payload: {
   maxSelections: number;
 }) => apiRequest('/electives/groups', { method: 'POST', body: JSON.stringify(payload) });
 
+export const deleteElectiveGroupApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/electives/groups/${id}`, { method: 'DELETE' });
+
 export const addElectiveOptionApi = (
   groupId: string,
   payload: { subjectId: string; facultyId?: string; maxCapacity?: number },
 ) => apiRequest(`/electives/groups/${groupId}/options`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const deleteElectiveOptionApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/electives/options/${id}`, { method: 'DELETE' });
 
 export const listMajorProjectsAdminApi = () =>
   apiRequest<
@@ -3232,17 +3298,59 @@ export const createAdminUserApi = (payload: {
 export const createAcademicYearApi = (payload: { label: string; isCurrent?: boolean }) =>
   apiRequest('/academic-years', { method: 'POST', body: JSON.stringify(payload) });
 
+export const updateAcademicYearApi = (id: string, payload: { label?: string; isCurrent?: boolean }) =>
+  apiRequest(`/academic-years/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
 export const createCourseApi = (payload: { code: string; name: string; departmentId: string }) =>
   apiRequest('/courses', { method: 'POST', body: JSON.stringify(payload) });
+
+export const updateCourseApi = (id: string, payload: { code?: string; name?: string; departmentId?: string }) =>
+  apiRequest(`/courses/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
+export const deleteCourseApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/courses/${id}`, { method: 'DELETE' });
 
 export const createBranchApi = (payload: { code: string; name: string; courseId: string; departmentId: string }) =>
   apiRequest('/branches', { method: 'POST', body: JSON.stringify(payload) });
 
+export const updateBranchApi = (
+  id: string,
+  payload: { code?: string; name?: string; courseId?: string; departmentId?: string }
+) => apiRequest(`/branches/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
+export const deleteBranchApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/branches/${id}`, { method: 'DELETE' });
+
 export const createSemesterApi = (payload: { number: number; label: string }) =>
   apiRequest('/semesters', { method: 'POST', body: JSON.stringify(payload) });
 
-export const createBatchApi = (payload: { name: string; branchId: string; semesterId: string; academicYearId: string }) =>
-  apiRequest('/batches', { method: 'POST', body: JSON.stringify(payload) });
+export const updateSemesterApi = (id: string, payload: { label: string }) =>
+  apiRequest(`/semesters/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
+export const deleteSemesterApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/semesters/${id}`, { method: 'DELETE' });
+
+export const createBatchApi = (payload: {
+  name?: string;
+  names?: string[];
+  branchId: string;
+  semesterId: string;
+  academicYearId: string;
+}) => apiRequest('/batches', { method: 'POST', body: JSON.stringify(payload) });
+
+export const updateBatchApi = (
+  id: string,
+  payload: { name?: string; branchId?: string; semesterId?: string; academicYearId?: string }
+) => apiRequest(`/batches/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
+export const deleteBatchApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/batches/${id}`, { method: 'DELETE' });
+
+export const listRegulationsApi = () =>
+  apiRequest<Array<{ code: string; label: string; source: string }>>('/regulations');
+
+export const deleteRegulationApi = (code: string) =>
+  apiRequest<{ deleted: boolean; code: string }>(`/regulations/${encodeURIComponent(code)}`, { method: 'DELETE' });
 
 export const createTimetablePeriodApi = (payload: {
   periodNumber: number;
@@ -3257,8 +3365,17 @@ export const updateClassTimetableEntryApi = (
   payload: { subjectId?: string; facultyId?: string; roomLabel?: string; dayOfWeek?: string; periodNumbers?: number[]; startTime?: string; endTime?: string; classType?: string },
 ) => apiRequest(`/timetables/entries/${entryId}`, { method: 'PATCH', body: JSON.stringify(payload) });
 
-export const createExamCentreApi = (payload: { code: string; name: string; address: string; city?: string }) =>
+export const listExamCentresApi = () =>
+  apiRequest<Array<{ id: string; code: string; name: string; address: string; rooms?: Array<{ id: string }> }>>('/exam-centres');
+
+export const createExamCentreApi = (payload: { code: string; name: string; address: string }) =>
   apiRequest('/exam-centres', { method: 'POST', body: JSON.stringify(payload) });
+
+export const updateExamCentreApi = (id: string, payload: { code?: string; name?: string; address?: string }) =>
+  apiRequest(`/exam-centres/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
+export const deleteExamCentreApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/exam-centres/${id}`, { method: 'DELETE' });
 
 export const listDocumentRequestsAdminApi = () =>
   apiRequest<

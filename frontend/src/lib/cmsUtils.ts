@@ -615,6 +615,362 @@ export function validateStudentRegistrationFields(input: {
   return { valid: true };
 }
 
+export type DepartmentFormField = 'code' | 'name';
+export type DepartmentFieldErrors = Partial<Record<DepartmentFormField | 'form', string>>;
+
+const ACADEMIC_CODE_REGEX = /^[A-Z0-9][A-Z0-9_-]{0,14}[A-Z0-9]$/;
+const ACADEMIC_TITLE_REGEX = /^[\p{L}][\p{L}0-9\s&.,'()+/:_-]{1,119}$/u;
+const SUBJECT_TITLE_REGEX = /^[\p{L}0-9][\p{L}0-9\s&.,'()+/:_-]{1,119}$/u;
+const SECTION_NAME_REGEX = /^[A-Za-z0-9][A-Za-z0-9\s._/-]{0,38}[A-Za-z0-9]$|^[A-Za-z0-9]$/;
+
+/** Returns a human-readable academic study year label derived from a semester number. */
+export function formatDerivedAcademicYear(semesterNumber: number): string {
+  const yr = Math.max(1, Math.ceil((semesterNumber || 1) / 2));
+  const mod10 = yr % 10;
+  const mod100 = yr % 100;
+  const suffix = mod10 === 1 && mod100 !== 11 ? 'st' : mod10 === 2 && mod100 !== 12 ? 'nd' : mod10 === 3 && mod100 !== 13 ? 'rd' : 'th';
+  return `${yr}${suffix} Year`;
+}
+
+/** Shared validator for Academic Code + Name entities (Department, Course, Branch, Subject). */
+function validateAcademicCodeAndNameFields(
+  input: { code: string; name: string },
+  entityLabel: string,
+  options?: {
+    existing?: Array<{ id: string; code: string; name: string }>;
+    editingId?: string | null;
+    checkDuplicateName?: boolean;
+    allowNumericStartName?: boolean;
+  }
+): {
+  valid: boolean;
+  errors: DepartmentFieldErrors;
+  normalizedCode?: string;
+  normalizedName?: string;
+} {
+  const errors: DepartmentFieldErrors = {};
+  const code = input.code.trim().toUpperCase();
+  const name = input.name.trim();
+  const titleRegex = options?.allowNumericStartName ? SUBJECT_TITLE_REGEX : ACADEMIC_TITLE_REGEX;
+
+  if (!code) {
+    errors.code = `${entityLabel} code is required.`;
+  } else if (!ACADEMIC_CODE_REGEX.test(code)) {
+    errors.code = 'Code must be 2–16 characters (letters, digits, hyphens, or underscores, no spaces).';
+  } else if (options?.existing) {
+    const dupCode = options.existing.find(
+      (r) => r.id !== options.editingId && r.code.trim().toUpperCase() === code
+    );
+    if (dupCode) {
+      errors.code = `${entityLabel} code "${code}" is already assigned to ${dupCode.name}.`;
+    }
+  }
+
+  if (!name) {
+    errors.name = `${entityLabel} name is required.`;
+  } else if (name.length < 2 || name.length > 120 || !titleRegex.test(name) || !/\p{L}/u.test(name)) {
+    errors.name = 'Name must be 2–120 characters and include letters.';
+  } else if (options?.checkDuplicateName && options?.existing) {
+    const dupName = options.existing.find(
+      (r) => r.id !== options.editingId && r.name.trim().toLowerCase() === name.toLowerCase()
+    );
+    if (dupName) {
+      errors.name = `${entityLabel} "${dupName.name}" already exists (Code: ${dupName.code}).`;
+    }
+  }
+
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+    normalizedCode: code || undefined,
+    normalizedName: name || undefined,
+  };
+}
+
+/**
+ * Validates department code and display name against format and uniqueness rules.
+ */
+export function validateDepartmentFormFields(
+  input: { code: string; name: string },
+  options?: {
+    existingDepartments?: Array<{ id: string; code: string; name: string }>;
+    editingId?: string | null;
+  }
+): {
+  valid: boolean;
+  errors: DepartmentFieldErrors;
+  normalizedCode?: string;
+  normalizedName?: string;
+} {
+  return validateAcademicCodeAndNameFields(input, 'Department', {
+    existing: options?.existingDepartments,
+    editingId: options?.editingId,
+    checkDuplicateName: true,
+  });
+}
+
+export type AcademicEntityFieldErrors = Partial<
+  Record<
+    | 'code'
+    | 'name'
+    | 'label'
+    | 'number'
+    | 'departmentId'
+    | 'courseId'
+    | 'branchId'
+    | 'semesterId'
+    | 'academicYearId'
+    | 'regulationName'
+    | 'minElectives'
+    | 'maxElectives'
+    | 'dates'
+    | 'credits'
+    | 'maxMarks'
+    | 'form',
+    string
+  >
+>;
+
+/** Validates Academic Year label ("YYYY-YYYY") and uniqueness. */
+export function validateAcademicYearFields(
+  input: { label: string },
+  options?: { existingYears?: Array<{ id: string; label: string }>; editingId?: string | null }
+): { valid: boolean; errors: AcademicEntityFieldErrors; normalizedLabel?: string } {
+  const errors: AcademicEntityFieldErrors = {};
+  const label = input.label.trim();
+  const m = /^(\d{4})-(\d{4})$/.exec(label);
+  if (!label) {
+    errors.label = 'Academic year label is required.';
+  } else if (!m) {
+    errors.label = 'Use YYYY-YYYY format (e.g., 2026-2027).';
+  } else {
+    const start = Number(m[1]);
+    const end = Number(m[2]);
+    if (start < 2000 || end > 2100 || end <= start || end - start > 6) {
+      errors.label = 'End year must be 1–6 years after start year (2000–2100).';
+    } else if (options?.existingYears?.some((y) => y.id !== options.editingId && y.label.trim() === label)) {
+      errors.label = `Academic year "${label}" already exists.`;
+    }
+  }
+  return { valid: Object.keys(errors).length === 0, errors, normalizedLabel: label || undefined };
+}
+
+/** Validates Course fields including parent active department. */
+export function validateCourseFormFields(
+  input: { code: string; name: string; departmentId: string },
+  options?: { existingCourses?: Array<{ id: string; code: string; name: string }>; editingId?: string | null }
+): { valid: boolean; errors: AcademicEntityFieldErrors; normalizedCode?: string; normalizedName?: string } {
+  const base = validateAcademicCodeAndNameFields(input, 'Course', {
+    existing: options?.existingCourses,
+    editingId: options?.editingId,
+  });
+  const errors: AcademicEntityFieldErrors = { ...base.errors };
+  if (!input.departmentId.trim()) errors.departmentId = 'Select an active department.';
+  return { valid: Object.keys(errors).length === 0, errors, normalizedCode: base.normalizedCode, normalizedName: base.normalizedName };
+}
+
+/** Validates Branch fields including parent course and active department. */
+export function validateBranchFormFields(
+  input: { code: string; name: string; courseId: string; departmentId: string },
+  options?: { existingBranches?: Array<{ id: string; code: string; name: string }>; editingId?: string | null }
+): { valid: boolean; errors: AcademicEntityFieldErrors; normalizedCode?: string; normalizedName?: string } {
+  const base = validateAcademicCodeAndNameFields(input, 'Branch', {
+    existing: options?.existingBranches,
+    editingId: options?.editingId,
+  });
+  const errors: AcademicEntityFieldErrors = { ...base.errors };
+  if (!input.courseId.trim()) errors.courseId = 'Select a parent course.';
+  if (!input.departmentId.trim()) errors.departmentId = 'Select an active department.';
+  return { valid: Object.keys(errors).length === 0, errors, normalizedCode: base.normalizedCode, normalizedName: base.normalizedName };
+}
+
+/** Validates Semester creation & rename fields. */
+export function validateSemesterFields(
+  input: { number: number; label: string },
+  options?: { existingSemesters?: Array<{ id: string; number: number; label: string }>; editingId?: string | null }
+): { valid: boolean; errors: AcademicEntityFieldErrors; normalizedLabel?: string } {
+  const errors: AcademicEntityFieldErrors = {};
+  const num = Number(input.number);
+  const label = input.label.trim();
+  if (!Number.isInteger(num) || num < 1 || num > 12) {
+    errors.number = 'Semester number must be an integer between 1 and 12.';
+  } else if (options?.existingSemesters?.some((s) => s.id !== options.editingId && s.number === num)) {
+    errors.number = `Semester ${num} already exists.`;
+  }
+  if (!label || label.length < 2 || label.length > 40) {
+    errors.label = 'Semester label must be 2–40 characters.';
+  }
+  return { valid: Object.keys(errors).length === 0, errors, normalizedLabel: label || undefined };
+}
+
+/** Parses and validates single or comma-separated section / batch names. */
+export function validateSectionBatchFields(
+  input: { namesRaw: string; branchId: string; semesterId: string; academicYearId: string },
+  options?: {
+    existingBatches?: Array<{ id: string; name: string; branchId: string; semesterId: string; academicYearId: string }>;
+    editingId?: string | null;
+  }
+): { valid: boolean; errors: AcademicEntityFieldErrors; normalizedNames?: string[] } {
+  const errors: AcademicEntityFieldErrors = {};
+  if (!input.academicYearId.trim()) errors.academicYearId = 'Select an academic year.';
+  if (!input.branchId.trim()) errors.branchId = 'Select a branch.';
+  if (!input.semesterId.trim()) errors.semesterId = 'Select a semester.';
+
+  const parts = input.namesRaw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const seen = new Set<string>();
+  const normalizedNames: string[] = [];
+
+  if (parts.length === 0) {
+    errors.name = 'Enter at least one section / batch name (e.g., Sec A or A, B, C).';
+  } else if (options?.editingId && parts.length > 1) {
+    errors.name = 'Enter a single section name when renaming.';
+  } else if (parts.length > 20) {
+    errors.name = 'Create up to 20 sections at a time.';
+  } else {
+    for (const part of parts) {
+      if (part.length > 40 || !SECTION_NAME_REGEX.test(part)) {
+        errors.name = `Invalid section name "${part}" (1–40 letters, digits, spaces, ".", "-", "_", "/").`;
+        break;
+      }
+      const key = part.toUpperCase();
+      if (seen.has(key)) {
+        errors.name = `Duplicate section name "${part}" in your list.`;
+        break;
+      }
+      seen.add(key);
+      if (
+        options?.existingBatches?.some(
+          (b) =>
+            b.id !== options.editingId &&
+            b.branchId === input.branchId &&
+            b.semesterId === input.semesterId &&
+            b.academicYearId === input.academicYearId &&
+            b.name.trim().toUpperCase() === key
+        )
+      ) {
+        errors.name = `Section "${part}" already exists for this branch, semester, and academic year.`;
+        break;
+      }
+      normalizedNames.push(part);
+    }
+  }
+  return { valid: Object.keys(errors).length === 0, errors, normalizedNames };
+}
+
+/** Validates Subject creation & editing fields including elective semester rules. */
+export function validateSubjectFormFields(
+  input: {
+    code: string;
+    name: string;
+    branchId: string;
+    semesterId: string;
+    credits: number;
+    maxMarks: number;
+    isElective: boolean;
+  },
+  options?: {
+    existingSubjects?: Array<{ id: string; code: string; name: string }>;
+    curriculumSemesters?: Array<{ semesterId: string; semesterNumber: number; hasElectives: boolean; structureType: string }>;
+    semesters?: Array<{ id: string; number: number; label: string }>;
+    editingId?: string | null;
+  }
+): { valid: boolean; errors: AcademicEntityFieldErrors; normalizedCode?: string; normalizedName?: string } {
+  const base = validateAcademicCodeAndNameFields(input, 'Subject', {
+    existing: options?.existingSubjects,
+    editingId: options?.editingId,
+    allowNumericStartName: true,
+  });
+  const errors: AcademicEntityFieldErrors = { ...base.errors };
+  if (!input.branchId.trim()) errors.branchId = 'Select a branch.';
+  if (!input.semesterId.trim()) {
+    errors.semesterId = 'Select a semester.';
+  } else if (input.isElective) {
+    const cs = options?.curriculumSemesters?.find((x) => x.semesterId === input.semesterId);
+    const sem = options?.semesters?.find((s) => s.id === input.semesterId);
+    const allowed = cs ? cs.hasElectives : Boolean(sem && sem.number >= 5 && sem.number <= 7);
+    if (!allowed) {
+      errors.semesterId = 'Electives are restricted to Elective semesters (5–7).';
+    }
+  }
+  const credits = Number(input.credits);
+  if (!Number.isInteger(credits) || credits < 1 || credits > 10) {
+    errors.credits = 'Credits must be 1–10.';
+  }
+  const maxMarks = Number(input.maxMarks);
+  if (!Number.isInteger(maxMarks) || maxMarks < 10 || maxMarks > 500) {
+    errors.maxMarks = 'Max marks must be 10–500.';
+  }
+  return { valid: Object.keys(errors).length === 0, errors, normalizedCode: base.normalizedCode, normalizedName: base.normalizedName };
+}
+
+/** Validates Curriculum Structure creation fields (AY, Course, Branch, Regulation, Name). */
+export function validateCurriculumStructureFields(
+  input: {
+    name: string;
+    academicYearId: string;
+    courseId: string;
+    branchId: string;
+    regulationName: string;
+  },
+  options?: { existingStructures?: Array<{ academicYearId: string; courseId: string; branchId?: string; regulationName: string; name: string }> }
+): { valid: boolean; errors: AcademicEntityFieldErrors; normalizedName?: string; normalizedRegulation?: string } {
+  const errors: AcademicEntityFieldErrors = {};
+  const normalizedName = input.name.trim().replace(/\s+/g, ' ');
+  const normalizedRegulation = input.regulationName.trim().toUpperCase();
+  if (!normalizedName || normalizedName.length < 3 || normalizedName.length > 100) {
+    errors.name = 'Curriculum name must be 3–100 characters.';
+  }
+  if (!input.academicYearId.trim()) errors.academicYearId = 'Select an academic year.';
+  if (!input.courseId.trim()) errors.courseId = 'Select a course.';
+  if (!input.branchId.trim()) errors.branchId = 'Select a branch so Sem 5–7 electives can link properly.';
+  if (!normalizedRegulation || normalizedRegulation.length < 2 || normalizedRegulation.length > 20) {
+    errors.regulationName = 'Enter a regulation code (e.g. R26).';
+  }
+  if (
+    options?.existingStructures?.some(
+      (s) =>
+        s.academicYearId === input.academicYearId &&
+        s.courseId === input.courseId &&
+        (s.branchId ?? '') === input.branchId &&
+        s.regulationName.toUpperCase() === normalizedRegulation
+    )
+  ) {
+    errors.form = `A curriculum structure for this branch & regulation (${normalizedRegulation}) already exists.`;
+  }
+  return { valid: Object.keys(errors).length === 0, errors, normalizedName, normalizedRegulation };
+}
+
+/** Validates Curriculum Semester rules including elective min/max and selection window dates. */
+export function validateCurriculumSemesterRuleFields(input: {
+  structureType: 'REGULAR' | 'ELECTIVE' | 'FINAL_YEAR';
+  minElectives: number;
+  maxElectives: number;
+  selectionStartDate?: string;
+  selectionEndDate?: string;
+  changeDeadlineDate?: string;
+}): { valid: boolean; errors: AcademicEntityFieldErrors } {
+  const errors: AcademicEntityFieldErrors = {};
+  if (input.structureType === 'ELECTIVE') {
+    const min = Number(input.minElectives);
+    const max = Number(input.maxElectives);
+    if (!Number.isInteger(min) || min < 1 || min > 8) {
+      errors.minElectives = 'Min electives must be 1–8.';
+    }
+    if (!Number.isInteger(max) || max < 1 || max > 10 || (!errors.minElectives && max < min)) {
+      errors.maxElectives = 'Max electives must be >= min electives (up to 10).';
+    }
+    if (input.selectionStartDate && input.selectionEndDate && input.selectionEndDate < input.selectionStartDate) {
+      errors.dates = 'Selection end date cannot be before start date.';
+    } else if (input.selectionStartDate && input.changeDeadlineDate && input.changeDeadlineDate < input.selectionStartDate) {
+      errors.dates = 'Change deadline cannot be before selection start date.';
+    }
+  }
+  return { valid: Object.keys(errors).length === 0, errors };
+}
+
 export const ALLOWED_FACULTY_DESIGNATIONS = [
   'Assistant Professor',
   'Associate Professor',

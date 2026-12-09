@@ -481,6 +481,9 @@ export interface ExamTimetableSlot {
 
 export interface ExamRoom {
   id: string;
+  centreId?: string;
+  centreCode?: string;
+  centreName?: string;
   roomNumber: string;
   building: string;
   floor?: string;
