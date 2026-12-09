@@ -915,7 +915,7 @@ export default function AdminDashboardPage() {
     JSON.stringify(state.settings.gradeBands ?? DEFAULT_GRADE_BANDS, null, 2)
   );
 
-  // Circular / notice composer (PRD Â§4 role + scope targeting)
+  // Circular / notice composer (PRD §4 role + scope targeting)
   const [circTitle, setCircTitle] = useState('');
   const [circMessage, setCircMessage] = useState('');
   const [circType, setCircType] = useState<NotificationItem['type']>('General');
@@ -2633,7 +2633,7 @@ export default function AdminDashboardPage() {
             />
           </div>
 
-          <Card title="Publish Circular / Notice (PRD Â§4)" subtitle="Target by role and narrow the student audience by course, branch, semester, or batch" topAccent="coral">
+          <Card title="Publish Circular / Notice (PRD §4)" subtitle="Target by role and narrow the student audience by course, branch, semester, or batch" topAccent="coral">
             <form onSubmit={handlePublishCircular} className="grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
               <div className="lg:col-span-2 space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -2655,7 +2655,7 @@ export default function AdminDashboardPage() {
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-600 mb-1">Message</label>
-                  <textarea rows={3} value={circMessage} onChange={(e) => setCircMessage(e.target.value)} placeholder="Circular body displayed in every recipient's notification bellâ€¦" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  <textarea rows={3} value={circMessage} onChange={(e) => setCircMessage(e.target.value)} placeholder="Circular body displayed in every recipient's notification bell…" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-600 mb-1">Target Roles</label>
@@ -2713,7 +2713,7 @@ export default function AdminDashboardPage() {
             </form>
 
             <div className="mt-5 border-t border-slate-200 pt-4">
-              <p className="mb-1 text-xs font-bold uppercase tracking-wide text-slate-500">Channel Delivery Ledger (Â§4 / Â§8)</p>
+              <p className="mb-1 text-xs font-bold uppercase tracking-wide text-slate-500">Channel Delivery Ledger (§4 / §8)</p>
               <p className="mb-2 text-[11px] text-slate-500">IN_APP rows record Delivered on dispatch; EMAIL/SMS/PUSH rows record Skipped with reasons until external providers are enabled in settings.</p>
               {(() => {
                 const deliveries = state.notificationDeliveries ?? [];
@@ -2879,10 +2879,37 @@ export default function AdminDashboardPage() {
               }
             };
 
+            const hasStuFilters = Boolean(
+              stuQuery || stuDeptFilter || stuBranchFilter || stuSemFilter || stuBatchFilter || stuStatusFilter !== 'Active'
+            );
+
             return (
-              <Card title="Institutional Student Directory" topAccent="blue">
-                <div className="mb-4 flex flex-col lg:flex-row lg:items-center gap-3">
-                  <div className="relative flex-1 min-w-0">
+              <Card
+                title="Institutional Student Directory"
+                subtitle={`Showing ${paginatedStudents.length} of ${filteredStudents.length} matching student(s)`}
+                topAccent="blue"
+                action={
+                  hasStuFilters ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStuQuery('');
+                        setStuDeptFilter('');
+                        setStuBranchFilter('');
+                        setStuSemFilter('');
+                        setStuBatchFilter('');
+                        setStuStatusFilter('Active');
+                        setStuDirPage(1);
+                      }}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Clear Filters
+                    </button>
+                  ) : undefined
+                }
+              >
+                <div className="mb-4 flex flex-wrap lg:flex-nowrap items-center gap-1.5 text-xs">
+                  <div className="relative flex-1 min-w-[140px]">
                     <input
                       type="search"
                       value={stuQuery}
@@ -2890,8 +2917,8 @@ export default function AdminDashboardPage() {
                         setStuQuery(e.target.value);
                         setStuDirPage(1);
                       }}
-                      placeholder="Search roll no, reg no, name, or email..."
-                      className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3.5 pr-14 text-xs focus:border-[#0061F2] focus:outline-none"
+                      placeholder="Search roll, name, email..."
+                      className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 pr-11 text-xs focus:border-[#0061F2] focus:outline-none"
                     />
                     {stuQuery && (
                       <button
@@ -2900,142 +2927,154 @@ export default function AdminDashboardPage() {
                           setStuQuery('');
                           setStuDirPage(1);
                         }}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-[11px] font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded px-1 py-0.5 text-[11px] font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800"
                       >
                         Clear
                       </button>
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <select
-                      aria-label="Filter by department"
-                      value={stuDeptFilter}
-                      onChange={(e) => {
-                        setStuDeptFilter(e.target.value);
-                        setStuBranchFilter('');
-                        setStuDirPage(1);
-                      }}
-                      className="h-9 max-w-[190px] rounded-lg border border-slate-300 bg-white px-3 text-xs"
-                    >
-                      <option value="">All Departments</option>
-                      {state.departments.map((d) => (
-                        <option key={d.id} value={d.id}>{d.code} — {d.name}</option>
+                  <select
+                    aria-label="Filter by department"
+                    value={stuDeptFilter}
+                    onChange={(e) => {
+                      setStuDeptFilter(e.target.value);
+                      setStuBranchFilter('');
+                      setStuBatchFilter('');
+                      setStuDirPage(1);
+                    }}
+                    className="h-9 w-[98px] shrink-0 rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                  >
+                    <option value="">All Depts</option>
+                    {state.departments.map((d) => (
+                      <option key={d.id} value={d.id}>{d.code}</option>
+                    ))}
+                  </select>
+
+                  <select
+                    aria-label="Filter by branch"
+                    value={stuBranchFilter}
+                    onChange={(e) => {
+                      setStuBranchFilter(e.target.value);
+                      setStuBatchFilter('');
+                      setStuDirPage(1);
+                    }}
+                    className="h-9 w-[108px] shrink-0 rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                  >
+                    <option value="">All Branches</option>
+                    {state.branches
+                      .filter((b) => !stuDeptFilter || b.departmentId === stuDeptFilter)
+                      .map((b) => (
+                        <option key={b.id} value={b.id}>{b.code}</option>
                       ))}
-                    </select>
+                  </select>
 
-                    <select
-                      aria-label="Filter by branch"
-                      value={stuBranchFilter}
-                      onChange={(e) => {
-                        setStuBranchFilter(e.target.value);
-                        setStuDirPage(1);
-                      }}
-                      className="h-9 max-w-[210px] rounded-lg border border-slate-300 bg-white px-3 text-xs"
-                    >
-                      <option value="">All Branches</option>
-                      {state.branches
-                        .filter((b) => !stuDeptFilter || b.departmentId === stuDeptFilter)
-                        .map((b) => (
-                          <option key={b.id} value={b.id}>{b.code} — {b.name}</option>
-                        ))}
-                    </select>
-
-                    <select
-                      aria-label="Filter by semester"
-                      value={stuSemFilter}
-                      onChange={(e) => {
-                        setStuSemFilter(e.target.value);
-                        setStuDirPage(1);
-                      }}
-                      className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs"
-                    >
-                      <option value="">All Semesters</option>
-                      {state.semesters.map((sm) => (
+                  <select
+                    aria-label="Filter by semester"
+                    value={stuSemFilter}
+                    onChange={(e) => {
+                      setStuSemFilter(e.target.value);
+                      setStuBatchFilter('');
+                      setStuDirPage(1);
+                    }}
+                    className="h-9 w-[98px] shrink-0 rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                  >
+                    <option value="">All Sems</option>
+                    {state.semesters
+                      .slice()
+                      .sort((a, b) => a.number - b.number)
+                      .map((sm) => (
                         <option key={sm.id} value={sm.id}>{sm.label}</option>
                       ))}
-                    </select>
+                  </select>
 
-                    <select
-                      aria-label="Filter by batch"
-                      value={stuBatchFilter}
-                      onChange={(e) => {
-                        setStuBatchFilter(e.target.value);
-                        setStuDirPage(1);
-                      }}
-                      className="h-9 max-w-[200px] rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                  <select
+                    aria-label="Filter by batch"
+                    value={stuBatchFilter}
+                    onChange={(e) => {
+                      setStuBatchFilter(e.target.value);
+                      setStuDirPage(1);
+                    }}
+                    className="h-9 w-[112px] shrink-0 rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                  >
+                    <option value="">All Batches</option>
+                    {state.batches
+                      .filter((bt) => {
+                        if (stuBranchFilter && bt.branchId !== stuBranchFilter) return false;
+                        if (stuDeptFilter && !stuBranchFilter) {
+                          const br = state.branches.find((b) => b.id === bt.branchId);
+                          if (br?.departmentId !== stuDeptFilter) return false;
+                        }
+                        if (stuSemFilter && bt.semesterId !== stuSemFilter) return false;
+                        return true;
+                      })
+                      .map((bt) => (
+                        <option key={bt.id} value={bt.id}>{bt.name}</option>
+                      ))}
+                  </select>
+
+                  <select
+                    aria-label="Filter by status"
+                    value={stuStatusFilter}
+                    onChange={(e) => {
+                      setStuStatusFilter(e.target.value);
+                      setStuDirPage(1);
+                    }}
+                    className="h-9 w-[98px] shrink-0 rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                  >
+                    <option value="all">All Status</option>
+                    <option value="Active">Active</option>
+                    <option value="Passed Out">Passed Out</option>
+                    <option value="Discontinued">Discontinued</option>
+                    <option value="Transferred">Transferred</option>
+                    <option value="Suspended">Suspended</option>
+                  </select>
+
+                  <div ref={stuExportMenuRef} className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setStuExportMenuOpen((o) => !o)}
+                      aria-expanded={stuExportMenuOpen}
+                      aria-haspopup="menu"
+                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
-                      <option value="">All Batches</option>
-                      {state.batches
-                        .filter((bt) => !stuBranchFilter || bt.branchId === stuBranchFilter)
-                        .map((bt) => (
-                          <option key={bt.id} value={bt.id}>{bt.name}</option>
-                        ))}
-                    </select>
-
-                    <select
-                      aria-label="Filter by status"
-                      value={stuStatusFilter}
-                      onChange={(e) => {
-                        setStuStatusFilter(e.target.value);
-                        setStuDirPage(1);
-                      }}
-                      className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs"
-                    >
-                      <option value="all">All Statuses</option>
-                      <option value="Active">Active</option>
-                      <option value="Passed Out">Passed Out</option>
-                      <option value="Discontinued">Discontinued</option>
-                      <option value="Transferred">Transferred</option>
-                      <option value="Suspended">Suspended</option>
-                    </select>
-
-                    <div ref={stuExportMenuRef} className="relative">
-                      <button
-                        type="button"
-                        onClick={() => setStuExportMenuOpen((o) => !o)}
-                        aria-expanded={stuExportMenuOpen}
-                        aria-haspopup="menu"
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Download</span>
+                      <span className="text-[10px] text-slate-400">▾</span>
+                    </button>
+                    {stuExportMenuOpen && (
+                      <div
+                        role="menu"
+                        className="absolute right-0 z-20 mt-1.5 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
                       >
-                        <Download className="h-3.5 w-3.5" />
-                        <span>Download</span>
-                        <span className="text-[10px] text-slate-400">â–¾</span>
-                      </button>
-                      {stuExportMenuOpen && (
-                        <div
-                          role="menu"
-                          className="absolute right-0 z-20 mt-1.5 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
+                        <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                          Choose Format ({filteredStudents.length} row{filteredStudents.length === 1 ? '' : 's'})
+                        </p>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => exportStudentDirectory('csv')}
+                          className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
                         >
-                          <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                            Choose Format ({filteredStudents.length} row{filteredStudents.length === 1 ? '' : 's'})
-                          </p>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => exportStudentDirectory('csv')}
-                            className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
-                          >
-                            <span>CSV File</span>
-                            <span className="font-mono text-[11px] text-slate-400">.csv</span>
-                          </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => exportStudentDirectory('xlsx')}
-                            className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
-                          >
-                            <span>Excel Workbook</span>
-                            <span className="font-mono text-[11px] text-emerald-600">.xlsx</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                          <span>CSV File</span>
+                          <span className="font-mono text-[11px] text-slate-400">.csv</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => exportStudentDirectory('xlsx')}
+                          className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          <span>Excel Workbook</span>
+                          <span className="font-mono text-[11px] text-emerald-600">.xlsx</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
 
                 {filteredStudents.length === 0 ? (
-                  <EmptyState title="No matching students" description="Try clearing your search or Branch / Semester / Status filters." />
+                  <EmptyState title="No matching students" description="Try clearing your search or Department / Branch / Semester / Batch / Status filters." />
                 ) : (
                   <>
                     <TableWrap>
@@ -3044,7 +3083,7 @@ export default function AdminDashboardPage() {
                           <th className="px-4 py-2.5">Roll No</th>
                           <th className="px-4 py-2.5">Reg No</th>
                           <th className="px-4 py-2.5">Name &amp; Email</th>
-                          <th className="px-4 py-2.5">Branch / Sem</th>
+                          <th className="px-4 py-2.5">Branch / Sem · Batch</th>
                           <th className="px-4 py-2.5">Status</th>
                           <th className="px-4 py-2.5 text-right">Profile &amp; Lifecycle</th>
                         </tr>
@@ -3053,6 +3092,7 @@ export default function AdminDashboardPage() {
                         {paginatedStudents.map((s) => {
                           const br = state.branches.find((b) => b.id === s.branchId);
                           const sem = state.semesters.find((x) => x.id === s.semesterId);
+                          const bt = state.batches.find((x) => x.id === s.batchId);
                           return (
                             <tr key={s.id}>
                               <td className="px-4 py-2.5 font-mono font-semibold whitespace-nowrap">{s.rollNumber}</td>
@@ -3069,6 +3109,11 @@ export default function AdminDashboardPage() {
                                   {br?.code ?? '-'}
                                 </span>
                                 <span>{sem?.label}</span>
+                                {bt?.name && (
+                                  <span className="ml-1.5 inline-flex items-center rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#0052CC]">
+                                    {bt.name}
+                                  </span>
+                                )}
                               </td>
                               <td className="px-4 py-2.5"><Badge tone={s.status === 'Active' ? 'green' : s.status === 'Passed Out' ? 'blue' : 'red'}>{s.status}</Badge></td>
                               <td className="px-4 py-2.5 text-right whitespace-nowrap">
@@ -3963,7 +4008,7 @@ export default function AdminDashboardPage() {
                                     ) : (
                                       <div className="space-y-0.5 text-[11px] font-medium text-red-700">
                                         {Object.values(ce).map((msg, idx) => (
-                                          <p key={idx}>â€¢ {msg}</p>
+                                          <p key={idx}>• {msg}</p>
                                         ))}
                                       </div>
                                     )}
@@ -4674,7 +4719,7 @@ export default function AdminDashboardPage() {
                       >
                         <Download className="h-3.5 w-3.5" />
                         <span>Download</span>
-                        <span className="text-[10px] text-slate-400">â–¾</span>
+                        <span className="text-[10px] text-slate-400">▾</span>
                       </button>
                       {facExportMenuOpen && (
                         <div
@@ -5061,7 +5106,7 @@ export default function AdminDashboardPage() {
                                       ) : (
                                         <div className="space-y-0.5 text-[11px] font-medium text-red-700">
                                           {Object.values(ce).map((msg, idx) => (
-                                            <p key={idx}>â€¢ {msg}</p>
+                                            <p key={idx}>• {msg}</p>
                                           ))}
                                         </div>
                                       )}
@@ -5734,7 +5779,7 @@ export default function AdminDashboardPage() {
                   <div className="space-y-1">
                     <p className="flex items-center gap-2 font-semibold"><AlertTriangle className="h-4 w-4" /> {activeConflicts.length} Hard Conflict(s) Detected:</p>
                     {activeConflicts.map((c, i) => (
-                      <p key={i}>â€¢ [{c.type}] {c.description}</p>
+                      <p key={i}>• [{c.type}] {c.description}</p>
                     ))}
                   </div>
                 )}
@@ -6174,7 +6219,7 @@ export default function AdminDashboardPage() {
                         <td className="px-4 py-2.5 font-medium">{st?.rollNumber} - {st?.name}</td>
                         <td className="px-4 py-2.5">{sub?.code}</td>
                         <td className="px-4 py-2.5 text-right">{el.attendancePct}%</td>
-                        <td className="px-4 py-2.5">{el.feeCleared ? 'Cleared (â‚¹0)' : formatCurrency(el.outstandingFeeAmount ?? 0)}</td>
+                        <td className="px-4 py-2.5">{el.feeCleared ? 'Cleared (₹0)' : formatCurrency(el.outstandingFeeAmount ?? 0)}</td>
                         <td className="px-4 py-2.5">
                           <Badge tone={el.status === 'Eligible' || el.status === 'Approved Override' ? 'green' : 'red'}>{el.status}</Badge>
                         </td>
@@ -6187,7 +6232,7 @@ export default function AdminDashboardPage() {
           </Card>
 
           <Card
-            title="Attendance Session Lock Governance (DRAFT â†’ SUBMITTED â†’ LOCKED)"
+            title="Attendance Session Lock Governance (DRAFT → SUBMITTED → LOCKED)"
             topAccent="blue"
             subtitle={`Submitted sessions remain editable by Faculty until manually locked or auto-locked (${autoLockOn ? `Auto-lock ON after ${autoLockHrs}h` : 'Auto-lock OFF'}).`}
             action={
@@ -6281,7 +6326,7 @@ export default function AdminDashboardPage() {
                     <tr key={c.id}>
                       <td className="px-4 py-2.5 font-medium">{st?.rollNumber} - {st?.name}</td>
                       <td className="px-4 py-2.5">{sub?.code}</td>
-                      <td className="px-4 py-2.5">{c.originalStatus} â†’ <strong>{c.correctedStatus}</strong></td>
+                      <td className="px-4 py-2.5">{c.originalStatus} → <strong>{c.correctedStatus}</strong></td>
                       <td className="px-4 py-2.5 text-slate-600">{c.reason}</td>
                       <td className="px-4 py-2.5"><Badge>{c.status}</Badge></td>
                       <td className="px-4 py-2.5 text-right">
@@ -6320,7 +6365,7 @@ export default function AdminDashboardPage() {
                     key={r.id}
                     title={`${r.type} - ${st?.rollNumber} (${st?.name})`}
                     topAccent="amber"
-                    subtitle={curSub && reqSub ? `${curSub.code} â†’ ${reqSub.code} - Submitted ${r.submittedAt}` : `Submitted ${r.submittedAt}`}
+                    subtitle={curSub && reqSub ? `${curSub.code} → ${reqSub.code} - Submitted ${r.submittedAt}` : `Submitted ${r.submittedAt}`}
                     action={<Badge>{r.status}</Badge>}
                   >
                     <p className="text-xs text-slate-600 mb-3">{r.reason}</p>
@@ -6564,7 +6609,7 @@ export default function AdminDashboardPage() {
                   })}
                 </select>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <input type="number" min={0} value={adjustFeeAmt} onChange={(e) => setAdjustFeeAmt(Number(e.target.value))} placeholder="Revised Assigned Amount (â‚¹)" className="rounded-lg border border-slate-300 px-3 py-2" />
+                  <input type="number" min={0} value={adjustFeeAmt} onChange={(e) => setAdjustFeeAmt(Number(e.target.value))} placeholder="Revised Assigned Amount (₹)" className="rounded-lg border border-slate-300 px-3 py-2" />
                   <input required value={adjustFeeReason} onChange={(e) => setAdjustFeeReason(e.target.value)} placeholder="Mandatory concession / adjustment reason" className="rounded-lg border border-slate-300 px-3 py-2" />
                 </div>
                 <button type="submit" className="rounded-lg bg-amber-600 px-4 py-2 font-semibold text-white hover:bg-amber-700">
@@ -7001,7 +7046,7 @@ export default function AdminDashboardPage() {
                       putInstitutionSettingApi('grading.gradeBands', gradeBands),
                     ]);
                     await reloadAdminData();
-                    setToast(`Global policy persisted to PostgreSQL (e.g. 3/4 rounds to ${computed}%, Exam fee â‚¹${Number(examFeeAmt) || 0}, revaluation fee â‚¹${Number(revalFeeAmt) || 0}, top band ${gradeBands[0]?.grade ?? '-'}).`);
+                    setToast(`Global policy persisted to PostgreSQL (e.g. 3/4 rounds to ${computed}%, Exam fee ₹${Number(examFeeAmt) || 0}, revaluation fee ₹${Number(revalFeeAmt) || 0}, top band ${gradeBands[0]?.grade ?? '-'}).`);
                   } catch (err) {
                     setToast(err instanceof Error ? err.message : 'Failed to save settings.');
                   }
@@ -7086,18 +7131,18 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
                 <div className="rounded-lg border border-slate-200 p-3 space-y-2">
-                  <p className="font-semibold text-slate-700">Examination Fees &amp; Grade Bands (PRD Â§8)</p>
+                  <p className="font-semibold text-slate-700">Examination Fees &amp; Grade Bands (PRD §8)</p>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="block font-semibold text-slate-600 mb-1">Exam Fee (â‚¹)</label>
+                      <label className="block font-semibold text-slate-600 mb-1">Exam Fee (₹)</label>
                       <input type="number" min={0} value={examFeeAmt} onChange={(e) => setExamFeeAmt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                     </div>
                     <div>
-                      <label className="block font-semibold text-slate-600 mb-1">Condonation Fee (â‚¹)</label>
+                      <label className="block font-semibold text-slate-600 mb-1">Condonation Fee (₹)</label>
                       <input type="number" min={0} value={condFeeAmt} onChange={(e) => setCondFeeAmt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                     </div>
                     <div>
-                      <label className="block font-semibold text-slate-600 mb-1">Revaluation Fee (â‚¹)</label>
+                      <label className="block font-semibold text-slate-600 mb-1">Revaluation Fee (₹)</label>
                       <input type="number" min={0} value={revalFeeAmt} onChange={(e) => setRevalFeeAmt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                     </div>
                     <div>
@@ -7110,7 +7155,7 @@ export default function AdminDashboardPage() {
                     </div>
                   </div>
                   <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Notification Channels (Â§4/Â§8 - in-portal delivery)</label>
+                    <label className="block font-semibold text-slate-600 mb-1">Notification Channels (§4/§8 - in-portal delivery)</label>
                     <div className="flex flex-wrap gap-3 pt-1">
                       {(['IN_APP', 'EMAIL', 'SMS', 'PUSH'] as const).map((ch) => (
                         <label key={ch} className="inline-flex items-center gap-1.5 text-slate-600">
@@ -7205,7 +7250,7 @@ export default function AdminDashboardPage() {
                       <p className="text-slate-700">{a.details}</p>
                       {(a.oldValue || a.newValue) && (
                         <p className="text-[11px] font-mono text-amber-700">
-                          {a.oldValue ?? '-'} â†’ {a.newValue ?? '-'}
+                          {a.oldValue ?? '-'} → {a.newValue ?? '-'}
                         </p>
                       )}
                       <p className="text-[11px] text-slate-400">{a.actorName} ({a.module}){a.ipAddress ? ` - IP ${a.ipAddress}` : ''}</p>
@@ -7378,12 +7423,12 @@ export default function AdminDashboardPage() {
                 <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 rounded border border-slate-200 px-3">
                   {inspectStatusHistory.map((sh) => (
                     <div key={sh.id} className="py-1.5">
-                      <span className="font-semibold">{sh.previousStatus} â†’ {sh.newStatus}</span> - {sh.reason} ({sh.changedBy}, {sh.changedAt})
+                      <span className="font-semibold">{sh.previousStatus} → {sh.newStatus}</span> - {sh.reason} ({sh.changedBy}, {sh.changedAt})
                     </div>
                   ))}
                   {stu.profileHistory.map((ph) => (
                     <div key={ph.id} className="py-1.5">
-                      <span className="font-semibold">{ph.field}:</span> {ph.previousValue} â†’ {ph.newValue} ({ph.modifiedBy})
+                      <span className="font-semibold">{ph.field}:</span> {ph.previousValue} → {ph.newValue} ({ph.modifiedBy})
                     </div>
                   ))}
                 </div>
