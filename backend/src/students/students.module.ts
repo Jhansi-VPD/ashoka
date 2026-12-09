@@ -15,11 +15,18 @@ import {
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Prisma, StudentStatus, UserRole } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
-import { IsArray, IsBoolean, IsEmail, IsEnum, IsInt, IsOptional, IsString, Min, MinLength } from 'class-validator';
+import { IsArray, IsBoolean, IsEmail, IsEnum, IsInt, IsOptional, IsString, Max, Min, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, Permissions, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
 import { decryptSensitive, encryptSensitive, maskAadhaar } from '../common/crypto.util';
-import { DEFAULT_INITIAL_PASSWORD, formatRollNumber, validateStudentRowInput } from '../common/domain.util';
+import {
+  DEFAULT_INITIAL_PASSWORD,
+  formatRollNumber,
+  validateStrictEmail,
+  validateStrictMobile,
+  validateStrictPersonName,
+  validateStudentRowInput,
+} from '../common/domain.util';
 import { PrismaService } from '../prisma/prisma.service';
 
 class UpdateSelfProfileDto {
@@ -74,7 +81,7 @@ class RollConfigDto {
   @IsString() prefix!: string;
   @IsString() yearCode!: string;
   @IsString() branchCode!: string;
-  @IsInt() @Min(1) sequenceLength!: number;
+  @IsInt() @Min(1) @Max(6) sequenceLength!: number;
   @IsInt() @Min(1) nextSequence!: number;
   @IsOptional() @IsString() suffix?: string;
 }
@@ -141,10 +148,68 @@ export async function registerStudentInTx(
   const fieldCheck = validateStudentRowInput({
     name: dto.name,
     email,
-    mobile: dto.mobile || '9800000000',
+    mobile: dto.mobile ?? '',
   });
   if (!fieldCheck.valid) {
     throw new BadRequestException(`${fieldCheck.field}: ${fieldCheck.message}`);
+  }
+
+  const roll = (dto.rollNumber ?? '').trim().toUpperCase();
+  if (!roll) {
+    throw new BadRequestException('Roll number is required.');
+  }
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{1,28}[A-Za-z0-9]$/.test(roll)) {
+    throw new BadRequestException(
+      'Roll number must be 3–30 characters using only letters, numbers, hyphens (-), or underscores (_), with no spaces.'
+    );
+  }
+
+  const adm = dto.admissionNumber?.trim();
+  if (adm && !/^[A-Za-z0-9][A-Za-z0-9_/-]{1,30}[A-Za-z0-9]$/.test(adm)) {
+    throw new BadRequestException(
+      'Admission number must be 3–32 characters using only letters, numbers, "/", "-", or "_".'
+    );
+  }
+
+  if (dto.guardianName?.trim()) {
+    const gNameErr = validateStrictPersonName(dto.guardianName, 'Guardian name');
+    if (gNameErr) throw new BadRequestException(gNameErr);
+  }
+
+  if (dto.guardianMobile?.trim()) {
+    const gMobileErr = validateStrictMobile(dto.guardianMobile, 'Guardian mobile');
+    if (gMobileErr) throw new BadRequestException(gMobileErr);
+  }
+
+  if (dto.dateOfBirth?.trim()) {
+    const dobStr = dto.dateOfBirth.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dobStr)) {
+      throw new BadRequestException('Date of birth must be in YYYY-MM-DD format.');
+    }
+    const dob = new Date(`${dobStr}T00:00:00Z`);
+    const now = new Date();
+    const minAgeCutoff = new Date(Date.UTC(now.getUTCFullYear() - 14, now.getUTCMonth(), now.getUTCDate()));
+    if (Number.isNaN(dob.getTime()) || dob.getUTCFullYear() < 1950 || dob >= now) {
+      throw new BadRequestException('Date of birth must be a valid date in the past (1950 or later).');
+    }
+    if (dob > minAgeCutoff) {
+      throw new BadRequestException('Student must be at least 14 years old.');
+    }
+  }
+
+  let normalizedGender = dto.gender?.trim();
+  if (normalizedGender) {
+    const gMap: Record<string, string> = { male: 'Male', female: 'Female', other: 'Other' };
+    const mapped = gMap[normalizedGender.toLowerCase()];
+    if (!mapped) {
+      throw new BadRequestException('Gender must be Male, Female, or Other.');
+    }
+    normalizedGender = mapped;
+  }
+
+  const customPassword = dto.password?.trim();
+  if (customPassword && (customPassword.length < 6 || customPassword.length > 72)) {
+    throw new BadRequestException('Initial password must be between 6 and 72 characters.');
   }
 
   const [ay, course, branch, semester, batch, existingEmail, existingAdm] = await Promise.all([
@@ -154,33 +219,36 @@ export async function registerStudentInTx(
     tx.semester.findUnique({ where: { id: dto.semesterId } }),
     tx.batch.findUnique({ where: { id: dto.batchId } }),
     tx.student.findUnique({ where: { institutionalEmail: email } }),
-    dto.admissionNumber
-      ? tx.student.findUnique({ where: { admissionNumber: dto.admissionNumber.trim() } })
-      : Promise.resolve(null),
+    adm ? tx.student.findUnique({ where: { admissionNumber: adm } }) : Promise.resolve(null),
   ]);
   if (!ay || !course || !branch || !semester || !batch) {
     throw new BadRequestException('Invalid or missing Academic Year, Course, Branch, Semester, or Batch');
   }
+  if (branch.courseId !== course.id) {
+    throw new BadRequestException(`Branch "${branch.code}" does not belong to course "${course.name}".`);
+  }
+  if (branch.departmentId !== dto.departmentId) {
+    throw new BadRequestException(`Branch "${branch.code}" does not belong to the selected department.`);
+  }
+  if (batch.branchId !== branch.id || batch.semesterId !== semester.id) {
+    throw new BadRequestException(
+      `Batch "${batch.name}" does not belong to branch "${branch.code}" and semester "${semester.label}".`
+    );
+  }
   if (existingEmail) {
-    throw new ConflictException(`Duplicate institutionalEmail: ${email}`);
+    throw new ConflictException(`An account with institutional email "${email}" already exists.`);
   }
   if (existingAdm) {
-    throw new ConflictException(`Duplicate admissionNumber: ${dto.admissionNumber}`);
-  }
-
-  const roll = (dto.rollNumber ?? '').trim();
-  if (!roll) {
-    throw new BadRequestException('Roll number is required');
+    throw new ConflictException(`Admission number "${adm}" is already assigned to another student.`);
   }
 
   const dupRoll = await tx.student.findUnique({ where: { rollNumber: roll } });
-  if (dupRoll) throw new ConflictException(`Roll number ${roll} already assigned`);
+  if (dupRoll) throw new ConflictException(`Roll number "${roll}" is already assigned.`);
 
   const reg =
     dto.registrationNumber?.trim() ||
     `REG2026${String(Math.floor(1000 + Math.random() * 8999))}${Date.now().toString().slice(-3)}`;
 
-  const customPassword = dto.password?.trim();
   const rawPassword = customPassword || DEFAULT_INITIAL_PASSWORD;
   let userId: string | undefined;
   if (dto.provisionAccount !== false) {
@@ -230,8 +298,8 @@ export async function registerStudentInTx(
       admissionDate: dto.admissionDate,
       admissionCategory: dto.admissionCategory,
       name: dto.name.trim(),
-      dateOfBirth: dto.dateOfBirth,
-      gender: dto.gender,
+      dateOfBirth: dto.dateOfBirth?.trim() || undefined,
+      gender: normalizedGender || undefined,
       nationality: dto.nationality ?? 'Indian',
       institutionalEmail: email,
       personalEmail: dto.personalEmail,
@@ -240,9 +308,9 @@ export async function registerStudentInTx(
       emergencyContactRelation: dto.emergencyContactRelation || 'Guardian',
       emergencyContactNumber: dto.emergencyContactNumber || '+91 98000 00001',
       address: dto.address || 'Campus',
-      guardianName: dto.guardianName,
+      guardianName: dto.guardianName?.trim() || undefined,
       guardianRelation: dto.guardianRelation,
-      guardianMobile: dto.guardianMobile,
+      guardianMobile: dto.guardianMobile?.trim() || undefined,
       guardianEmail: dto.guardianEmail,
       previousQualification: dto.previousQualification,
       previousInstitution: dto.previousInstitution,
@@ -307,6 +375,32 @@ export async function registerStudentInTx(
       modifiedBy: actorName,
     },
   });
+
+  const rollCfg = await tx.rollNumberConfig.findUnique({
+    where: {
+      academicYearId_courseId_branchId: {
+        academicYearId: dto.academicYearId,
+        courseId: dto.courseId,
+        branchId: dto.branchId,
+      },
+    },
+  });
+  if (rollCfg) {
+    try {
+      const expectedNextRoll = formatRollNumber(rollCfg, rollCfg.nextSequence).toUpperCase();
+      if (roll === expectedNextRoll) {
+        const maxSeq = Math.pow(10, rollCfg.sequenceLength) - 1;
+        if (rollCfg.nextSequence < maxSeq) {
+          await tx.rollNumberConfig.update({
+            where: { id: rollCfg.id },
+            data: { nextSequence: { increment: 1 } },
+          });
+        }
+      }
+    } catch {
+      // Do not block registration if config sequence is already exhausted
+    }
+  }
 
   return stu;
 }
@@ -505,7 +599,31 @@ export class StudentsController {
 
   @Roles(UserRole.SUPER_ADMIN)
   @Post('roll-config')
-  upsertRollConfig(@Body() dto: RollConfigDto) {
+  async upsertRollConfig(@Body() dto: RollConfigDto) {
+    const prefix = dto.prefix.trim().toUpperCase();
+    const yearCode = dto.yearCode.trim().toUpperCase();
+    const branchCode = dto.branchCode.trim().toUpperCase();
+    const suffix = dto.suffix?.trim().toUpperCase() || undefined;
+    if (!prefix || !yearCode || !branchCode) {
+      throw new BadRequestException('Prefix, year code, and branch code are required.');
+    }
+    if (!/^[A-Z0-9-]+$/.test(prefix) || !/^[A-Z0-9-]+$/.test(yearCode) || !/^[A-Z0-9-]+$/.test(branchCode)) {
+      throw new BadRequestException('Prefix, year code, and branch code may only contain letters, digits, and hyphens.');
+    }
+    if (suffix && !/^[A-Z0-9-]+$/.test(suffix)) {
+      throw new BadRequestException('Suffix may only contain letters, digits, and hyphens.');
+    }
+    const [ay, crs, br] = await Promise.all([
+      this.prisma.academicYear.findUnique({ where: { id: dto.academicYearId } }),
+      this.prisma.course.findUnique({ where: { id: dto.courseId } }),
+      this.prisma.branch.findUnique({ where: { id: dto.branchId } }),
+    ]);
+    if (!ay || !crs || !br) {
+      throw new NotFoundException('Academic year, course, or branch not found.');
+    }
+    if (br.courseId !== crs.id) {
+      throw new BadRequestException('Selected branch does not belong to the selected course.');
+    }
     return this.prisma.rollNumberConfig.upsert({
       where: {
         academicYearId_courseId_branchId: {
@@ -515,24 +633,25 @@ export class StudentsController {
         },
       },
       update: {
-        prefix: dto.prefix.trim(),
-        yearCode: dto.yearCode.trim(),
-        branchCode: dto.branchCode.trim(),
+        prefix,
+        yearCode,
+        branchCode,
         sequenceLength: dto.sequenceLength,
         nextSequence: dto.nextSequence,
-        suffix: dto.suffix?.trim() || null,
+        suffix: suffix || null,
       },
       create: {
         academicYearId: dto.academicYearId,
         courseId: dto.courseId,
         branchId: dto.branchId,
-        prefix: dto.prefix.trim(),
-        yearCode: dto.yearCode.trim(),
-        branchCode: dto.branchCode.trim(),
+        prefix,
+        yearCode,
+        branchCode,
         sequenceLength: dto.sequenceLength,
         nextSequence: dto.nextSequence,
-        suffix: dto.suffix?.trim() || null,
+        suffix: suffix || null,
       },
+      include: { academicYear: true, course: true, branch: true },
     });
   }
 
@@ -560,26 +679,48 @@ export class StudentsController {
     if (!dto.rows || dto.rows.length === 0) {
       throw new BadRequestException('Import file contains zero rows');
     }
-    const existingStudents = await this.prisma.student.findMany({
-      select: { institutionalEmail: true, rollNumber: true },
-    });
+    if (dto.rows.length > 500) {
+      throw new BadRequestException('Bulk student import is limited to 500 rows per batch.');
+    }
+    const [existingStudents, existingUsers, validBatches] = await Promise.all([
+      this.prisma.student.findMany({
+        select: { institutionalEmail: true, rollNumber: true, admissionNumber: true },
+      }),
+      this.prisma.user.findMany({
+        select: { email: true, role: true },
+      }),
+      this.prisma.batch.findMany({
+        select: { id: true, branchId: true, semesterId: true },
+      }),
+    ]);
     const existingEmails = new Set(existingStudents.map((s) => s.institutionalEmail.toLowerCase()));
-    const existingRolls = new Set(existingStudents.map((s) => s.rollNumber.trim().toLowerCase()));
+    const nonStudentEmails = new Set(
+      existingUsers.filter((u) => u.role !== UserRole.STUDENT).map((u) => u.email.toLowerCase())
+    );
+    const existingRolls = new Set(existingStudents.map((s) => s.rollNumber.trim().toUpperCase()));
+    const existingAdmissions = new Set(
+      existingStudents.map((s) => s.admissionNumber?.trim().toUpperCase()).filter((v): v is string => Boolean(v))
+    );
+    const batchMap = new Map(validBatches.map((b) => [b.id, b]));
     const seenEmails = new Set<string>();
     const seenRolls = new Set<string>();
+    const seenAdmissions = new Set<string>();
     const errors: Array<{ rowNumber: number; field: string; message: string; rawRow: Prisma.InputJsonValue }> = [];
     const validRows: BulkImportRowDto[] = [];
 
     for (let i = 0; i < dto.rows.length; i++) {
       const row = dto.rows[i];
       const rowNum = i + 1;
-      const roll = (row.rollNumber ?? '').trim();
+      const roll = (row.rollNumber ?? '').trim().toUpperCase();
       if (!roll) {
         errors.push({ rowNumber: rowNum, field: 'rollNumber', message: 'Roll number is required for bulk import', rawRow: row as unknown as Prisma.InputJsonValue });
         continue;
       }
-      const rollKey = roll.toLowerCase();
-      if (seenRolls.has(rollKey) || existingRolls.has(rollKey)) {
+      if (!/^[A-Za-z0-9][A-Za-z0-9_-]{1,28}[A-Za-z0-9]$/.test(roll)) {
+        errors.push({ rowNumber: rowNum, field: 'rollNumber', message: `Invalid roll number format: ${roll}`, rawRow: row as unknown as Prisma.InputJsonValue });
+        continue;
+      }
+      if (seenRolls.has(roll) || existingRolls.has(roll)) {
         errors.push({ rowNumber: rowNum, field: 'rollNumber', message: `Duplicate roll number: ${roll}`, rawRow: row as unknown as Prisma.InputJsonValue });
         continue;
       }
@@ -589,16 +730,34 @@ export class StudentsController {
         errors.push({ rowNumber: rowNum, field: check.field!, message: check.message!, rawRow: row as unknown as Prisma.InputJsonValue });
         continue;
       }
-      if (seenEmails.has(email) || existingEmails.has(email)) {
-        errors.push({ rowNumber: rowNum, field: 'institutionalEmail', message: `Duplicate email: ${email}`, rawRow: row as unknown as Prisma.InputJsonValue });
+      if (seenEmails.has(email) || existingEmails.has(email) || nonStudentEmails.has(email)) {
+        errors.push({ rowNumber: rowNum, field: 'institutionalEmail', message: `Duplicate or already registered email: ${email}`, rawRow: row as unknown as Prisma.InputJsonValue });
         continue;
+      }
+      const adm = (row.admissionNumber ?? '').trim();
+      if (adm) {
+        if (!/^[A-Za-z0-9][A-Za-z0-9_/-]{1,30}[A-Za-z0-9]$/.test(adm)) {
+          errors.push({ rowNumber: rowNum, field: 'admissionNumber', message: `Invalid admission number format: ${adm}`, rawRow: row as unknown as Prisma.InputJsonValue });
+          continue;
+        }
+        const admKey = adm.toUpperCase();
+        if (seenAdmissions.has(admKey) || existingAdmissions.has(admKey)) {
+          errors.push({ rowNumber: rowNum, field: 'admissionNumber', message: `Duplicate admission number: ${adm}`, rawRow: row as unknown as Prisma.InputJsonValue });
+          continue;
+        }
       }
       if (!row.academicYearId || !row.courseId || !row.branchId || !row.semesterId || !row.batchId || !row.departmentId) {
         errors.push({ rowNumber: rowNum, field: 'academic', message: 'Missing academic master references', rawRow: row as unknown as Prisma.InputJsonValue });
         continue;
       }
-      seenRolls.add(rollKey);
+      const batch = batchMap.get(row.batchId);
+      if (!batch || batch.branchId !== row.branchId || batch.semesterId !== row.semesterId) {
+        errors.push({ rowNumber: rowNum, field: 'batchId', message: 'Batch does not match selected branch and semester', rawRow: row as unknown as Prisma.InputJsonValue });
+        continue;
+      }
+      seenRolls.add(roll);
       seenEmails.add(email);
+      if (adm) seenAdmissions.add(adm.toUpperCase());
       validRows.push({ ...row, rollNumber: roll });
     }
 
@@ -760,8 +919,26 @@ export class StudentsController {
   ) {
     const stu = await this.prisma.student.findUnique({ where: { id } });
     if (!stu) throw new NotFoundException('Student not found');
-    if (stu.status === StudentStatus.DISCONTINUED) {
-      throw new ConflictException('Discontinued student must be formally reactivated before new enrolment');
+    if (stu.status !== StudentStatus.ACTIVE) {
+      throw new ConflictException(
+        `Only Active students can be enrolled or progressed (current status: ${stu.status}). Reactivate the student first.`
+      );
+    }
+    const [ay, crs, br, sem, batch] = await Promise.all([
+      this.prisma.academicYear.findUnique({ where: { id: dto.academicYearId } }),
+      this.prisma.course.findUnique({ where: { id: dto.courseId } }),
+      this.prisma.branch.findUnique({ where: { id: dto.branchId } }),
+      this.prisma.semester.findUnique({ where: { id: dto.semesterId } }),
+      this.prisma.batch.findUnique({ where: { id: dto.batchId } }),
+    ]);
+    if (!ay || !crs || !br || !sem || !batch) {
+      throw new NotFoundException('Academic year, course, branch, semester, or batch not found');
+    }
+    if (br.courseId !== crs.id) {
+      throw new BadRequestException('Branch does not belong to the selected course');
+    }
+    if (batch.branchId !== br.id || batch.semesterId !== sem.id) {
+      throw new BadRequestException('Selected batch does not match the student branch and target semester');
     }
 
     const enrolment = await this.prisma.$transaction(async (tx) => {
@@ -856,6 +1033,19 @@ export class StudentsController {
           statusEffectiveDate: effectiveDate,
         },
       });
+      if (stu.userId) {
+        const allowLogin = dto.status === StudentStatus.ACTIVE || dto.status === StudentStatus.PASSED_OUT;
+        await tx.user.update({
+          where: { id: stu.userId },
+          data: { active: allowLogin },
+        });
+        if (!allowLogin) {
+          await tx.refreshToken.updateMany({
+            where: { userId: stu.userId, revokedAt: null },
+            data: { revokedAt: new Date() },
+          });
+        }
+      }
       if (dto.status === StudentStatus.PASSED_OUT) {
         const memos = await tx.marksMemo.findMany({ where: { studentId: id } });
         const totalCreditsEarned = memos.reduce((s, m) => s + m.earnedCredits, 0);
@@ -907,10 +1097,36 @@ export class StudentsController {
   async updateByAdmin(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateStudentAdminDto) {
     const existing = await this.prisma.student.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Student not found');
+
+    if (dto.name !== undefined) {
+      const nameErr = validateStrictPersonName(dto.name, 'Student name');
+      if (nameErr) throw new BadRequestException(nameErr);
+    }
+
+    if (dto.mobile !== undefined) {
+      const mobileErr = validateStrictMobile(dto.mobile, 'Mobile number');
+      if (mobileErr) throw new BadRequestException(mobileErr);
+    }
+
+    const nextEmail = dto.institutionalEmail?.trim().toLowerCase();
+    if (nextEmail !== undefined) {
+      const emailErr = validateStrictEmail(nextEmail, 'Institutional email');
+      if (emailErr) throw new BadRequestException(emailErr);
+      if (nextEmail !== existing.institutionalEmail.toLowerCase()) {
+        const [dupUser, dupStu] = await Promise.all([
+          this.prisma.user.findUnique({ where: { email: nextEmail } }),
+          this.prisma.student.findUnique({ where: { institutionalEmail: nextEmail } }),
+        ]);
+        if ((dupUser && dupUser.id !== existing.userId) || (dupStu && dupStu.id !== existing.id)) {
+          throw new ConflictException(`An account with institutional email "${nextEmail}" already exists.`);
+        }
+      }
+    }
+
     const data: Prisma.StudentUncheckedUpdateInput = {
       ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
       ...(dto.mobile !== undefined ? { mobile: dto.mobile.trim() } : {}),
-      ...(dto.institutionalEmail !== undefined ? { institutionalEmail: dto.institutionalEmail.trim().toLowerCase() } : {}),
+      ...(nextEmail !== undefined ? { institutionalEmail: nextEmail } : {}),
       ...(dto.personalEmail !== undefined ? { personalEmail: dto.personalEmail.trim().toLowerCase() } : {}),
       ...(dto.emergencyContactName !== undefined ? { emergencyContactName: dto.emergencyContactName.trim() } : {}),
       ...(dto.guardianName !== undefined ? { guardianName: dto.guardianName.trim() } : {}),
@@ -945,10 +1161,10 @@ export class StudentsController {
           });
         }
       }
-      if (dto.institutionalEmail && existing.userId) {
+      if (nextEmail && existing.userId) {
         await tx.user.update({
           where: { id: existing.userId },
-          data: { email: dto.institutionalEmail.trim().toLowerCase(), ...(dto.name ? { name: dto.name.trim() } : {}) },
+          data: { email: nextEmail, ...(dto.name ? { name: dto.name.trim() } : {}) },
         });
       } else if (dto.name && existing.userId) {
         await tx.user.update({ where: { id: existing.userId }, data: { name: dto.name.trim() } });
@@ -967,6 +1183,45 @@ export class StudentsController {
     const { aadhaarEncrypted: _, ...safe } = updated;
     void _;
     return safe;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Post(':id/reset-password')
+  async resetStudentPassword(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const existing = await this.prisma.student.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Student not found');
+    if (!existing.userId) {
+      throw new NotFoundException('No login account is linked to this student profile.');
+    }
+
+    const passwordHash = await bcrypt.hash(DEFAULT_INITIAL_PASSWORD, 10);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: existing.userId! },
+        data: { passwordHash, mustResetPassword: true },
+      });
+      await tx.refreshToken.updateMany({
+        where: { userId: existing.userId!, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    });
+
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'RESET_STUDENT_PASSWORD',
+      module: 'Students',
+      entityId: existing.id,
+      details: `Reset password to default initial credentials for ${existing.rollNumber} (${existing.institutionalEmail})`,
+    });
+
+    return {
+      id: existing.id,
+      rollNumber: existing.rollNumber,
+      email: existing.institutionalEmail,
+      mustResetPassword: true,
+    };
   }
 
   @Roles(UserRole.SUPER_ADMIN)

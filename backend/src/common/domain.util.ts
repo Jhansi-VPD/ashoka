@@ -535,20 +535,52 @@ export function extractXlsxSheetRows(buffer: Buffer): string[][] {
   return rows;
 }
 
+const STRICT_PERSON_NAME_REGEX = /^[\p{L}][\p{L}\s.'-]{1,119}$/u;
+const STRICT_EMAIL_REGEX =
+  /^[a-z0-9](?:[a-z0-9._%+-]*[a-z0-9])?@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;
+
+export function validateStrictPersonName(raw?: string, label = 'Full name'): string | undefined {
+  const name = (raw ?? '').trim();
+  if (!name) return `${label} is required.`;
+  if (name.length < 2 || name.length > 120 || !STRICT_PERSON_NAME_REGEX.test(name)) {
+    return `${label} must be 2–120 letters (spaces, periods '.', hyphens '-', and apostrophes '\'' allowed).`;
+  }
+  return undefined;
+}
+
+export function validateStrictEmail(raw?: string, label = 'Institutional email'): string | undefined {
+  const email = (raw ?? '').trim().toLowerCase();
+  if (!email) return `${label} is required.`;
+  if (email.length > 160 || email.includes('..') || !STRICT_EMAIL_REGEX.test(email)) {
+    return `Enter a valid ${label.toLowerCase()} (e.g., name@ashoka.edu).`;
+  }
+  return undefined;
+}
+
+export function validateStrictMobile(raw?: string, label = 'Mobile number'): string | undefined {
+  const mobile = (raw ?? '').trim();
+  const digits = mobile.replace(/\D/g, '');
+  if (!mobile) return `${label} is required.`;
+  if (!/^[+\d\s()-]+$/.test(mobile) || digits.length < 10 || digits.length > 15) {
+    return `${label} must contain 10 to 15 digits (e.g., +91 98765 43210).`;
+  }
+  if (/^(\d)\1+$/.test(digits) || /^(\d)\1+$/.test(digits.slice(-10))) {
+    return `Enter a valid ${label.toLowerCase()}; repeated identical digits are not allowed.`;
+  }
+  return undefined;
+}
+
 export function validateStudentRowInput(row: {
   name?: string;
   email?: string;
   mobile?: string;
 }): { valid: boolean; field?: string; message?: string } {
-  if (!row.name || !row.name.trim()) return { valid: false, field: 'name', message: 'Full name is required' };
-  const email = (row.email ?? '').trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return { valid: false, field: 'email', message: 'Invalid institutional email format' };
-  }
-  const digits = (row.mobile ?? '').replace(/\D/g, '');
-  if (digits.length < 10 || digits.length > 15) {
-    return { valid: false, field: 'mobile', message: 'Invalid mobile number (10-15 digits required)' };
-  }
+  const nameErr = validateStrictPersonName(row.name, 'Full name');
+  if (nameErr) return { valid: false, field: 'name', message: nameErr };
+  const emailErr = validateStrictEmail(row.email, 'Institutional email');
+  if (emailErr) return { valid: false, field: 'email', message: emailErr };
+  const mobileErr = validateStrictMobile(row.mobile, 'Mobile number');
+  if (mobileErr) return { valid: false, field: 'mobile', message: mobileErr };
   return { valid: true };
 }
 

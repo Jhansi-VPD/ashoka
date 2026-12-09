@@ -2522,6 +2522,7 @@ export const issueCertificateAdminApi = (payload: {
   title: string;
   type: string;
   source?: string;
+  remarks?: string;
   fileName?: string;
   mimeType?: string;
   contentBase64?: string;
@@ -2735,6 +2736,12 @@ export const updateStudentLifecycleStatusApi = (
   id: string,
   payload: { status: 'ACTIVE' | 'DISCONTINUED' | 'PASSED_OUT' | 'SUSPENDED' | 'TRANSFERRED'; reason: string; effectiveDate?: string },
 ) => apiRequest(`/students/${id}/status`, { method: 'PATCH', body: JSON.stringify(payload) });
+
+export const resetStudentPasswordAdminApi = (id: string) =>
+  apiRequest<{ id: string; rollNumber: string; email: string; mustResetPassword: boolean }>(
+    `/students/${id}/reset-password`,
+    { method: 'POST' },
+  );
 
 export const enrolStudentAcademicApi = (
   id: string,

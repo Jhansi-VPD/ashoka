@@ -293,6 +293,7 @@ export interface Certificate {
   issuedAt: string;
   source: 'Template' | 'Uploaded';
   fileName: string;
+  signedUrl?: string;
 }
 
 export interface StudentRequest {

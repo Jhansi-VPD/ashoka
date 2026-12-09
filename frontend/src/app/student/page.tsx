@@ -21,6 +21,7 @@ import {
   User,
 } from 'lucide-react';
 import { PublishedScheduleAndCalendarPanel } from '@/components/calendar/PublishedScheduleAndCalendarPanel';
+import { CertificatePreviewCard } from '@/components/certificates/CertificatePreviewCard';
 import { StudentExamGateAndSeatingPanel, StudentSgpaMemosPanel } from '@/components/exam/StudentExamLifecyclePanel';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
 import {
@@ -2327,18 +2328,39 @@ export default function StudentDashboardPage() {
       </Modal>
 
       {/* CERTIFICATE MODAL */}
-      <Modal open={!!certModal} onClose={() => setCertModal(null)} title="Institutional Certificate" maxWidth="max-w-lg">
+      <Modal open={!!certModal} onClose={() => setCertModal(null)} title="Institutional Certificate" maxWidth="max-w-3xl">
         {certModal && (
-          <div className="space-y-3 text-xs">
-            <p><strong>Certificate No:</strong> <span className="font-mono">{certModal.certificateNo}</span></p>
-            <p><strong>Title:</strong> {certModal.title} ({certModal.type})</p>
-            <p><strong>Student:</strong> {profile.name} ({profile.rollNumber})</p>
-            <p><strong>Issued Date:</strong> {certModal.issuedAt.slice(0, 10)}</p>
-            {certModal.signedUrl && (
-              <a href={certModal.signedUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white">
-                <Download className="h-3.5 w-3.5" /> Download Verified PDF Certificate
-              </a>
-            )}
+          <div className="space-y-4">
+            <CertificatePreviewCard
+              certificateNo={certModal.certificateNo}
+              title={certModal.title}
+              certificateType={certModal.type}
+              issuedDate={certModal.issuedAt}
+              studentName={profile.name}
+              rollNumber={profile.rollNumber}
+              registrationNumber={profile.registrationNumber}
+              courseName={profile.course?.name}
+              branchName={profile.branch?.name}
+              academicYearLabel={profile.academicYear?.label}
+              semesterLabel={profile.semester?.label}
+              studentStatus={profile.status}
+              mode={certModal.source === 'Uploaded' ? 'Uploaded' : 'Template'}
+              uploadedFileName={certModal.fileName}
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCertModal(null)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Close
+              </button>
+              {certModal.signedUrl && (
+                <a href={certModal.signedUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]">
+                  <Download className="h-3.5 w-3.5" /> Download Verified PDF Certificate
+                </a>
+              )}
+            </div>
           </div>
         )}
       </Modal>

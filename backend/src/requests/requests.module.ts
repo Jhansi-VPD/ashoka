@@ -25,7 +25,7 @@ import {
 import { IsBoolean, IsEnum, IsInt, IsOptional, IsString } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
-import { buildPdfDocument } from '../common/pdf.util';
+import { buildCertificatePdf, buildPdfDocument } from '../common/pdf.util';
 import { StorageService } from '../common/storage.module';
 import { CondonationService, ExaminationsModule } from '../examinations/examinations.module';
 import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
@@ -76,6 +76,7 @@ class IssueCertificateDto {
   @IsString() title!: string;
   @IsString() type!: string;
   @IsOptional() @IsString() source?: string;
+  @IsOptional() @IsString() remarks?: string;
   @IsOptional() @IsString() fileName?: string;
   @IsOptional() @IsString() mimeType?: string;
   @IsOptional() @IsString() contentBase64?: string;
@@ -685,60 +686,85 @@ export class RequestsController {
       include: { course: true, branch: true, semester: true, academicYear: true },
     });
     if (!stu) throw new NotFoundException('Student not found');
+    const cleanTitle = dto.title.trim();
+    const cleanType = dto.type.trim() || 'Official';
+    if (cleanTitle.length < 3) {
+      throw new BadRequestException('Certificate title must be at least 3 characters.');
+    }
+    const source = dto.source === 'Uploaded' ? 'Uploaded' : 'Template';
     const certNo = `ASH-CERT-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 8999)}`;
     let fileName = `${certNo.toLowerCase()}.pdf`;
     let storageUri = this.storage.buildPrivateUri('certificates', dto.studentId, fileName);
-    if (dto.source === 'Uploaded' && dto.contentBase64?.trim()) {
+    if (source === 'Uploaded') {
+      const rawBase64 = dto.contentBase64?.trim() ?? '';
+      const rawFileName = dto.fileName?.trim() ?? '';
+      if (!rawBase64 || !rawFileName) {
+        throw new BadRequestException('Uploaded certificates require both a file name and file payload.');
+      }
+      const ext = rawFileName.split('.').pop()?.toLowerCase() ?? '';
+      if (!['pdf', 'png', 'jpg', 'jpeg'].includes(ext)) {
+        throw new BadRequestException('Certificate file must be PDF, PNG, JPG, or JPEG.');
+      }
+      const normalizedB64 = rawBase64.includes(',') ? rawBase64.split(',').pop() ?? '' : rawBase64;
+      const estimatedBytes = Buffer.from(normalizedB64, 'base64').byteLength;
+      if (estimatedBytes <= 0 || estimatedBytes > 5 * 1024 * 1024) {
+        throw new BadRequestException('Uploaded certificate file must be non-empty and 5 MB or smaller.');
+      }
       const uploaded = await this.storage.uploadValidatedBase64({
         folder: 'certificates',
         ownerId: dto.studentId,
-        fileName: dto.fileName || `${certNo.toLowerCase()}.pdf`,
-        contentBase64: dto.contentBase64,
+        fileName: rawFileName,
+        contentBase64: rawBase64,
         mimeType: dto.mimeType,
         allowedExtensions: ['pdf', 'png', 'jpg', 'jpeg'],
       });
-      fileName = dto.fileName || fileName;
+      fileName = rawFileName;
       storageUri = uploaded.storageUri;
     } else {
       const issuedDate = new Date().toISOString().slice(0, 10);
-      const pdf = buildPdfDocument({
-        title: dto.title,
-        subtitle: `${dto.type} Certificate`,
-        metaRows: [
-          { label: 'Certificate No', value: certNo },
-          { label: 'Student Name', value: stu.name },
-          { label: 'Roll Number', value: stu.rollNumber },
-          { label: 'Program / Branch', value: `${stu.course.name} - ${stu.branch.name}` },
-          { label: 'Academic Year / Sem', value: `${stu.academicYear.label} / ${stu.semester.label}` },
-          { label: 'Issued Date', value: issuedDate },
-        ],
-        sections: [
-          {
-            heading: 'Certification',
-            paragraphs: [
-              `This is to certify that ${stu.name} (Roll No: ${stu.rollNumber}) is a bona fide student enrolled in ${stu.course.name} (${stu.branch.name}), ${stu.semester.label}.`,
-              `Issued for: ${dto.title} (${dto.type}). Authorized by ${user.name}.`,
-            ],
-          },
-        ],
-        footerNote: `System-verified institutional certificate ${certNo}.`,
+      const statusText =
+        stu.status === 'ACTIVE'
+          ? 'Active'
+          : stu.status === 'PASSED_OUT'
+            ? 'Passed Out'
+            : stu.status === 'DISCONTINUED'
+              ? 'Discontinued'
+              : stu.status === 'SUSPENDED'
+                ? 'Suspended'
+                : 'Transferred';
+      const pdf = buildCertificatePdf({
+        certificateNo: certNo,
+        title: cleanTitle,
+        certificateType: cleanType,
+        issuedDate,
+        studentName: stu.name,
+        rollNumber: stu.rollNumber,
+        registrationNumber: stu.registrationNumber,
+        courseName: stu.course.name,
+        branchName: stu.branch.name,
+        academicYearLabel: stu.academicYear.label,
+        semesterLabel: stu.semester.label,
+        studentStatus: statusText,
+        authorizedBy: user.name,
+        remarks: dto.remarks?.trim().slice(0, 260) || undefined,
       });
       await this.storage.putObject(storageUri, pdf, 'application/pdf');
     }
     const cert = await this.prisma.certificate.create({
       data: {
         studentId: dto.studentId,
-        title: dto.title,
-        type: dto.type,
+        title: cleanTitle,
+        type: cleanType,
         certificateNo: certNo,
-        source: dto.source || 'Template',
+        source,
         fileName,
         storageUri,
       },
+      include: { student: { select: { id: true, rollNumber: true, name: true } } },
     });
     const notif = await this.prisma.notification.create({
       data: {
-        title: `Certificate Issued: ${dto.title}`,
+        title: `Certificate Issued: ${cleanTitle}`,
         message: `Certificate ${certNo} is now available in your Documents & Certificates portal.`,
         type: NotificationType.DOCUMENT,
         targetRoles: [UserRole.STUDENT],

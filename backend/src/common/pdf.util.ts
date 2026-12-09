@@ -254,6 +254,221 @@ export function buildPdfDocument(input: PdfDocumentInput): Buffer {
   return Buffer.from(parts.join(''), 'latin1');
 }
 
+export interface CertificatePdfInput {
+  institutionName?: string;
+  certificateNo: string;
+  title: string;
+  certificateType: string;
+  issuedDate: string;
+  studentName: string;
+  rollNumber: string;
+  registrationNumber?: string;
+  courseName: string;
+  branchName: string;
+  academicYearLabel: string;
+  semesterLabel: string;
+  studentStatus: string;
+  authorizedBy: string;
+  remarks?: string;
+}
+
+function estimateTextWidth(value: string, size: number, bold: boolean): number {
+  let units = 0;
+  for (const ch of toAscii(value)) {
+    if (ch === ' ' || ch === '.' || ch === ',' || ch === ':' || ch === ';' || ch === '\'' || ch === 'i' || ch === 'l' || ch === 'I') {
+      units += 0.29;
+    } else if (ch === 'm' || ch === 'w' || ch === 'M' || ch === 'W') {
+      units += 0.80;
+    } else if (ch >= 'A' && ch <= 'Z') {
+      units += 0.67;
+    } else {
+      units += 0.53;
+    }
+  }
+  return units * size * (bold ? 1.05 : 1.0);
+}
+
+export function buildCertificatePdf(input: CertificatePdfInput): Buffer {
+  const W = 842;
+  const H = 595;
+  const ops: string[] = [];
+
+  const textAt = (
+    x: number,
+    y: number,
+    size: number,
+    font: 'F1' | 'F2',
+    value: string,
+    rgb = '0.078 0.118 0.196'
+  ) => {
+    ops.push(
+      `BT ${rgb} rg /${font} ${size} Tf 1 0 0 1 ${x.toFixed(2)} ${y.toFixed(2)} Tm (${escapePdfText(toAscii(value))}) Tj ET`
+    );
+  };
+
+  const centeredText = (
+    y: number,
+    size: number,
+    font: 'F1' | 'F2',
+    value: string,
+    rgb = '0.078 0.118 0.196'
+  ) => {
+    const clean = toAscii(value);
+    const w = estimateTextWidth(clean, size, font === 'F2');
+    const x = Math.max(48, (W - w) / 2);
+    textAt(x, y, size, font, clean, rgb);
+  };
+
+  const drawCircle = (cx: number, cy: number, r: number, strokeRgb: string, lineWidth = 1.0) => {
+    const k = 0.55228475 * r;
+    ops.push(`${lineWidth} w ${strokeRgb} RG`);
+    ops.push(`${(cx + r).toFixed(2)} ${cy.toFixed(2)} m`);
+    ops.push(`${(cx + r).toFixed(2)} ${(cy + k).toFixed(2)} ${(cx + k).toFixed(2)} ${(cy + r).toFixed(2)} ${cx.toFixed(2)} ${(cy + r).toFixed(2)} c`);
+    ops.push(`${(cx - k).toFixed(2)} ${(cy + r).toFixed(2)} ${(cx - r).toFixed(2)} ${(cy + k).toFixed(2)} ${(cx - r).toFixed(2)} ${cy.toFixed(2)} c`);
+    ops.push(`${(cx - r).toFixed(2)} ${(cy - k).toFixed(2)} ${(cx - k).toFixed(2)} ${(cy - r).toFixed(2)} ${cx.toFixed(2)} ${(cy - r).toFixed(2)} c`);
+    ops.push(`${(cx + k).toFixed(2)} ${(cy - r).toFixed(2)} ${(cx + r).toFixed(2)} ${(cy - k).toFixed(2)} ${(cx + r).toFixed(2)} ${cy.toFixed(2)} c S`);
+  };
+
+  // White paper background + subtle top masthead fill
+  ops.push(`1 1 1 rg 0 0 ${W} ${H} re f`);
+  ops.push(`0.945 0.969 0.996 rg 32 468 778 95 re f`);
+
+  // Outer navy border + inner gold border
+  ops.push(`2.2 w 0.055 0.196 0.420 RG 24 24 794 547 re S`);
+  ops.push(`1.0 w 0.722 0.525 0.145 RG 32 32 778 531 re S`);
+  ops.push(`0.8 w 0.722 0.525 0.145 RG 32 468 m 810 468 l S`);
+
+  // Corner accent squares
+  ops.push(`0.055 0.196 0.420 rg 24 559 12 12 re f 806 559 12 12 re f 24 24 12 12 re f 806 24 12 12 re f`);
+
+  // Masthead
+  const institution = (input.institutionName || 'ASHOKA INSTITUTE OF TECHNOLOGY & MANAGEMENT').toUpperCase();
+  centeredText(526, 17, 'F2', institution, '0.055 0.196 0.420');
+  centeredText(504, 9.5, 'F2', 'OFFICE OF THE REGISTRAR & CONTROLLER OF EXAMINATIONS', '0.320 0.390 0.490');
+  centeredText(484, 8.5, 'F1', 'AUTONOMOUS INSTITUTION · DIGITAL RECORDS & VERIFICATION PORTAL', '0.450 0.510 0.600');
+
+  // Certificate No (left) & Issued Date (right)
+  textAt(54, 442, 9.5, 'F2', `Certificate No: ${input.certificateNo}`, '0.055 0.196 0.420');
+  const dateLabel = `Issued Date: ${input.issuedDate}`;
+  const dateW = estimateTextWidth(dateLabel, 9.5, true);
+  textAt(W - 54 - dateW, 442, 9.5, 'F2', dateLabel, '0.250 0.320 0.420');
+
+  // Type badge & Main Title
+  const typeText = `${input.certificateType.toUpperCase()} CERTIFICATE`;
+  const pillW = Math.min(340, Math.max(150, estimateTextWidth(typeText, 9, true) + 32));
+  const pillX = (W - pillW) / 2;
+  ops.push(`0.925 0.955 0.996 rg ${pillX.toFixed(2)} 406 ${pillW.toFixed(2)} 20 re f`);
+  ops.push(`0.7 w 0.580 0.720 0.900 RG ${pillX.toFixed(2)} 406 ${pillW.toFixed(2)} 20 re S`);
+  centeredText(412.5, 9, 'F2', typeText, '0.055 0.196 0.420');
+
+  const safeTitle = input.title.trim().length > 52 ? `${input.title.trim().slice(0, 49)}...` : input.title.trim();
+  centeredText(374, 20, 'F2', safeTitle.toUpperCase(), '0.078 0.118 0.196');
+  ops.push(`1.4 w 0.722 0.525 0.145 RG ${(W / 2 - 95).toFixed(2)} 362 m ${(W / 2 + 95).toFixed(2)} 362 l S`);
+
+  // Formal centered citation
+  centeredText(334, 11.5, 'F1', 'This is to certify that', '0.320 0.380 0.470');
+  centeredText(310, 16, 'F2', input.studentName, '0.055 0.196 0.420');
+  centeredText(
+    288,
+    11,
+    'F1',
+    `bearing Roll Number ${input.rollNumber}, enrolled in ${input.courseName} - ${input.branchName}`,
+    '0.160 0.210 0.290'
+  );
+
+  const statusLine =
+    input.studentStatus === 'Passed Out'
+      ? `(${input.academicYearLabel} · ${input.semesterLabel}), has successfully completed the academic requirements of the program.`
+      : input.studentStatus === 'Active'
+        ? `(${input.academicYearLabel} · ${input.semesterLabel}), is a bona fide student in good academic standing.`
+        : `(${input.academicYearLabel} · ${input.semesterLabel}), holds institutional record status: ${input.studentStatus}.`;
+  centeredText(268, 10.5, 'F1', statusLine, '0.160 0.210 0.290');
+
+  if (input.remarks?.trim()) {
+    const remarkLines = wrapParagraph(`Note / Purpose: ${input.remarks.trim()}`, 660, 10).slice(0, 2);
+    remarkLines.forEach((line, idx) => {
+      centeredText(244 - idx * 14, 10, 'F1', line, '0.320 0.380 0.470');
+    });
+  }
+
+  // Student Details Summary Box
+  ops.push(`0.968 0.978 0.992 rg 54 166 734 48 re f`);
+  ops.push(`0.7 w 0.780 0.830 0.900 RG 54 166 734 48 re S`);
+  const cols = [
+    { label: 'ROLL NUMBER', value: input.rollNumber, x: 70 },
+    { label: 'REGISTRATION NO', value: input.registrationNumber || '-', x: 235 },
+    { label: 'PROGRAM / BRANCH', value: `${input.courseName} · ${input.branchName}`, x: 405 },
+    { label: 'YEAR / SEMESTER', value: `${input.academicYearLabel} · ${input.semesterLabel}`, x: 615 },
+  ];
+  cols.forEach((c) => {
+    textAt(c.x, 196, 7.5, 'F2', c.label, '0.430 0.490 0.580');
+    textAt(c.x, 179, 9.5, 'F2', fitCell(c.value, 165, 9.5), '0.078 0.118 0.196');
+  });
+
+  // Signatures & Official Vector Seal
+  ops.push(`0.8 w 0.450 0.510 0.600 RG 70 100 m 260 100 l S`);
+  textAt(70, 84, 9, 'F2', input.authorizedBy || 'Academic Administrator', '0.078 0.118 0.196');
+  textAt(70, 71, 8, 'F1', 'Authorized Signatory · Academic Records', '0.430 0.490 0.580');
+
+  drawCircle(421, 102, 34, '0.055 0.196 0.420', 1.4);
+  drawCircle(421, 102, 27, '0.722 0.525 0.145', 0.9);
+  centeredText(111, 7.5, 'F2', 'ASHOKA', '0.055 0.196 0.420');
+  centeredText(100, 6.5, 'F2', 'VERIFIED', '0.722 0.525 0.145');
+  centeredText(89, 6.5, 'F1', 'OFFICIAL SEAL', '0.055 0.196 0.420');
+
+  ops.push(`0.8 w 0.450 0.510 0.600 RG 582 100 m 772 100 l S`);
+  const rightSignTitle = 'Controller of Examinations';
+  const rightSignW = estimateTextWidth(rightSignTitle, 9, true);
+  textAt(772 - rightSignW, 84, 9, 'F2', rightSignTitle, '0.078 0.118 0.196');
+  const rightSignSub = 'Registrar & Examination Cell';
+  const rightSubW = estimateTextWidth(rightSignSub, 8, false);
+  textAt(772 - rightSubW, 71, 8, 'F1', rightSignSub, '0.430 0.490 0.580');
+
+  // Footer
+  centeredText(
+    42,
+    8,
+    'F1',
+    `System-Verified Institutional Certificate · Ref: ${input.certificateNo} · Digitally Signed by Ashoka CMS`,
+    '0.450 0.510 0.600'
+  );
+
+  const stream = ops.join('\n');
+  const objects = [
+    { num: 1, body: '<< /Type /Catalog /Pages 2 0 R >>' },
+    { num: 2, body: '<< /Type /Pages /Kids [5 0 R] /Count 1 >>' },
+    { num: 3, body: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>' },
+    { num: 4, body: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>' },
+    {
+      num: 5,
+      body: `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>`,
+    },
+    {
+      num: 6,
+      body: `<< /Length ${Buffer.byteLength(stream, 'latin1')} >>\nstream\n${stream}\nendstream`,
+    },
+  ];
+
+  const parts: string[] = ['%PDF-1.4\n'];
+  let pos = parts[0].length;
+  const offsets: number[] = [];
+  for (const obj of objects) {
+    const serialized = `${obj.num} 0 obj\n${obj.body}\nendobj\n`;
+    offsets[obj.num] = pos;
+    parts.push(serialized);
+    pos += Buffer.byteLength(serialized, 'latin1');
+  }
+  const xrefPos = pos;
+  let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i++) {
+    xref += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  xref += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  parts.push(xref);
+
+  return Buffer.from(parts.join(''), 'latin1');
+}
+
 export function formatPaise(amountPaise: number): string {
   return `Rs. ${(amountPaise / 100).toFixed(2)}`;
 }

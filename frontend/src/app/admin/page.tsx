@@ -11,6 +11,8 @@ import {
   ClipboardCheck,
   CreditCard,
   Download,
+  Eye,
+  EyeOff,
   FileCheck2,
   GraduationCap,
   Inbox,
@@ -18,9 +20,11 @@ import {
   Lock,
   Settings,
   Shield,
+  Upload,
   UserCheck,
   Users,
 } from 'lucide-react';
+import { CertificatePreviewCard } from '@/components/certificates/CertificatePreviewCard';
 import { AdminCalendarOversightPanel } from '@/components/calendar/AdminCalendarOversightPanel';
 import { AdminFeeExtensionsPanel, AdminResultApprovalPanel } from '@/components/exam/AdminExamStagesPanel';
 import { ExamAdminElectiveQueuePanel, PassedOutArchiveSearchPanel, PendingPolicyConfigPanel } from '@/components/exam/TechSpecV2Panels';
@@ -110,7 +114,6 @@ import {
   listRollConfigsApi,
   listStudentDocumentsAdminApi,
   listStudentFeesAdminApi,
-  listStudentImportBatchesApi,
   listStudentRequestsAdminApi,
   listStudentsAdminApi,
   listTimetableChangeRequestsApi,
@@ -123,6 +126,7 @@ import {
   rejectTimetableChangeRequestApi,
   removeClassTimetableEntryApi,
   resetFacultyPasswordAdminApi,
+  resetStudentPasswordAdminApi,
   reviewAttendanceCorrectionApi,
   reviewDocumentSubmissionApi,
   submitClassTimetableApi,
@@ -155,15 +159,22 @@ import {
   parseFacultyCsvText,
   parseFacultyHodFlag,
   parseFacultySpreadsheetFile,
+  parseStudentCsvText,
   parseStudentSpreadsheetFile,
+  type StudentFieldErrors,
+  type StudentFormField,
+  validateEmailValue,
   validateFacultyFormFields,
-  validateStudentRegistrationFields,
+  validateMobileValue,
+  validatePersonNameValue,
+  validateStudentFormFields,
 } from '@/lib/cmsUtils';
 import { apiRequest } from '@/lib/apiClient';
 import {
   AttendanceSession,
   AttendanceStatusConfig,
   AuditLog,
+  Certificate,
   ClassTimetableEntry,
   ClassTimetableVersion,
   CmsState,
@@ -345,29 +356,87 @@ export default function AdminDashboardPage() {
   const state = liveState;
 
   // Student management sub-navigation & forms
-  const [stuView, setStuView] = useState<'directory' | 'register' | 'bulk' | 'rollconfig' | 'enrolments' | 'certificates'>('directory');
+  const [stuView, setStuView] = useState<'directory' | 'register' | 'bulk' | 'rollconfig' | 'enrolments' | 'certificates' | 'archive'>('directory');
   const [stuPage, setStuPage] = useState(1);
   const [stuTotal, setStuTotal] = useState(0);
   const [stuQuery, setStuQuery] = useState('');
-  const [stuStatusFilter, setStuStatusFilter] = useState<string>('all');
+  const [stuBranchFilter, setStuBranchFilter] = useState('');
+  const [stuSemFilter, setStuSemFilter] = useState('');
+  const [stuStatusFilter, setStuStatusFilter] = useState<string>('Active');
+  const [stuDirPage, setStuDirPage] = useState(1);
+  const [stuDirPageSize, setStuDirPageSize] = useState(10);
+  const [stuExportMenuOpen, setStuExportMenuOpen] = useState(false);
+  const stuExportMenuRef = useRef<HTMLDivElement | null>(null);
   const [newStuRollNo, setNewStuRollNo] = useState('');
   const [newStuName, setNewStuName] = useState('');
   const [newStuEmail, setNewStuEmail] = useState('');
   const [newStuMobile, setNewStuMobile] = useState('');
-  const [newStuDob, setNewStuDob] = useState('2006-05-14');
-  const [newStuGender, setNewStuGender] = useState('Male');
+  const [newStuDob, setNewStuDob] = useState('');
+  const [newStuGender, setNewStuGender] = useState('');
   const [newStuAdmissionNo, setNewStuAdmissionNo] = useState('');
   const [newStuGuardian, setNewStuGuardian] = useState('');
   const [newStuGuardianMobile, setNewStuGuardianMobile] = useState('');
-  const [newStuPrevQual, setNewStuPrevQual] = useState('Class XII (CBSE)');
+  const [newStuPrevQual, setNewStuPrevQual] = useState('');
   const [newStuBranchId, setNewStuBranchId] = useState('');
-  const [newStuEntryType, setNewStuEntryType] = useState<'REGULAR' | 'LATERAL'>('REGULAR');
+  const [newStuEntryType, setNewStuEntryType] = useState<'REGULAR' | 'LATERAL' | ''>('');
+  const [newStuBatchId, setNewStuBatchId] = useState('');
   const [newStuPassword, setNewStuPassword] = useState('');
+  const [showNewStuPwd, setShowNewStuPwd] = useState(false);
+  const [stuFieldErrors, setStuFieldErrors] = useState<StudentFieldErrors>({});
+  const [stuRegisterSubmitting, setStuRegisterSubmitting] = useState(false);
+
+  const runStudentFieldCheck = (overrides?: Partial<Record<StudentFormField, string>>) =>
+    validateStudentFormFields(
+      {
+        rollNumber: overrides?.rollNumber ?? newStuRollNo,
+        name: overrides?.name ?? newStuName,
+        institutionalEmail: overrides?.institutionalEmail ?? newStuEmail,
+        mobile: overrides?.mobile ?? newStuMobile,
+        dateOfBirth: overrides?.dateOfBirth ?? newStuDob,
+        gender: overrides?.gender ?? newStuGender,
+        admissionNumber: overrides?.admissionNumber ?? newStuAdmissionNo,
+        guardianName: overrides?.guardianName ?? newStuGuardian,
+        guardianMobile: overrides?.guardianMobile ?? newStuGuardianMobile,
+        branchId: overrides?.branchId ?? newStuBranchId,
+        entryType: overrides?.entryType ?? newStuEntryType,
+        batchId: overrides?.batchId ?? newStuBatchId,
+        password: overrides?.password ?? newStuPassword,
+      },
+      { existingStudents: state.students, existingFaculty: state.faculty }
+    );
+
+  const resetNewStudentForm = () => {
+    setNewStuRollNo('');
+    setNewStuName('');
+    setNewStuEmail('');
+    setNewStuMobile('');
+    setNewStuDob('');
+    setNewStuGender('');
+    setNewStuAdmissionNo('');
+    setNewStuGuardian('');
+    setNewStuGuardianMobile('');
+    setNewStuPrevQual('');
+    setNewStuBranchId('');
+    setNewStuEntryType('');
+    setNewStuBatchId('');
+    setNewStuPassword('');
+    setShowNewStuPwd(false);
+    setStuFieldErrors({});
+  };
+
+  const clearStudentFieldError = (field: StudentFormField) => {
+    setStuFieldErrors((prev) =>
+      prev[field] || prev.form ? { ...prev, [field]: undefined, form: undefined } : prev
+    );
+  };
 
   // Bulk CSV / XLSX registration state (staged table awaiting Admin edits & approval)
   const [stuCsvText, setStuCsvText] = useState(
-    'Roll Number,Full Name,Email,Mobile,Admission No,Branch Code,Semester,Gender\n26CSE101,Ishaan Kapur,ishaan.k@ashoka.edu,9876501122,ADM2026-101,CSE,1,Male\n26CSE102,Neha Joshi,neha.j@ashoka.edu,bad-mobile,ADM2026-102,CSE,1,Female\n26CSE301,Riya Sharma,aarav.sharma@ashoka.edu,9876501133,ADM2026-103,CSE,3,Female'
+    'Roll Number,Full Name,Email,Mobile,Admission No,Branch Code,Semester,Gender\n'
   );
+  const [stuBulkUploadError, setStuBulkUploadError] = useState<string | null>(null);
+  const [stuBulkServerErrors, setStuBulkServerErrors] = useState<Array<{ rowNumber: number; message: string }>>([]);
+  const [stuBulkSubmitting, setStuBulkSubmitting] = useState(false);
   type StagedBulkRow = {
     rowNumber: number;
     rollNumber: string;
@@ -378,6 +447,7 @@ export default function AdminDashboardPage() {
     branchCode: string;
     semesterNumber: string;
     gender: string;
+    columnCount?: number;
   };
   const [stuBulkPreview, setStuBulkPreview] = useState<{
     fileName: string;
@@ -391,19 +461,29 @@ export default function AdminDashboardPage() {
   const [cfgSeqLen, setCfgSeqLen] = useState(3);
   const [cfgNextSeq, setCfgNextSeq] = useState(5);
   const [cfgSuffix, setCfgSuffix] = useState('');
+  const [rollCfgError, setRollCfgError] = useState<string | null>(null);
 
   // Academic Enrolment & Progression form
   const [enrolStuId, setEnrolStuId] = useState('');
   const [enrolSemId, setEnrolSemId] = useState('');
   const [enrolBatchId, setEnrolBatchId] = useState('');
+  const [enrolError, setEnrolError] = useState<string | null>(null);
 
   // Certificates form (System-Generated OR Uploaded)
   const [certStudentId, setCertStudentId] = useState('');
-  const [certTitle, setCertTitle] = useState('Course Completion / Bonafide Certificate');
+  const [certStudentQuery, setCertStudentQuery] = useState('');
+  const [certType, setCertType] = useState<'Bonafide' | 'Course Completion' | 'Study & Conduct' | 'Transfer & Conduct' | 'Merit' | 'Official'>('Bonafide');
+  const [certTitle, setCertTitle] = useState('Bonafide Student Certificate');
+  const [certRemarks, setCertRemarks] = useState('');
   const [certMethod, setCertMethod] = useState<'Template' | 'Uploaded'>('Template');
   const [certFileName, setCertFileName] = useState('');
   const [certFileMime, setCertFileMime] = useState('');
   const [certFileBase64, setCertFileBase64] = useState('');
+  const [certFileSizeBytes, setCertFileSizeBytes] = useState<number | null>(null);
+  const [certFileInputKey, setCertFileInputKey] = useState(0);
+  const [certError, setCertError] = useState<string | null>(null);
+  const [certSearch, setCertSearch] = useState('');
+  const [previewAdminCert, setPreviewAdminCert] = useState<Certificate | null>(null);
   const [inspectStatusHistory, setInspectStatusHistory] = useState<StudentStatusHistoryItem[]>([]);
 
   // Profile & Lifecycle modal (Admin edit authority)
@@ -417,6 +497,10 @@ export default function AdminDashboardPage() {
   const [editStuBranchId, setEditStuBranchId] = useState('');
   const [editStuSemId, setEditStuSemId] = useState('');
   const [editStuBatchId, setEditStuBatchId] = useState('');
+  const [editStuError, setEditStuError] = useState<string | null>(null);
+  const [stuLifecycleConfirm, setStuLifecycleConfirm] = useState(false);
+  const [stuResetPwdConfirm, setStuResetPwdConfirm] = useState(false);
+  const [stuModalSubmitting, setStuModalSubmitting] = useState(false);
 
   // Faculty management (directory + add/edit modal + bulk import)
   const [facView, setFacView] = useState<'directory' | 'bulk'>('directory');
@@ -447,14 +531,21 @@ export default function AdminDashboardPage() {
   const facExportMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!facExportMenuOpen) return;
+    if (!facExportMenuOpen && !stuExportMenuOpen) return;
     const handleOutside = (e: MouseEvent | TouchEvent) => {
-      if (facExportMenuRef.current && !facExportMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (facExportMenuOpen && facExportMenuRef.current && !facExportMenuRef.current.contains(target)) {
         setFacExportMenuOpen(false);
+      }
+      if (stuExportMenuOpen && stuExportMenuRef.current && !stuExportMenuRef.current.contains(target)) {
+        setStuExportMenuOpen(false);
       }
     };
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setFacExportMenuOpen(false);
+      if (e.key === 'Escape') {
+        setFacExportMenuOpen(false);
+        setStuExportMenuOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleOutside);
     document.addEventListener('touchstart', handleOutside);
@@ -464,7 +555,7 @@ export default function AdminDashboardPage() {
       document.removeEventListener('touchstart', handleOutside);
       document.removeEventListener('keydown', handleKey);
     };
-  }, [facExportMenuOpen]);
+  }, [facExportMenuOpen, stuExportMenuOpen]);
   const [facCsvText, setFacCsvText] = useState(
     'Name,Institutional Email,Mobile,Department Code,Designation,Faculty Code,HOD\n'
   );
@@ -911,7 +1002,6 @@ export default function AdminDashboardPage() {
         attCorrectionsRes,
         requestsRes,
         certsRes,
-        importsRes,
         rollCfgRes,
         feesRes,
         usersRes,
@@ -946,7 +1036,6 @@ export default function AdminDashboardPage() {
         listAttendanceCorrectionsApi(),
         listStudentRequestsAdminApi(),
         listAllCertificatesAdminApi(),
-        listStudentImportBatchesApi(),
         listRollConfigsApi(),
         listStudentFeesAdminApi(),
         listAdminUsersApi(),
@@ -983,7 +1072,6 @@ export default function AdminDashboardPage() {
       const attCorrectionsRaw = attCorrectionsRes.status === 'fulfilled' ? attCorrectionsRes.value : [];
       const requestsRaw = requestsRes.status === 'fulfilled' ? requestsRes.value : [];
       const certsRaw = certsRes.status === 'fulfilled' ? certsRes.value : [];
-      const importsRaw = importsRes.status === 'fulfilled' ? importsRes.value : [];
       const rollCfgRaw = rollCfgRes.status === 'fulfilled' ? rollCfgRes.value : [];
       const feesRaw = feesRes.status === 'fulfilled' ? feesRes.value : [];
       const usersRaw = usersRes.status === 'fulfilled' ? usersRes.value : [];
@@ -1031,14 +1119,14 @@ export default function AdminDashboardPage() {
       const hydratedDeliveries: NotificationDelivery[] = deliverySettled.flatMap((r) =>
         r.status === 'fulfilled'
           ? r.value.deliveries.map((d) => ({
-              id: d.id,
-              notificationId: d.notificationId,
-              channel: d.channel,
-              recipient: d.recipientAddress ?? d.targetRole ?? '',
-              status: toUiStatus(d.status) as NotificationDelivery['status'],
-              error: d.failureReason ?? undefined,
-              createdAt: d.attemptedAt ?? '',
-            }))
+            id: d.id,
+            notificationId: d.notificationId,
+            channel: d.channel,
+            recipient: d.recipientAddress ?? d.targetRole ?? '',
+            status: toUiStatus(d.status) as NotificationDelivery['status'],
+            error: d.failureReason ?? undefined,
+            createdAt: d.attemptedAt ?? '',
+          }))
           : [],
       );
 
@@ -1226,18 +1314,7 @@ export default function AdminDashboardPage() {
         batches,
         subjects: master?.subjects ?? [],
         students: normStudents,
-        studentImportBatches: importsRaw.map((b) => ({
-          id: b.id,
-          fileName: b.fileName,
-          uploadedBy: b.uploadedBy,
-          uploadedAt: b.uploadedAt.slice(0, 16).replace('T', ' '),
-          totalRows: b.totalRows,
-          validCount: b.validCount,
-          failedCount: b.failedCount,
-          importedCount: b.importedCount,
-          status: b.status as StudentImportBatch['status'],
-          errors: b.errors.map((e) => ({ rowNumber: e.rowNumber, field: e.field, message: e.message })),
-        })),
+        studentImportBatches: [],
         rollNumberConfigs: rollCfgRaw.map((c): RollNumberConfig => ({
           id: c.id,
           academicYearId: c.academicYearId,
@@ -1467,12 +1544,12 @@ export default function AdminDashboardPage() {
           role: (u.role === 'SUPER_ADMIN'
             ? 'admin'
             : u.role === 'EXAMINATION'
-            ? 'exam'
-            : u.role === 'ACCOUNTS'
-            ? 'accounts'
-            : u.role === 'FACULTY'
-            ? 'faculty'
-            : 'student') as Role,
+              ? 'exam'
+              : u.role === 'ACCOUNTS'
+                ? 'accounts'
+                : u.role === 'FACULTY'
+                  ? 'faculty'
+                  : 'student') as Role,
           password: u.role,
           refId: u.id,
           active: u.active,
@@ -1613,16 +1690,19 @@ export default function AdminDashboardPage() {
       const defaultFac = facultyRaw[0]?.id ?? '';
       const defaultVer = normVersions[0]?.id ?? '';
 
-      setNewStuBranchId((p) => p || defaultBranch);
       setNewSubBranchId((p) => p || defaultBranch);
       setMasterDeptId((p) => p || defaultDept);
       setMasterCourseId((p) => p || (master?.courses[0]?.id ?? ''));
       setMasterBranchId((p) => p || defaultBranch);
       setMasterSemId((p) => p || defaultSem);
       setMasterAyId((p) => p || (master?.academicYears[0]?.id ?? ''));
+      const firstStuObj = normStudents[0];
+      const defaultEnrolSemId = firstStuObj?.semesterId || defaultSem;
+      const defaultEnrolBatchId =
+        batches.find((b) => b.branchId === firstStuObj?.branchId && b.semesterId === defaultEnrolSemId)?.id ?? '';
       setEnrolStuId((p) => p || defaultStu);
-      setEnrolSemId((p) => p || defaultSem);
-      setEnrolBatchId((p) => p || defaultBatch);
+      setEnrolSemId((p) => p || defaultEnrolSemId);
+      setEnrolBatchId((p) => p || defaultEnrolBatchId);
       setCertStudentId((p) => p || defaultStu);
       setNewSubSemId((p) => p || defaultSem5);
       setNewGrpCurSemId((p) => p || defaultElecSem);
@@ -1785,44 +1865,56 @@ export default function AdminDashboardPage() {
 
   const handleRegisterStudent = async (e: React.FormEvent) => {
     e.preventDefault();
-    const branch = state.branches.find((b) => b.id === newStuBranchId) ?? state.branches[0];
-    const course = state.courses.find((c) => c.id === branch?.courseId) ?? state.courses[0];
+    const check = runStudentFieldCheck();
+    if (!check.valid) {
+      setStuFieldErrors({
+        ...check.errors,
+        form: 'Please fix the highlighted validation errors before registering the student.',
+      });
+      return;
+    }
+
+    const branch = state.branches.find((b) => b.id === newStuBranchId);
+    const course = branch ? state.courses.find((c) => c.id === branch.courseId) : undefined;
     const ay = state.academicYears.find((a) => a.isCurrent) ?? state.academicYears[0];
     const targetSemNum = newStuEntryType === 'LATERAL' ? 3 : 1;
-    const joiningSem = state.semesters.find((s) => s.number === targetSemNum) ?? state.semesters[0];
-    const semId = joiningSem?.id ?? '';
+    const joiningSem = state.semesters.find((s) => s.number === targetSemNum);
     const batch =
-      state.batches.find((bt) => bt.branchId === branch?.id && bt.semesterId === semId) ?? state.batches[0];
+      branch && joiningSem
+        ? state.batches.find((bt) => bt.id === newStuBatchId && bt.branchId === branch.id && bt.semesterId === joiningSem.id)
+        : undefined;
 
-    if (!branch || !course || !ay || !batch || !joiningSem) {
-      setToast('Configure Academic Year, Course, Branch, Semester, and Batch before registering students.');
+    if (!branch || !course || !ay || !joiningSem) {
+      setStuFieldErrors({
+        branchId: !branch ? 'Select a valid branch.' : undefined,
+        entryType: !joiningSem ? `Semester ${targetSemNum} is not configured.` : undefined,
+        form: 'Configure Academic Year, Course, Branch, and Semesters before registering students.',
+      });
       return;
     }
 
-    const cleanRoll = newStuRollNo.trim();
-    if (!cleanRoll) {
-      setToast('Roll number is required to enrol a student and create their account.');
+    if (!batch) {
+      const hasAnyBatch = state.batches.some((bt) => bt.branchId === branch.id && bt.semesterId === joiningSem.id);
+      const msg = hasAnyBatch
+        ? `Select a valid batch for ${branch.code} (${joiningSem.label}).`
+        : `No batch is configured for ${branch.code} (${joiningSem.label}). Create a matching batch under Academic Configuration first.`;
+      setStuFieldErrors({ batchId: msg, form: msg });
       return;
     }
-    const check = validateStudentRegistrationFields({ name: newStuName, email: newStuEmail, mobile: newStuMobile });
-    if (!check.valid) {
-      setToast(check.message ?? 'Invalid student registration fields.');
-      return;
-    }
+
+    const cleanRoll = check.normalizedRoll ?? newStuRollNo.trim().toUpperCase();
+    const cleanEmail = newStuEmail.trim().toLowerCase();
     const customPassword = newStuPassword.trim();
-    if (customPassword && customPassword.length < 6) {
-      setToast('Initial password must be at least 6 characters.');
-      return;
-    }
+    setStuFieldErrors({});
+    setStuRegisterSubmitting(true);
 
     try {
-      const cleanEmail = newStuEmail.trim().toLowerCase();
       await createStudentAdminApi({
         rollNumber: cleanRoll,
         name: newStuName.trim(),
         institutionalEmail: cleanEmail,
         mobile: newStuMobile.trim(),
-        dateOfBirth: newStuDob,
+        ...(newStuDob.trim() ? { dateOfBirth: newStuDob.trim() } : {}),
         gender: newStuGender,
         admissionNumber: newStuAdmissionNo.trim() || undefined,
         admissionCategory: newStuEntryType === 'LATERAL' ? 'Lateral Entry' : 'Regular',
@@ -1834,21 +1926,35 @@ export default function AdminDashboardPage() {
         branchId: branch.id,
         batchId: batch.id,
         academicYearId: ay.id,
-        semesterId: semId,
+        semesterId: joiningSem.id,
         provisionAccount: true,
         ...(customPassword ? { password: customPassword } : {}),
       });
-      setNewStuRollNo('');
-      setNewStuName('');
-      setNewStuEmail('');
-      setNewStuMobile('');
-      setNewStuAdmissionNo('');
-      setNewStuPassword('');
+      resetNewStudentForm();
       await reloadAdminData();
-      setToast(`Enrolled ${cleanRoll} & provisioned login (${cleanEmail} / Password: ${customPassword || DEFAULT_INITIAL_PASSWORD}).`);
+      setToast(`Enrolled ${cleanRoll} in ${batch.name} & provisioned login (${cleanEmail} / Password: ${customPassword || DEFAULT_INITIAL_PASSWORD}).`);
       setStuView('directory');
     } catch (err) {
-      setToast(err instanceof Error ? err.message : 'Student registration failed.');
+      const msg = err instanceof Error ? err.message : 'Student registration failed.';
+      const lower = msg.toLowerCase();
+      setStuFieldErrors({
+        form: msg,
+        ...(lower.includes('roll') ? { rollNumber: msg } : {}),
+        ...(lower.includes('email') ? { institutionalEmail: msg } : {}),
+        ...(lower.includes('mobile') && !lower.includes('guardian') ? { mobile: msg } : {}),
+        ...(lower.includes('guardian name') ? { guardianName: msg } : {}),
+        ...(lower.includes('guardian mobile') || (lower.includes('guardian') && !lower.includes('name')) ? { guardianMobile: msg } : {}),
+        ...(lower.includes('admission') ? { admissionNumber: msg } : {}),
+        ...(lower.includes('birth') || lower.includes('14 years') ? { dateOfBirth: msg } : {}),
+        ...(lower.includes('gender') ? { gender: msg } : {}),
+        ...(lower.includes('batch') ? { batchId: msg } : {}),
+        ...(lower.includes('branch') || lower.includes('course') || lower.includes('department') ? { branchId: msg } : {}),
+        ...(lower.includes('password') ? { password: msg } : {}),
+        ...(lower.includes('full name') || (lower.includes('name') && !lower.includes('guardian')) ? { name: msg } : {}),
+      });
+      setToast(msg);
+    } finally {
+      setStuRegisterSubmitting(false);
     }
   };
 
@@ -1870,58 +1976,149 @@ export default function AdminDashboardPage() {
   };
 
   const evaluateStagedStudentRows = (rows: StagedBulkRow[]) => {
-    const existingEmails = new Set(state.students.map((s) => s.institutionalEmail.toLowerCase()));
-    const existingRolls = new Set(state.students.map((s) => s.rollNumber.trim().toLowerCase()));
-    const seenEmails = new Set<string>();
-    const seenRolls = new Set<string>();
+    const existingEmails = new Map(state.students.map((s) => [s.institutionalEmail.toLowerCase(), s.rollNumber]));
+    const existingRolls = new Map(state.students.map((s) => [s.rollNumber.trim().toUpperCase(), s.name]));
+    const existingAdmissions = new Map(
+      state.students
+        .filter((s) => Boolean(s.admissionNumber?.trim()))
+        .map((s) => [s.admissionNumber!.trim().toUpperCase(), s.rollNumber])
+    );
+    const seenEmails = new Map<string, number>();
+    const seenRolls = new Map<string, number>();
+    const seenAdmissions = new Map<string, number>();
     const ay = state.academicYears.find((a) => a.isCurrent) ?? state.academicYears[0];
+    const validBranchCodes = state.branches.map((b) => b.code).join(', ');
+    const validSemNumbers = state.semesters.map((s) => s.number).join(', ');
     const validRows: ValidatedStudentRow[] = [];
     const errors: { rowNumber: number; field: string; message: string; name?: string; email?: string }[] = [];
-    const rowStatus = new Map<number, { valid: boolean; error?: string }>();
+    type StudentBulkCellKey = 'rollNumber' | 'name' | 'email' | 'mobile' | 'admissionNumber' | 'branchCode' | 'semesterNumber' | 'gender';
+    const rowStatus = new Map<
+      number,
+      { valid: boolean; error?: string; cellErrors: Partial<Record<StudentBulkCellKey, string>> }
+    >();
 
     rows.forEach((row) => {
-      const cleanRoll = row.rollNumber.trim();
-      if (!cleanRoll) {
-        errors.push({ rowNumber: row.rowNumber, field: 'rollNumber', message: 'Roll number is required', name: row.name, email: row.email });
-        rowStatus.set(row.rowNumber, { valid: false, error: 'rollNumber: Roll number is required' });
-        return;
+      const cellErrors: Partial<Record<StudentBulkCellKey, string>> = {};
+      const fieldCheck = validateStudentFormFields({
+        rollNumber: row.rollNumber,
+        name: row.name,
+        institutionalEmail: row.email,
+        mobile: row.mobile,
+        admissionNumber: row.admissionNumber,
+        gender: row.gender,
+        branchId: 'skip',
+        entryType: 'skip',
+      });
+      if (fieldCheck.errors.rollNumber) cellErrors.rollNumber = fieldCheck.errors.rollNumber;
+      if (fieldCheck.errors.name) cellErrors.name = fieldCheck.errors.name;
+      if (fieldCheck.errors.institutionalEmail) cellErrors.email = fieldCheck.errors.institutionalEmail;
+      if (fieldCheck.errors.mobile) cellErrors.mobile = fieldCheck.errors.mobile;
+      if (fieldCheck.errors.admissionNumber) cellErrors.admissionNumber = fieldCheck.errors.admissionNumber;
+
+      const cleanRoll = row.rollNumber.trim().toUpperCase();
+      if (!cellErrors.rollNumber) {
+        const existingNameForRoll = existingRolls.get(cleanRoll);
+        const firstRollRow = seenRolls.get(cleanRoll);
+        if (existingNameForRoll) {
+          cellErrors.rollNumber = `Roll "${cleanRoll}" already assigned to ${existingNameForRoll}.`;
+        } else if (firstRollRow !== undefined) {
+          cellErrors.rollNumber = `Duplicate roll "${cleanRoll}" in file (same as Row ${firstRollRow}).`;
+        }
       }
-      const rollKey = cleanRoll.toLowerCase();
-      if (seenRolls.has(rollKey) || existingRolls.has(rollKey)) {
-        errors.push({ rowNumber: row.rowNumber, field: 'rollNumber', message: `Duplicate roll number: ${cleanRoll}`, name: row.name, email: row.email });
-        rowStatus.set(row.rowNumber, { valid: false, error: `Duplicate roll: ${cleanRoll}` });
-        return;
-      }
-      const check = validateStudentRegistrationFields({ name: row.name, email: row.email, mobile: row.mobile });
-      if (!check.valid) {
-        errors.push({ rowNumber: row.rowNumber, field: check.field!, message: check.message!, name: row.name, email: row.email });
-        rowStatus.set(row.rowNumber, { valid: false, error: `${check.field}: ${check.message}` });
-        return;
-      }
+
       const cleanEmail = row.email.trim().toLowerCase();
-      if (seenEmails.has(cleanEmail) || existingEmails.has(cleanEmail)) {
-        errors.push({ rowNumber: row.rowNumber, field: 'email', message: `Duplicate email: ${cleanEmail}`, name: row.name, email: row.email });
-        rowStatus.set(row.rowNumber, { valid: false, error: `Duplicate email: ${cleanEmail}` });
-        return;
+      if (!cellErrors.email) {
+        const existingRollForEmail = existingEmails.get(cleanEmail);
+        const firstEmailRow = seenEmails.get(cleanEmail);
+        if (existingRollForEmail) {
+          cellErrors.email = `Email "${cleanEmail}" already assigned to ${existingRollForEmail}.`;
+        } else if (firstEmailRow !== undefined) {
+          cellErrors.email = `Duplicate email "${cleanEmail}" in file (same as Row ${firstEmailRow}).`;
+        }
       }
-      const br = state.branches.find((b) => b.code.toUpperCase() === row.branchCode.trim().toUpperCase());
-      const sem = state.semesters.find((s) => String(s.number) === row.semesterNumber.trim());
+
+      const cleanAdm = row.admissionNumber.trim().toUpperCase();
+      if (cleanAdm && !cellErrors.admissionNumber) {
+        const existingRollForAdm = existingAdmissions.get(cleanAdm);
+        const firstAdmRow = seenAdmissions.get(cleanAdm);
+        if (existingRollForAdm) {
+          cellErrors.admissionNumber = `Admission No "${row.admissionNumber.trim()}" already assigned to ${existingRollForAdm}.`;
+        } else if (firstAdmRow !== undefined) {
+          cellErrors.admissionNumber = `Duplicate admission No "${row.admissionNumber.trim()}" in file (same as Row ${firstAdmRow}).`;
+        }
+      }
+
+      const genderNorm = row.gender.trim().toLowerCase();
+      let canonicalGender = '';
+      if (!genderNorm) {
+        cellErrors.gender = 'Gender is required (Male, Female, or Other).';
+      } else if (genderNorm === 'male' || genderNorm === 'm') {
+        canonicalGender = 'Male';
+      } else if (genderNorm === 'female' || genderNorm === 'f') {
+        canonicalGender = 'Female';
+      } else if (genderNorm === 'other' || genderNorm === 'o') {
+        canonicalGender = 'Other';
+      } else {
+        cellErrors.gender = `Invalid gender "${row.gender}". Use Male, Female, or Other.`;
+      }
+
+      const branchInput = row.branchCode.trim();
+      const br = state.branches.find(
+        (b) =>
+          b.code.trim().toUpperCase() === branchInput.toUpperCase() ||
+          b.name.trim().toLowerCase() === branchInput.toLowerCase()
+      );
+      if (!branchInput) {
+        cellErrors.branchCode = `Branch code is required${validBranchCodes ? ` (${validBranchCodes})` : ''}.`;
+      } else if (!br) {
+        cellErrors.branchCode = `Unknown branch "${branchInput}".${validBranchCodes ? ` Valid: ${validBranchCodes}.` : ''}`;
+      }
+
+      const semInput = row.semesterNumber.trim();
+      const sem = state.semesters.find((s) => String(s.number) === semInput);
+      if (!semInput) {
+        cellErrors.semesterNumber = `Semester is required${validSemNumbers ? ` (${validSemNumbers})` : ''}.`;
+      } else if (!sem) {
+        cellErrors.semesterNumber = `Unknown semester "${semInput}".${validSemNumbers ? ` Valid: ${validSemNumbers}.` : ''}`;
+      }
+
       const crs = br ? state.courses.find((c) => c.id === br.courseId) : undefined;
-      const bat = state.batches.find((bt) => bt.branchId === br?.id && bt.semesterId === sem?.id) ?? state.batches[0];
-      if (!br || !sem || !crs || !ay || !bat) {
-        errors.push({ rowNumber: row.rowNumber, field: 'academic', message: `Unknown Branch (${row.branchCode}) or Sem (${row.semesterNumber})`, name: row.name, email: row.email });
-        rowStatus.set(row.rowNumber, { valid: false, error: `Unknown Branch/Sem (${row.branchCode}/${row.semesterNumber})` });
+      const bat = br && sem ? state.batches.find((bt) => bt.branchId === br.id && bt.semesterId === sem.id) : undefined;
+      if (br && sem && !bat) {
+        cellErrors.branchCode = cellErrors.branchCode ?? `No batch configured for ${br.code} Sem ${sem.number}.`;
+      }
+      if (br && !crs) {
+        cellErrors.branchCode = cellErrors.branchCode ?? `Course configuration missing for ${br.code}.`;
+      }
+
+      const rowErrorList = Object.entries(cellErrors) as Array<[StudentBulkCellKey, string]>;
+      if (rowErrorList.length > 0 || !br || !sem || !crs || !ay || !bat) {
+        if (rowErrorList.length === 0 && !ay) {
+          errors.push({ rowNumber: row.rowNumber, field: 'academic', message: 'No active Academic Year configured.', name: row.name, email: row.email });
+          rowStatus.set(row.rowNumber, { valid: false, error: 'No active Academic Year configured.', cellErrors });
+        } else {
+          rowErrorList.forEach(([field, message]) => {
+            errors.push({ rowNumber: row.rowNumber, field, message, name: row.name, email: row.email });
+          });
+          rowStatus.set(row.rowNumber, {
+            valid: false,
+            error: rowErrorList.map(([, msg]) => msg).join(' | '),
+            cellErrors,
+          });
+        }
         return;
       }
-      seenRolls.add(rollKey);
-      seenEmails.add(cleanEmail);
-      rowStatus.set(row.rowNumber, { valid: true });
+
+      seenRolls.set(cleanRoll, row.rowNumber);
+      seenEmails.set(cleanEmail, row.rowNumber);
+      if (cleanAdm) seenAdmissions.set(cleanAdm, row.rowNumber);
+      rowStatus.set(row.rowNumber, { valid: true, cellErrors: {} });
       validRows.push({
         rollNumber: cleanRoll,
         name: row.name.trim(),
         institutionalEmail: cleanEmail,
         mobile: row.mobile.trim(),
-        gender: row.gender || 'Male',
+        gender: canonicalGender,
         admissionNumber: row.admissionNumber.trim() || undefined,
         admissionCategory: sem.number === 3 ? 'Lateral Entry' : 'Regular',
         departmentId: br.departmentId,
@@ -1938,36 +2135,31 @@ export default function AdminDashboardPage() {
   };
 
   const handlePreviewBulkStudentCsv = () => {
-    const lines = stuCsvText.split('\n').map((l) => l.trim()).filter(Boolean);
-    if (lines.length === 0) return;
-    const headerCells = lines[0].split(',').map((c) => c.trim().toLowerCase());
-    const hasHeader = headerCells.some((c) => c.includes('email') || c.includes('name') || c.includes('roll'));
-    const colIdx = (matchers: string[], fallbackIdx: number) =>
-      hasHeader ? headerCells.findIndex((h) => matchers.some((m) => h.includes(m))) : fallbackIdx;
-    const iRoll = colIdx(['roll'], 0);
-    const iName = colIdx(['name'], 1);
-    const iEmail = colIdx(['email'], 2);
-    const iMobile = colIdx(['mobile', 'phone'], 3);
-    const iAdm = colIdx(['admission'], 4);
-    const iBranch = colIdx(['branch'], 5);
-    const iSem = colIdx(['semester', 'sem'], 6);
-    const iGender = colIdx(['gender'], 7);
-    const cell = (parts: string[], idx: number, def = '') => (idx >= 0 ? (parts[idx] ?? '').trim() : '') || def;
-    const dataLines = hasHeader ? lines.slice(1) : lines;
-    const rows: StagedBulkRow[] = dataLines.map((line, idx) => {
-      const parts = line.split(',');
-      return {
-        rowNumber: idx + 1,
-        rollNumber: cell(parts, iRoll),
-        name: cell(parts, iName),
-        email: cell(parts, iEmail),
-        mobile: cell(parts, iMobile),
-        admissionNumber: cell(parts, iAdm),
-        branchCode: cell(parts, iBranch, 'CSE'),
-        semesterNumber: cell(parts, iSem, '1'),
-        gender: cell(parts, iGender, 'Male'),
-      };
-    });
+    setStuBulkUploadError(null);
+    setStuBulkServerErrors([]);
+    if (!stuCsvText.trim()) {
+      setStuBulkPreview(null);
+      setStuBulkUploadError('Please paste CSV rows or upload a .csv / .xlsx file before previewing.');
+      return;
+    }
+    const parsed = parseStudentCsvText(stuCsvText);
+    if (parsed.length === 0) {
+      setStuBulkPreview(null);
+      setStuBulkUploadError('No student data rows found. Add at least one student row below the header.');
+      return;
+    }
+    if (parsed.length > 500) {
+      setStuBulkPreview(null);
+      setStuBulkUploadError(`Found ${parsed.length} rows. Please split imports into batches of 500 rows or fewer.`);
+      return;
+    }
+    const shortRow = parsed.findIndex((r) => r.columnCount < 4);
+    if (shortRow >= 0) {
+      setStuBulkUploadError(
+        `Row ${shortRow + 1} has only ${parsed[shortRow].columnCount} column(s). Expected at least Roll Number, Full Name, Email, Mobile.`
+      );
+    }
+    const rows: StagedBulkRow[] = parsed.map((r, idx) => ({ rowNumber: idx + 1, ...r }));
     setStuBulkPreview({
       fileName: `bulk_students_${new Date().toISOString().slice(0, 10)}.csv`,
       rows,
@@ -1976,14 +2168,34 @@ export default function AdminDashboardPage() {
 
   const handleUploadBulkStudentFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    setStuBulkUploadError(null);
+    setStuBulkServerErrors([]);
     const lower = file.name.toLowerCase();
     if (!lower.endsWith('.csv') && !lower.endsWith('.xlsx')) {
+      setStuBulkUploadError(`Unsupported file "${file.name}". Only .csv and .xlsx files are accepted.`);
       setToast('Only .csv and .xlsx files are supported.');
+      return;
+    }
+    if (file.size === 0) {
+      setStuBulkUploadError(`File "${file.name}" is empty.`);
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setStuBulkUploadError(`File "${file.name}" exceeds the 5 MB upload limit.`);
       return;
     }
     try {
       const parsed = await parseStudentSpreadsheetFile(file);
+      if (parsed.length === 0) {
+        setStuBulkUploadError(`No student rows found in "${file.name}". Verify that Sheet1 / CSV contains data rows.`);
+        return;
+      }
+      if (parsed.length > 500) {
+        setStuBulkUploadError(`"${file.name}" has ${parsed.length} rows. Please limit each import to 500 rows.`);
+        return;
+      }
       const rows: StagedBulkRow[] = parsed.map((r, idx) => ({ rowNumber: idx + 1, ...r }));
       setStuCsvText(
         [
@@ -1992,96 +2204,178 @@ export default function AdminDashboardPage() {
         ].join('\n')
       );
       setStuBulkPreview({ fileName: file.name, rows });
-      setToast(`Loaded ${rows.length} student row(s) from ${file.name}. Review, edit if needed, and approve to create accounts.`);
+      setToast(`Loaded ${rows.length} student row(s) from ${file.name}. Review validation status before approving.`);
     } catch {
-      setToast(`Unable to read ${file.name}. Ensure valid CSV or XLSX worksheet format.`);
+      setStuBulkUploadError(`Unable to read "${file.name}". Confirm it is a valid UTF-8 CSV or Excel (.xlsx) workbook.`);
     }
   };
 
   const handleConfirmBulkStudentImport = async () => {
     if (!stuBulkPreview) return;
+    setStuBulkUploadError(null);
+    setStuBulkServerErrors([]);
     const evaluated = evaluateStagedStudentRows(stuBulkPreview.rows);
     if (evaluated.validRows.length === 0) {
-      setToast('No valid student rows to approve. Fix errors in the staging table or remove invalid rows.');
+      setStuBulkUploadError(
+        `Cannot approve: all ${stuBulkPreview.rows.length} row(s) have validation errors. Fix the highlighted cells or remove invalid rows.`
+      );
       return;
     }
+    setStuBulkSubmitting(true);
     try {
       const validated = await validateStudentImportApi({
         fileName: stuBulkPreview.fileName,
         rows: evaluated.validRows,
       });
+      if (validated.validRows.length === 0) {
+        setStuBulkUploadError('Server validation rejected all rows. Check error details and try again.');
+        return;
+      }
       const confirmed = await confirmStudentImportApi(validated.batch.id, validated.validRows);
-      setStuBulkPreview(null);
       await reloadAdminData();
-      setToast(
-        `Bulk import confirmed: ${confirmed.batch.importedCount} student(s) provisioned in PostgreSQL (${confirmed.batch.failedCount} failed).`
-      );
+      if (confirmed.runtimeErrors && confirmed.runtimeErrors.length > 0) {
+        setStuBulkServerErrors(confirmed.runtimeErrors);
+        setToast(
+          `Imported ${confirmed.batch.importedCount} student(s), while ${confirmed.runtimeErrors.length} failed on server validation.`
+        );
+      } else {
+        setStuBulkPreview(null);
+        setStuView('directory');
+        setToast(
+          `Bulk import confirmed: ${confirmed.batch.importedCount} student(s) provisioned in PostgreSQL.`
+        );
+      }
     } catch (err) {
-      setToast(err instanceof Error ? err.message : 'Bulk student import failed.');
+      const msg = err instanceof Error ? err.message : 'Bulk student import failed.';
+      setStuBulkUploadError(msg);
+      setToast(msg);
+    } finally {
+      setStuBulkSubmitting(false);
     }
   };
 
   const handleSaveRollNumberConfig = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!cfgPrefix.trim() || !cfgBranch.trim() || cfgSeqLen < 1 || cfgNextSeq < 1) {
-      setToast('Provide valid roll number prefix, branch code, and positive sequence numbers.');
+    setRollCfgError(null);
+    const prefix = cfgPrefix.trim().toUpperCase();
+    const yearCode = cfgYear.trim().toUpperCase();
+    const branchCode = cfgBranch.trim().toUpperCase();
+    const suffix = cfgSuffix.trim().toUpperCase();
+    const seqLen = Number(cfgSeqLen);
+    const nextSeq = Number(cfgNextSeq);
+
+    if (!prefix || !yearCode || !branchCode) {
+      setRollCfgError('Prefix, Year Code, and Branch Code are required.');
       return;
     }
-    const br = state.branches.find((b) => b.code.toUpperCase() === cfgBranch.toUpperCase()) ?? state.branches[0];
+    if (!/^[A-Z0-9-]+$/.test(prefix) || !/^[A-Z0-9-]+$/.test(yearCode) || !/^[A-Z0-9-]+$/.test(branchCode)) {
+      setRollCfgError('Prefix, Year Code, and Branch Code may only use letters, digits, and hyphens.');
+      return;
+    }
+    if (suffix && !/^[A-Z0-9-]+$/.test(suffix)) {
+      setRollCfgError('Optional suffix may only use letters, digits, and hyphens.');
+      return;
+    }
+    if (!Number.isInteger(seqLen) || seqLen < 1 || seqLen > 6) {
+      setRollCfgError('Sequence Length must be an integer between 1 and 6.');
+      return;
+    }
+    if (!Number.isInteger(nextSeq) || nextSeq < 1) {
+      setRollCfgError('Next Sequence must be a positive integer (1 or greater).');
+      return;
+    }
+    const br = state.branches.find((b) => b.code.toUpperCase() === branchCode);
+    if (!br) {
+      setRollCfgError(
+        `Branch code "${branchCode}" does not match any configured branch (${state.branches.map((b) => b.code).join(', ') || 'none'}).`
+      );
+      return;
+    }
     const ay = state.academicYears.find((a) => a.isCurrent) ?? state.academicYears[0];
-    const crs = state.courses.find((c) => c.id === br?.courseId) ?? state.courses[0];
-    if (!br || !ay || !crs) return;
+    const crs = state.courses.find((c) => c.id === br.courseId);
+    if (!ay || !crs) {
+      setRollCfgError('Active academic year or parent course is missing for the selected branch.');
+      return;
+    }
 
     try {
       await upsertRollConfigApi({
         academicYearId: ay.id,
         courseId: crs.id,
         branchId: br.id,
-        prefix: cfgPrefix.trim().toUpperCase(),
-        yearCode: cfgYear.trim(),
-        branchCode: cfgBranch.trim().toUpperCase(),
-        sequenceLength: Number(cfgSeqLen),
-        nextSequence: Number(cfgNextSeq),
-        suffix: cfgSuffix.trim() || undefined,
+        prefix,
+        yearCode,
+        branchCode,
+        sequenceLength: seqLen,
+        nextSequence: nextSeq,
+        suffix: suffix || undefined,
       });
       await reloadAdminData();
       setToast(
-        `Roll number rule saved. Next generated ID: ${formatRollNumberFromConfig(
-          { prefix: cfgPrefix.trim().toUpperCase(), yearCode: cfgYear.trim(), branchCode: cfgBranch.trim().toUpperCase(), sequenceLength: Number(cfgSeqLen), suffix: cfgSuffix.trim() || undefined },
-          Number(cfgNextSeq)
+        `Roll number rule saved for ${br.code}. Next generated ID: ${formatRollNumberFromConfig(
+          { prefix, yearCode, branchCode, sequenceLength: seqLen, suffix: suffix || undefined },
+          nextSeq
         )}`
       );
     } catch (err) {
-      setToast(err instanceof Error ? err.message : 'Failed to save roll number configuration.');
+      const msg = err instanceof Error ? err.message : 'Failed to save roll number configuration.';
+      setRollCfgError(msg);
+      setToast(msg);
     }
   };
 
   const handleEnrolOrProgressStudent = async (e: React.FormEvent) => {
     e.preventDefault();
+    setEnrolError(null);
     const stu = state.students.find((s) => s.id === enrolStuId);
-    if (!stu) return;
-    if (stu.status === 'Discontinued') {
-      setToast(`Blocked: ${stu.name} is Discontinued and must be formally reactivated before enrolment.`);
+    if (!stu) {
+      setEnrolError('Select a student to enrol or progress.');
+      return;
+    }
+    if (stu.status !== 'Active') {
+      const msg = `Blocked: ${stu.name} has status "${stu.status}". Only Active students can be enrolled or progressed.`;
+      setEnrolError(msg);
+      setToast(msg);
+      return;
+    }
+    if (!enrolSemId) {
+      setEnrolError('Select a target semester.');
+      return;
+    }
+    const matchingBatches = state.batches.filter(
+      (b) => b.branchId === stu.branchId && b.semesterId === enrolSemId
+    );
+    const selectedBatch = matchingBatches.find((b) => b.id === enrolBatchId);
+    if (!selectedBatch) {
+      const brName = state.branches.find((b) => b.id === stu.branchId)?.code ?? stu.branchId;
+      const semName = state.semesters.find((s) => s.id === enrolSemId)?.label ?? enrolSemId;
+      setEnrolError(`Select a valid batch belonging to ${brName} and ${semName}.`);
+      return;
+    }
+    const semLabel = state.semesters.find((x) => x.id === enrolSemId)?.label ?? enrolSemId;
+    if (stu.semesterId === enrolSemId && stu.batchId === selectedBatch.id) {
+      setEnrolError(`${stu.name} is already enrolled in ${semLabel} (${selectedBatch.name}). Choose a new semester or batch.`);
       return;
     }
     const coreSubs = state.subjects
       .filter((s) => s.branchId === stu.branchId && s.semesterId === enrolSemId && !s.isElective)
       .map((s) => s.id);
-    const semLabel = state.semesters.find((x) => x.id === enrolSemId)?.label ?? enrolSemId;
 
     try {
       await enrolStudentAcademicApi(stu.id, {
         academicYearId: stu.academicYearId,
         courseId: stu.courseId,
         branchId: stu.branchId,
-        batchId: enrolBatchId,
+        batchId: selectedBatch.id,
         semesterId: enrolSemId,
         subjectIds: coreSubs,
       });
       await reloadAdminData();
-      setToast(`Updated academic enrolment for ${stu.name} (${semLabel}). Previous academic history preserved.`);
+      setToast(`Updated academic enrolment for ${stu.name} (${semLabel} — ${selectedBatch.name}). Previous academic history preserved.`);
     } catch (err) {
-      setToast(err instanceof Error ? err.message : 'Failed to update academic enrolment.');
+      const msg = err instanceof Error ? err.message : 'Failed to update academic enrolment.';
+      setEnrolError(msg);
+      setToast(msg);
     }
   };
 
@@ -2089,16 +2383,39 @@ export default function AdminDashboardPage() {
     e.preventDefault();
     const stu = state.students.find((s) => s.id === inspectStudentId);
     if (!stu) return;
-    if (!editStuName.trim() || !editStuMobile.trim()) {
-      setToast('Name and mobile cannot be empty.');
+    setEditStuError(null);
+
+    const nameErr = validatePersonNameValue(editStuName, 'Student full name');
+    if (nameErr) {
+      setEditStuError(nameErr);
       return;
     }
+    const emailErr = validateEmailValue(editStuEmail, 'Institutional email');
+    if (emailErr) {
+      setEditStuError(emailErr);
+      return;
+    }
+    const cleanEmail = editStuEmail.trim().toLowerCase();
+    const dupStu = state.students.find(
+      (s) => s.id !== stu.id && s.institutionalEmail.trim().toLowerCase() === cleanEmail
+    );
+    if (dupStu) {
+      setEditStuError(`Email "${cleanEmail}" is already assigned to ${dupStu.rollNumber} (${dupStu.name}).`);
+      return;
+    }
+    const mobileErr = validateMobileValue(editStuMobile, 'Mobile number');
+    if (mobileErr) {
+      setEditStuError(mobileErr);
+      return;
+    }
+
     const nextBranch = state.branches.find((b) => b.id === editStuBranchId);
+    setStuModalSubmitting(true);
     try {
       await updateStudentAdminApi(stu.id, {
         name: editStuName.trim(),
         mobile: editStuMobile.trim(),
-        ...(editStuEmail.trim() ? { institutionalEmail: editStuEmail.trim().toLowerCase() } : {}),
+        institutionalEmail: cleanEmail,
         ...(editStuGuardian.trim() ? { guardianName: editStuGuardian.trim() } : {}),
         branchId: editStuBranchId,
         courseId: nextBranch?.courseId ?? stu.courseId,
@@ -2109,44 +2426,81 @@ export default function AdminDashboardPage() {
       await reloadAdminData();
       setToast(`Updated student details for ${stu.rollNumber}.`);
     } catch (err) {
-      setToast(err instanceof Error ? err.message : 'Failed to update student profile.');
+      const msg = err instanceof Error ? err.message : 'Failed to update student profile.';
+      setEditStuError(msg);
+      setToast(msg);
+    } finally {
+      setStuModalSubmitting(false);
     }
   };
 
   const handleTransitionStudentLifecycle = async (e: React.FormEvent) => {
     e.preventDefault();
     const stu = state.students.find((s) => s.id === inspectStudentId);
-    if (!stu || !lifecycleReason.trim()) {
+    if (!stu) return;
+    if (!lifecycleReason.trim()) {
+      setEditStuError('Mandatory audit reason is required for status transitions.');
       setToast('Mandatory audit reason is required for status transitions.');
       return;
     }
+    if (lifecycleNextStatus === stu.status) {
+      setEditStuError(`Student is already marked ${stu.status}.`);
+      return;
+    }
+    if (!stuLifecycleConfirm && lifecycleNextStatus !== 'Active') {
+      setStuLifecycleConfirm(true);
+      return;
+    }
+    setStuModalSubmitting(true);
     try {
       await updateStudentLifecycleStatusApi(stu.id, {
         status: toBackendLifecycleStatus(lifecycleNextStatus),
         reason: lifecycleReason.trim(),
       });
       setLifecycleReason('');
+      setStuLifecycleConfirm(false);
+      setEditStuError(null);
       await reloadAdminData();
       setToast(`Updated ${stu.name} lifecycle status to ${lifecycleNextStatus}. Historical records preserved.`);
     } catch (err) {
-      setToast(err instanceof Error ? err.message : 'Failed to update lifecycle status.');
+      const msg = err instanceof Error ? err.message : 'Failed to update lifecycle status.';
+      setEditStuError(msg);
+      setToast(msg);
+    } finally {
+      setStuModalSubmitting(false);
     }
   };
 
   const handleIssueCertificate = async (e: React.FormEvent) => {
     e.preventDefault();
+    setCertError(null);
     const st = state.students.find((s) => s.id === certStudentId);
-    if (!st || !certTitle.trim()) return;
-    if (certMethod === 'Uploaded' && (!certFileName.trim() || !certFileBase64)) {
-      setToast('Select a real certificate PDF/PNG/JPG file to upload.');
+    if (!st) {
+      setCertError('Select a student before issuing a certificate.');
       return;
+    }
+    if (certTitle.trim().length < 3) {
+      setCertError('Certificate title must be at least 3 characters.');
+      return;
+    }
+    if (certMethod === 'Uploaded') {
+      if (!certFileName.trim() || !certFileBase64) {
+        setCertError('Select a PDF, PNG, JPG, or JPEG file (max 5 MB) to upload.');
+        return;
+      }
+      const ext = certFileName.split('.').pop()?.toLowerCase() ?? '';
+      if (!['pdf', 'png', 'jpg', 'jpeg'].includes(ext)) {
+        setCertError('Certificate file must be PDF, PNG, JPG, or JPEG.');
+        return;
+      }
     }
     try {
       const created = await issueCertificateAdminApi({
         studentId: st.id,
         title: certTitle.trim(),
-        type: 'Official',
+        type: certType,
         source: certMethod,
+        ...(certMethod === 'Template' && certRemarks.trim() ? { remarks: certRemarks.trim() } : {}),
         ...(certMethod === 'Uploaded'
           ? { fileName: certFileName.trim(), mimeType: certFileMime || 'application/pdf', contentBase64: certFileBase64 }
           : {}),
@@ -2154,10 +2508,15 @@ export default function AdminDashboardPage() {
       setCertFileName('');
       setCertFileMime('');
       setCertFileBase64('');
+      setCertFileSizeBytes(null);
+      setCertRemarks('');
+      setCertFileInputKey((k) => k + 1);
       await reloadAdminData();
       setToast(`Issued certificate ${created.certificateNo} (${created.fileName}) for ${st.name}.`);
     } catch (err) {
-      setToast(err instanceof Error ? err.message : 'Failed to issue certificate.');
+      const msg = err instanceof Error ? err.message : 'Failed to issue certificate.';
+      setCertError(msg);
+      setToast(msg);
     }
   };
 
@@ -2352,705 +2711,2032 @@ export default function AdminDashboardPage() {
           </div>
 
           <Card title="Publish Circular / Notice (PRD §4)" subtitle="Target by role and narrow the student audience by course, branch, semester, or batch" topAccent="coral">
-          <form onSubmit={handlePublishCircular} className="grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
-            <div className="lg:col-span-2 space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="sm:col-span-2">
-                  <label className="block font-semibold text-slate-600 mb-1">Title</label>
-                  <input value={circTitle} onChange={(e) => setCircTitle(e.target.value)} placeholder="Mid-Semester Examination Timetable Released" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <form onSubmit={handlePublishCircular} className="grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
+              <div className="lg:col-span-2 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className="block font-semibold text-slate-600 mb-1">Title</label>
+                    <input value={circTitle} onChange={(e) => setCircTitle(e.target.value)} placeholder="Mid-Semester Examination Timetable Released" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Type</label>
+                    <select value={circType} onChange={(e) => setCircType(e.target.value as NotificationItem['type'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                      <option>General</option>
+                      <option>Exam</option>
+                      <option>Fee</option>
+                      <option>Attendance</option>
+                      <option>Document</option>
+                      <option>Certificate</option>
+                    </select>
+                  </div>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Type</label>
-                  <select value={circType} onChange={(e) => setCircType(e.target.value as NotificationItem['type'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
-                    <option>General</option>
-                    <option>Exam</option>
-                    <option>Fee</option>
-                    <option>Attendance</option>
-                    <option>Document</option>
-                    <option>Certificate</option>
+                  <label className="block font-semibold text-slate-600 mb-1">Message</label>
+                  <textarea rows={3} value={circMessage} onChange={(e) => setCircMessage(e.target.value)} placeholder="Circular body displayed in every recipient's notification bell…" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Target Roles</label>
+                  <div className="flex flex-wrap gap-3">
+                    {(['student', 'faculty', 'exam', 'accounts', 'admin'] as Role[]).map((r) => (
+                      <label key={r} className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={circRoles.includes(r)}
+                          onChange={(e) =>
+                            setCircRoles((prev) => (e.target.checked ? [...prev, r] : prev.filter((x) => x !== r)))
+                          }
+                        />
+                        {r}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <p className="font-semibold text-slate-700">Student Audience Scope</p>
+                <p className="text-[11px] text-slate-500">Staff roles always see every circular; scope filters only narrow student recipients.</p>
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Course</label>
+                  <select value={circCourseId} onChange={(e) => setCircCourseId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <option value="all">All Courses</option>
+                    {state.courses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
                 </div>
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-600 mb-1">Message</label>
-                <textarea rows={3} value={circMessage} onChange={(e) => setCircMessage(e.target.value)} placeholder="Circular body displayed in every recipient's notification bell…" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-600 mb-1">Target Roles</label>
-                <div className="flex flex-wrap gap-3">
-                  {(['student', 'faculty', 'exam', 'accounts', 'admin'] as Role[]).map((r) => (
-                    <label key={r} className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-700">
-                      <input
-                        type="checkbox"
-                        checked={circRoles.includes(r)}
-                        onChange={(e) =>
-                          setCircRoles((prev) => (e.target.checked ? [...prev, r] : prev.filter((x) => x !== r)))
-                        }
-                      />
-                      {r}
-                    </label>
-                  ))}
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Branch</label>
+                  <select value={circBranchId} onChange={(e) => setCircBranchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <option value="all">All Branches</option>
+                    {state.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  </select>
                 </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Semester</label>
+                  <select value={circSemesterId} onChange={(e) => setCircSemesterId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <option value="all">All Semesters</option>
+                    {state.semesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Batch</label>
+                  <select value={circBatchId} onChange={(e) => setCircBatchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <option value="all">All Batches</option>
+                    {state.batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  </select>
+                </div>
+                <button type="submit" className="w-full rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
+                  Publish Circular
+                </button>
               </div>
-            </div>
-            <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
-              <p className="font-semibold text-slate-700">Student Audience Scope</p>
-              <p className="text-[11px] text-slate-500">Staff roles always see every circular; scope filters only narrow student recipients.</p>
-              <div>
-                <label className="block font-semibold text-slate-600 mb-1">Course</label>
-                <select value={circCourseId} onChange={(e) => setCircCourseId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
-                  <option value="all">All Courses</option>
-                  {state.courses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-600 mb-1">Branch</label>
-                <select value={circBranchId} onChange={(e) => setCircBranchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
-                  <option value="all">All Branches</option>
-                  {state.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-600 mb-1">Semester</label>
-                <select value={circSemesterId} onChange={(e) => setCircSemesterId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
-                  <option value="all">All Semesters</option>
-                  {state.semesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-600 mb-1">Batch</label>
-                <select value={circBatchId} onChange={(e) => setCircBatchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
-                  <option value="all">All Batches</option>
-                  {state.batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                </select>
-              </div>
-              <button type="submit" className="w-full rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
-                Publish Circular
-              </button>
-            </div>
-          </form>
+            </form>
 
-          <div className="mt-5 border-t border-slate-200 pt-4">
-            <p className="mb-1 text-xs font-bold uppercase tracking-wide text-slate-500">Channel Delivery Ledger (§4 / §8)</p>
-            <p className="mb-2 text-[11px] text-slate-500">IN_APP rows record Delivered on dispatch; EMAIL/SMS/PUSH rows record Skipped with reasons until external providers are enabled in settings.</p>
-            {(() => {
-              const deliveries = state.notificationDeliveries ?? [];
-              const recent = state.notifications.slice(0, 8);
-              if (recent.length === 0) {
-                return <p className="text-xs text-slate-400">No notifications published yet — dispatch rows appear here after publishing a circular.</p>;
-              }
-              return (
-                <div className="space-y-2">
-                  {recent.map((n) => {
-                    const mine = deliveries.filter((d) => d.notificationId === n.id);
-                    const delivered = mine.filter((d) => d.status === 'Delivered').length;
-                    const skipped = mine.filter((d) => d.status === 'Skipped').length;
-                    const channelParts: string[] = [];
-                    for (const ch of ['IN_APP', 'EMAIL', 'SMS', 'PUSH'] as const) {
-                      const cd = mine.filter((d) => d.channel === ch);
-                      if (cd.length > 0) {
-                        channelParts.push(`${ch}: ${cd.filter((d) => d.status === 'Delivered').length} delivered / ${cd.filter((d) => d.status === 'Skipped').length} skipped`);
+            <div className="mt-5 border-t border-slate-200 pt-4">
+              <p className="mb-1 text-xs font-bold uppercase tracking-wide text-slate-500">Channel Delivery Ledger (§4 / §8)</p>
+              <p className="mb-2 text-[11px] text-slate-500">IN_APP rows record Delivered on dispatch; EMAIL/SMS/PUSH rows record Skipped with reasons until external providers are enabled in settings.</p>
+              {(() => {
+                const deliveries = state.notificationDeliveries ?? [];
+                const recent = state.notifications.slice(0, 8);
+                if (recent.length === 0) {
+                  return <p className="text-xs text-slate-400">No notifications published yet — dispatch rows appear here after publishing a circular.</p>;
+                }
+                return (
+                  <div className="space-y-2">
+                    {recent.map((n) => {
+                      const mine = deliveries.filter((d) => d.notificationId === n.id);
+                      const delivered = mine.filter((d) => d.status === 'Delivered').length;
+                      const skipped = mine.filter((d) => d.status === 'Skipped').length;
+                      const channelParts: string[] = [];
+                      for (const ch of ['IN_APP', 'EMAIL', 'SMS', 'PUSH'] as const) {
+                        const cd = mine.filter((d) => d.channel === ch);
+                        if (cd.length > 0) {
+                          channelParts.push(`${ch}: ${cd.filter((d) => d.status === 'Delivered').length} delivered / ${cd.filter((d) => d.status === 'Skipped').length} skipped`);
+                        }
                       }
-                    }
-                    return (
-                      <div key={n.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-xs font-semibold text-slate-700">{n.title}</p>
-                          <p className="text-[11px] text-slate-500">
-                            {mine.length === 0
-                              ? 'No dispatch recorded yet.'
-                              : `${mine.length} delivery row(s) — ${delivered} delivered, ${skipped} skipped${channelParts.length > 0 ? ` — ${channelParts.join(' · ')}` : ''}`}
-                          </p>
+                      return (
+                        <div key={n.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-semibold text-slate-700">{n.title}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {mine.length === 0
+                                ? 'No dispatch recorded yet.'
+                                : `${mine.length} delivery row(s) — ${delivered} delivered, ${skipped} skipped${channelParts.length > 0 ? ` — ${channelParts.join(' · ')}` : ''}`}
+                            </p>
+                          </div>
+                          {mine.length === 0 ? (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const res = await dispatchNotificationApi(n.id);
+                                  await reloadAdminData();
+                                  setToast(`Dispatched (${res.delivered} delivered, ${res.skipped} skipped).`);
+                                } catch (err) {
+                                  setToast(err instanceof Error ? err.message : 'Dispatch failed.');
+                                }
+                              }}
+                              className="rounded-lg bg-[#14233C] px-3 py-1.5 text-[11px] font-semibold text-white hover:opacity-90"
+                            >
+                              Record Dispatch
+                            </button>
+                          ) : (
+                            <Badge tone={delivered > 0 ? 'green' : 'amber'}>
+                              {delivered > 0 ? 'Dispatched' : 'All channels skipped'}
+                            </Badge>
+                          )}
                         </div>
-                        {mine.length === 0 ? (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                const res = await dispatchNotificationApi(n.id);
-                                await reloadAdminData();
-                                setToast(`Dispatched (${res.delivered} delivered, ${res.skipped} skipped).`);
-                              } catch (err) {
-                                setToast(err instanceof Error ? err.message : 'Dispatch failed.');
-                              }
-                            }}
-                            className="rounded-lg bg-[#14233C] px-3 py-1.5 text-[11px] font-semibold text-white hover:opacity-90"
-                          >
-                            Record Dispatch
-                          </button>
-                        ) : (
-                          <Badge tone={delivered > 0 ? 'green' : 'amber'}>
-                            {delivered > 0 ? 'Dispatched' : 'All channels skipped'}
-                          </Badge>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              );
-            })()}
-          </div>
-        </Card>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+          </Card>
         </div>
       )}
 
       {/* STUDENT MANAGEMENT */}
       {tab === 'students' && (
         <div className="space-y-6">
-          <PassedOutArchiveSearchPanel onToast={setToast} />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard tag="Total" label="Student Records" value={state.students.length} accent="blue" icon={<GraduationCap className="h-5 w-5" />} onClick={() => { setStuView('directory'); setStuStatusFilter('all'); }} />
-            <StatCard tag="Active" label="Currently Enrolled" value={state.students.filter((s) => s.status === 'Active').length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} onClick={() => { setStuView('directory'); setStuStatusFilter('Active'); }} />
-            <StatCard tag="Alumni" label="Passed Out Students" value={state.students.filter((s) => s.status === 'Passed Out').length} accent="cyan" icon={<Users className="h-5 w-5" />} onClick={() => { setStuView('directory'); setStuStatusFilter('Passed Out'); }} />
-            <StatCard tag="Imports" label="Bulk Import Batches" value={(state.studentImportBatches ?? []).length} accent="amber" icon={<Download className="h-5 w-5" />} onClick={() => setStuView('bulk')} />
+            <StatCard tag="Total" label="Student Records" value={state.students.length} accent="blue" icon={<GraduationCap className="h-5 w-5" />} onClick={() => { setStuView('directory'); setStuStatusFilter('all'); setStuDirPage(1); }} />
+            <StatCard tag="Active" label="Currently Enrolled" value={state.students.filter((s) => s.status === 'Active').length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} onClick={() => { setStuView('directory'); setStuStatusFilter('Active'); setStuDirPage(1); }} />
+            <StatCard tag="Alumni" label="Passed Out Students" value={state.students.filter((s) => s.status === 'Passed Out').length} accent="cyan" icon={<Users className="h-5 w-5" />} onClick={() => setStuView('archive')} />
+            <StatCard tag="Certs" label="Issued Certificates" value={state.certificates.length} accent="amber" icon={<FileCheck2 className="h-5 w-5" />} onClick={() => setStuView('certificates')} />
           </div>
 
           <SectionHeader
             title="Student Management Module"
             description="Single source of student identity, atomic roll numbers, bulk import, academic enrolments, lifecycle transitions, and certificates."
             actions={
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {([
                   ['directory', 'All Students'],
-                  ['register', 'Add Student'],
-                  ['bulk', 'Bulk Import & History'],
+                  ['bulk', 'Bulk Import'],
                   ['rollconfig', 'Roll Number Settings'],
                   ['enrolments', 'Academic Enrolments'],
                   ['certificates', 'Certificates'],
+                  ['archive', 'Passed-Out Archive'],
                 ] as const).map(([key, label]) => (
                   <button
                     key={key}
                     type="button"
                     onClick={() => setStuView(key)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold border ${
-                      stuView === key
-                        ? 'bg-[#14233C] text-white border-[#14233C]'
-                        : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
-                    }`}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold border transition ${stuView === key
+                      ? 'bg-[#14233C] text-white border-[#14233C] shadow-xs'
+                      : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                      }`}
                   >
                     {label}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={() => setStuView('register')}
+                  className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${stuView === 'register'
+                    ? 'bg-[#0052CC] text-white ring-2 ring-blue-300'
+                    : 'bg-[#0061F2] text-white hover:bg-[#0052CC]'
+                    }`}
+                >
+                  + Add Student
+                </button>
               </div>
             }
           />
 
-          {stuView === 'directory' && (
-            <Card
-              title="Institutional Student Directory"
-              topAccent="blue"
-              action={
-                <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    value={stuStatusFilter}
-                    onChange={(e) => setStuStatusFilter(e.target.value)}
-                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                  >
-                    <option value="all">All Statuses</option>
-                    <option value="Active">Active</option>
-                    <option value="Passed Out">Passed Out</option>
-                    <option value="Discontinued">Discontinued</option>
-                    <option value="Transferred">Transferred</option>
-                    <option value="Suspended">Suspended</option>
-                  </select>
-                  <input
-                    value={stuQuery}
-                    onChange={(e) => setStuQuery(e.target.value)}
-                    placeholder="Search roll no, reg no, name, email..."
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
-                  />
-                </div>
+          {stuView === 'directory' && (() => {
+            const q = stuQuery.trim().toLowerCase();
+            const filteredStudents = state.students.filter((s) => {
+              const matchQ =
+                !q ||
+                s.name.toLowerCase().includes(q) ||
+                s.rollNumber.toLowerCase().includes(q) ||
+                s.registrationNumber.toLowerCase().includes(q) ||
+                s.institutionalEmail.toLowerCase().includes(q);
+              const matchStatus = stuStatusFilter === 'all' || s.status === stuStatusFilter;
+              const matchBranch = !stuBranchFilter || s.branchId === stuBranchFilter;
+              const matchSem = !stuSemFilter || s.semesterId === stuSemFilter;
+              return matchQ && matchStatus && matchBranch && matchSem;
+            });
+
+            const totalDirPages = Math.max(1, Math.ceil(filteredStudents.length / stuDirPageSize));
+            const safeDirPage = Math.min(stuDirPage, totalDirPages);
+            const dirStartIdx = filteredStudents.length === 0 ? 0 : (safeDirPage - 1) * stuDirPageSize;
+            const paginatedStudents = filteredStudents.slice(dirStartIdx, dirStartIdx + stuDirPageSize);
+
+            const exportStudentDirectory = (format: 'csv' | 'xlsx') => {
+              setStuExportMenuOpen(false);
+              if (filteredStudents.length === 0) {
+                setToast('No matching student rows to download.');
+                return;
               }
-            >
-              <TableWrap>
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                  <tr>
-                    <th className="px-4 py-2.5">Roll No</th>
-                    <th className="px-4 py-2.5">Reg No</th>
-                    <th className="px-4 py-2.5">Name & Email</th>
-                    <th className="px-4 py-2.5">Branch / Sem</th>
-                    <th className="px-4 py-2.5">Status</th>
-                    <th className="px-4 py-2.5 text-right">Profile & Lifecycle</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {state.students
-                    .filter((s) => {
-                      const q = stuQuery.trim().toLowerCase();
-                      const matchQ =
-                        !q ||
-                        s.name.toLowerCase().includes(q) ||
-                        s.rollNumber.toLowerCase().includes(q) ||
-                        s.registrationNumber.toLowerCase().includes(q) ||
-                        s.institutionalEmail.toLowerCase().includes(q);
-                      const matchS = stuStatusFilter === 'all' || s.status === stuStatusFilter;
-                      return matchQ && matchS;
-                    })
-                    .map((s) => {
-                      const br = state.branches.find((b) => b.id === s.branchId);
-                      const sem = state.semesters.find((x) => x.id === s.semesterId);
-                      return (
-                        <tr key={s.id}>
-                          <td className="px-4 py-2.5 font-mono font-semibold">{s.rollNumber}</td>
-                          <td className="px-4 py-2.5 font-mono text-slate-500">{s.registrationNumber}</td>
-                          <td className="px-4 py-2.5">
-                            <p className="font-medium text-slate-900">{s.name}</p>
-                            <p className="text-[11px] text-slate-500">{s.institutionalEmail}</p>
-                          </td>
-                          <td className="px-4 py-2.5">{br?.code} · {sem?.label}</td>
-                          <td className="px-4 py-2.5"><Badge tone={s.status === 'Active' ? 'green' : s.status === 'Passed Out' ? 'blue' : 'red'}>{s.status}</Badge></td>
-                          <td className="px-4 py-2.5 text-right">
+              const headers = ['Roll No', 'Reg No', 'Full Name', 'Institutional Email', 'Mobile', 'Department', 'Branch', 'Semester', 'Status'];
+              const rows = filteredStudents.map((s) => {
+                const dept = state.departments.find((d) => d.id === s.departmentId);
+                const br = state.branches.find((b) => b.id === s.branchId);
+                const sem = state.semesters.find((x) => x.id === s.semesterId);
+                return [
+                  s.rollNumber,
+                  s.registrationNumber,
+                  s.name,
+                  s.institutionalEmail,
+                  s.mobile,
+                  dept?.code ?? '',
+                  br ? `${br.code} - ${br.name}` : '',
+                  sem?.label ?? '',
+                  s.status,
+                ];
+              });
+              const stamp = new Date().toISOString().slice(0, 10);
+              if (format === 'xlsx') {
+                downloadXlsx(`student_directory_${stamp}.xlsx`, 'Student Directory', headers, rows);
+                setToast(`Downloaded ${rows.length} student record(s) as Excel (.xlsx).`);
+              } else {
+                downloadCsv(`student_directory_${stamp}.csv`, headers, rows);
+                setToast(`Downloaded ${rows.length} student record(s) as CSV (.csv).`);
+              }
+            };
+
+            return (
+              <Card title="Institutional Student Directory" topAccent="blue">
+                <div className="mb-4 flex flex-col lg:flex-row lg:items-center gap-3">
+                  <div className="relative flex-1 min-w-0">
+                    <input
+                      type="search"
+                      value={stuQuery}
+                      onChange={(e) => {
+                        setStuQuery(e.target.value);
+                        setStuDirPage(1);
+                      }}
+                      placeholder="Search roll no, reg no, name, or email..."
+                      className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3.5 pr-14 text-xs focus:border-[#0061F2] focus:outline-none"
+                    />
+                    {stuQuery && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStuQuery('');
+                          setStuDirPage(1);
+                        }}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-[11px] font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <select
+                      aria-label="Filter by branch"
+                      value={stuBranchFilter}
+                      onChange={(e) => {
+                        setStuBranchFilter(e.target.value);
+                        setStuDirPage(1);
+                      }}
+                      className="h-9 max-w-[210px] rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                    >
+                      <option value="">All Branches</option>
+                      {state.branches.map((b) => (
+                        <option key={b.id} value={b.id}>{b.code} — {b.name}</option>
+                      ))}
+                    </select>
+
+                    <select
+                      aria-label="Filter by semester"
+                      value={stuSemFilter}
+                      onChange={(e) => {
+                        setStuSemFilter(e.target.value);
+                        setStuDirPage(1);
+                      }}
+                      className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                    >
+                      <option value="">All Semesters</option>
+                      {state.semesters.map((sm) => (
+                        <option key={sm.id} value={sm.id}>{sm.label}</option>
+                      ))}
+                    </select>
+
+                    <select
+                      aria-label="Filter by status"
+                      value={stuStatusFilter}
+                      onChange={(e) => {
+                        setStuStatusFilter(e.target.value);
+                        setStuDirPage(1);
+                      }}
+                      className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                    >
+                      <option value="all">All Statuses</option>
+                      <option value="Active">Active</option>
+                      <option value="Passed Out">Passed Out</option>
+                      <option value="Discontinued">Discontinued</option>
+                      <option value="Transferred">Transferred</option>
+                      <option value="Suspended">Suspended</option>
+                    </select>
+
+                    <div ref={stuExportMenuRef} className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setStuExportMenuOpen((o) => !o)}
+                        aria-expanded={stuExportMenuOpen}
+                        aria-haspopup="menu"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>Download</span>
+                        <span className="text-[10px] text-slate-400">▾</span>
+                      </button>
+                      {stuExportMenuOpen && (
+                        <div
+                          role="menu"
+                          className="absolute right-0 z-20 mt-1.5 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
+                        >
+                          <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                            Choose Format ({filteredStudents.length} row{filteredStudents.length === 1 ? '' : 's'})
+                          </p>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => exportStudentDirectory('csv')}
+                            className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            <span>CSV File</span>
+                            <span className="font-mono text-[11px] text-slate-400">.csv</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => exportStudentDirectory('xlsx')}
+                            className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            <span>Excel Workbook</span>
+                            <span className="font-mono text-[11px] text-emerald-600">.xlsx</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {filteredStudents.length === 0 ? (
+                  <EmptyState title="No matching students" description="Try clearing your search or Branch / Semester / Status filters." />
+                ) : (
+                  <>
+                    <TableWrap>
+                      <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                        <tr>
+                          <th className="px-4 py-2.5">Roll No</th>
+                          <th className="px-4 py-2.5">Reg No</th>
+                          <th className="px-4 py-2.5">Name &amp; Email</th>
+                          <th className="px-4 py-2.5">Branch / Sem</th>
+                          <th className="px-4 py-2.5">Status</th>
+                          <th className="px-4 py-2.5 text-right">Profile &amp; Lifecycle</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-xs">
+                        {paginatedStudents.map((s) => {
+                          const br = state.branches.find((b) => b.id === s.branchId);
+                          const sem = state.semesters.find((x) => x.id === s.semesterId);
+                          return (
+                            <tr key={s.id}>
+                              <td className="px-4 py-2.5 font-mono font-semibold whitespace-nowrap">{s.rollNumber}</td>
+                              <td className="px-4 py-2.5 font-mono text-slate-500 whitespace-nowrap">{s.registrationNumber}</td>
+                              <td className="px-4 py-2.5">
+                                <p className="font-medium text-slate-900">{s.name}</p>
+                                <p className="text-[11px] text-slate-500">{s.institutionalEmail}</p>
+                              </td>
+                              <td className="px-4 py-2.5 whitespace-nowrap">
+                                <span
+                                  title={br?.name ?? ''}
+                                  className="inline-flex items-center rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700 mr-1.5"
+                                >
+                                  {br?.code ?? '—'}
+                                </span>
+                                <span>{sem?.label}</span>
+                              </td>
+                              <td className="px-4 py-2.5"><Badge tone={s.status === 'Active' ? 'green' : s.status === 'Passed Out' ? 'blue' : 'red'}>{s.status}</Badge></td>
+                              <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setInspectStudentId(s.id);
+                                    setLifecycleNextStatus(s.status === 'Active' ? 'Passed Out' : 'Active');
+                                    setLifecycleReason('');
+                                    setEditStuError(null);
+                                    setStuLifecycleConfirm(false);
+                                    setStuResetPwdConfirm(false);
+                                    setEditStuName(s.name);
+                                    setEditStuEmail(s.institutionalEmail);
+                                    setEditStuMobile(s.mobile);
+                                    setEditStuGuardian(s.guardianName ?? '');
+                                    setEditStuBranchId(s.branchId);
+                                    setEditStuSemId(s.semesterId);
+                                    setEditStuBatchId(s.batchId);
+                                    setInspectStatusHistory([]);
+                                    void apiRequest<{ statusHistory?: Array<{ id: string; previousStatus: string; newStatus: string; effectiveDate?: string; reason: string; changedBy: string; changedAt: string }> }>(`/students/${s.id}`)
+                                      .then((detail) => {
+                                        setInspectStatusHistory(
+                                          (detail.statusHistory ?? []).map((sh) => ({
+                                            id: sh.id,
+                                            previousStatus: toUiStatus(sh.previousStatus) as StudentLifecycleStatus,
+                                            newStatus: toUiStatus(sh.newStatus) as StudentLifecycleStatus,
+                                            effectiveDate: sh.effectiveDate ?? '',
+                                            reason: sh.reason,
+                                            changedBy: sh.changedBy,
+                                            changedAt: String(sh.changedAt).slice(0, 10),
+                                          })),
+                                        );
+                                      })
+                                      .catch(() => { });
+                                  }}
+                                  className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-[#0052CC] hover:bg-blue-50"
+                                >
+                                  Inspect / Modify
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </TableWrap>
+
+                    <div className="mt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-t border-slate-200 pt-3 text-xs">
+                      <div className="flex flex-wrap items-center gap-3 text-slate-500">
+                        <span>
+                          Showing {dirStartIdx + 1}–{dirStartIdx + paginatedStudents.length} of {filteredStudents.length} student(s)
+                        </span>
+                        <label className="inline-flex items-center gap-1.5">
+                          <span>Rows per page:</span>
+                          <select
+                            aria-label="Student rows per page"
+                            value={stuDirPageSize}
+                            onChange={(e) => {
+                              setStuDirPageSize(Number(e.target.value));
+                              setStuDirPage(1);
+                            }}
+                            className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700"
+                          >
+                            <option value={5}>5</option>
+                            <option value={10}>10</option>
+                            <option value={25}>25</option>
+                            <option value={50}>50</option>
+                          </select>
+                        </label>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={safeDirPage <= 1}
+                          onClick={() => setStuDirPage((p) => Math.max(1, p - 1))}
+                          className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                        >
+                          Prev
+                        </button>
+                        {Array.from({ length: totalDirPages }, (_, i) => i + 1).map((pageNum) => (
+                          <button
+                            key={pageNum}
+                            type="button"
+                            onClick={() => setStuDirPage(pageNum)}
+                            className={`rounded-md border px-2.5 py-1 font-semibold transition ${pageNum === safeDirPage
+                              ? 'bg-[#14233C] text-white border-[#14233C]'
+                              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                              }`}
+                          >
+                            {pageNum}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          disabled={safeDirPage >= totalDirPages}
+                          onClick={() => setStuDirPage((p) => Math.min(totalDirPages, p + 1))}
+                          className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {stuTotal > state.students.length && (
+                  <div className="mt-3 flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                    <span>
+                      Backend batch {stuPage} · Loaded {state.students.length} of {stuTotal} total student(s)
+                    </span>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={stuPage <= 1}
+                        onClick={() => setStuPage((p) => Math.max(1, p - 1))}
+                        className="rounded border border-slate-300 bg-white px-2.5 py-1 font-semibold hover:bg-slate-50 disabled:opacity-40"
+                      >
+                        Prev Batch
+                      </button>
+                      <button
+                        type="button"
+                        disabled={stuPage * 200 >= stuTotal}
+                        onClick={() => setStuPage((p) => p + 1)}
+                        className="rounded border border-slate-300 bg-white px-2.5 py-1 font-semibold hover:bg-slate-50 disabled:opacity-40"
+                      >
+                        Next Batch
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </Card>
+            );
+          })()}
+
+          {stuView === 'register' && (() => {
+            const regBranch = state.branches.find((b) => b.id === newStuBranchId);
+            const regCourse = regBranch ? state.courses.find((c) => c.id === regBranch.courseId) : undefined;
+            const regDept = regBranch ? state.departments.find((d) => d.id === regBranch.departmentId) : undefined;
+            const regAy = state.academicYears.find((a) => a.isCurrent) ?? state.academicYears[0];
+            const regSemNum = newStuEntryType === 'LATERAL' ? 3 : newStuEntryType === 'REGULAR' ? 1 : null;
+            const regSem = regSemNum ? state.semesters.find((s) => s.number === regSemNum) : undefined;
+            const regBatches =
+              regBranch && regSem
+                ? state.batches.filter((bt) => bt.branchId === regBranch.id && bt.semesterId === regSem.id)
+                : [];
+            const selectedRegBatch = regBatches.find((bt) => bt.id === newStuBatchId);
+            const now = new Date();
+            const maxStudentDob = new Date(Date.UTC(now.getUTCFullYear() - 14, now.getUTCMonth(), now.getUTCDate()))
+              .toISOString()
+              .slice(0, 10);
+
+            const rollCfgForBranch = regBranch
+              ? state.rollNumberConfigs.find((rc) => rc.branchId === regBranch.id)
+              : undefined;
+            const existingRollSet = new Set(state.students.map((s) => s.rollNumber.trim().toUpperCase()));
+            let suggestedRoll = '';
+            if (rollCfgForBranch) {
+              try {
+                let seq = rollCfgForBranch.nextSequence;
+                const maxSeq = Math.pow(10, rollCfgForBranch.sequenceLength) - 1;
+                while (seq <= maxSeq) {
+                  const candidate = formatRollNumberFromConfig(
+                    {
+                      prefix: rollCfgForBranch.prefix,
+                      yearCode: rollCfgForBranch.yearCode,
+                      branchCode: rollCfgForBranch.branchCode,
+                      sequenceLength: rollCfgForBranch.sequenceLength,
+                      suffix: rollCfgForBranch.suffix,
+                    },
+                    seq
+                  ).toUpperCase();
+                  if (!existingRollSet.has(candidate)) {
+                    suggestedRoll = candidate;
+                    break;
+                  }
+                  seq += 1;
+                }
+              } catch {
+                suggestedRoll = '';
+              }
+            }
+
+            return (
+              <Card
+                title="Single Student Registration & Account Provisioning"
+                topAccent="blue"
+                subtitle="Assign academic placement, validate student identity, and provision Student portal credentials in one transaction."
+              >
+                <form noValidate onSubmit={handleRegisterStudent} className="space-y-5 text-xs">
+                  {stuFieldErrors.form && (
+                    <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+                      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                      <span>{stuFieldErrors.form}</span>
+                    </div>
+                  )}
+
+                  {/* Section 1: Academic Placement & Roll Identity */}
+                  <div className="space-y-3">
+                    <div className="border-b border-slate-200 pb-1.5 flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-[11px] font-bold uppercase tracking-wider text-[#0052CC]">
+                        1. Academic Placement &amp; Roll Identity
+                      </h4>
+                      <span className="text-[11px] text-slate-500">
+                        Active Year: <strong>{regAy?.label ?? 'Not configured'}</strong>
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <label htmlFor="stu-branch" className="block font-semibold text-slate-600">
+                          Branch <span className="text-red-500">*</span>
+                        </label>
+                        <select
+                          id="stu-branch"
+                          value={newStuBranchId}
+                          onChange={(e) => {
+                            const nextBranch = e.target.value;
+                            setNewStuBranchId(nextBranch);
+                            const nextSem =
+                              newStuEntryType === 'LATERAL'
+                                ? state.semesters.find((s) => s.number === 3)
+                                : newStuEntryType === 'REGULAR'
+                                  ? state.semesters.find((s) => s.number === 1)
+                                  : undefined;
+                            const nextBatch =
+                              nextBranch && nextSem
+                                ? state.batches.find((bt) => bt.branchId === nextBranch && bt.semesterId === nextSem.id)?.id ?? ''
+                                : '';
+                            setNewStuBatchId(nextBatch);
+                            clearStudentFieldError('branchId');
+                            clearStudentFieldError('batchId');
+                          }}
+                          onBlur={() => {
+                            const c = runStudentFieldCheck();
+                            if (c.errors.branchId) setStuFieldErrors((p) => ({ ...p, branchId: c.errors.branchId }));
+                          }}
+                          aria-invalid={Boolean(stuFieldErrors.branchId)}
+                          className={`w-full rounded-lg border bg-white px-3 py-2 ${stuFieldErrors.branchId
+                            ? 'border-red-400 bg-red-50/40'
+                            : !newStuBranchId
+                              ? 'border-slate-300 text-slate-400'
+                              : 'border-slate-300 text-slate-900'
+                            }`}
+                        >
+                          <option value="">Select branch...</option>
+                          {state.branches.map((b) => (
+                            <option key={b.id} value={b.id} className="text-slate-900">{b.code} — {b.name}</option>
+                          ))}
+                        </select>
+                        {stuFieldErrors.branchId && <p className="text-[11px] font-medium text-red-600">{stuFieldErrors.branchId}</p>}
+                      </div>
+
+                      <div className="space-y-1">
+                        <label htmlFor="stu-entry" className="block font-semibold text-slate-600">
+                          Admission Type / Joining Sem <span className="text-red-500">*</span>
+                        </label>
+                        <select
+                          id="stu-entry"
+                          value={newStuEntryType}
+                          onChange={(e) => {
+                            const nextEntry = e.target.value as 'REGULAR' | 'LATERAL' | '';
+                            setNewStuEntryType(nextEntry);
+                            const nextSem =
+                              nextEntry === 'LATERAL'
+                                ? state.semesters.find((s) => s.number === 3)
+                                : nextEntry === 'REGULAR'
+                                  ? state.semesters.find((s) => s.number === 1)
+                                  : undefined;
+                            const nextBatch =
+                              newStuBranchId && nextSem
+                                ? state.batches.find((bt) => bt.branchId === newStuBranchId && bt.semesterId === nextSem.id)?.id ?? ''
+                                : '';
+                            setNewStuBatchId(nextBatch);
+                            clearStudentFieldError('entryType');
+                            clearStudentFieldError('batchId');
+                          }}
+                          onBlur={() => {
+                            const c = runStudentFieldCheck();
+                            if (c.errors.entryType) setStuFieldErrors((p) => ({ ...p, entryType: c.errors.entryType }));
+                          }}
+                          aria-invalid={Boolean(stuFieldErrors.entryType)}
+                          className={`w-full rounded-lg border bg-white px-3 py-2 ${stuFieldErrors.entryType
+                            ? 'border-red-400 bg-red-50/40'
+                            : !newStuEntryType
+                              ? 'border-slate-300 text-slate-400'
+                              : 'border-slate-300 text-slate-900'
+                            }`}
+                        >
+                          <option value="">Select admission type...</option>
+                          <option value="REGULAR" className="text-slate-900">Semester 1 — Regular Entry</option>
+                          <option value="LATERAL" className="text-slate-900">Semester 3 — B.Tech Lateral Entry</option>
+                        </select>
+                        {stuFieldErrors.entryType && <p className="text-[11px] font-medium text-red-600">{stuFieldErrors.entryType}</p>}
+                      </div>
+
+                      <div className="space-y-1">
+                        <label htmlFor="stu-batch" className="block font-semibold text-slate-600">
+                          Batch / Section <span className="text-red-500">*</span>
+                        </label>
+                        <select
+                          id="stu-batch"
+                          value={newStuBatchId}
+                          onChange={(e) => {
+                            setNewStuBatchId(e.target.value);
+                            clearStudentFieldError('batchId');
+                          }}
+                          onBlur={() => {
+                            const c = runStudentFieldCheck();
+                            if (c.errors.batchId) setStuFieldErrors((p) => ({ ...p, batchId: c.errors.batchId }));
+                          }}
+                          disabled={!newStuBranchId || !newStuEntryType || regBatches.length === 0}
+                          aria-invalid={Boolean(stuFieldErrors.batchId)}
+                          className={`w-full rounded-lg border bg-white px-3 py-2 disabled:bg-slate-50 disabled:text-slate-400 ${stuFieldErrors.batchId
+                            ? 'border-red-400 bg-red-50/40'
+                            : !newStuBatchId
+                              ? 'border-slate-300 text-slate-400'
+                              : 'border-slate-300 text-slate-900'
+                            }`}
+                        >
+                          {!newStuBranchId || !newStuEntryType ? (
+                            <option value="">Select branch &amp; admission type first</option>
+                          ) : regBatches.length === 0 ? (
+                            <option value="">No batch configured for {regBranch?.code} / {regSem?.label}</option>
+                          ) : (
+                            <>
+                              <option value="">Select batch...</option>
+                              {regBatches.map((bt) => (
+                                <option key={bt.id} value={bt.id} className="text-slate-900">{bt.name}</option>
+                              ))}
+                            </>
+                          )}
+                        </select>
+                        {stuFieldErrors.batchId && <p className="text-[11px] font-medium text-red-600">{stuFieldErrors.batchId}</p>}
+                        {newStuBranchId && newStuEntryType && regBatches.length === 0 && !stuFieldErrors.batchId && (
+                          <p className="text-[11px] font-medium text-amber-700">
+                            Create a batch for {regBranch?.code} ({regSem?.label}) under Academic Configuration first.
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <label htmlFor="stu-roll" className="block font-semibold text-slate-600">
+                            Roll Number <span className="text-red-500">*</span>
+                          </label>
+                          {suggestedRoll && (
                             <button
                               type="button"
                               onClick={() => {
-                                setInspectStudentId(s.id);
-                                setLifecycleNextStatus(s.status === 'Active' ? 'Passed Out' : 'Active');
-                                setEditStuName(s.name);
-                                setEditStuEmail(s.institutionalEmail);
-                                setEditStuMobile(s.mobile);
-                                setEditStuGuardian(s.guardianName ?? '');
-                                setEditStuBranchId(s.branchId);
-                                setEditStuSemId(s.semesterId);
-                                setEditStuBatchId(s.batchId);
-                                setInspectStatusHistory([]);
-                                void apiRequest<{ statusHistory?: Array<{ id: string; previousStatus: string; newStatus: string; effectiveDate?: string; reason: string; changedBy: string; changedAt: string }> }>(`/students/${s.id}`)
-                                  .then((detail) => {
-                                    setInspectStatusHistory(
-                                      (detail.statusHistory ?? []).map((sh) => ({
-                                        id: sh.id,
-                                        previousStatus: toUiStatus(sh.previousStatus) as StudentLifecycleStatus,
-                                        newStatus: toUiStatus(sh.newStatus) as StudentLifecycleStatus,
-                                        effectiveDate: sh.effectiveDate ?? '',
-                                        reason: sh.reason,
-                                        changedBy: sh.changedBy,
-                                        changedAt: String(sh.changedAt).slice(0, 10),
-                                      })),
-                                    );
-                                  })
-                                  .catch(() => {});
+                                setNewStuRollNo(suggestedRoll);
+                                clearStudentFieldError('rollNumber');
                               }}
-                              className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-[#0052CC] hover:bg-blue-50"
+                              className="rounded border border-blue-200 bg-blue-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#0052CC] hover:bg-blue-100"
                             >
-                              Inspect / Modify
+                              Suggest: {suggestedRoll}
                             </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                </tbody>
-              </TableWrap>
-              <div className="mt-3 flex items-center justify-between text-xs text-slate-600">
-                <span>
-                  Showing page {stuPage} · Loaded {state.students.length} of {Math.max(stuTotal, state.students.length)} total student(s)
-                </span>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    disabled={stuPage <= 1}
-                    onClick={() => setStuPage((p) => Math.max(1, p - 1))}
-                    className="rounded border border-slate-300 px-2.5 py-1 font-semibold hover:bg-slate-50 disabled:opacity-40"
-                  >
-                    Previous
-                  </button>
-                  <button
-                    type="button"
-                    disabled={stuPage * 200 >= stuTotal}
-                    onClick={() => setStuPage((p) => p + 1)}
-                    className="rounded border border-slate-300 px-2.5 py-1 font-semibold hover:bg-slate-50 disabled:opacity-40"
-                  >
-                    Next
-                  </button>
-                </div>
-              </div>
-            </Card>
-          )}
+                          )}
+                        </div>
+                        <input
+                          id="stu-roll"
+                          value={newStuRollNo}
+                          onChange={(e) => {
+                            setNewStuRollNo(e.target.value);
+                            clearStudentFieldError('rollNumber');
+                          }}
+                          onBlur={() => {
+                            const c = runStudentFieldCheck();
+                            if (c.errors.rollNumber) setStuFieldErrors((p) => ({ ...p, rollNumber: c.errors.rollNumber }));
+                          }}
+                          placeholder={suggestedRoll || 'e.g. 26CSE005'}
+                          aria-invalid={Boolean(stuFieldErrors.rollNumber)}
+                          className={`w-full rounded-lg border px-3 py-2 font-mono uppercase ${stuFieldErrors.rollNumber ? 'border-red-400 bg-red-50/40' : 'border-slate-300'
+                            }`}
+                        />
+                        {stuFieldErrors.rollNumber && <p className="text-[11px] font-medium text-red-600">{stuFieldErrors.rollNumber}</p>}
+                      </div>
 
-          {stuView === 'register' && (
-            <Card title="Single Student Registration & Account Provisioning" topAccent="blue" subtitle="Enter student Roll Number and details to create academic enrolment and provision Student login.">
-              <form onSubmit={handleRegisterStudent} className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Roll Number *</label>
-                  <input required value={newStuRollNo} onChange={(e) => setNewStuRollNo(e.target.value)} placeholder="e.g. 26CSE005" className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono" />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Full Name *</label>
-                  <input required value={newStuName} onChange={(e) => setNewStuName(e.target.value)} placeholder="e.g. Kavya Nair" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Institutional Email *</label>
-                  <input required type="email" value={newStuEmail} onChange={(e) => setNewStuEmail(e.target.value)} placeholder="kavya.n@ashoka.edu" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Mobile Number *</label>
-                  <input required value={newStuMobile} onChange={(e) => setNewStuMobile(e.target.value)} placeholder="9876543219" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Date of Birth</label>
-                  <input type="date" value={newStuDob} onChange={(e) => setNewStuDob(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Gender</label>
-                  <select value={newStuGender} onChange={(e) => setNewStuGender(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
-                    <option>Male</option>
-                    <option>Female</option>
-                    <option>Other</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Admission No</label>
-                  <input value={newStuAdmissionNo} onChange={(e) => setNewStuAdmissionNo(e.target.value)} placeholder="ADM2026-099" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Guardian Name</label>
-                  <input value={newStuGuardian} onChange={(e) => setNewStuGuardian(e.target.value)} placeholder="Parent / Guardian" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Guardian Mobile</label>
-                  <input value={newStuGuardianMobile} onChange={(e) => setNewStuGuardianMobile(e.target.value)} placeholder="+91 98000 11223" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Previous Qualification</label>
-                  <input value={newStuPrevQual} onChange={(e) => setNewStuPrevQual(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Branch</label>
-                  <select value={newStuBranchId} onChange={(e) => setNewStuBranchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
-                    {state.branches.map((b) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Admission Type / Joining Semester</label>
-                  <select
-                    value={newStuEntryType}
-                    onChange={(e) => setNewStuEntryType(e.target.value as 'REGULAR' | 'LATERAL')}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
-                  >
-                    <option value="REGULAR">Semester 1 — Regular Entry</option>
-                    <option value="LATERAL">Semester 3 — B.Tech Lateral Entry</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Initial Login Password</label>
-                  <input
-                    type="password"
-                    minLength={6}
-                    value={newStuPassword}
-                    onChange={(e) => setNewStuPassword(e.target.value)}
-                    placeholder={`Default: ${DEFAULT_INITIAL_PASSWORD}`}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
-                  />
-                </div>
-                <div className="flex items-end">
-                  <button type="submit" className="w-full rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
-                    Register, Enrol & Provision Login
-                  </button>
-                </div>
-              </form>
-            </Card>
-          )}
+                      <div className="space-y-1">
+                        <label htmlFor="stu-adm" className="block font-semibold text-slate-600">
+                          Admission No <span className="font-normal text-slate-400">(Optional)</span>
+                        </label>
+                        <input
+                          id="stu-adm"
+                          value={newStuAdmissionNo}
+                          onChange={(e) => {
+                            setNewStuAdmissionNo(e.target.value);
+                            clearStudentFieldError('admissionNumber');
+                          }}
+                          onBlur={() => {
+                            const c = runStudentFieldCheck();
+                            if (c.errors.admissionNumber) setStuFieldErrors((p) => ({ ...p, admissionNumber: c.errors.admissionNumber }));
+                          }}
+                          placeholder="e.g. ADM2026-099"
+                          aria-invalid={Boolean(stuFieldErrors.admissionNumber)}
+                          className={`w-full rounded-lg border px-3 py-2 ${stuFieldErrors.admissionNumber ? 'border-red-400 bg-red-50/40' : 'border-slate-300'
+                            }`}
+                        />
+                        {stuFieldErrors.admissionNumber && <p className="text-[11px] font-medium text-red-600">{stuFieldErrors.admissionNumber}</p>}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Section 2: Personal & Guardian Information */}
+                  <div className="space-y-3">
+                    <div className="border-b border-slate-200 pb-1.5">
+                      <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                        2. Personal &amp; Guardian Details
+                      </h4>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <label htmlFor="stu-name" className="block font-semibold text-slate-600">
+                          Full Name <span className="text-red-500">*</span>
+                        </label>
+                        <input
+                          id="stu-name"
+                          value={newStuName}
+                          onChange={(e) => {
+                            setNewStuName(e.target.value);
+                            clearStudentFieldError('name');
+                          }}
+                          onBlur={() => {
+                            const c = runStudentFieldCheck();
+                            if (c.errors.name) setStuFieldErrors((p) => ({ ...p, name: c.errors.name }));
+                          }}
+                          placeholder="e.g. Kavya Nair"
+                          aria-invalid={Boolean(stuFieldErrors.name)}
+                          className={`w-full rounded-lg border px-3 py-2 ${stuFieldErrors.name ? 'border-red-400 bg-red-50/40' : 'border-slate-300'
+                            }`}
+                        />
+                        {stuFieldErrors.name && <p className="text-[11px] font-medium text-red-600">{stuFieldErrors.name}</p>}
+                      </div>
+
+                      <div className="space-y-1">
+                        <label htmlFor="stu-email" className="block font-semibold text-slate-600">
+                          Institutional Email <span className="text-red-500">*</span>
+                        </label>
+                        <input
+                          id="stu-email"
+                          type="email"
+                          value={newStuEmail}
+                          onChange={(e) => {
+                            setNewStuEmail(e.target.value);
+                            clearStudentFieldError('institutionalEmail');
+                          }}
+                          onBlur={() => {
+                            const c = runStudentFieldCheck();
+                            if (c.errors.institutionalEmail) setStuFieldErrors((p) => ({ ...p, institutionalEmail: c.errors.institutionalEmail }));
+                          }}
+                          placeholder="kavya.n@ashoka.edu"
+                          aria-invalid={Boolean(stuFieldErrors.institutionalEmail)}
+                          className={`w-full rounded-lg border px-3 py-2 ${stuFieldErrors.institutionalEmail ? 'border-red-400 bg-red-50/40' : 'border-slate-300'
+                            }`}
+                        />
+                        {stuFieldErrors.institutionalEmail && <p className="text-[11px] font-medium text-red-600">{stuFieldErrors.institutionalEmail}</p>}
+                      </div>
+
+                      <div className="space-y-1">
+                        <label htmlFor="stu-mobile" className="block font-semibold text-slate-600">
+                          Mobile Number <span className="text-red-500">*</span>
+                        </label>
+                        <input
+                          id="stu-mobile"
+                          type="tel"
+                          value={newStuMobile}
+                          onChange={(e) => {
+                            setNewStuMobile(e.target.value);
+                            clearStudentFieldError('mobile');
+                          }}
+                          onBlur={() => {
+                            const c = runStudentFieldCheck();
+                            if (c.errors.mobile) setStuFieldErrors((p) => ({ ...p, mobile: c.errors.mobile }));
+                          }}
+                          placeholder="e.g. +91 98765 43219"
+                          aria-invalid={Boolean(stuFieldErrors.mobile)}
+                          className={`w-full rounded-lg border px-3 py-2 ${stuFieldErrors.mobile ? 'border-red-400 bg-red-50/40' : 'border-slate-300'
+                            }`}
+                        />
+                        {stuFieldErrors.mobile && <p className="text-[11px] font-medium text-red-600">{stuFieldErrors.mobile}</p>}
+                      </div>
+
+                      <div className="space-y-1">
+                        <label htmlFor="stu-dob" className="block font-semibold text-slate-600">
+                          Date of Birth <span className="font-normal text-slate-400">(14+ yrs)</span>
+                        </label>
+                        <input
+                          id="stu-dob"
+                          type="date"
+                          min="1950-01-01"
+                          max={maxStudentDob}
+                          value={newStuDob}
+                          onChange={(e) => {
+                            setNewStuDob(e.target.value);
+                            clearStudentFieldError('dateOfBirth');
+                          }}
+                          onBlur={() => {
+                            const c = runStudentFieldCheck();
+                            if (c.errors.dateOfBirth) setStuFieldErrors((p) => ({ ...p, dateOfBirth: c.errors.dateOfBirth }));
+                          }}
+                          aria-invalid={Boolean(stuFieldErrors.dateOfBirth)}
+                          className={`w-full rounded-lg border px-3 py-2 ${stuFieldErrors.dateOfBirth ? 'border-red-400 bg-red-50/40' : 'border-slate-300'
+                            }`}
+                        />
+                        {stuFieldErrors.dateOfBirth && <p className="text-[11px] font-medium text-red-600">{stuFieldErrors.dateOfBirth}</p>}
+                      </div>
+
+                      <div className="space-y-1">
+                        <label htmlFor="stu-gender" className="block font-semibold text-slate-600">
+                          Gender <span className="text-red-500">*</span>
+                        </label>
+                        <select
+                          id="stu-gender"
+                          value={newStuGender}
+                          onChange={(e) => {
+                            setNewStuGender(e.target.value);
+                            clearStudentFieldError('gender');
+                          }}
+                          onBlur={() => {
+                            const c = runStudentFieldCheck();
+                            if (c.errors.gender) setStuFieldErrors((p) => ({ ...p, gender: c.errors.gender }));
+                          }}
+                          aria-invalid={Boolean(stuFieldErrors.gender)}
+                          className={`w-full rounded-lg border bg-white px-3 py-2 ${stuFieldErrors.gender
+                            ? 'border-red-400 bg-red-50/40'
+                            : !newStuGender
+                              ? 'border-slate-300 text-slate-400'
+                              : 'border-slate-300 text-slate-900'
+                            }`}
+                        >
+                          <option value="">Select gender...</option>
+                          <option value="Male" className="text-slate-900">Male</option>
+                          <option value="Female" className="text-slate-900">Female</option>
+                          <option value="Other" className="text-slate-900">Other</option>
+                        </select>
+                        {stuFieldErrors.gender && <p className="text-[11px] font-medium text-red-600">{stuFieldErrors.gender}</p>}
+                      </div>
+
+                      <div className="space-y-1">
+                        <label htmlFor="stu-prev-qual" className="block font-semibold text-slate-600">Previous Qualification</label>
+                        <input
+                          id="stu-prev-qual"
+                          value={newStuPrevQual}
+                          onChange={(e) => setNewStuPrevQual(e.target.value)}
+                          maxLength={120}
+                          placeholder="e.g. Class XII (CBSE)"
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label htmlFor="stu-guardian" className="block font-semibold text-slate-600">Guardian Name</label>
+                        <input
+                          id="stu-guardian"
+                          value={newStuGuardian}
+                          onChange={(e) => {
+                            setNewStuGuardian(e.target.value);
+                            clearStudentFieldError('guardianName');
+                          }}
+                          onBlur={() => {
+                            const c = runStudentFieldCheck();
+                            if (c.errors.guardianName) setStuFieldErrors((p) => ({ ...p, guardianName: c.errors.guardianName }));
+                          }}
+                          placeholder="Parent / Guardian full name"
+                          aria-invalid={Boolean(stuFieldErrors.guardianName)}
+                          className={`w-full rounded-lg border px-3 py-2 ${stuFieldErrors.guardianName ? 'border-red-400 bg-red-50/40' : 'border-slate-300'
+                            }`}
+                        />
+                        {stuFieldErrors.guardianName && <p className="text-[11px] font-medium text-red-600">{stuFieldErrors.guardianName}</p>}
+                      </div>
+
+                      <div className="space-y-1">
+                        <label htmlFor="stu-guardian-mobile" className="block font-semibold text-slate-600">Guardian Mobile</label>
+                        <input
+                          id="stu-guardian-mobile"
+                          type="tel"
+                          value={newStuGuardianMobile}
+                          onChange={(e) => {
+                            setNewStuGuardianMobile(e.target.value);
+                            clearStudentFieldError('guardianMobile');
+                          }}
+                          onBlur={() => {
+                            const c = runStudentFieldCheck();
+                            if (c.errors.guardianMobile) setStuFieldErrors((p) => ({ ...p, guardianMobile: c.errors.guardianMobile }));
+                          }}
+                          placeholder="+91 98000 11223"
+                          aria-invalid={Boolean(stuFieldErrors.guardianMobile)}
+                          className={`w-full rounded-lg border px-3 py-2 ${stuFieldErrors.guardianMobile ? 'border-red-400 bg-red-50/40' : 'border-slate-300'
+                            }`}
+                        />
+                        {stuFieldErrors.guardianMobile && <p className="text-[11px] font-medium text-red-600">{stuFieldErrors.guardianMobile}</p>}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Section 3: Portal Security & Submission */}
+                  <div className="space-y-3">
+                    <div className="border-b border-slate-200 pb-1.5">
+                      <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                        3. Portal Login &amp; Enrolment Summary
+                      </h4>
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 items-start">
+                      <div className="space-y-1">
+                        <label htmlFor="stu-pwd" className="block font-semibold text-slate-600">
+                          Initial Login Password <span className="font-normal text-slate-400">(Optional)</span>
+                        </label>
+                        <div className="relative">
+                          <input
+                            id="stu-pwd"
+                            type={showNewStuPwd ? 'text' : 'password'}
+                            value={newStuPassword}
+                            onChange={(e) => {
+                              setNewStuPassword(e.target.value);
+                              clearStudentFieldError('password');
+                            }}
+                            onBlur={() => {
+                              const c = runStudentFieldCheck();
+                              if (c.errors.password) setStuFieldErrors((p) => ({ ...p, password: c.errors.password }));
+                            }}
+                            placeholder={`Default: ${DEFAULT_INITIAL_PASSWORD}`}
+                            aria-invalid={Boolean(stuFieldErrors.password)}
+                            className={`w-full rounded-lg border px-3 py-2 pr-9 ${stuFieldErrors.password ? 'border-red-400 bg-red-50/40' : 'border-slate-300'
+                              }`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowNewStuPwd((v) => !v)}
+                            aria-label={showNewStuPwd ? 'Hide password' : 'Show password'}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                          >
+                            {showNewStuPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                          </button>
+                        </div>
+                        {stuFieldErrors.password ? (
+                          <p className="text-[11px] font-medium text-red-600">{stuFieldErrors.password}</p>
+                        ) : (
+                          <p className="text-[11px] text-slate-500">
+                            Leave blank to assign default <span className="font-mono font-semibold">{DEFAULT_INITIAL_PASSWORD}</span> (forces reset on first sign-in).
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="lg:col-span-2 rounded-lg border border-blue-200 bg-blue-50/60 px-3.5 py-2.5 space-y-1 text-[11px] text-slate-700">
+                        <p className="font-semibold text-[#0052CC]">Auto-Enrolment Placement Preview</p>
+                        <p>
+                          Course: <strong>{regCourse?.name ?? '—'}</strong> · Department: <strong>{regDept?.name ?? '—'}</strong>
+                        </p>
+                        <p>
+                          Semester: <strong>{regSem?.label ?? '—'}</strong> · Batch: <strong>{selectedRegBatch?.name ?? '—'}</strong> · Core subjects are automatically enrolled on creation.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          resetNewStudentForm();
+                          setStuView('directory');
+                        }}
+                        className="rounded-lg border border-slate-300 bg-white px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={resetNewStudentForm}
+                        className="rounded-lg border border-slate-300 bg-white px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Reset Form
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={stuRegisterSubmitting}
+                        className="rounded-lg bg-[#0061F2] px-5 py-2 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50"
+                      >
+                        {stuRegisterSubmitting ? 'Registering...' : 'Register, Enrol & Provision Login'}
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </Card>
+            );
+          })()}
 
           {stuView === 'bulk' && (() => {
             const evaluated = stuBulkPreview ? evaluateStagedStudentRows(stuBulkPreview.rows) : null;
+            const branchCodeHint = state.branches[0]?.code ?? 'CSE';
             const updateStagedCell = (rowNum: number, field: keyof StagedBulkRow, val: string) => {
               setStuBulkPreview((prev) =>
                 prev
                   ? {
-                      ...prev,
-                      rows: prev.rows.map((r) => (r.rowNumber === rowNum ? { ...r, [field]: val } : r)),
-                    }
+                    ...prev,
+                    rows: prev.rows.map((r) => (r.rowNumber === rowNum ? { ...r, [field]: val } : r)),
+                  }
                   : null
               );
             };
             return (
-            <div className="space-y-6">
-              <Card
-                title="Bulk Student Upload (.csv / .xlsx) & Approval Staging"
-                topAccent="amber"
-                subtitle="Upload a CSV or Excel (.xlsx) file to automatically stage rows into an editable review table, modify any fields if needed, and approve to create students & login credentials."
-                action={
-                  <button
-                    type="button"
-                    onClick={() =>
-                      downloadCsv(
-                        'student_import_template.csv',
-                        ['Roll Number', 'Full Name', 'Email', 'Mobile', 'Admission No', 'Branch Code', 'Semester', 'Gender'],
-                        [
-                          ['26CSE201', 'Student A', 'student.a@ashoka.edu', '9876543210', 'ADM2026-201', 'CSE', '1', 'Male'],
-                          ['26CSE301', 'Student B (Lateral)', 'student.b@ashoka.edu', '9876543211', 'LAT2026-301', 'CSE', '3', 'Female'],
-                        ]
-                      )
-                    }
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
-                  >
-                    <Download className="h-3.5 w-3.5" /> Download Template
-                  </button>
-                }
-              >
-                <div className="space-y-3 text-xs">
-                  <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-[#0061F2] bg-blue-50/50 p-3">
-                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#0061F2] px-3.5 py-2 font-semibold text-white hover:bg-[#0052CC]">
-                      Upload Student CSV / XLSX File
-                      <input type="file" accept=".csv,.xlsx" onChange={handleUploadBulkStudentFile} className="hidden" />
-                    </label>
-                    <span className="text-slate-600">
-                      Automatically populates the approval table below. All approved students receive initial password <span className="font-mono font-semibold">{DEFAULT_INITIAL_PASSWORD}</span>.
-                    </span>
-                  </div>
-                  <textarea rows={4} value={stuCsvText} onChange={(e) => setStuCsvText(e.target.value)} className="w-full rounded-lg border border-slate-300 p-2.5 font-mono text-xs" />
-                  <div className="flex flex-wrap gap-2">
-                    <button type="button" onClick={handlePreviewBulkStudentCsv} className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-semibold hover:bg-slate-50">
-                      Load Text into Approval Table
+              <div className="space-y-6">
+                <Card
+                  title="Bulk Student Upload (.csv / .xlsx) & Approval Staging"
+                  topAccent="amber"
+                  subtitle="Upload a CSV or Excel (.xlsx) file to automatically stage rows into an editable review table, modify any fields if needed, and approve to create students & login credentials."
+                  action={
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadCsv(
+                          'student_import_template.csv',
+                          ['Roll Number', 'Full Name', 'Email', 'Mobile', 'Admission No', 'Branch Code', 'Semester', 'Gender'],
+                          []
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
+                    >
+                      <Download className="h-3.5 w-3.5" /> Download CSV Template
                     </button>
-                    {stuBulkPreview && evaluated && evaluated.validRows.length > 0 && (
-                      <button type="button" onClick={handleConfirmBulkStudentImport} className="rounded-lg bg-emerald-600 px-3.5 py-2 font-semibold text-white hover:bg-emerald-700">
-                        Approve & Create Credentials ({evaluated.validRows.length} Valid / {evaluated.errors.length} Issues)
+                  }
+                >
+                  <div className="space-y-3 text-xs">
+                    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-1 text-slate-600">
+                      <p>
+                        Columns: <strong>Roll Number, Full Name, Email, Mobile, Admission No (optional), Branch Code ({state.branches.map((b) => b.code).join(' / ') || branchCodeHint}), Semester (1, 3, ...), Gender (Male/Female/Other)</strong>
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        Example row: <code className="font-mono text-slate-700">26CSE201,Ishaan Kapur,ishaan.k@ashoka.edu,+91 98765 01122,ADM2026-201,{branchCodeHint},1,Male</code>
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-[#0061F2] bg-blue-50/50 p-3">
+                      <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#0061F2] px-3.5 py-2 font-semibold text-white hover:bg-[#0052CC]">
+                        Upload Student CSV / XLSX File
+                        <input type="file" accept=".csv,.xlsx" onChange={handleUploadBulkStudentFile} className="hidden" />
+                      </label>
+                      <span className="text-slate-600">
+                        Automatically populates the approval table below. All approved students receive initial password <span className="font-mono font-semibold">{DEFAULT_INITIAL_PASSWORD}</span>.
+                      </span>
+                    </div>
+                    <textarea
+                      rows={4}
+                      value={stuCsvText}
+                      onChange={(e) => setStuCsvText(e.target.value)}
+                      placeholder={`Roll Number,Full Name,Email,Mobile,Admission No,Branch Code,Semester,Gender\n26CSE201,Ishaan Kapur,ishaan.k@ashoka.edu,+91 98765 01122,ADM2026-201,${branchCodeHint},1,Male`}
+                      className="w-full rounded-lg border border-slate-300 p-2.5 font-mono text-xs"
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" onClick={handlePreviewBulkStudentCsv} className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-semibold hover:bg-slate-50">
+                        Preview &amp; Validate Rows
                       </button>
+                      {stuBulkPreview && evaluated && evaluated.validRows.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={stuBulkSubmitting}
+                          onClick={handleConfirmBulkStudentImport}
+                          className="rounded-lg bg-emerald-600 px-3.5 py-2 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                        >
+                          {stuBulkSubmitting
+                            ? 'Importing...'
+                            : `Approve & Create Credentials (${evaluated.validRows.length} Valid${evaluated.errors.length > 0 ? ` / ${new Set(evaluated.errors.map((e) => e.rowNumber)).size} Invalid` : ''})`}
+                        </button>
+                      )}
+                      {stuBulkPreview && (
+                        <button type="button" onClick={() => { setStuBulkPreview(null); setStuBulkUploadError(null); setStuBulkServerErrors([]); }} className="rounded-lg border border-slate-300 px-3 py-2 font-semibold text-slate-600 hover:bg-slate-50">
+                          Discard Batch
+                        </button>
+                      )}
+                      {stuBulkPreview && evaluated && evaluated.errors.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            downloadCsv(
+                              'failed_rows_report.csv',
+                              ['Row', 'Field', 'Error', 'Name', 'Email'],
+                              evaluated.errors.map((err) => [err.rowNumber, err.field, err.message, err.name ?? '', err.email ?? ''])
+                            )
+                          }
+                          className="rounded-lg bg-rose-50 px-3 py-2 font-semibold text-rose-700 hover:bg-rose-100"
+                        >
+                          Download Error Report ({evaluated.errors.length})
+                        </button>
+                      )}
+                    </div>
+
+                    {stuBulkUploadError && (
+                      <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+                        <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                        <span>{stuBulkUploadError}</span>
+                      </div>
                     )}
-                    {stuBulkPreview && (
-                      <button type="button" onClick={() => setStuBulkPreview(null)} className="rounded-lg border border-slate-300 px-3 py-2 font-semibold text-slate-600 hover:bg-slate-50">
-                        Discard Batch
-                      </button>
+
+                    {stuBulkServerErrors.length > 0 && (
+                      <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
+                        <p className="font-semibold">Server rejected {stuBulkServerErrors.length} row(s):</p>
+                        <ul className="list-disc pl-5 space-y-0.5">
+                          {stuBulkServerErrors.map((er, idx) => (
+                            <li key={`${er.rowNumber}-${idx}`}>
+                              Row {er.rowNumber}: {er.message}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
                     )}
-                    {stuBulkPreview && evaluated && evaluated.errors.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          downloadCsv(
-                            'failed_rows_report.csv',
-                            ['Row', 'Field', 'Error', 'Name', 'Email'],
-                            evaluated.errors.map((err) => [err.rowNumber, err.field, err.message, err.name ?? '', err.email ?? ''])
-                          )
-                        }
-                        className="rounded-lg bg-rose-50 px-3 py-2 font-semibold text-rose-700 hover:bg-rose-100"
-                      >
-                        Download Error Report
-                      </button>
+
+                    {stuBulkPreview && evaluated && (
+                      <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="font-semibold text-slate-800">
+                            Staged Batch Review Table — {stuBulkPreview.fileName} (Edit any cell directly before Admin approval)
+                          </p>
+                          <div className="flex gap-2">
+                            <Badge tone="green">Valid: {evaluated.validRows.length}</Badge>
+                            {evaluated.errors.length > 0 && (
+                              <Badge tone="red">Invalid Rows: {new Set(evaluated.errors.map((e) => e.rowNumber)).size}</Badge>
+                            )}
+                          </div>
+                        </div>
+                        {evaluated.errors.length > 0 && (
+                          <div className="rounded-lg border border-red-200 bg-red-50/70 px-3 py-2 text-[11px] text-red-700">
+                            {evaluated.validRows.length > 0
+                              ? `Only the ${evaluated.validRows.length} valid row(s) will be imported unless you fix or remove the highlighted invalid row(s) below.`
+                              : 'All rows currently have validation errors. Fix the highlighted cells or remove invalid rows to continue.'}
+                          </div>
+                        )}
+                        <TableWrap>
+                          <thead className="bg-white text-[11px] uppercase text-slate-500">
+                            <tr>
+                              <th className="px-2.5 py-2">#</th>
+                              <th className="px-2.5 py-2">Roll No *</th>
+                              <th className="px-2.5 py-2">Full Name</th>
+                              <th className="px-2.5 py-2">Email</th>
+                              <th className="px-2.5 py-2">Mobile</th>
+                              <th className="px-2.5 py-2">Adm No</th>
+                              <th className="px-2.5 py-2">Branch</th>
+                              <th className="px-2.5 py-2">Sem</th>
+                              <th className="px-2.5 py-2">Gender</th>
+                              <th className="px-2.5 py-2">Validation Status</th>
+                              <th className="px-2.5 py-2 text-right">Remove</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 bg-white text-xs">
+                            {stuBulkPreview.rows.map((r) => {
+                              const status = evaluated.rowStatus.get(r.rowNumber);
+                              const ce = status?.cellErrors ?? {};
+                              const cellCls = (err?: string, w = 'w-32') =>
+                                `${w} rounded border px-2 py-1 text-xs ${err ? 'border-red-400 bg-red-50/50 text-red-900' : 'border-slate-200'
+                                }`;
+                              return (
+                                <tr key={r.rowNumber} className={status?.valid ? '' : 'bg-rose-50/30'}>
+                                  <td className="px-2.5 py-1.5 font-mono text-slate-500">{r.rowNumber}</td>
+                                  <td className="px-1.5 py-1.5"><input title={ce.rollNumber} value={r.rollNumber} onChange={(e) => updateStagedCell(r.rowNumber, 'rollNumber', e.target.value)} placeholder="Required" className={cellCls(ce.rollNumber, 'w-24 font-mono uppercase')} /></td>
+                                  <td className="px-1.5 py-1.5"><input title={ce.name} value={r.name} onChange={(e) => updateStagedCell(r.rowNumber, 'name', e.target.value)} className={cellCls(ce.name, 'w-32')} /></td>
+                                  <td className="px-1.5 py-1.5"><input title={ce.email} value={r.email} onChange={(e) => updateStagedCell(r.rowNumber, 'email', e.target.value)} className={cellCls(ce.email, 'w-40')} /></td>
+                                  <td className="px-1.5 py-1.5"><input title={ce.mobile} value={r.mobile} onChange={(e) => updateStagedCell(r.rowNumber, 'mobile', e.target.value)} className={cellCls(ce.mobile, 'w-28')} /></td>
+                                  <td className="px-1.5 py-1.5"><input title={ce.admissionNumber} value={r.admissionNumber} onChange={(e) => updateStagedCell(r.rowNumber, 'admissionNumber', e.target.value)} className={cellCls(ce.admissionNumber, 'w-24')} /></td>
+                                  <td className="px-1.5 py-1.5">
+                                    <select title={ce.branchCode} value={r.branchCode} onChange={(e) => updateStagedCell(r.rowNumber, 'branchCode', e.target.value)} className={cellCls(ce.branchCode, 'w-24 bg-white')}>
+                                      {!state.branches.some((b) => b.code.toUpperCase() === r.branchCode.trim().toUpperCase()) && (
+                                        <option value={r.branchCode}>{r.branchCode || 'Select...'}</option>
+                                      )}
+                                      {state.branches.map((b) => <option key={b.id} value={b.code}>{b.code}</option>)}
+                                    </select>
+                                  </td>
+                                  <td className="px-1.5 py-1.5">
+                                    <select title={ce.semesterNumber} value={r.semesterNumber} onChange={(e) => updateStagedCell(r.rowNumber, 'semesterNumber', e.target.value)} className={cellCls(ce.semesterNumber, 'w-28 bg-white')}>
+                                      {!state.semesters.some((s) => String(s.number) === r.semesterNumber.trim()) && (
+                                        <option value={r.semesterNumber}>{r.semesterNumber || 'Select...'}</option>
+                                      )}
+                                      <option value="1">Sem 1 (Regular)</option>
+                                      <option value="3">Sem 3 (Lateral)</option>
+                                      {state.semesters.filter((s) => s.number !== 1 && s.number !== 3).map((s) => (
+                                        <option key={s.id} value={String(s.number)}>Sem {s.number}</option>
+                                      ))}
+                                    </select>
+                                  </td>
+                                  <td className="px-1.5 py-1.5">
+                                    <select title={ce.gender} value={r.gender} onChange={(e) => updateStagedCell(r.rowNumber, 'gender', e.target.value)} className={cellCls(ce.gender, 'w-24 bg-white')}>
+                                      {!['Male', 'Female', 'Other'].includes(r.gender) && (
+                                        <option value={r.gender}>{r.gender || 'Select...'}</option>
+                                      )}
+                                      <option value="Male">Male</option>
+                                      <option value="Female">Female</option>
+                                      <option value="Other">Other</option>
+                                    </select>
+                                  </td>
+                                  <td className="px-2.5 py-1.5 max-w-xs">
+                                    {status?.valid ? (
+                                      <Badge tone="green">Ready</Badge>
+                                    ) : (
+                                      <div className="space-y-0.5 text-[11px] font-medium text-red-700">
+                                        {Object.values(ce).map((msg, idx) => (
+                                          <p key={idx}>• {msg}</p>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="px-2.5 py-1.5 text-right">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setStuBulkPreview((prev) =>
+                                          prev ? { ...prev, rows: prev.rows.filter((x) => x.rowNumber !== r.rowNumber) } : null
+                                        )
+                                      }
+                                      className="text-rose-600 hover:underline font-semibold"
+                                    >
+                                      Remove
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </TableWrap>
+                      </div>
                     )}
                   </div>
+                </Card>
+              </div>
+            );
+          })()}
 
-                  {stuBulkPreview && evaluated && (
-                    <div className="mt-2">
-                      <p className="mb-2 font-semibold text-slate-800">
-                        Staged Batch Review Table — {stuBulkPreview.fileName} (Edit any cell directly before Admin approval)
-                      </p>
-                      <TableWrap>
-                        <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
-                          <tr>
-                            <th className="px-2.5 py-2">#</th>
-                            <th className="px-2.5 py-2">Roll No *</th>
-                            <th className="px-2.5 py-2">Full Name</th>
-                            <th className="px-2.5 py-2">Email</th>
-                            <th className="px-2.5 py-2">Mobile</th>
-                            <th className="px-2.5 py-2">Adm No</th>
-                            <th className="px-2.5 py-2">Branch</th>
-                            <th className="px-2.5 py-2">Sem</th>
-                            <th className="px-2.5 py-2">Gender</th>
-                            <th className="px-2.5 py-2">Status</th>
-                            <th className="px-2.5 py-2 text-right">Remove</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 text-xs">
-                          {stuBulkPreview.rows.map((r) => {
-                            const status = evaluated.rowStatus.get(r.rowNumber);
-                            return (
-                              <tr key={r.rowNumber} className={status?.valid ? '' : 'bg-rose-50/40'}>
-                                <td className="px-2.5 py-1.5 font-mono text-slate-500">{r.rowNumber}</td>
-                                <td className="px-1.5 py-1.5"><input value={r.rollNumber} onChange={(e) => updateStagedCell(r.rowNumber, 'rollNumber', e.target.value)} placeholder="Required" className="w-24 rounded border border-slate-200 px-2 py-1 font-mono" /></td>
-                                <td className="px-1.5 py-1.5"><input value={r.name} onChange={(e) => updateStagedCell(r.rowNumber, 'name', e.target.value)} className="w-32 rounded border border-slate-200 px-2 py-1" /></td>
-                                <td className="px-1.5 py-1.5"><input value={r.email} onChange={(e) => updateStagedCell(r.rowNumber, 'email', e.target.value)} className="w-40 rounded border border-slate-200 px-2 py-1" /></td>
-                                <td className="px-1.5 py-1.5"><input value={r.mobile} onChange={(e) => updateStagedCell(r.rowNumber, 'mobile', e.target.value)} className="w-28 rounded border border-slate-200 px-2 py-1" /></td>
-                                <td className="px-1.5 py-1.5"><input value={r.admissionNumber} onChange={(e) => updateStagedCell(r.rowNumber, 'admissionNumber', e.target.value)} className="w-24 rounded border border-slate-200 px-2 py-1" /></td>
-                                <td className="px-1.5 py-1.5">
-                                  <select value={r.branchCode} onChange={(e) => updateStagedCell(r.rowNumber, 'branchCode', e.target.value)} className="rounded border border-slate-200 bg-white px-1.5 py-1">
-                                    {state.branches.map((b) => <option key={b.id} value={b.code}>{b.code}</option>)}
-                                  </select>
-                                </td>
-                                <td className="px-1.5 py-1.5">
-                                  <select value={r.semesterNumber} onChange={(e) => updateStagedCell(r.rowNumber, 'semesterNumber', e.target.value)} className="rounded border border-slate-200 bg-white px-1.5 py-1">
-                                    <option value="1">Sem 1 (Regular)</option>
-                                    <option value="3">Sem 3 (Lateral)</option>
-                                    {state.semesters.filter((s) => s.number !== 1 && s.number !== 3).map((s) => (
-                                      <option key={s.id} value={String(s.number)}>Sem {s.number}</option>
-                                    ))}
-                                  </select>
-                                </td>
-                                <td className="px-1.5 py-1.5">
-                                  <select value={r.gender} onChange={(e) => updateStagedCell(r.rowNumber, 'gender', e.target.value)} className="rounded border border-slate-200 bg-white px-1.5 py-1">
-                                    <option value="Male">Male</option>
-                                    <option value="Female">Female</option>
-                                    <option value="Other">Other</option>
-                                  </select>
-                                </td>
-                                <td className="px-2.5 py-1.5">
-                                  {status?.valid ? <Badge tone="green">Ready</Badge> : <Badge tone="red">{status?.error}</Badge>}
-                                </td>
-                                <td className="px-2.5 py-1.5 text-right">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setStuBulkPreview((prev) =>
-                                        prev ? { ...prev, rows: prev.rows.filter((x) => x.rowNumber !== r.rowNumber) } : null
-                                      )
-                                    }
-                                    className="text-rose-600 hover:underline font-semibold"
-                                  >
-                                    Remove
-                                  </button>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </TableWrap>
+          {stuView === 'rollconfig' && (
+            <div className="space-y-4">
+              <Card title="Roll Number Pattern Configuration" topAccent="blue" subtitle="Single & Bulk registrations atomically reserve sequences from this rule.">
+                <form onSubmit={handleSaveRollNumberConfig} className="space-y-4 text-xs">
+                  {rollCfgError && (
+                    <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700 font-medium">
+                      {rollCfgError}
                     </div>
                   )}
-                </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Prefix</label>
+                      <input
+                        value={cfgPrefix}
+                        onChange={(e) => {
+                          setCfgPrefix(e.target.value);
+                          setRollCfgError(null);
+                        }}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Year Code</label>
+                      <input
+                        value={cfgYear}
+                        onChange={(e) => {
+                          setCfgYear(e.target.value);
+                          setRollCfgError(null);
+                        }}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Branch Code</label>
+                      <select
+                        value={cfgBranch}
+                        onChange={(e) => {
+                          const nextCode = e.target.value;
+                          setCfgBranch(nextCode);
+                          setRollCfgError(null);
+                          const existing = state.rollNumberConfigs.find(
+                            (rc) => rc.branchCode.toUpperCase() === nextCode.toUpperCase()
+                          );
+                          if (existing) {
+                            setCfgPrefix(existing.prefix);
+                            setCfgYear(existing.yearCode);
+                            setCfgSeqLen(existing.sequenceLength);
+                            setCfgNextSeq(existing.nextSequence);
+                            setCfgSuffix(existing.suffix ?? '');
+                          }
+                        }}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                      >
+                        {state.branches.map((b) => (
+                          <option key={b.id} value={b.code}>{b.code} — {b.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Seq Length (1–6)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={6}
+                        value={cfgSeqLen}
+                        onChange={(e) => {
+                          setCfgSeqLen(Number(e.target.value));
+                          setRollCfgError(null);
+                        }}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Next Sequence</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={cfgNextSeq}
+                        onChange={(e) => {
+                          setCfgNextSeq(Number(e.target.value));
+                          setRollCfgError(null);
+                        }}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Optional Suffix</label>
+                      <input
+                        value={cfgSuffix}
+                        onChange={(e) => {
+                          setCfgSuffix(e.target.value);
+                          setRollCfgError(null);
+                        }}
+                        placeholder="Optional"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50/70 px-4 py-3">
+                    <span>
+                      Live Roll Number Preview:{' '}
+                      <strong className="font-mono text-[#0052CC]">
+                        {(() => {
+                          try {
+                            return formatRollNumberFromConfig(
+                              {
+                                prefix: cfgPrefix.trim().toUpperCase(),
+                                yearCode: cfgYear.trim().toUpperCase(),
+                                branchCode: cfgBranch.trim().toUpperCase(),
+                                sequenceLength: Math.min(6, Math.max(1, Number(cfgSeqLen) || 1)),
+                                suffix: cfgSuffix.trim().toUpperCase() || undefined,
+                              },
+                              Math.max(1, Number(cfgNextSeq) || 1)
+                            );
+                          } catch (err) {
+                            return err instanceof Error ? err.message : 'Invalid format';
+                          }
+                        })()}
+                      </strong>
+                    </span>
+                    <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
+                      Save Roll Number Rule
+                    </button>
+                  </div>
+                </form>
               </Card>
 
-              <Card title="Bulk Import History" topAccent="cyan">
-                {(state.studentImportBatches ?? []).length === 0 ? (
-                  <EmptyState title="No bulk imports yet" description="Validated and confirmed import batches are logged here." />
+              <Card title="Configured Roll Number Rules" subtitle={`${state.rollNumberConfigs.length} active branch rule(s)`}>
+                {state.rollNumberConfigs.length === 0 ? (
+                  <EmptyState title="No roll number rules configured" description="Create a branch rule above before registering students." />
                 ) : (
                   <TableWrap>
                     <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                       <tr>
-                        <th className="px-4 py-2.5">Batch File</th>
-                        <th className="px-4 py-2.5">Uploaded By</th>
-                        <th className="px-4 py-2.5 text-right">Total</th>
-                        <th className="px-4 py-2.5 text-right">Imported</th>
-                        <th className="px-4 py-2.5 text-right">Failed</th>
+                        <th className="px-4 py-2.5">Branch</th>
+                        <th className="px-4 py-2.5">Prefix</th>
+                        <th className="px-4 py-2.5">Year</th>
+                        <th className="px-4 py-2.5">Seq Len</th>
+                        <th className="px-4 py-2.5">Next Seq</th>
+                        <th className="px-4 py-2.5">Next Roll Preview</th>
+                        <th className="px-4 py-2.5 text-right">Action</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-xs">
-                      {(state.studentImportBatches ?? []).map((b) => (
-                        <tr key={b.id}>
-                          <td className="px-4 py-2.5 font-mono">{b.fileName}</td>
-                          <td className="px-4 py-2.5">{b.uploadedBy} ({b.uploadedAt})</td>
-                          <td className="px-4 py-2.5 text-right">{b.totalRows}</td>
-                          <td className="px-4 py-2.5 text-right font-semibold text-emerald-700">{b.importedCount}</td>
-                          <td className="px-4 py-2.5 text-right font-semibold text-rose-700">{b.failedCount}</td>
-                        </tr>
-                      ))}
+                      {state.rollNumberConfigs.map((rc) => {
+                        const brName = state.branches.find((b) => b.id === rc.branchId)?.name ?? rc.branchCode;
+                        return (
+                          <tr key={rc.id}>
+                            <td className="px-4 py-2.5 font-semibold text-slate-800">
+                              {rc.branchCode} <span className="font-normal text-slate-500">({brName})</span>
+                            </td>
+                            <td className="px-4 py-2.5 font-mono">{rc.prefix}</td>
+                            <td className="px-4 py-2.5 font-mono">{rc.yearCode}</td>
+                            <td className="px-4 py-2.5">{rc.sequenceLength}</td>
+                            <td className="px-4 py-2.5 font-mono font-semibold">{rc.nextSequence}</td>
+                            <td className="px-4 py-2.5 font-mono text-[#0052CC] font-semibold">
+                              {formatRollNumberFromConfig(
+                                { prefix: rc.prefix, yearCode: rc.yearCode, branchCode: rc.branchCode, sequenceLength: rc.sequenceLength, suffix: rc.suffix },
+                                rc.nextSequence
+                              )}
+                            </td>
+                            <td className="px-4 py-2.5 text-right">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCfgPrefix(rc.prefix);
+                                  setCfgYear(rc.yearCode);
+                                  setCfgBranch(rc.branchCode);
+                                  setCfgSeqLen(rc.sequenceLength);
+                                  setCfgNextSeq(rc.nextSequence);
+                                  setCfgSuffix(rc.suffix ?? '');
+                                  setRollCfgError(null);
+                                }}
+                                className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                              >
+                                Edit Rule
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </TableWrap>
                 )}
               </Card>
             </div>
+          )}
+
+          {stuView === 'enrolments' && (() => {
+            const selectedEnrolStu = state.students.find((s) => s.id === enrolStuId);
+            const matchingEnrolBatches = selectedEnrolStu
+              ? state.batches.filter(
+                  (b) => b.branchId === selectedEnrolStu.branchId && b.semesterId === enrolSemId
+                )
+              : [];
+            const activeBatchId = matchingEnrolBatches.some((b) => b.id === enrolBatchId)
+              ? enrolBatchId
+              : (matchingEnrolBatches[0]?.id ?? '');
+            const currentBranchCode = state.branches.find((b) => b.id === selectedEnrolStu?.branchId)?.code ?? '-';
+            const currentSemLabel = state.semesters.find((s) => s.id === selectedEnrolStu?.semesterId)?.label ?? '-';
+            const currentBatchName = state.batches.find((b) => b.id === selectedEnrolStu?.batchId)?.name ?? '-';
+            const isSamePlacement =
+              Boolean(selectedEnrolStu) &&
+              selectedEnrolStu?.semesterId === enrolSemId &&
+              selectedEnrolStu?.batchId === activeBatchId;
+
+            return (
+              <Card title="Academic Enrolment & Semester Progression" topAccent="green" subtitle="Maintains one academic-year enrolment per student while recording semester transitions and subject mappings.">
+                <div className="space-y-3 text-xs">
+                  {enrolError && (
+                    <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700 font-medium">
+                      {enrolError}
+                    </div>
+                  )}
+                  {selectedEnrolStu && (
+                    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+                      <span>Current Placement: <strong className="text-slate-900">{currentBranchCode}</strong> · <strong>{currentSemLabel}</strong> · <strong>{currentBatchName}</strong></span>
+                      <Badge tone={selectedEnrolStu.status === 'Active' ? 'green' : selectedEnrolStu.status === 'Passed Out' ? 'blue' : 'red'}>
+                        {selectedEnrolStu.status}
+                      </Badge>
+                      {selectedEnrolStu.status !== 'Active' && (
+                        <span className="text-rose-700 font-semibold">Progression blocked until reactivated.</span>
+                      )}
+                    </div>
+                  )}
+                  <form onSubmit={handleEnrolOrProgressStudent} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                    <select
+                      value={enrolStuId}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        const nextStu = state.students.find((s) => s.id === nextId);
+                        const nextSem = nextStu?.semesterId || enrolSemId;
+                        const firstMatch = nextStu
+                          ? state.batches.find((b) => b.branchId === nextStu.branchId && b.semesterId === nextSem)?.id ?? ''
+                          : '';
+                        setEnrolStuId(nextId);
+                        setEnrolSemId(nextSem);
+                        setEnrolBatchId(firstMatch);
+                        setEnrolError(null);
+                      }}
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-2"
+                    >
+                      {state.students.map((s) => (
+                        <option key={s.id} value={s.id}>{s.rollNumber} — {s.name} ({s.status})</option>
+                      ))}
+                    </select>
+                    <select
+                      value={enrolSemId}
+                      onChange={(e) => {
+                        const nextSem = e.target.value;
+                        const firstMatch = selectedEnrolStu
+                          ? state.batches.find((b) => b.branchId === selectedEnrolStu.branchId && b.semesterId === nextSem)?.id ?? ''
+                          : '';
+                        setEnrolSemId(nextSem);
+                        setEnrolBatchId(firstMatch);
+                        setEnrolError(null);
+                      }}
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-2"
+                    >
+                      {state.semesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                    </select>
+                    <select
+                      value={activeBatchId}
+                      onChange={(e) => {
+                        setEnrolBatchId(e.target.value);
+                        setEnrolError(null);
+                      }}
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-2"
+                    >
+                      {matchingEnrolBatches.length === 0 ? (
+                        <option value="">No matching batch for {currentBranchCode}</option>
+                      ) : (
+                        matchingEnrolBatches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)
+                      )}
+                    </select>
+                    <button
+                      type="submit"
+                      disabled={!selectedEnrolStu || selectedEnrolStu.status !== 'Active' || matchingEnrolBatches.length === 0 || isSamePlacement}
+                      className="rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      Enrol / Progress Semester
+                    </button>
+                  </form>
+                  {selectedEnrolStu && matchingEnrolBatches.length === 0 && (
+                    <p className="text-[11px] text-amber-700 font-medium">
+                      No batch is configured for branch {currentBranchCode} in the selected semester. Create a matching batch under Academics first.
+                    </p>
+                  )}
+                  {isSamePlacement && selectedEnrolStu?.status === 'Active' && (
+                    <p className="text-[11px] text-slate-500">
+                      Student is already placed in this semester and batch. Choose a different target semester or batch to progress.
+                    </p>
+                  )}
+                </div>
+              </Card>
             );
           })()}
 
-          {stuView === 'rollconfig' && (
-            <Card title="Roll Number Pattern Configuration" topAccent="blue" subtitle="Single & Bulk registrations atomically reserve sequences from this rule.">
-              <form onSubmit={handleSaveRollNumberConfig} className="space-y-4 text-xs">
-                <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Prefix</label>
-                    <input value={cfgPrefix} onChange={(e) => setCfgPrefix(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Year Code</label>
-                    <input value={cfgYear} onChange={(e) => setCfgYear(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Branch Code</label>
-                    <input value={cfgBranch} onChange={(e) => setCfgBranch(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Seq Length</label>
-                    <input type="number" min={1} max={6} value={cfgSeqLen} onChange={(e) => setCfgSeqLen(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Next Sequence</label>
-                    <input type="number" min={1} value={cfgNextSeq} onChange={(e) => setCfgNextSeq(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Optional Suffix</label>
-                    <input value={cfgSuffix} onChange={(e) => setCfgSuffix(e.target.value)} placeholder="Optional" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50/70 px-4 py-3">
-                  <span>
-                    Live Roll Number Preview:{' '}
-                    <strong className="font-mono text-[#0052CC]">
-                      {(() => {
-                        try {
-                          return formatRollNumberFromConfig({ prefix: cfgPrefix, yearCode: cfgYear, branchCode: cfgBranch, sequenceLength: cfgSeqLen, suffix: cfgSuffix }, cfgNextSeq);
-                        } catch (err) {
-                          return err instanceof Error ? err.message : 'Invalid format';
-                        }
-                      })()}
-                    </strong>
-                  </span>
-                  <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
-                    Save Roll Number Rule
-                  </button>
-                </div>
-              </form>
-            </Card>
-          )}
+          {stuView === 'certificates' && (() => {
+            const CERT_TYPE_TITLES: Record<string, string> = {
+              Bonafide: 'Bonafide Student Certificate',
+              'Course Completion': 'Course Completion Certificate',
+              'Study & Conduct': 'Study & Conduct Certificate',
+              'Transfer & Conduct': 'Transfer & Conduct Certificate',
+              Merit: 'Certificate of Academic Merit',
+              Official: 'Official Institutional Certificate',
+            };
+            const stuSq = certStudentQuery.trim().toLowerCase();
+            const matchingCertStudents = state.students.filter((s) => {
+              if (!stuSq) return true;
+              return (
+                s.rollNumber.toLowerCase().includes(stuSq) ||
+                s.name.toLowerCase().includes(stuSq) ||
+                s.registrationNumber.toLowerCase().includes(stuSq)
+              );
+            });
+            const selectedCertStu =
+              state.students.find((s) => s.id === certStudentId) ?? matchingCertStudents[0];
+            const selectedCertCourse = state.courses.find((c) => c.id === selectedCertStu?.courseId);
+            const selectedCertBranch = state.branches.find((b) => b.id === selectedCertStu?.branchId);
+            const selectedCertYear = state.academicYears.find((y) => y.id === selectedCertStu?.academicYearId);
+            const selectedCertSem = state.semesters.find((sem) => sem.id === selectedCertStu?.semesterId);
 
-          {stuView === 'enrolments' && (
-            <Card title="Academic Enrolment & Semester Progression" topAccent="green" subtitle="Maintains one academic-year enrolment per student while recording semester transitions and subject mappings.">
-              <form onSubmit={handleEnrolOrProgressStudent} className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
-                <select value={enrolStuId} onChange={(e) => setEnrolStuId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
-                  {state.students.map((s) => (
-                    <option key={s.id} value={s.id}>{s.rollNumber} — {s.name} ({s.status})</option>
-                  ))}
-                </select>
-                <select value={enrolSemId} onChange={(e) => setEnrolSemId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
-                  {state.semesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                </select>
-                <select value={enrolBatchId} onChange={(e) => setEnrolBatchId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
-                  {state.batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                </select>
-                <button type="submit" className="rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-700">
-                  Enrol / Progress Semester
-                </button>
-              </form>
-            </Card>
-          )}
+            const cq = certSearch.trim().toLowerCase();
+            const visibleCerts = state.certificates.filter((c) => {
+              if (!cq) return true;
+              const stu = state.students.find((s) => s.id === c.studentId);
+              return (
+                c.certificateNo.toLowerCase().includes(cq) ||
+                c.title.toLowerCase().includes(cq) ||
+                c.type.toLowerCase().includes(cq) ||
+                c.fileName.toLowerCase().includes(cq) ||
+                (stu?.rollNumber.toLowerCase().includes(cq) ?? false) ||
+                (stu?.name.toLowerCase().includes(cq) ?? false)
+              );
+            });
+            return (
+              <div className="space-y-4">
+                <Card
+                  title="Certificate Issuance Studio"
+                  topAccent="cyan"
+                  subtitle="Configure an institutional template with live preview or attach a pre-signed document to a student's portal."
+                >
+                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+                    {/* Left Column: Structured Form */}
+                    <form onSubmit={handleIssueCertificate} className="xl:col-span-5 space-y-4 text-xs">
+                      {certError && (
+                        <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700 font-medium">
+                          {certError}
+                        </div>
+                      )}
 
-          {stuView === 'certificates' && (
-            <Card title="Issue Official Certificate (Template Generation or Upload)" topAccent="cyan">
-              <form onSubmit={handleIssueCertificate} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <select value={certStudentId} onChange={(e) => setCertStudentId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
-                  {state.students.map((s) => <option key={s.id} value={s.id}>{s.rollNumber} — {s.name} ({s.status})</option>)}
-                </select>
-                <select value={certMethod} onChange={(e) => setCertMethod(e.target.value as 'Template' | 'Uploaded')} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
-                  <option value="Template">Method B: Generate from Template</option>
-                  <option value="Uploaded">Method A: Upload Existing Certificate</option>
-                </select>
-                <input value={certTitle} onChange={(e) => setCertTitle(e.target.value)} placeholder="Certificate Title" className="rounded-lg border border-slate-300 px-3 py-2" />
-                {certMethod === 'Uploaded' ? (
-                  <div className="flex flex-col gap-1">
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1.5">Issuance Mode</label>
+                        <div className="grid grid-cols-2 rounded-lg border border-slate-300 bg-slate-100 p-1 gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCertMethod('Template');
+                              setCertError(null);
+                            }}
+                            className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 font-semibold transition ${
+                              certMethod === 'Template'
+                                ? 'bg-white text-[#0052CC] shadow-sm'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            <FileCheck2 className="h-3.5 w-3.5" /> Generate from Template
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCertMethod('Uploaded');
+                              setCertError(null);
+                            }}
+                            className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 font-semibold transition ${
+                              certMethod === 'Uploaded'
+                                ? 'bg-white text-[#0052CC] shadow-sm'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            <Upload className="h-3.5 w-3.5" /> Upload Signed File
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="font-semibold text-slate-700">Student Recipient</label>
+                          <input
+                            value={certStudentQuery}
+                            onChange={(e) => {
+                              const nextQ = e.target.value;
+                              setCertStudentQuery(nextQ);
+                              const q = nextQ.trim().toLowerCase();
+                              const firstMatch = state.students.find(
+                                (s) =>
+                                  !q ||
+                                  s.rollNumber.toLowerCase().includes(q) ||
+                                  s.name.toLowerCase().includes(q) ||
+                                  s.registrationNumber.toLowerCase().includes(q)
+                              );
+                              if (firstMatch) setCertStudentId(firstMatch.id);
+                            }}
+                            placeholder="Filter roll no or name..."
+                            className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] w-44"
+                          />
+                        </div>
+                        <select
+                          value={selectedCertStu?.id ?? ''}
+                          onChange={(e) => {
+                            setCertStudentId(e.target.value);
+                            setCertError(null);
+                          }}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                        >
+                          {matchingCertStudents.length === 0 ? (
+                            <option value="">No students match &quot;{certStudentQuery}&quot;</option>
+                          ) : (
+                            matchingCertStudents.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.rollNumber} — {s.name} ({s.status})
+                              </option>
+                            ))
+                          )}
+                        </select>
+                        {selectedCertStu && (
+                          <div className="rounded-lg border border-slate-200 bg-slate-50/90 px-3 py-2 space-y-1 text-[11px]">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-semibold text-slate-800">
+                                {selectedCertCourse?.code ?? selectedCertCourse?.name ?? '-'} · {selectedCertBranch?.code ?? selectedCertBranch?.name ?? '-'} · {selectedCertSem?.label ?? '-'}
+                              </span>
+                              <Badge
+                                tone={
+                                  selectedCertStu.status === 'Active'
+                                    ? 'green'
+                                    : selectedCertStu.status === 'Passed Out'
+                                      ? 'blue'
+                                      : 'red'
+                                }
+                              >
+                                {selectedCertStu.status}
+                              </Badge>
+                            </div>
+                            {(selectedCertStu.status === 'Discontinued' || selectedCertStu.status === 'Suspended') && (
+                              <p className="text-amber-700 font-medium">
+                                Note: Student status is {selectedCertStu.status}; this status will reflect on any generated template.
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">Certificate Type</label>
+                          <select
+                            value={certType}
+                            onChange={(e) => {
+                              const nextType = e.target.value as typeof certType;
+                              setCertType(nextType);
+                              setCertTitle(CERT_TYPE_TITLES[nextType] ?? 'Official Institutional Certificate');
+                              setCertError(null);
+                            }}
+                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                          >
+                            <option value="Bonafide">Bonafide</option>
+                            <option value="Course Completion">Course Completion</option>
+                            <option value="Study & Conduct">Study &amp; Conduct</option>
+                            <option value="Transfer & Conduct">Transfer &amp; Conduct</option>
+                            <option value="Merit">Academic Merit</option>
+                            <option value="Official">Official / Other</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">Certificate Title</label>
+                          <input
+                            value={certTitle}
+                            onChange={(e) => {
+                              setCertTitle(e.target.value);
+                              setCertError(null);
+                            }}
+                            placeholder="Min 3 characters"
+                            className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                          />
+                        </div>
+                      </div>
+
+                      {certMethod === 'Template' ? (
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            Purpose / Remarks <span className="font-normal text-slate-400">(Optional)</span>
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={certRemarks}
+                            onChange={(e) => {
+                              setCertRemarks(e.target.value);
+                              setCertError(null);
+                            }}
+                            maxLength={260}
+                            placeholder="e.g., Issued for Passport verification / Education loan / Higher studies application"
+                            className="w-full rounded-lg border border-slate-300 px-3 py-2 resize-none"
+                          />
+                          <p className="mt-1 text-[11px] text-slate-500">
+                            Auto-generates a framed landscape PDF with a unique <span className="font-mono">ASH-CERT</span> serial number.
+                          </p>
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">Certificate File</label>
+                          <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50/70 p-3 space-y-2">
+                            <input
+                              key={certFileInputKey}
+                              type="file"
+                              accept=".pdf,.png,.jpg,.jpeg"
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                setCertError(null);
+                                if (!file) return;
+                                const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+                                if (!['pdf', 'png', 'jpg', 'jpeg'].includes(ext)) {
+                                  setCertError('Invalid file type. Select a PDF, PNG, JPG, or JPEG file.');
+                                  setCertFileName('');
+                                  setCertFileBase64('');
+                                  setCertFileSizeBytes(null);
+                                  return;
+                                }
+                                if (file.size > 5 * 1024 * 1024) {
+                                  setCertError('Certificate file exceeds the 5 MB size limit.');
+                                  setCertFileName('');
+                                  setCertFileBase64('');
+                                  setCertFileSizeBytes(null);
+                                  return;
+                                }
+                                try {
+                                  const base64 = await fileToBase64(file);
+                                  setCertFileName(file.name);
+                                  setCertFileMime(file.type || 'application/pdf');
+                                  setCertFileBase64(base64);
+                                  setCertFileSizeBytes(file.size);
+                                } catch {
+                                  setCertError('Failed to read selected certificate file.');
+                                }
+                              }}
+                              className="w-full text-xs text-slate-700 file:mr-3 file:rounded-md file:border-0 file:bg-[#0061F2] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-[#0052CC]"
+                            />
+                            <div className="flex items-center justify-between text-[11px]">
+                              {certFileName ? (
+                                <span className="text-emerald-700 font-medium truncate">
+                                  Selected: {certFileName}
+                                </span>
+                              ) : (
+                                <span className="text-slate-500">PDF, PNG, JPG, or JPEG (max 5 MB)</span>
+                              )}
+                              {certFileName && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCertFileName('');
+                                    setCertFileMime('');
+                                    setCertFileBase64('');
+                                    setCertFileSizeBytes(null);
+                                    setCertFileInputKey((k) => k + 1);
+                                  }}
+                                  className="text-rose-600 font-semibold hover:underline ml-2 shrink-0"
+                                >
+                                  Clear
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={!selectedCertStu}
+                        className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        <FileCheck2 className="h-4 w-4" />
+                        {certMethod === 'Uploaded'
+                          ? 'Upload & Link Official Certificate'
+                          : 'Generate & Publish Official Certificate'}
+                      </button>
+                    </form>
+
+                    {/* Right Column: Live Certificate Preview */}
+                    <div className="xl:col-span-7 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-slate-700">
+                          {certMethod === 'Template' ? 'Live Certificate Layout Preview' : 'Upload Attachment Preview'}
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          {certMethod === 'Template'
+                            ? 'Matches the generated A4 landscape PDF output'
+                            : 'Stored securely in private document storage'}
+                        </span>
+                      </div>
+                      <CertificatePreviewCard
+                        title={certTitle}
+                        certificateType={certType}
+                        studentName={selectedCertStu?.name}
+                        rollNumber={selectedCertStu?.rollNumber}
+                        registrationNumber={selectedCertStu?.registrationNumber}
+                        courseName={selectedCertCourse?.name}
+                        branchName={selectedCertBranch?.name}
+                        academicYearLabel={selectedCertYear?.label}
+                        semesterLabel={selectedCertSem?.label}
+                        studentStatus={selectedCertStu?.status}
+                        authorizedBy={currentUser?.name ?? 'Academic Administrator'}
+                        remarks={certRemarks}
+                        mode={certMethod}
+                        uploadedFileName={certFileName}
+                        uploadedFileSizeBytes={certFileSizeBytes}
+                        compact
+                      />
+                    </div>
+                  </div>
+                </Card>
+
+                <Card
+                  title="Issued Certificates Register"
+                  subtitle={`${visibleCerts.length} of ${state.certificates.length} certificate(s)`}
+                  action={
                     <input
-                      type="file"
-                      accept=".pdf,.png,.jpg,.jpeg"
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        try {
-                          const base64 = await fileToBase64(file);
-                          setCertFileName(file.name);
-                          setCertFileMime(file.type || 'application/pdf');
-                          setCertFileBase64(base64);
-                        } catch {
-                          setToast('Failed to read selected certificate file.');
-                        }
-                      }}
-                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5"
+                      value={certSearch}
+                      onChange={(e) => setCertSearch(e.target.value)}
+                      placeholder="Search roll no, student, type, or cert #"
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs w-64"
                     />
-                    {certFileName && <span className="text-[11px] text-emerald-700">Ready to upload: {certFileName}</span>}
-                  </div>
-                ) : (
-                  <div className="flex items-center px-3 text-slate-500">Auto-assigns unique certificate number</div>
-                )}
-                <button type="submit" className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-700">
-                  <FileCheck2 className="h-3.5 w-3.5" /> {certMethod === 'Uploaded' ? 'Upload & Link Certificate' : 'Generate & Publish Certificate'}
-                </button>
-              </form>
-            </Card>
-          )}
+                  }
+                >
+                  {visibleCerts.length === 0 ? (
+                    <EmptyState title="No issued certificates found" description="Try clearing the search query or issue a certificate above." />
+                  ) : (
+                    <TableWrap>
+                      <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                        <tr>
+                          <th className="px-4 py-2.5">Certificate No</th>
+                          <th className="px-4 py-2.5">Student</th>
+                          <th className="px-4 py-2.5">Title &amp; Type</th>
+                          <th className="px-4 py-2.5">Source</th>
+                          <th className="px-4 py-2.5">File</th>
+                          <th className="px-4 py-2.5">Issued Date</th>
+                          <th className="px-4 py-2.5 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-xs">
+                        {visibleCerts.map((c) => {
+                          const stu = state.students.find((s) => s.id === c.studentId);
+                          return (
+                            <tr key={c.id}>
+                              <td className="px-4 py-2.5 font-mono font-semibold text-[#0052CC] whitespace-nowrap">{c.certificateNo}</td>
+                              <td className="px-4 py-2.5">
+                                <div className="font-semibold text-slate-800">{stu?.name ?? c.studentId}</div>
+                                <div className="text-[11px] font-mono text-slate-500">{stu?.rollNumber ?? '-'}</div>
+                              </td>
+                              <td className="px-4 py-2.5">
+                                <div className="font-medium text-slate-900">{c.title}</div>
+                                <div className="text-[11px] text-slate-500">{c.type}</div>
+                              </td>
+                              <td className="px-4 py-2.5">
+                                <Badge tone={c.source === 'Uploaded' ? 'blue' : 'green'}>{c.source}</Badge>
+                              </td>
+                              <td className="px-4 py-2.5 font-mono text-[11px] text-slate-600">{c.fileName}</td>
+                              <td className="px-4 py-2.5 whitespace-nowrap">{new Date(c.issuedAt).toLocaleDateString()}</td>
+                              <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewAdminCert(c)}
+                                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                  >
+                                    <Eye className="h-3 w-3" /> Preview
+                                  </button>
+                                  {c.signedUrl ? (
+                                    <a
+                                      href={c.signedUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-[#0052CC] hover:bg-blue-100"
+                                    >
+                                      <Download className="h-3 w-3" /> Open
+                                    </a>
+                                  ) : (
+                                    <span className="text-slate-400 px-1">—</span>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </TableWrap>
+                  )}
+                </Card>
+              </div>
+            );
+          })()}
+
+          {stuView === 'archive' && <PassedOutArchiveSearchPanel onToast={setToast} />}
         </div>
       )}
 
@@ -3117,22 +4803,20 @@ export default function AdminDashboardPage() {
                     <button
                       type="button"
                       onClick={() => setFacView('directory')}
-                      className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
-                        facView === 'directory'
-                          ? 'bg-[#14233C] text-white border-[#14233C] shadow-xs'
-                          : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
-                      }`}
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${facView === 'directory'
+                        ? 'bg-[#14233C] text-white border-[#14233C] shadow-xs'
+                        : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                        }`}
                     >
                       Directory
                     </button>
                     <button
                       type="button"
                       onClick={() => setFacView('bulk')}
-                      className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
-                        facView === 'bulk'
-                          ? 'bg-[#14233C] text-white border-[#14233C] shadow-xs'
-                          : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
-                      }`}
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${facView === 'bulk'
+                        ? 'bg-[#14233C] text-white border-[#14233C] shadow-xs'
+                        : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                        }`}
                     >
                       Bulk Import (.csv / .xlsx)
                     </button>
@@ -3316,9 +5000,8 @@ export default function AdminDashboardPage() {
                                 <button
                                   type="button"
                                   onClick={() => setFacActionConfirm({ type: 'toggleStatus', faculty: f })}
-                                  className={`font-semibold hover:underline ${
-                                    f.status === 'Active' ? 'text-red-600 hover:text-red-800' : 'text-emerald-700 hover:text-emerald-900'
-                                  }`}
+                                  className={`font-semibold hover:underline ${f.status === 'Active' ? 'text-red-600 hover:text-red-800' : 'text-emerald-700 hover:text-emerald-900'
+                                    }`}
                                 >
                                   {f.status === 'Active' ? 'Deactivate' : 'Activate'}
                                 </button>
@@ -3367,11 +5050,10 @@ export default function AdminDashboardPage() {
                             key={pageNum}
                             type="button"
                             onClick={() => setFacPage(pageNum)}
-                            className={`rounded-md border px-2.5 py-1 font-semibold transition ${
-                              pageNum === safeFacPage
-                                ? 'bg-[#14233C] text-white border-[#14233C]'
-                                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-                            }`}
+                            className={`rounded-md border px-2.5 py-1 font-semibold transition ${pageNum === safeFacPage
+                              ? 'bg-[#14233C] text-white border-[#14233C]'
+                              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                              }`}
                           >
                             {pageNum}
                           </button>
@@ -3397,9 +5079,9 @@ export default function AdminDashboardPage() {
                 setFacBulkPreview((prev) =>
                   prev
                     ? {
-                        ...prev,
-                        rows: prev.rows.map((r) => (r.rowNumber === rowNum ? { ...r, [field]: val } : r)),
-                      }
+                      ...prev,
+                      rows: prev.rows.map((r) => (r.rowNumber === rowNum ? { ...r, [field]: val } : r)),
+                    }
                     : null
                 );
               };
@@ -3555,8 +5237,7 @@ export default function AdminDashboardPage() {
                                 const st = evaluated.rowStatus.get(r.rowNumber);
                                 const ce = st?.cellErrors ?? {};
                                 const cellCls = (err?: string, w = 'w-36') =>
-                                  `${w} rounded border px-2 py-1 text-xs ${
-                                    err ? 'border-red-400 bg-red-50/50 text-red-900' : 'border-slate-200'
+                                  `${w} rounded border px-2 py-1 text-xs ${err ? 'border-red-400 bg-red-50/50 text-red-900' : 'border-slate-200'
                                   }`;
                                 return (
                                   <tr key={r.rowNumber} className={st?.valid ? '' : 'bg-red-50/30'}>
@@ -3591,13 +5272,13 @@ export default function AdminDashboardPage() {
                                           setFacBulkPreview((prev) =>
                                             prev
                                               ? {
-                                                  ...prev,
-                                                  rows: prev.rows.map((row) =>
-                                                    row.rowNumber === r.rowNumber
-                                                      ? { ...row, isDepartmentHead: checked, hodRaw: checked ? 'true' : 'false' }
-                                                      : row
-                                                  ),
-                                                }
+                                                ...prev,
+                                                rows: prev.rows.map((row) =>
+                                                  row.rowNumber === r.rowNumber
+                                                    ? { ...row, isDepartmentHead: checked, hodRaw: checked ? 'true' : 'false' }
+                                                    : row
+                                                ),
+                                              }
                                               : null
                                           );
                                         }}
@@ -3697,7 +5378,7 @@ export default function AdminDashboardPage() {
                       setFacModalOpen(false);
                       await reloadAdminData();
                       setToast(
-                          `Added faculty ${created.facultyCode ?? ''} (${selectedDept!.name}) & created login (${email} / Initial password: ${customPassword || DEFAULT_INITIAL_PASSWORD}).`
+                        `Added faculty ${created.facultyCode ?? ''} (${selectedDept!.name}) & created login (${email} / Initial password: ${customPassword || DEFAULT_INITIAL_PASSWORD}).`
                       );
                     }
                   } catch (err) {
@@ -3743,9 +5424,8 @@ export default function AdminDashboardPage() {
                       }}
                       placeholder="e.g., Dr. Meera Kulkarni"
                       aria-invalid={Boolean(facFieldErrors.name)}
-                      className={`w-full rounded-lg border px-3 py-2 text-xs ${
-                        facFieldErrors.name ? 'border-red-400 bg-red-50/40 focus:outline-none' : 'border-slate-300'
-                      }`}
+                      className={`w-full rounded-lg border px-3 py-2 text-xs ${facFieldErrors.name ? 'border-red-400 bg-red-50/40 focus:outline-none' : 'border-slate-300'
+                        }`}
                     />
                     {facFieldErrors.name && (
                       <p className="text-[11px] font-medium text-red-600">{facFieldErrors.name}</p>
@@ -3772,9 +5452,8 @@ export default function AdminDashboardPage() {
                       }}
                       placeholder="e.g., meera.k@ashoka.edu"
                       aria-invalid={Boolean(facFieldErrors.institutionalEmail)}
-                      className={`w-full rounded-lg border px-3 py-2 text-xs ${
-                        facFieldErrors.institutionalEmail ? 'border-red-400 bg-red-50/40 focus:outline-none' : 'border-slate-300'
-                      }`}
+                      className={`w-full rounded-lg border px-3 py-2 text-xs ${facFieldErrors.institutionalEmail ? 'border-red-400 bg-red-50/40 focus:outline-none' : 'border-slate-300'
+                        }`}
                     />
                     {facFieldErrors.institutionalEmail && (
                       <p className="text-[11px] font-medium text-red-600">{facFieldErrors.institutionalEmail}</p>
@@ -3799,9 +5478,8 @@ export default function AdminDashboardPage() {
                       }}
                       placeholder="e.g., +91 98201 44510"
                       aria-invalid={Boolean(facFieldErrors.mobile)}
-                      className={`w-full rounded-lg border px-3 py-2 text-xs ${
-                        facFieldErrors.mobile ? 'border-red-400 bg-red-50/40 focus:outline-none' : 'border-slate-300'
-                      }`}
+                      className={`w-full rounded-lg border px-3 py-2 text-xs ${facFieldErrors.mobile ? 'border-red-400 bg-red-50/40 focus:outline-none' : 'border-slate-300'
+                        }`}
                     />
                     {facFieldErrors.mobile && (
                       <p className="text-[11px] font-medium text-red-600">{facFieldErrors.mobile}</p>
@@ -3825,9 +5503,8 @@ export default function AdminDashboardPage() {
                       }}
                       placeholder="Auto-generated if blank (e.g., FAC-004)"
                       aria-invalid={Boolean(facFieldErrors.facultyCode)}
-                      className={`w-full rounded-lg border px-3 py-2 text-xs uppercase ${
-                        facFieldErrors.facultyCode ? 'border-red-400 bg-red-50/40 focus:outline-none' : 'border-slate-300'
-                      }`}
+                      className={`w-full rounded-lg border px-3 py-2 text-xs uppercase ${facFieldErrors.facultyCode ? 'border-red-400 bg-red-50/40 focus:outline-none' : 'border-slate-300'
+                        }`}
                     />
                     {facFieldErrors.facultyCode && (
                       <p className="text-[11px] font-medium text-red-600">{facFieldErrors.facultyCode}</p>
@@ -3867,13 +5544,12 @@ export default function AdminDashboardPage() {
                         if (c.errors.departmentId) setFacFieldErrors((p) => ({ ...p, departmentId: c.errors.departmentId }));
                       }}
                       aria-invalid={Boolean(facFieldErrors.departmentId)}
-                      className={`w-full rounded-lg border bg-white px-3 py-2 text-xs ${
-                        facFieldErrors.departmentId
-                          ? 'border-red-400 bg-red-50/40'
-                          : !newFacDeptId
-                            ? 'border-slate-300 text-slate-400'
-                            : 'border-slate-300 text-slate-900'
-                      }`}
+                      className={`w-full rounded-lg border bg-white px-3 py-2 text-xs ${facFieldErrors.departmentId
+                        ? 'border-red-400 bg-red-50/40'
+                        : !newFacDeptId
+                          ? 'border-slate-300 text-slate-400'
+                          : 'border-slate-300 text-slate-900'
+                        }`}
                     >
                       <option value="">Select department...</option>
                       {state.departments
@@ -3905,13 +5581,12 @@ export default function AdminDashboardPage() {
                         if (c.errors.designation) setFacFieldErrors((p) => ({ ...p, designation: c.errors.designation }));
                       }}
                       aria-invalid={Boolean(facFieldErrors.designation)}
-                      className={`w-full rounded-lg border bg-white px-3 py-2 text-xs ${
-                        facFieldErrors.designation
-                          ? 'border-red-400 bg-red-50/40'
-                          : !newFacDesig
-                            ? 'border-slate-300 text-slate-400'
-                            : 'border-slate-300 text-slate-900'
-                      }`}
+                      className={`w-full rounded-lg border bg-white px-3 py-2 text-xs ${facFieldErrors.designation
+                        ? 'border-red-400 bg-red-50/40'
+                        : !newFacDesig
+                          ? 'border-slate-300 text-slate-400'
+                          : 'border-slate-300 text-slate-900'
+                        }`}
                     >
                       <option value="">Select designation...</option>
                       {ALLOWED_FACULTY_DESIGNATIONS.map((d) => (
@@ -3984,13 +5659,12 @@ export default function AdminDashboardPage() {
                 return (
                   <div className="space-y-4 text-xs">
                     <div
-                      className={`rounded-lg border p-3.5 ${
-                        isDeactivating
-                          ? 'border-red-200 bg-red-50 text-red-800'
-                          : isReset
-                            ? 'border-amber-200 bg-amber-50 text-amber-900'
-                            : 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                      }`}
+                      className={`rounded-lg border p-3.5 ${isDeactivating
+                        ? 'border-red-200 bg-red-50 text-red-800'
+                        : isReset
+                          ? 'border-amber-200 bg-amber-50 text-amber-900'
+                          : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                        }`}
                     >
                       {isReset ? (
                         <p>
@@ -4043,13 +5717,12 @@ export default function AdminDashboardPage() {
                             setFacSubmitting(false);
                           }
                         }}
-                        className={`rounded-lg px-4 py-2 font-semibold text-white disabled:opacity-50 ${
-                          isDeactivating
-                            ? 'bg-red-600 hover:bg-red-700'
-                            : isReset
-                              ? 'bg-amber-600 hover:bg-amber-700'
-                              : 'bg-emerald-600 hover:bg-emerald-700'
-                        }`}
+                        className={`rounded-lg px-4 py-2 font-semibold text-white disabled:opacity-50 ${isDeactivating
+                          ? 'bg-red-600 hover:bg-red-700'
+                          : isReset
+                            ? 'bg-amber-600 hover:bg-amber-700'
+                            : 'bg-emerald-600 hover:bg-emerald-700'
+                          }`}
                       >
                         {facSubmitting
                           ? 'Processing...'
@@ -4983,9 +6656,8 @@ export default function AdminDashboardPage() {
                               prev.includes(p.periodNumber) ? prev.filter((x) => x !== p.periodNumber) : [...prev, p.periodNumber]
                             )
                           }
-                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
-                            active ? 'border-[#0061F2] bg-[#0061F2] text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                          }`}
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${active ? 'border-[#0061F2] bg-[#0061F2] text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                            }`}
                         >
                           {p.name} ({p.startTime}–{p.endTime})
                         </button>
@@ -5392,9 +7064,9 @@ export default function AdminDashboardPage() {
                     await reloadAdminData();
                     setToast(
                       res.message ??
-                        (res.lockedCount > 0
-                          ? `Auto-locked ${res.lockedCount} expired submitted session(s).`
-                          : 'No submitted sessions exceeded the auto-lock deadline yet.')
+                      (res.lockedCount > 0
+                        ? `Auto-locked ${res.lockedCount} expired submitted session(s).`
+                        : 'No submitted sessions exceeded the auto-lock deadline yet.')
                     );
                   } catch (err) {
                     setToast(err instanceof Error ? err.message : 'Auto-lock check failed.');
@@ -5421,35 +7093,35 @@ export default function AdminDashboardPage() {
                   .filter((s) => (attBatchFilter === 'all' || s.batchId === attBatchFilter) && (attSubFilter === 'all' || s.subjectId === attSubFilter))
                   .slice(0, 10)
                   .map((sess) => {
-                  const sub = state.subjects.find((x) => x.id === sess.subjectId);
-                  return (
-                    <tr key={sess.id}>
-                      <td className="px-4 py-2.5">{sess.date} · {sess.period}</td>
-                      <td className="px-4 py-2.5">{sub?.code} — {sub?.name}</td>
-                      <td className="px-4 py-2.5">{sess.recordHistory?.length ?? 0} edit(s)</td>
-                      <td className="px-4 py-2.5"><Badge tone={sess.status === 'Locked' ? 'red' : sess.status === 'Submitted' ? 'green' : 'amber'}>{sess.status}</Badge></td>
-                      <td className="px-4 py-2.5 text-right">
-                        {sess.status === 'Submitted' && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                await lockAttendanceSessionApi(sess.id, 'Locked after Admin review');
-                                await reloadAdminData();
-                                setToast(`Locked attendance session ${sess.date} (${sub?.code}). Direct Faculty edits disabled.`);
-                              } catch (err) {
-                                setToast(err instanceof Error ? err.message : 'Failed to lock session.');
-                              }
-                            }}
-                            className="inline-flex items-center gap-1 rounded bg-[#14233C] px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-800"
-                          >
-                            <Lock className="h-3 w-3" /> Lock Session
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
+                    const sub = state.subjects.find((x) => x.id === sess.subjectId);
+                    return (
+                      <tr key={sess.id}>
+                        <td className="px-4 py-2.5">{sess.date} · {sess.period}</td>
+                        <td className="px-4 py-2.5">{sub?.code} — {sub?.name}</td>
+                        <td className="px-4 py-2.5">{sess.recordHistory?.length ?? 0} edit(s)</td>
+                        <td className="px-4 py-2.5"><Badge tone={sess.status === 'Locked' ? 'red' : sess.status === 'Submitted' ? 'green' : 'amber'}>{sess.status}</Badge></td>
+                        <td className="px-4 py-2.5 text-right">
+                          {sess.status === 'Submitted' && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await lockAttendanceSessionApi(sess.id, 'Locked after Admin review');
+                                  await reloadAdminData();
+                                  setToast(`Locked attendance session ${sess.date} (${sub?.code}). Direct Faculty edits disabled.`);
+                                } catch (err) {
+                                  setToast(err instanceof Error ? err.message : 'Failed to lock session.');
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded bg-[#14233C] px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-800"
+                            >
+                              <Lock className="h-3 w-3" /> Lock Session
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
               </tbody>
             </TableWrap>
           </Card>
@@ -6363,7 +8035,7 @@ export default function AdminDashboardPage() {
                     onClick={() => {
                       void apiRequest<typeof backendAuditLogs>('/admin/audit-logs', { emailHint: currentUser?.email })
                         .then((rows) => setBackendAuditLogs(rows))
-                        .catch(() => {});
+                        .catch(() => { });
                     }}
                     className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
                   >
@@ -6410,7 +8082,7 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
-      <Modal open={!!inspectStudentId} onClose={() => setInspectStudentId(null)} title="Student Permanent Profile & Lifecycle" maxWidth="max-w-2xl">
+      <Modal open={!!inspectStudentId} onClose={() => { if (!stuModalSubmitting) { setInspectStudentId(null); setEditStuError(null); setStuLifecycleConfirm(false); setStuResetPwdConfirm(false); } }} title="Student Permanent Profile & Lifecycle" maxWidth="max-w-2xl">
         {(() => {
           const stu: Student | undefined = state.students.find((s) => s.id === inspectStudentId);
           if (!stu) return null;
@@ -6426,15 +8098,73 @@ export default function AdminDashboardPage() {
                 <div><span className="text-slate-500">Guardian:</span> <strong>{stu.guardianName ?? stu.emergencyContactName}</strong></div>
                 <div><span className="text-slate-500">Emergency:</span> <strong>{stu.emergencyContactName} ({stu.emergencyContactRelation}) · {stu.emergencyContactNumber}</strong></div>
                 <div><span className="text-slate-500">Certificates / Docs:</span> <strong>{certs.length} certs · {docs.length} docs</strong></div>
+                <div className="flex items-center justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setStuResetPwdConfirm((v) => !v)}
+                    className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                  >
+                    Reset Password
+                  </button>
+                </div>
               </div>
 
-              <form onSubmit={handleAdminEditStudentDetails} className="space-y-2 rounded-lg border border-blue-200 bg-blue-50/40 p-3">
-                <p className="font-semibold text-slate-800">Admin Authority: Modify Student Details (Semester, Branch & Profile)</p>
+              {stuResetPwdConfirm && (
+                <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-2">
+                  <p className="font-semibold text-amber-900">
+                    Confirm password reset for {stu.name} ({stu.rollNumber})?
+                  </p>
+                  <p className="text-amber-800">
+                    This restores their password to <code className="font-mono font-semibold">{DEFAULT_INITIAL_PASSWORD}</code>, revokes active sessions, and forces a password change on next login.
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={stuModalSubmitting}
+                      onClick={async () => {
+                        setStuModalSubmitting(true);
+                        try {
+                          const res = await resetStudentPasswordAdminApi(stu.id);
+                          setStuResetPwdConfirm(false);
+                          setToast(`Password reset for ${res.rollNumber} (${res.email}) to ${DEFAULT_INITIAL_PASSWORD}.`);
+                        } catch (err) {
+                          const msg = err instanceof Error ? err.message : 'Failed to reset student password.';
+                          setEditStuError(msg);
+                          setToast(msg);
+                        } finally {
+                          setStuModalSubmitting(false);
+                        }
+                      }}
+                      className="rounded-lg bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                    >
+                      {stuModalSubmitting ? 'Resetting...' : 'Confirm Reset Password'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={stuModalSubmitting}
+                      onClick={() => setStuResetPwdConfirm(false)}
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {editStuError && (
+                <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>{editStuError}</span>
+                </div>
+              )}
+
+              <form noValidate onSubmit={handleAdminEditStudentDetails} className="space-y-2 rounded-lg border border-blue-200 bg-blue-50/40 p-3">
+                <p className="font-semibold text-slate-800">Admin Authority: Modify Student Details (Semester, Branch &amp; Profile)</p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <input value={editStuName} onChange={(e) => setEditStuName(e.target.value)} placeholder="Full Name" className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
-                  <input type="email" value={editStuEmail} onChange={(e) => setEditStuEmail(e.target.value)} placeholder="Institutional Email" className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
-                  <input value={editStuMobile} onChange={(e) => setEditStuMobile(e.target.value)} placeholder="Mobile" className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
-                  <input value={editStuGuardian} onChange={(e) => setEditStuGuardian(e.target.value)} placeholder="Guardian Name" className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
+                  <input value={editStuName} onChange={(e) => { setEditStuName(e.target.value); setEditStuError(null); }} placeholder="Full Name" className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
+                  <input type="email" value={editStuEmail} onChange={(e) => { setEditStuEmail(e.target.value); setEditStuError(null); }} placeholder="Institutional Email" className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
+                  <input value={editStuMobile} onChange={(e) => { setEditStuMobile(e.target.value); setEditStuError(null); }} placeholder="Mobile" className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
+                  <input value={editStuGuardian} onChange={(e) => { setEditStuGuardian(e.target.value); setEditStuError(null); }} placeholder="Guardian Name" className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
                   <select value={editStuBranchId} onChange={(e) => setEditStuBranchId(e.target.value)} className="rounded border border-slate-300 bg-white px-2.5 py-1.5">
                     {state.branches.map((b) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}
                   </select>
@@ -6444,16 +8174,24 @@ export default function AdminDashboardPage() {
                   <select value={editStuBatchId} onChange={(e) => setEditStuBatchId(e.target.value)} className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5">
                     {state.batches.map((bt) => <option key={bt.id} value={bt.id}>{bt.name}</option>)}
                   </select>
-                  <button type="submit" className="rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC]">
-                    Save Modifications
+                  <button type="submit" disabled={stuModalSubmitting} className="rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
+                    {stuModalSubmitting ? 'Saving...' : 'Save Modifications'}
                   </button>
                 </div>
               </form>
 
-              <form onSubmit={handleTransitionStudentLifecycle} className="space-y-2 rounded-lg border border-amber-200 bg-amber-50/50 p-3">
+              <form noValidate onSubmit={handleTransitionStudentLifecycle} className="space-y-2 rounded-lg border border-amber-200 bg-amber-50/50 p-3">
                 <p className="font-semibold text-slate-800">Lifecycle Status Transition (Preserves Academic History)</p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <select value={lifecycleNextStatus} onChange={(e) => setLifecycleNextStatus(e.target.value as StudentLifecycleStatus)} className="rounded border border-slate-300 bg-white px-2.5 py-1.5">
+                  <select
+                    value={lifecycleNextStatus}
+                    onChange={(e) => {
+                      setLifecycleNextStatus(e.target.value as StudentLifecycleStatus);
+                      setStuLifecycleConfirm(false);
+                      setEditStuError(null);
+                    }}
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                  >
                     <option value="Active">Active (Reactivate)</option>
                     <option value="Passed Out">Passed Out (Graduated)</option>
                     <option value="Discontinued">Discontinued</option>
@@ -6461,16 +8199,43 @@ export default function AdminDashboardPage() {
                     <option value="Suspended">Suspended</option>
                   </select>
                   <input
-                    required
                     value={lifecycleReason}
-                    onChange={(e) => setLifecycleReason(e.target.value)}
+                    onChange={(e) => {
+                      setLifecycleReason(e.target.value);
+                      setEditStuError(null);
+                    }}
                     placeholder="Mandatory transition reason..."
-                    className="sm:col-span-2 rounded border border-slate-300 px-2.5 py-1.5"
+                    className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5"
                   />
                 </div>
-                <button type="submit" className="rounded-lg bg-[#0061F2] px-3.5 py-1.5 font-semibold text-white hover:bg-[#0052CC]">
-                  Apply Lifecycle Transition
-                </button>
+                {stuLifecycleConfirm ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-800">
+                    <span>
+                      Confirm changing <strong>{stu.name}</strong> from <strong>{stu.status}</strong> to <strong>{lifecycleNextStatus}</strong>?
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={stuModalSubmitting}
+                        onClick={() => setStuLifecycleConfirm(false)}
+                        className="rounded border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={stuModalSubmitting}
+                        className="rounded bg-red-600 px-3 py-1 font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                      >
+                        {stuModalSubmitting ? 'Applying...' : 'Confirm Transition'}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button type="submit" disabled={stuModalSubmitting} className="rounded-lg bg-[#0061F2] px-3.5 py-1.5 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
+                    Apply Lifecycle Transition
+                  </button>
+                )}
               </form>
 
               <div>
@@ -6487,6 +8252,62 @@ export default function AdminDashboardPage() {
                     </div>
                   ))}
                 </div>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
+
+      {/* CERTIFICATE PREVIEW MODAL */}
+      <Modal
+        open={!!previewAdminCert}
+        onClose={() => setPreviewAdminCert(null)}
+        title={previewAdminCert ? `Certificate Preview — ${previewAdminCert.certificateNo}` : 'Certificate Preview'}
+        maxWidth="max-w-3xl"
+      >
+        {previewAdminCert && (() => {
+          const stu = state.students.find((s) => s.id === previewAdminCert.studentId);
+          const crs = state.courses.find((c) => c.id === stu?.courseId);
+          const br = state.branches.find((b) => b.id === stu?.branchId);
+          const ay = state.academicYears.find((y) => y.id === stu?.academicYearId);
+          const sem = state.semesters.find((x) => x.id === stu?.semesterId);
+          return (
+            <div className="space-y-4">
+              <CertificatePreviewCard
+                certificateNo={previewAdminCert.certificateNo}
+                title={previewAdminCert.title}
+                certificateType={previewAdminCert.type}
+                issuedDate={previewAdminCert.issuedAt}
+                studentName={stu?.name}
+                rollNumber={stu?.rollNumber}
+                registrationNumber={stu?.registrationNumber}
+                courseName={crs?.name}
+                branchName={br?.name}
+                academicYearLabel={ay?.label}
+                semesterLabel={sem?.label}
+                studentStatus={stu?.status}
+                authorizedBy={currentUser?.name ?? 'Academic Administrator'}
+                mode={previewAdminCert.source}
+                uploadedFileName={previewAdminCert.fileName}
+              />
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPreviewAdminCert(null)}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Close
+                </button>
+                {previewAdminCert.signedUrl && (
+                  <a
+                    href={previewAdminCert.signedUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
+                  >
+                    <Download className="h-3.5 w-3.5" /> Open Stored File
+                  </a>
+                )}
               </div>
             </div>
           );

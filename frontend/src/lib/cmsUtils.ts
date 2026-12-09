@@ -408,20 +408,210 @@ export function formatRollNumberFromConfig(
   return `${cfg.prefix}${cfg.yearCode}-${cfg.branchCode}-${padded}${cfg.suffix ?? ''}`;
 }
 
+const PERSON_NAME_REGEX = /^[\p{L}][\p{L}\s.'-]{1,119}$/u;
+const STRICT_EMAIL_REGEX =
+  /^[a-z0-9](?:[a-z0-9._%+-]*[a-z0-9])?@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;
+
+export function validatePersonNameValue(raw: string, label = 'Full name'): string | undefined {
+  const name = raw.trim();
+  if (!name) return `${label} is required.`;
+  if (name.length < 2 || name.length > 120 || !PERSON_NAME_REGEX.test(name)) {
+    return `${label} must be 2–120 letters (spaces, periods '.', hyphens '-', and apostrophes '\'' allowed).`;
+  }
+  return undefined;
+}
+
+export function validateEmailValue(raw: string, label = 'Institutional email'): string | undefined {
+  const email = raw.trim().toLowerCase();
+  if (!email) return `${label} is required.`;
+  if (email.length > 160 || email.includes('..') || !STRICT_EMAIL_REGEX.test(email)) {
+    return `Enter a valid ${label.toLowerCase()} (e.g., name@ashoka.edu).`;
+  }
+  return undefined;
+}
+
+export function validateMobileValue(raw: string, label = 'Mobile number'): string | undefined {
+  const mobile = raw.trim();
+  const digits = mobile.replace(/\D/g, '');
+  if (!mobile) return `${label} is required.`;
+  if (!/^[+\d\s()-]+$/.test(mobile) || digits.length < 10 || digits.length > 15) {
+    return `${label} must contain 10 to 15 digits (e.g., +91 98201 44510).`;
+  }
+  if (/^(\d)\1+$/.test(digits) || /^(\d)\1+$/.test(digits.slice(-10))) {
+    return `Enter a valid ${label.toLowerCase()}; repeated identical digits are not allowed.`;
+  }
+  return undefined;
+}
+
+export type StudentFormField =
+  | 'rollNumber'
+  | 'name'
+  | 'institutionalEmail'
+  | 'mobile'
+  | 'dateOfBirth'
+  | 'gender'
+  | 'admissionNumber'
+  | 'guardianName'
+  | 'guardianMobile'
+  | 'branchId'
+  | 'entryType'
+  | 'batchId'
+  | 'password';
+
+export type StudentFieldErrors = Partial<Record<StudentFormField | 'form', string>>;
+
+const STUDENT_ROLL_REGEX = /^[A-Za-z0-9][A-Za-z0-9_-]{1,28}[A-Za-z0-9]$/;
+const STUDENT_ADM_REGEX = /^[A-Za-z0-9][A-Za-z0-9_/-]{1,30}[A-Za-z0-9]$/;
+
+export function validateStudentFormFields(
+  input: {
+    rollNumber: string;
+    name: string;
+    institutionalEmail: string;
+    mobile: string;
+    dateOfBirth?: string;
+    gender?: string;
+    admissionNumber?: string;
+    guardianName?: string;
+    guardianMobile?: string;
+    branchId?: string;
+    entryType?: string;
+    batchId?: string;
+    password?: string;
+  },
+  options?: {
+    existingStudents?: Array<{ id: string; name?: string; rollNumber: string; institutionalEmail: string; admissionNumber?: string }>;
+    existingFaculty?: Array<{ id: string; name?: string; facultyCode?: string; institutionalEmail: string }>;
+    editingId?: string | null;
+  }
+): {
+  valid: boolean;
+  errors: StudentFieldErrors;
+  normalizedRoll?: string;
+} {
+  const errors: StudentFieldErrors = {};
+
+  const roll = input.rollNumber.trim().toUpperCase();
+  if (!roll) {
+    errors.rollNumber = 'Roll number is required.';
+  } else if (!STUDENT_ROLL_REGEX.test(roll)) {
+    errors.rollNumber = 'Roll number must be 3–30 characters (letters, numbers, "-" or "_" only, no spaces).';
+  } else if (options?.existingStudents) {
+    const dupRoll = options.existingStudents.find(
+      (s) => s.id !== options.editingId && s.rollNumber.trim().toUpperCase() === roll
+    );
+    if (dupRoll) {
+      errors.rollNumber = `Roll number "${roll}" is already assigned to ${dupRoll.name}.`;
+    }
+  }
+
+  const nameErr = validatePersonNameValue(input.name, 'Full name');
+  if (nameErr) errors.name = nameErr;
+
+  const emailErr = validateEmailValue(input.institutionalEmail, 'Institutional email');
+  if (emailErr) {
+    errors.institutionalEmail = emailErr;
+  } else {
+    const cleanEmail = input.institutionalEmail.trim().toLowerCase();
+    const dupEmail = options?.existingStudents?.find(
+      (s) => s.id !== options.editingId && s.institutionalEmail.trim().toLowerCase() === cleanEmail
+    );
+    if (dupEmail) {
+      errors.institutionalEmail = `Email "${cleanEmail}" is already assigned to ${dupEmail.rollNumber}.`;
+    } else {
+      const dupFac = options?.existingFaculty?.find(
+        (f) => f.institutionalEmail.trim().toLowerCase() === cleanEmail
+      );
+      if (dupFac) {
+        errors.institutionalEmail = `Email "${cleanEmail}" is already assigned to faculty ${dupFac.name ?? dupFac.facultyCode ?? ''}.`;
+      }
+    }
+  }
+
+  const mobileErr = validateMobileValue(input.mobile, 'Mobile number');
+  if (mobileErr) errors.mobile = mobileErr;
+
+  const dobStr = (input.dateOfBirth ?? '').trim();
+  if (dobStr) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dobStr)) {
+      errors.dateOfBirth = 'Date of birth must be in YYYY-MM-DD format.';
+    } else {
+      const dob = new Date(`${dobStr}T00:00:00Z`);
+      const now = new Date();
+      const minAgeCutoff = new Date(Date.UTC(now.getUTCFullYear() - 14, now.getUTCMonth(), now.getUTCDate()));
+      if (Number.isNaN(dob.getTime()) || dob >= now || dob.getUTCFullYear() < 1950) {
+        errors.dateOfBirth = 'Enter a valid date of birth in the past (1950 or later).';
+      } else if (dob > minAgeCutoff) {
+        errors.dateOfBirth = 'Student must be at least 14 years old.';
+      }
+    }
+  }
+
+  if (input.gender !== undefined && !input.gender.trim()) {
+    errors.gender = 'Please select a gender.';
+  }
+
+  const adm = (input.admissionNumber ?? '').trim();
+  if (adm) {
+    if (!STUDENT_ADM_REGEX.test(adm)) {
+      errors.admissionNumber = 'Admission number must be 3–32 characters (letters, numbers, "/", "-", or "_" only).';
+    } else if (options?.existingStudents) {
+      const dupAdm = options.existingStudents.find(
+        (s) => s.id !== options.editingId && (s.admissionNumber ?? '').trim().toUpperCase() === adm.toUpperCase()
+      );
+      if (dupAdm) {
+        errors.admissionNumber = `Admission number "${adm}" is already assigned to ${dupAdm.rollNumber}.`;
+      }
+    }
+  }
+
+  const gName = (input.guardianName ?? '').trim();
+  if (gName) {
+    const gNameErr = validatePersonNameValue(gName, 'Guardian name');
+    if (gNameErr) errors.guardianName = gNameErr;
+  }
+
+  const gMob = (input.guardianMobile ?? '').trim();
+  if (gMob) {
+    const gMobErr = validateMobileValue(gMob, 'Guardian mobile');
+    if (gMobErr) errors.guardianMobile = gMobErr;
+  }
+
+  if (!(input.branchId ?? '').trim()) {
+    errors.branchId = 'Please select a branch.';
+  }
+
+  if (!(input.entryType ?? '').trim()) {
+    errors.entryType = 'Please select an admission type / joining semester.';
+  }
+
+  if (!(input.batchId ?? '').trim()) {
+    errors.batchId = 'Please select a batch / section.';
+  }
+
+  const pwd = (input.password ?? '').trim();
+  if (pwd && (pwd.length < 6 || pwd.length > 72)) {
+    errors.password = 'Initial password must be between 6 and 72 characters.';
+  }
+
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+    normalizedRoll: roll || undefined,
+  };
+}
+
 export function validateStudentRegistrationFields(input: {
   name: string;
   email: string;
   mobile: string;
 }): { valid: boolean; field?: string; message?: string } {
-  if (!input.name.trim()) return { valid: false, field: 'name', message: 'Full name is required' };
-  const cleanEmail = input.email.trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-    return { valid: false, field: 'email', message: 'Valid institutional email is required' };
-  }
-  const digits = input.mobile.replace(/\D/g, '');
-  if (digits.length < 10 || digits.length > 15) {
-    return { valid: false, field: 'mobile', message: 'Mobile number must be 10-15 digits' };
-  }
+  const nameErr = validatePersonNameValue(input.name, 'Full name');
+  if (nameErr) return { valid: false, field: 'name', message: nameErr };
+  const emailErr = validateEmailValue(input.email, 'Institutional email');
+  if (emailErr) return { valid: false, field: 'email', message: emailErr };
+  const mobileErr = validateMobileValue(input.mobile, 'Mobile number');
+  if (mobileErr) return { valid: false, field: 'mobile', message: mobileErr };
   return { valid: true };
 }
 
@@ -883,19 +1073,19 @@ export async function parseAttendanceSpreadsheetFile(
   return dataRows.map((c) => ({ rollNumber: c[0] ?? '', status: c[1] ?? '' }));
 }
 
-export async function parseStudentSpreadsheetFile(file: File): Promise<
-  Array<{
-    rollNumber: string;
-    name: string;
-    email: string;
-    mobile: string;
-    admissionNumber: string;
-    branchCode: string;
-    semesterNumber: string;
-    gender: string;
-  }>
-> {
-  const rows = await parseSpreadsheetMatrix(file);
+export type ParsedStudentSpreadsheetRow = {
+  rollNumber: string;
+  name: string;
+  email: string;
+  mobile: string;
+  admissionNumber: string;
+  branchCode: string;
+  semesterNumber: string;
+  gender: string;
+  columnCount: number;
+};
+
+function mapMatrixToStudentRows(rows: string[][]): ParsedStudentSpreadsheetRow[] {
   if (rows.length === 0) return [];
   const headerCells = rows[0].map((c) => c.trim().toLowerCase());
   const hasHeader = headerCells.some((c) => c.includes('email') || c.includes('name') || c.includes('roll'));
@@ -909,7 +1099,7 @@ export async function parseStudentSpreadsheetFile(file: File): Promise<
   const iBranch = colIdx(['branch'], 5);
   const iSem = colIdx(['semester', 'sem'], 6);
   const iGender = colIdx(['gender'], 7);
-  const cell = (r: string[], idx: number, def = '') => (idx >= 0 ? (r[idx] ?? '').trim() : '') || def;
+  const cell = (r: string[], idx: number) => (idx >= 0 ? (r[idx] ?? '').trim() : '');
   const dataRows = hasHeader ? rows.slice(1) : rows;
   return dataRows.map((c) => ({
     rollNumber: cell(c, iRoll),
@@ -917,10 +1107,26 @@ export async function parseStudentSpreadsheetFile(file: File): Promise<
     email: cell(c, iEmail),
     mobile: cell(c, iMobile),
     admissionNumber: cell(c, iAdm),
-    branchCode: cell(c, iBranch, 'CSE'),
-    semesterNumber: cell(c, iSem, '1'),
-    gender: cell(c, iGender, 'Male'),
+    branchCode: cell(c, iBranch),
+    semesterNumber: cell(c, iSem),
+    gender: cell(c, iGender),
+    columnCount: c.length,
   }));
+}
+
+export function parseStudentCsvText(text: string): ParsedStudentSpreadsheetRow[] {
+  const matrix = text
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((line) => parseCsvLine(line));
+  return mapMatrixToStudentRows(matrix);
+}
+
+export async function parseStudentSpreadsheetFile(file: File): Promise<ParsedStudentSpreadsheetRow[]> {
+  const rows = await parseSpreadsheetMatrix(file);
+  return mapMatrixToStudentRows(rows);
 }
 
 export type ParsedFacultySpreadsheetRow = {
