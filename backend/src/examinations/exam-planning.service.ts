@@ -13,6 +13,8 @@ import {
   ExamStatus,
   ExamTimetableVersionStatus,
   ExamType,
+  MalpracticeCaseStatus,
+  MarksWorkflowStatus,
   NotificationType,
   Prisma,
   UserRole,
@@ -37,6 +39,33 @@ function mapEventTypeToExamType(eventType: AcademicCalendarEventType): ExamType 
   if (eventType === AcademicCalendarEventType.INTERNAL_ASSESSMENT) return ExamType.INTERNAL;
   return ExamType.REGULAR;
 }
+
+const ALLOWED_EXAM_TRANSITIONS: Record<ExamStatus, ExamStatus[]> = {
+  [ExamStatus.DRAFT]: [ExamStatus.DRAFT, ExamStatus.REGISTRATION_OPEN],
+  [ExamStatus.REGISTRATION_OPEN]: [
+    ExamStatus.REGISTRATION_OPEN,
+    ExamStatus.DRAFT,
+    ExamStatus.REGISTRATION_CLOSED,
+    ExamStatus.ELIGIBILITY_EVALUATED,
+  ],
+  [ExamStatus.REGISTRATION_CLOSED]: [
+    ExamStatus.REGISTRATION_CLOSED,
+    ExamStatus.REGISTRATION_OPEN,
+    ExamStatus.ELIGIBILITY_EVALUATED,
+    ExamStatus.TIMETABLE_SEATING_APPROVED,
+  ],
+  [ExamStatus.ELIGIBILITY_EVALUATED]: [
+    ExamStatus.ELIGIBILITY_EVALUATED,
+    ExamStatus.REGISTRATION_CLOSED,
+    ExamStatus.TIMETABLE_SEATING_APPROVED,
+  ],
+  [ExamStatus.TIMETABLE_SEATING_APPROVED]: [
+    ExamStatus.TIMETABLE_SEATING_APPROVED,
+    ExamStatus.COMPLETED,
+  ],
+  [ExamStatus.COMPLETED]: [ExamStatus.COMPLETED, ExamStatus.RESULTS_PUBLISHED],
+  [ExamStatus.RESULTS_PUBLISHED]: [ExamStatus.RESULTS_PUBLISHED],
+};
 
 @Injectable()
 export class ExamPlanningService {
@@ -417,6 +446,43 @@ export class ExamPlanningService {
     });
     if (!existing) throw new NotFoundException('Examination not found');
 
+    if (dto.status !== undefined && dto.status !== existing.status) {
+      const allowed = ALLOWED_EXAM_TRANSITIONS[existing.status] ?? [existing.status];
+      if (!allowed.includes(dto.status)) {
+        throw new BadRequestException(
+          `Invalid examination lifecycle transition: ${existing.status} -> ${dto.status}`
+        );
+      }
+    }
+
+    // P4-02/P4-03 cross-module guard: an examination cannot be marked COMPLETED
+    // while an open malpractice/UFM case is linked to a malpractice/withheld
+    // mark that has not been published yet. Mirrors the publishResults guard;
+    // already-published marks remain governed by the correction workflows.
+    if (dto.status === ExamStatus.COMPLETED && existing.status !== ExamStatus.COMPLETED) {
+      const [openCases, flaggedMarks] = await Promise.all([
+        this.prisma.malpracticeCase.findMany({
+          where: { examId, status: { not: MalpracticeCaseStatus.CLOSED } },
+          select: { caseReference: true, studentId: true, subjectId: true },
+        }),
+        this.prisma.marksRecord.findMany({
+          where: { examId, OR: [{ malpracticeFlag: true }, { withheldFlag: true }] },
+          select: { studentId: true, subjectId: true, status: true },
+        }),
+      ]);
+      const blocking = openCases.filter((c) => {
+        const m = flaggedMarks.find((r) => r.studentId === c.studentId && r.subjectId === c.subjectId);
+        return Boolean(m && m.status !== MarksWorkflowStatus.PUBLISHED);
+      });
+      if (blocking.length > 0) {
+        throw new ConflictException(
+          `Cannot complete examination: ${blocking.length} unresolved malpractice case(s) linked to malpractice/withheld marks: ${blocking
+            .map((c) => c.caseReference)
+            .join(', ')}. Record the authorized decision and close the case(s) first.`,
+        );
+      }
+    }
+
     const nextStart = dto.examStart ?? existing.examStart;
     const nextEnd = dto.examEnd ?? existing.examEnd;
     if (nextEnd < nextStart) {
@@ -779,9 +845,21 @@ export class ExamPlanningService {
     }
 
     const examSubBySubject = new Map(version.examination.subjects.map((es) => [es.subjectId, es]));
+    const toMins = (t: string) => {
+      const m = /^(\d{2}):(\d{2})$/.exec(t.trim());
+      return m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
+    };
     for (const s of sessions) {
       if (!examSubBySubject.has(s.subjectId)) {
         throw new BadRequestException(`Subject ${s.subjectId} is not mapped to this examination`);
+      }
+      const st = toMins(s.startTime);
+      const en = toMins(s.endTime);
+      if (!Number.isFinite(st) || !Number.isFinite(en) || en <= st) {
+        throw new BadRequestException(`Session endTime (${s.endTime}) must be after startTime (${s.startTime})`);
+      }
+      if (!Number.isFinite(s.durationMinutes) || s.durationMinutes < 15) {
+        throw new BadRequestException('Session durationMinutes must be at least 15 minutes');
       }
     }
 
@@ -958,6 +1036,37 @@ export class ExamPlanningService {
       result.valid = result.errors.length === 0;
     }
 
+    // Room-capacity check per (date, session/time window) when ExamRoom records exist
+    const capacityWarnings: Array<{ date: string; shift: string; requiredCandidates: number; usableCapacity: number }> = [];
+    if (typeof (this.prisma as { examRoom?: { findMany?: unknown } }).examRoom?.findMany === 'function') {
+      const rooms = await this.prisma.examRoom.findMany({ where: { status: 'Available' } });
+      if (rooms.length > 0) {
+        const totalRoomCapacity = rooms.reduce(
+          (acc, r) => acc + Math.max(0, r.capacity - (r.unavailableSeats?.length ?? 0)),
+          0
+        );
+        const bySlot = new Map<string, { date: string; shift: string; subjectIds: string[] }>();
+        for (const s of version.sessions) {
+          const key = `${s.examinationDate}::${s.startTime}-${s.endTime}`;
+          const grp = bySlot.get(key) ?? { date: s.examinationDate, shift: `${s.sessionName} (${s.startTime}-${s.endTime})`, subjectIds: [] };
+          grp.subjectIds.push(s.subjectId);
+          bySlot.set(key, grp);
+        }
+        for (const grp of bySlot.values()) {
+          const grpSubSet = new Set(grp.subjectIds);
+          const candidateCount = studentSubjectSets.filter((st) => st.subjectIds.some((sid) => grpSubSet.has(sid))).length;
+          if (candidateCount > totalRoomCapacity) {
+            capacityWarnings.push({
+              date: grp.date,
+              shift: grp.shift,
+              requiredCandidates: candidateCount,
+              usableCapacity: totalRoomCapacity,
+            });
+          }
+        }
+      }
+    }
+
     return {
       ...result,
       versionId,
@@ -965,6 +1074,7 @@ export class ExamPlanningService {
       windowStart,
       windowEnd,
       checkedStudents: studentSubjectSets.length,
+      capacityWarnings,
     };
   }
 
@@ -1186,12 +1296,13 @@ export class ExamPlanningService {
           if (prevSlot) {
             await tx.examTimetableSlot.update({
               where: { id: prevSlot.id },
-              data: { date: s.examinationDate, shift: shiftLabel, approved: true, published: true },
+              data: { versionId, date: s.examinationDate, shift: shiftLabel, approved: true, published: true },
             });
           } else {
             await tx.examTimetableSlot.create({
               data: {
                 examId: version.examinationId,
+                versionId,
                 subjectId: s.subjectId,
                 date: s.examinationDate,
                 shift: shiftLabel,

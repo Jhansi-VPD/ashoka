@@ -22,9 +22,11 @@ import {
 } from 'lucide-react';
 import { AcademicAnalytics } from '@/components/faculty/AcademicAnalytics';
 import { AssessmentManagement } from '@/components/faculty/AssessmentManagement';
+import { BulkSeatingArrangement } from '@/components/faculty/BulkSeatingArrangement';
 import { ExaminationEvaluation } from '@/components/faculty/ExaminationEvaluation';
 import { FacultySettings } from '@/components/faculty/FacultySettings';
 import { InvigilationDuties } from '@/components/faculty/InvigilationDuties';
+import { FacultyRemuneration } from '@/components/faculty/FacultyRemuneration';
 import { MarksEntryGradebook } from '@/components/faculty/MarksEntryGradebook';
 import { ReportsDownloads } from '@/components/faculty/ReportsDownloads';
 import { RevaluationRequests } from '@/components/faculty/RevaluationRequests';
@@ -139,7 +141,7 @@ export default function FacultyDashboardPage() {
   const [attendanceSub, setAttendanceSub] = useState<'register' | 'history' | 'corrections'>('register');
   const [assessmentsSub, setAssessmentsSub] = useState<'manage' | 'assignments' | 'documents' | 'sem8'>('manage');
   const [marksSub, setMarksSub] = useState<'entry' | 'evaluation' | 'revaluation' | 'external'>('entry');
-  const [dutiesSub, setDutiesSub] = useState<'duties' | 'seating' | 'exam_schedule'>('duties');
+  const [dutiesSub, setDutiesSub] = useState<'duties' | 'seating' | 'exam_schedule' | 'bulk-seating' | 'remuneration'>('duties');
   const [analyticsSub, setAnalyticsSub] = useState<'analytics' | 'reports'>('analytics');
   const [notificationsSub, setNotificationsSub] = useState<'alerts' | 'queries'>('alerts');
   const [profileSub, setProfileSub] = useState<'profile' | 'settings'>('profile');
@@ -239,6 +241,9 @@ export default function FacultyDashboardPage() {
     } else if (next === 'seating') {
       setRawTab('duties');
       setDutiesSub('seating');
+    } else if (next === 'exam_schedule') {
+      setRawTab('duties');
+      setDutiesSub('exam_schedule');
     } else if (next === 'reports') {
       setRawTab('analytics');
       setAnalyticsSub('reports');
@@ -2584,11 +2589,13 @@ export default function FacultyDashboardPage() {
         <div className="space-y-6">
           <SubTabs
             active={dutiesSub}
-            onChange={(id) => setDutiesSub(id as typeof dutiesSub)}
+            onChange={(id) => setDutiesSub(id as 'duties' | 'seating' | 'exam_schedule' | 'bulk-seating' | 'remuneration')}
             tabs={[
               { id: 'duties', label: 'Invigilation Duties', badge: overviewSummary?.badges.dutiesAwaitingResponse ?? 0 },
               { id: 'seating', label: 'Room & Seating Details' },
+              { id: 'bulk-seating', label: 'Bulk Seating Arrangement' },
               { id: 'exam_schedule', label: 'Exam Schedule & Calendar' },
+              { id: 'remuneration', label: 'Examiner Remuneration' },
             ]}
           />
           {dutiesSub === 'duties' && (
@@ -2601,7 +2608,9 @@ export default function FacultyDashboardPage() {
             />
           )}
           {dutiesSub === 'seating' && <RoomSeatingDetails initialDutyId={seatingDutyId} onToast={setToast} />}
+          {dutiesSub === 'bulk-seating' && <BulkSeatingArrangement onToast={setToast} />}
           {dutiesSub === 'exam_schedule' && <PublishedScheduleAndCalendarPanel persona="faculty" />}
+          {dutiesSub === 'remuneration' && <FacultyRemuneration onToast={setToast} />}
         </div>
       )}
 

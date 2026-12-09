@@ -76,6 +76,7 @@ export function MarksEntryGradebook({
   const [ctx, setCtx] = useState<MarksContextData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const [mode, setMode] = useState<'ASSESSMENT' | 'EXAM'>('ASSESSMENT');
   const [subjectId, setSubjectId] = useState('');
@@ -183,11 +184,21 @@ export function MarksEntryGradebook({
         setRows(res.rows);
       } else if (mode === 'EXAM' && selectedExamId && subjectId) {
         const res = await apiRequest<{
+          exam?: { defaultMaxMarks?: number };
           subject: { maxMarks: number };
+          subjectConfig?: { maximumMarks?: number; passingMarks?: number } | null;
+          effectiveMaxMarks?: number;
+          effectivePassMarks?: number;
           rows: MarkRow[];
+          gradeBands?: GradeBand[];
         }>(`/examinations/${selectedExamId}/exam-marks-sheet?subjectId=${subjectId}&batchId=${batchId}`, { emailHint });
-        setMaxMarks(res.subject.maxMarks || 100);
-        setPassMarks(Math.round((res.subject.maxMarks || 100) * 0.4));
+        const dynMax = res.effectiveMaxMarks ?? res.subjectConfig?.maximumMarks ?? res.subject?.maxMarks ?? res.exam?.defaultMaxMarks ?? 100;
+        const dynPass = res.effectivePassMarks ?? res.subjectConfig?.passingMarks ?? Math.round(dynMax * 0.4);
+        setMaxMarks(dynMax);
+        setPassMarks(dynPass);
+        if (res.gradeBands?.length) {
+          setCtx((prev) => (prev ? { ...prev, gradeBands: res.gradeBands! } : prev));
+        }
         setRows(res.rows);
       } else {
         setRows([]);
@@ -267,11 +278,14 @@ export function MarksEntryGradebook({
           });
         }
         dirtyRef.current = false;
+        setActionError(null);
         setAutoSaveStatus('saved');
         if (!silent) onToast('Draft marks saved.');
       } catch (err) {
         setAutoSaveStatus('idle');
-        if (!silent) onToast(err instanceof Error ? err.message : 'Save failed');
+        const msg = err instanceof Error ? err.message : 'Save failed';
+        setActionError(msg);
+        if (!silent) onToast(msg);
       }
     },
     [isLocked, mode, selectedAssessmentId, selectedExamId, subjectId, batchId, emailHint, onToast]
@@ -330,10 +344,13 @@ export function MarksEntryGradebook({
           body: JSON.stringify({ subjectId }),
         });
       }
+      setActionError(null);
       onToast('Marks submitted & locked! Sent to Examiner & Department Head review queue.');
       void loadSheet();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Submission failed');
+      const msg = err instanceof Error ? err.message : 'Submission failed';
+      setActionError(msg);
+      onToast(msg);
     }
   };
 
@@ -374,22 +391,56 @@ export function MarksEntryGradebook({
 
   const handleSubmitCorrection = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!corrRow || !selectedAssessmentId || !corrReason.trim()) return;
+    if (!corrRow || !corrReason.trim()) return;
+    const reqNum = Number(corrMarks);
+    if (Number.isNaN(reqNum) || reqNum < 0 || reqNum > maxMarks) {
+      const msg = `Requested marks must be between 0 and ${maxMarks}.`;
+      setActionError(msg);
+      onToast(msg);
+      return;
+    }
+    const requestedFlag = corrRow.isAbsent
+      ? 'ABSENT'
+      : corrRow.isMalpractice
+      ? 'MALPRACTICE'
+      : corrRow.isWithheld
+      ? 'WITHHELD'
+      : 'PRESENT';
     try {
-      await apiRequest(`/assessments/${selectedAssessmentId}/marks/correction-request`, {
-        method: 'POST',
-        emailHint,
-        body: JSON.stringify({
-          studentId: corrRow.studentId,
-          requestedMarks: Number(corrMarks),
-          reason: corrReason.trim(),
-        }),
-      });
+      setActionError(null);
+      if (mode === 'ASSESSMENT' && selectedAssessmentId) {
+        await apiRequest(`/assessments/${selectedAssessmentId}/marks/correction-request`, {
+          method: 'POST',
+          emailHint,
+          body: JSON.stringify({
+            studentId: corrRow.studentId,
+            requestedMarks: reqNum,
+            requestedFlag,
+            reason: corrReason.trim(),
+          }),
+        });
+      } else if (mode === 'EXAM' && selectedExamId && subjectId) {
+        await apiRequest(`/examinations/${selectedExamId}/marks/correction-request`, {
+          method: 'POST',
+          emailHint,
+          body: JSON.stringify({
+            subjectId,
+            studentId: corrRow.studentId,
+            requestedMarks: reqNum,
+            requestedFlag,
+            reason: corrReason.trim(),
+          }),
+        });
+      } else {
+        return;
+      }
       onToast('Correction request submitted to Admin/Examination Cell for approval.');
       setCorrRow(null);
       setCorrReason('');
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed to request correction');
+      const msg = err instanceof Error ? err.message : 'Failed to request correction';
+      setActionError(msg);
+      onToast(msg);
     }
   };
 
@@ -418,6 +469,11 @@ export function MarksEntryGradebook({
         <div className="rounded-xl bg-rose-50 p-4 text-xs text-rose-700 border border-rose-200">{error}</div>
       ) : (
         <>
+          {actionError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700">
+              {actionError}
+            </div>
+          )}
           {/* Scope Selector */}
           <Card title="Select Subject, Batch & Assessment / Exam Session" topAccent="blue">
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
@@ -622,7 +678,7 @@ export function MarksEntryGradebook({
                           </td>
                           {isLocked && (
                             <td className="px-3 py-2 text-right">
-                              {mode === 'ASSESSMENT' && (
+                              {(mode === 'ASSESSMENT' || mode === 'EXAM') && (
                                 <button
                                   type="button"
                                   onClick={() => {

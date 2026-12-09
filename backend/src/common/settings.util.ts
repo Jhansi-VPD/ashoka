@@ -22,6 +22,13 @@ export const SETTING_KEYS = {
   electiveAttendanceTransitionPolicy: 'attendance.electiveTransitionPolicy',
   zeroSessionPolicy: 'attendance.zeroSessionPolicy',
   maxSupplementaryAttempts: 'exams.maxSupplementaryAttempts',
+  // P5-05 examiner remuneration rates (paise per completed work unit). Unlike the
+  // student-fee keys above there is NO default: no institution-approved examiner
+  // remuneration rate exists in the codebase/docs, so an absent/invalid setting
+  // means "not configured" and claims must use a manually entered approved amount.
+  examinerRemunerationInvigilationPerDutyPaise: 'examinerRemuneration.invigilationPerDutyPaise',
+  examinerRemunerationEvaluationPerScriptPaise: 'examinerRemuneration.evaluationPerScriptPaise',
+  examinerRemunerationPracticalPerSessionPaise: 'examinerRemuneration.practicalPerSessionPaise',
 } as const;
 
 export const DEFAULT_GRADE_BANDS: GradeBand[] = [
@@ -142,4 +149,24 @@ export function getZeroSessionAttendancePolicy(
 
 export function getMaxSupplementaryAttempts(prisma: PrismaService): Promise<number | null> {
   return getSetting<number | null>(prisma, SETTING_KEYS.maxSupplementaryAttempts, null);
+}
+
+/**
+ * P5-05: institution-configured examiner remuneration rate (paise per unit) for a
+ * duty type, or null when no positive-integer rate setting exists. Deliberately
+ * has no fallback default - see SETTING_KEYS note above.
+ */
+export async function getExaminerRemunerationRatePaise(
+  prisma: PrismaService,
+  dutyType: 'INVIGILATION' | 'EVALUATION' | 'PRACTICAL_EXAMINER'
+): Promise<number | null> {
+  const key =
+    dutyType === 'INVIGILATION'
+      ? SETTING_KEYS.examinerRemunerationInvigilationPerDutyPaise
+      : dutyType === 'EVALUATION'
+        ? SETTING_KEYS.examinerRemunerationEvaluationPerScriptPaise
+        : SETTING_KEYS.examinerRemunerationPracticalPerSessionPaise;
+  const value = await getSetting<unknown>(prisma, key, null);
+  const paise = typeof value === 'number' ? value : Number(value);
+  return Number.isInteger(paise) && paise > 0 ? paise : null;
 }

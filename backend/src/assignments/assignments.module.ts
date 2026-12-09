@@ -177,9 +177,109 @@ export class InternalAssessmentService {
     return result;
   }
 
+  async syncAssessmentToInternalAssessment(assessmentId: string, actorName: string, reason: string) {
+    const assessment = await this.prisma.assessment.findUnique({
+      where: { id: assessmentId },
+      include: { subject: true, marks: true },
+    });
+    if (!assessment || !assessment.subject) return null;
+
+    const semesterId = assessment.subject.semesterId;
+    const compName = assessment.title.trim();
+    const existingComp = await this.prisma.internalAssessmentComponent.findUnique({
+      where: { subjectId_semesterId_name: { subjectId: assessment.subjectId, semesterId, name: compName } },
+    });
+    const currentYear = existingComp
+      ? null
+      : (await this.prisma.academicYear.findFirst({ where: { isCurrent: true } })) ??
+        (await this.prisma.academicYear.findFirst());
+
+    const component = existingComp
+      ? await this.prisma.internalAssessmentComponent.update({
+          where: { id: existingComp.id },
+          data: {
+            componentType: assessment.type.toUpperCase(),
+            maxMarks: assessment.maxMarks,
+            weightagePct: assessment.weightagePct,
+          },
+        })
+      : await this.prisma.internalAssessmentComponent.create({
+          data: {
+            subjectId: assessment.subjectId,
+            semesterId,
+            academicYearId: currentYear?.id ?? null,
+            name: compName,
+            componentType: assessment.type.toUpperCase(),
+            maxMarks: assessment.maxMarks,
+            weightagePct: assessment.weightagePct,
+            createdBy: actorName,
+          },
+        });
+
+    for (const mark of assessment.marks) {
+      const flagged = Boolean(mark.isAbsent || mark.isMalpractice || mark.isWithheld);
+      const awarded = flagged
+        ? 0
+        : Math.min(component.maxMarks, Math.max(0, Math.round(((mark.marksObtained ?? 0) * 100)) / 100));
+
+      const existingManual = await this.prisma.internalAssessmentEntry.findFirst({
+        where: {
+          componentId: component.id,
+          studentId: mark.studentId,
+          sourceAssignmentId: null,
+        },
+      });
+      if (existingManual) {
+        await this.prisma.internalAssessmentEntry.update({
+          where: { id: existingManual.id },
+          data: {
+            subjectId: assessment.subjectId,
+            semesterId,
+            maxMarks: component.maxMarks,
+            marksAwarded: awarded,
+            remarks: mark.remarks ?? reason,
+            updatedBy: actorName,
+          },
+        });
+      } else {
+        await this.prisma.internalAssessmentEntry.create({
+          data: {
+            componentId: component.id,
+            studentId: mark.studentId,
+            subjectId: assessment.subjectId,
+            semesterId,
+            sourceAssignmentId: null,
+            maxMarks: component.maxMarks,
+            marksAwarded: awarded,
+            remarks: mark.remarks ?? reason,
+            updatedBy: actorName,
+          },
+        });
+      }
+
+      await this.recalculateForStudentSubject(mark.studentId, assessment.subjectId, semesterId, actorName, reason);
+    }
+
+    return { componentId: component.id, syncedCount: assessment.marks.length };
+  }
+
   async syncAssignmentMarkIdempotent(dto: ImportInternalEntryDto, actorName: string) {
     if (dto.marksAwarded < 0 || dto.marksAwarded > dto.maxMarks) {
       throw new BadRequestException(`Marks must be between 0 and ${dto.maxMarks}`);
+    }
+    if (!dto.sourceAssignmentId) {
+      const existingManual = await this.prisma.internalAssessmentEntry.findFirst({
+        where: {
+          componentId: dto.componentId,
+          studentId: dto.studentId,
+          sourceAssignmentId: null,
+        },
+      });
+      if (existingManual) {
+        throw new ConflictException(
+          'Duplicate manual internal assessment entry already exists for this component and student'
+        );
+      }
     }
     const existing = dto.sourceAssignmentId
       ? await this.prisma.internalAssessmentEntry.findFirst({
@@ -192,37 +292,47 @@ export class InternalAssessmentService {
         })
       : null;
 
-    const entry = existing
-      ? await this.prisma.internalAssessmentEntry.update({
-          where: { id: existing.id },
-          data: {
-            componentId: dto.componentId,
-            maxMarks: dto.maxMarks,
-            marksAwarded: dto.marksAwarded,
-            remarks: dto.remarks,
-            updatedBy: actorName,
-          },
-        })
-      : await this.prisma.internalAssessmentEntry.create({
-          data: {
-            componentId: dto.componentId,
-            studentId: dto.studentId,
-            subjectId: dto.subjectId,
-            semesterId: dto.semesterId,
-            sourceAssignmentId: dto.sourceAssignmentId,
-            maxMarks: dto.maxMarks,
-            marksAwarded: dto.marksAwarded,
-            remarks: dto.remarks,
-            updatedBy: actorName,
-          },
-        });
+    let entry;
+    try {
+      entry = existing
+        ? await this.prisma.internalAssessmentEntry.update({
+            where: { id: existing.id },
+            data: {
+              componentId: dto.componentId,
+              maxMarks: dto.maxMarks,
+              marksAwarded: dto.marksAwarded,
+              remarks: dto.remarks,
+              updatedBy: actorName,
+            },
+          })
+        : await this.prisma.internalAssessmentEntry.create({
+            data: {
+              componentId: dto.componentId,
+              studentId: dto.studentId,
+              subjectId: dto.subjectId,
+              semesterId: dto.semesterId,
+              sourceAssignmentId: dto.sourceAssignmentId ?? null,
+              maxMarks: dto.maxMarks,
+              marksAwarded: dto.marksAwarded,
+              remarks: dto.remarks,
+              updatedBy: actorName,
+            },
+          });
+    } catch (err: unknown) {
+      if ((err as { code?: string })?.code === 'P2002') {
+        throw new ConflictException(
+          'Duplicate internal assessment entry violates uniqueness constraint for this component and student'
+        );
+      }
+      throw err;
+    }
 
     const result = await this.recalculateForStudentSubject(
       dto.studentId,
       dto.subjectId,
       dto.semesterId,
       actorName,
-      dto.sourceAssignmentId ? `Synced assignment ${dto.sourceAssignmentId}` : 'Updated component marks'
+      dto.sourceAssignmentId ? `Synced assignment ${dto.sourceAssignmentId}` : 'Created manual component marks'
     );
     return { entry, result };
   }

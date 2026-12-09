@@ -3,9 +3,29 @@ import { PrismaClient } from '@prisma/client';
 
 function buildSafeDatasourceUrl(): string | undefined {
   const url = process.env.DATABASE_URL;
-  if (!url || /connection_limit=/i.test(url)) return url;
-  const sep = url.includes('?') ? '&' : '?';
-  return `${url}${sep}connection_limit=5`;
+  if (!url) return url;
+  try {
+    const parsed = new URL(url);
+    const isSupabasePooler = parsed.hostname.endsWith('pooler.supabase.com');
+    // Supabase Session Pooler (:5432) caps total project clients at 15; use
+    // Transaction Mode (:6543 + pgbouncer=true) at runtime so idle clients do
+    // not exhaust EMAXCONNSESSION while Prisma CLI can still use DATABASE_URL.
+    if (isSupabasePooler && (parsed.port === '5432' || !parsed.port) && !parsed.searchParams.has('pgbouncer')) {
+      parsed.port = '6543';
+      parsed.searchParams.set('pgbouncer', 'true');
+    }
+    if (!parsed.searchParams.has('connection_limit')) {
+      parsed.searchParams.set('connection_limit', '5');
+    }
+    if (!parsed.searchParams.has('pool_timeout')) {
+      parsed.searchParams.set('pool_timeout', '20');
+    }
+    return parsed.toString();
+  } catch {
+    if (/connection_limit=/i.test(url)) return url;
+    const sep = url.includes('?') ? '&' : '?';
+    return `${url}${sep}connection_limit=5`;
+  }
 }
 
 @Injectable()

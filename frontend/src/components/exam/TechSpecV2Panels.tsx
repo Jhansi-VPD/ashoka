@@ -14,6 +14,7 @@ import {
   listPassedOutStudentsApi,
   putInstitutionSettingApi,
   reviewElectiveChangeApi,
+  updateExamShiftApi,
 } from '@/lib/apiClient';
 import { Badge, Card, EmptyState, TableWrap } from '@/components/ui/SharedUI';
 
@@ -162,6 +163,7 @@ export function ExamShiftAndDraftBatchPanel({ examId, onToast }: { examId?: stri
   const [startTime, setStartTime] = useState('09:30');
   const [endTime, setEndTime] = useState('12:30');
   const [reportingTime, setReportingTime] = useState('09:00');
+  const [durationMinutes, setDurationMinutes] = useState(180);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -186,6 +188,14 @@ export function ExamShiftAndDraftBatchPanel({ examId, onToast }: { examId?: stri
   const handleAddShift = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!shiftCode.trim() || !label.trim()) return;
+    if (endTime <= startTime) {
+      onToast(`Shift endTime (${endTime}) must be after startTime (${startTime}).`);
+      return;
+    }
+    if (durationMinutes < 15) {
+      onToast('Shift duration must be at least 15 minutes.');
+      return;
+    }
     setBusy(true);
     try {
       const created = await createExamShiftApi({
@@ -194,6 +204,7 @@ export function ExamShiftAndDraftBatchPanel({ examId, onToast }: { examId?: stri
         startTime,
         endTime,
         reportingTime,
+        durationMinutes,
       });
       setShifts((p) => [...p, created]);
       setShiftCode('');
@@ -203,6 +214,16 @@ export function ExamShiftAndDraftBatchPanel({ examId, onToast }: { examId?: stri
       onToast(err instanceof Error ? err.message : 'Unable to save shift configuration');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleToggleShiftActive = async (shift: ExamShiftConfigApi) => {
+    try {
+      const updated = await updateExamShiftApi(shift.id, { isActive: !shift.isActive });
+      setShifts((p) => p.map((s) => (s.id === shift.id ? updated : s)));
+      onToast(`Shift ${updated.label} marked ${updated.isActive ? 'Active' : 'Inactive'}.`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to update shift');
     }
   };
 
@@ -219,6 +240,16 @@ export function ExamShiftAndDraftBatchPanel({ examId, onToast }: { examId?: stri
           <input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1.5" />
           <input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1.5" />
           <input type="time" value={reportingTime} onChange={(e) => setReportingTime(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1.5" />
+          <input
+            type="number"
+            min={15}
+            max={480}
+            value={durationMinutes}
+            onChange={(e) => setDurationMinutes(Number(e.target.value) || 180)}
+            placeholder="Mins"
+            aria-label="Duration minutes"
+            className="w-20 rounded-lg border border-slate-300 px-2 py-1.5"
+          />
           <button type="submit" disabled={busy} className="inline-flex items-center gap-1 rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC]">
             <CalendarClock className="h-3.5 w-3.5" /> Add Shift
           </button>
@@ -228,9 +259,19 @@ export function ExamShiftAndDraftBatchPanel({ examId, onToast }: { examId?: stri
         ) : (
           <div className="flex flex-wrap gap-2 text-xs">
             {shifts.map((s) => (
-              <span key={s.id} className="rounded-lg border border-cyan-200 bg-cyan-50 px-2.5 py-1 text-cyan-900">
-                <strong>{s.shiftCode}</strong> · {s.label} ({s.startTime}–{s.endTime}, report {s.reportingTime})
-              </span>
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => void handleToggleShiftActive(s)}
+                title="Click to toggle shift active/inactive"
+                className={`rounded-lg border px-2.5 py-1 text-left transition-colors ${
+                  s.isActive
+                    ? 'border-cyan-200 bg-cyan-50 text-cyan-900 hover:bg-cyan-100'
+                    : 'border-slate-200 bg-slate-100 text-slate-500 line-through hover:bg-slate-200'
+                }`}
+              >
+                <strong>{s.shiftCode}</strong> · {s.label} ({s.startTime}–{s.endTime}, {s.durationMinutes}m, report {s.reportingTime})
+              </button>
             ))}
           </div>
         )}

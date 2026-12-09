@@ -31,6 +31,7 @@ import {
 } from 'class-validator';
 import type { Request } from 'express';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
+import { AssignmentsModule, InternalAssessmentService } from '../assignments/assignments.module';
 import { AuditService } from '../common/audit.module';
 import { computeGrade, computeGradePoint, computeWeightedSgpa } from '../common/domain.util';
 import { getGradeBands, type GradeBand } from '../common/settings.util';
@@ -135,7 +136,8 @@ export class AssessmentsController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
-    private readonly dispatcher: NotificationDispatchService
+    private readonly dispatcher: NotificationDispatchService,
+    private readonly iaService?: InternalAssessmentService
   ) {}
 
   private async ensureAllocation(facultyId: string, subjectId: string, batchId: string) {
@@ -339,6 +341,14 @@ export class AssessmentsController {
         _count: { select: { marks: true } },
       },
     });
+
+    if (dto.status === 'LOCKED' || dto.status === 'MARKS_ENTERED') {
+      await this.iaService?.syncAssessmentToInternalAssessment?.(
+        id,
+        user.name,
+        `Assessment "${existing.title}" transitioned to ${dto.status}`
+      );
+    }
 
     await this.audit.log({
       actorId: user.id,
@@ -695,6 +705,12 @@ export class AssessmentsController {
       }),
     ]);
 
+    await this.iaService?.syncAssessmentToInternalAssessment?.(
+      id,
+      user.name,
+      `Submitted assessment "${assessment.title}" marks`
+    );
+
     await this.prisma.notification.create({
       data: {
         title: `Marks Submitted: ${assessment.subject.code} — ${assessment.title}`,
@@ -919,6 +935,13 @@ export class AssessmentsController {
             status: 'SUBMITTED',
           },
         });
+        if (corr.assessment.status === 'MARKS_ENTERED' || corr.assessment.status === 'LOCKED') {
+          await this.iaService?.syncAssessmentToInternalAssessment?.(
+            corr.assessmentId,
+            user.name,
+            `Correction approved on "${corr.assessment.title}"`
+          );
+        }
       } else if (corr.targetType === 'EXAM' && corr.examId) {
         const existingMark = await this.prisma.marksRecord.findFirst({
           where: { examId: corr.examId, studentId: corr.studentId, subjectId: corr.subjectId },
@@ -1012,7 +1035,7 @@ export class AssessmentsController {
 }
 
 @Module({
-  imports: [NotificationsModule],
+  imports: [NotificationsModule, AssignmentsModule],
   controllers: [AssessmentsController],
 })
 export class AssessmentsModule {}

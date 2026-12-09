@@ -774,6 +774,7 @@ export interface SeatingRoomInput {
   columnsCount: number;
   capacity: number;
   unavailableSeats?: string[];
+  blockedSeats?: string[];
 }
 
 export interface AllocatedSeatOutput {
@@ -894,7 +895,10 @@ export function allocateNonAdjacentSeating(
   let usableCapacity = 0;
 
   for (const room of rooms) {
-    const blockedSet = new Set((room.unavailableSeats ?? []).map((s) => s.toUpperCase()));
+    const blockedSet = new Set([
+      ...(room.unavailableSeats ?? []).map((s: string) => s.toUpperCase()),
+      ...(room.blockedSeats ?? []).map((s: string) => s.toUpperCase()),
+    ]);
     const maxSeats = Math.max(0, Math.min(room.capacity, Math.max(1, room.rowsCount) * Math.max(1, room.columnsCount)));
     for (let seatNo = 1; seatNo <= maxSeats; seatNo++) {
       const grid = computeGridSeat(seatNo, Math.max(1, room.columnsCount));

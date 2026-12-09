@@ -290,6 +290,7 @@ export class CurriculumController {
 
   // ---- CURRICULUM CONFIGURATION ----
 
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.FACULTY)
   @Get('curriculum/structures')
   listStructures(
     @Query('academicYearId') academicYearId?: string,

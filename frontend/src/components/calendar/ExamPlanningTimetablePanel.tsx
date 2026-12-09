@@ -23,6 +23,7 @@ import {
   AcademicCalendarApi,
   AcademicCalendarEventApi,
   ApplicableSubjectApi,
+  ExamShiftConfigApi,
   MasterRefsPayload,
   PlannedExaminationApi,
   PlanningEventApi,
@@ -38,6 +39,7 @@ import {
   getPlanningEventDetailsApi,
   getPublishedCalendarEventsApi,
   listBackendExaminationsApi,
+  listExamShiftsApi,
   listPlanningEventsApi,
   listPublishedCalendarsApi,
   publishTimetableVersionApi,
@@ -89,6 +91,7 @@ export function ExamPlanningTimetablePanel({
   const [events, setEvents] = useState<PlanningEventApi[]>([]);
   const [allCalendarEvents, setAllCalendarEvents] = useState<AcademicCalendarEventApi[]>([]);
   const [exams, setExams] = useState<PlannedExaminationApi[]>([]);
+  const [configuredShifts, setConfiguredShifts] = useState<ExamShiftConfigApi[]>([]);
 
   // Filters on Planning overview
   const [filterAy, setFilterAy] = useState('');
@@ -140,7 +143,7 @@ export function ExamPlanningTimetablePanel({
     if (!apiToken) return;
     setLoading(true);
     try {
-      const [master, pubCals, planningEvs, calEvs, examList] = await Promise.all([
+      const [master, pubCals, planningEvs, calEvs, examList, shiftList] = await Promise.all([
         fetchMasterRefsApi(),
         listPublishedCalendarsApi().catch(() => [] as AcademicCalendarApi[]),
         listPlanningEventsApi({
@@ -154,9 +157,11 @@ export function ExamPlanningTimetablePanel({
         }),
         getPublishedCalendarEventsApi(),
         listBackendExaminationsApi(),
+        listExamShiftsApi().catch(() => [] as ExamShiftConfigApi[]),
       ]);
       setRefs(master);
       setPublishedCalendars(pubCals);
+      setConfiguredShifts(shiftList.filter((s) => s.isActive));
       setEvents(
         [...planningEvs].sort((a, b) => {
           const semDiff = (a.semester?.number ?? 99) - (b.semester?.number ?? 99);
@@ -272,7 +277,7 @@ export function ExamPlanningTimetablePanel({
       <Card title="Backend Session Required" topAccent="amber">
         <EmptyState
           title="Sign in with Examination Controller credentials"
-          description="Examination Planning & Subject-Wise Timetable Versioning connect live to the NestJS backend on port 4000. Sign in with exam@ashoka.edu (Exam@123) or admin."
+          description="Examination Planning & Subject-Wise Timetable Versioning connect live to the NestJS backend on port 4000. Sign in with your Examination Controller or Admin account."
         />
       </Card>
     );
@@ -850,9 +855,11 @@ export function ExamPlanningTimetablePanel({
                         <tr>
                           <th className="px-2.5 py-2">Subject</th>
                           <th className="px-2.5 py-2">Exam Date</th>
+                          {versionEditable && configuredShifts.length > 0 && <th className="px-2.5 py-2">Shift Preset</th>}
                           <th className="px-2.5 py-2">Start</th>
                           <th className="px-2.5 py-2">End</th>
                           <th className="px-2.5 py-2">Reporting</th>
+                          <th className="px-2.5 py-2">Duration (m)</th>
                           <th className="px-2.5 py-2">Session</th>
                           <th className="px-2.5 py-2">Instructions</th>
                           {versionEditable && <th className="px-2.5 py-2 text-right">Remove</th>}
@@ -874,6 +881,40 @@ export function ExamPlanningTimetablePanel({
                                 className="rounded border border-slate-300 px-2 py-1 text-xs disabled:bg-slate-100"
                               />
                             </td>
+                            {versionEditable && configuredShifts.length > 0 && (
+                              <td className="px-2.5 py-2">
+                                <select
+                                  aria-label={`Shift Preset for ${row.subjectCode}`}
+                                  value=""
+                                  onChange={(e) => {
+                                    const shift = configuredShifts.find((s) => s.id === e.target.value);
+                                    if (!shift) return;
+                                    setSessionRows((p) =>
+                                      p.map((r, i) =>
+                                        i === idx
+                                          ? {
+                                              ...r,
+                                              startTime: shift.startTime,
+                                              endTime: shift.endTime,
+                                              reportingTime: shift.reportingTime,
+                                              durationMinutes: shift.durationMinutes,
+                                              sessionName: shift.label,
+                                            }
+                                          : r,
+                                      ),
+                                    );
+                                  }}
+                                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                                >
+                                  <option value="">Apply shift...</option>
+                                  {configuredShifts.map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                      {s.shiftCode} · {s.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                            )}
                             <td className="px-2.5 py-2">
                               <input
                                 type="time"
@@ -908,6 +949,20 @@ export function ExamPlanningTimetablePanel({
                                   setSessionRows((p) => p.map((r, i) => (i === idx ? { ...r, reportingTime: v } : r)));
                                 }}
                                 className="rounded border border-slate-300 px-2 py-1 text-xs disabled:bg-slate-100"
+                              />
+                            </td>
+                            <td className="px-2.5 py-2">
+                              <input
+                                type="number"
+                                min={15}
+                                max={480}
+                                disabled={!versionEditable}
+                                value={row.durationMinutes}
+                                onChange={(e) => {
+                                  const v = Number(e.target.value) || 0;
+                                  setSessionRows((p) => p.map((r, i) => (i === idx ? { ...r, durationMinutes: v } : r)));
+                                }}
+                                className="w-16 rounded border border-slate-300 px-2 py-1 text-xs disabled:bg-slate-100"
                               />
                             </td>
                             <td className="px-2.5 py-2">
@@ -954,6 +1009,11 @@ export function ExamPlanningTimetablePanel({
                         <button
                           type="button"
                           onClick={async () => {
+                            const bad = sessionRows.find((r) => !r.startTime || !r.endTime || r.endTime <= r.startTime || r.durationMinutes < 15);
+                            if (bad) {
+                              onToast(`Invalid session timing for ${bad.subjectCode}: end time must exceed start time and duration >= 15 mins.`);
+                              return;
+                            }
                             try {
                               await saveTimetableSessionsApi(
                                 activeVersion.id,
@@ -981,6 +1041,11 @@ export function ExamPlanningTimetablePanel({
                         <button
                           type="button"
                           onClick={async () => {
+                            const bad = sessionRows.find((r) => !r.startTime || !r.endTime || r.endTime <= r.startTime || r.durationMinutes < 15);
+                            if (bad) {
+                              onToast(`Invalid session timing for ${bad.subjectCode}: end time must exceed start time and duration >= 15 mins.`);
+                              return;
+                            }
                             try {
                               await saveTimetableSessionsApi(
                                 activeVersion.id,
@@ -1009,6 +1074,11 @@ export function ExamPlanningTimetablePanel({
                         <button
                           type="button"
                           onClick={async () => {
+                            const bad = sessionRows.find((r) => !r.startTime || !r.endTime || r.endTime <= r.startTime || r.durationMinutes < 15);
+                            if (bad) {
+                              onToast(`Invalid session timing for ${bad.subjectCode}: end time must exceed start time and duration >= 15 mins.`);
+                              return;
+                            }
                             try {
                               await saveTimetableSessionsApi(
                                 activeVersion.id,
@@ -1083,6 +1153,18 @@ export function ExamPlanningTimetablePanel({
                               <li key={i}>{er.reason}</li>
                             ))}
                           </ul>
+                        )}
+                        {(validationResult.capacityWarnings?.length ?? 0) > 0 && (
+                          <div className="mt-2 rounded border border-amber-300 bg-amber-50 p-2 text-amber-900">
+                            <p className="font-semibold">Room Capacity Warnings:</p>
+                            <ul className="list-disc pl-5 mt-1">
+                              {validationResult.capacityWarnings!.map((w, i) => (
+                                <li key={i}>
+                                  {w.date} {w.shift}: {w.requiredCandidates} candidate(s) exceed total room capacity ({w.usableCapacity})
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
                         )}
                       </div>
                     )}
