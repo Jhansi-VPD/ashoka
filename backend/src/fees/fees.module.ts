@@ -34,6 +34,7 @@ import { buildPdfDocument, formatPaise } from '../common/pdf.util';
 import { StorageService } from '../common/storage.module';
 import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
+import { syncActiveExamEligibilityForScope } from '../examinations/eligibility-sync.util';
 
 class CreateFeeStructureDto {
   @IsString() name!: string;
@@ -134,19 +135,32 @@ export class FeesController {
           where: { status: 'ACTIVE', branchId: dto.branchId, semesterId: dto.semesterId },
         });
         if (students.length > 0) {
-          await tx.studentFeeRecord.createMany({
-            data: students.map((st) => ({
-              studentId: st.id,
-              feeStructureId: fs.id,
-              feeName: fs.name,
+          const existingRows = await tx.studentFeeRecord.findMany({
+            where: {
+              studentId: { in: students.map((s) => s.id) },
               category: fs.category,
-              academicYearId: fs.academicYearId,
               semesterId: fs.semesterId,
-              assignedPaise: fs.amountPaise,
-              outstandingPaise: fs.amountPaise,
-              dueDate: fs.dueDate,
-            })),
+              feeName: fs.name,
+            },
+            select: { studentId: true },
           });
+          const existingSet = new Set(existingRows.map((r) => r.studentId));
+          const toCreate = students.filter((st) => !existingSet.has(st.id));
+          if (toCreate.length > 0) {
+            await tx.studentFeeRecord.createMany({
+              data: toCreate.map((st) => ({
+                studentId: st.id,
+                feeStructureId: fs.id,
+                feeName: fs.name,
+                category: fs.category,
+                academicYearId: fs.academicYearId,
+                semesterId: fs.semesterId,
+                assignedPaise: fs.amountPaise,
+                outstandingPaise: fs.amountPaise,
+                dueDate: fs.dueDate,
+              })),
+            });
+          }
         }
       }
       return fs;
@@ -557,6 +571,7 @@ export class FeesController {
       await this.renderReceiptArtifact(receipt);
       await this.dispatcher.dispatch(receipt.notificationId);
     }
+    await syncActiveExamEligibilityForScope(this.prisma, { studentId: user.studentId });
 
     await this.audit.log({
       actorId: user.id,
@@ -633,8 +648,8 @@ export class FeesController {
     const outstandingAfter = fee.assignedPaise - paidAfter;
     const feeStatus = outstandingAfter <= 0 ? FeeDueStatus.PAID : paidAfter > 0 ? FeeDueStatus.PARTIAL : FeeDueStatus.UNPAID;
 
-    const [updatedOrder] = await this.prisma.$transaction([
-      this.prisma.paymentOrder.update({
+    const [updatedOrder] = await this.prisma.$transaction(async (tx) => {
+      const uOrder = await tx.paymentOrder.update({
         where: { id: order.id },
         data: {
           refundId,
@@ -643,12 +658,26 @@ export class FeesController {
           refundNote: dto.reason,
           status: 'Refunded',
         },
-      }),
-      this.prisma.studentFeeRecord.update({
+      });
+      await tx.studentFeeRecord.update({
         where: { id: fee.id },
         data: { paidPaise: paidAfter, outstandingPaise: outstandingAfter, status: feeStatus },
-      }),
-    ]);
+      });
+      if (fee.category === FeeCategory.EXAMINATION_FEE && outstandingAfter > 0) {
+        await tx.examRegistration.updateMany({
+          where: { studentId: order.studentId, transactionId: order.transactionId },
+          data: { feePaid: false, status: ExamRegistrationStatus.PENDING_PAYMENT, verificationStatus: 'PAYMENT_PENDING' },
+        });
+      }
+      if (fee.category === FeeCategory.REVALUATION_FEE && outstandingAfter > 0) {
+        await tx.revaluationRequest.updateMany({
+          where: { feeRecordId: fee.id },
+          data: { feePaid: false, status: 'Pending' },
+        });
+      }
+      return [uOrder];
+    });
+    await syncActiveExamEligibilityForScope(this.prisma, { studentId: order.studentId });
 
     await this.prisma.notification.create({
       data: {
@@ -749,6 +778,7 @@ export class FeesController {
         await this.renderReceiptArtifact(receipt);
         await this.dispatcher.dispatch(receipt.notificationId);
       }
+      await syncActiveExamEligibilityForScope(this.prisma, { studentId: order.studentId });
       await this.audit.log({
         actorName: 'Razorpay Webhook',
         role: 'SYSTEM',
@@ -763,13 +793,46 @@ export class FeesController {
     if (body.event === 'refund.processed') {
       const entity = body.payload?.refund?.entity;
       const order = entity?.payment_id
-        ? await this.prisma.paymentOrder.findFirst({ where: { paymentId: entity.payment_id } })
+        ? await this.prisma.paymentOrder.findFirst({
+            where: { paymentId: entity.payment_id },
+            include: { studentFeeRecord: true },
+          })
         : null;
       if (!order) return { handled: false, reason: 'no matching payment order' };
-      await this.prisma.paymentOrder.update({
-        where: { id: order.id },
-        data: { refundId: entity?.id, refundedAt: new Date(), status: 'Refunded', refundNote: 'Gateway webhook refund.processed' },
+      if (order.status === 'Refunded') return { idempotent: true, orderId: order.orderId };
+      const fee = order.studentFeeRecord;
+      const paidAfter = Math.max(0, fee.paidPaise - order.amountPaise);
+      const outstandingAfter = fee.assignedPaise - paidAfter;
+      const feeStatus = outstandingAfter <= 0 ? FeeDueStatus.PAID : paidAfter > 0 ? FeeDueStatus.PARTIAL : FeeDueStatus.UNPAID;
+      await this.prisma.$transaction(async (tx) => {
+        await tx.paymentOrder.update({
+          where: { id: order.id },
+          data: {
+            refundId: entity?.id,
+            refundAmountPaise: order.amountPaise,
+            refundedAt: new Date(),
+            status: 'Refunded',
+            refundNote: 'Gateway webhook refund.processed',
+          },
+        });
+        await tx.studentFeeRecord.update({
+          where: { id: fee.id },
+          data: { paidPaise: paidAfter, outstandingPaise: outstandingAfter, status: feeStatus },
+        });
+        if (fee.category === FeeCategory.EXAMINATION_FEE && outstandingAfter > 0) {
+          await tx.examRegistration.updateMany({
+            where: { studentId: order.studentId, transactionId: order.transactionId },
+            data: { feePaid: false, status: ExamRegistrationStatus.PENDING_PAYMENT, verificationStatus: 'PAYMENT_PENDING' },
+          });
+        }
+        if (fee.category === FeeCategory.REVALUATION_FEE && outstandingAfter > 0) {
+          await tx.revaluationRequest.updateMany({
+            where: { feeRecordId: fee.id },
+            data: { feePaid: false, status: 'Pending' },
+          });
+        }
       });
+      await syncActiveExamEligibilityForScope(this.prisma, { studentId: order.studentId });
       await this.audit.log({
         actorName: 'Razorpay Webhook',
         role: 'SYSTEM',
@@ -857,6 +920,7 @@ export class FeesController {
       await this.renderReceiptArtifact(receipt);
       await this.dispatcher.dispatch(receipt.notificationId);
     }
+    await syncActiveExamEligibilityForScope(this.prisma, { studentId: txRecord.studentId });
 
     return updated;
   }
@@ -1016,6 +1080,14 @@ export class FeesController {
     }
     if (fee.category === FeeCategory.CONDONATION_FEE) {
       // Only activate condonation override if an authorized Admin/Exam Controller previously approved the shortage record
+      const liveOutstandingRows =
+        typeof tx.studentFeeRecord?.findMany === 'function'
+          ? await tx.studentFeeRecord.findMany({
+              where: { studentId: txRecord.studentId, outstandingPaise: { gt: 0 } },
+              select: { id: true },
+            })
+          : [];
+      const liveFeeCleared = liveOutstandingRows.length === 0;
       if (typeof tx.eligibilityRecord?.findMany === 'function') {
         const approvedShortages = await tx.eligibilityRecord.findMany({
           where: {
@@ -1028,9 +1100,10 @@ export class FeesController {
           await tx.eligibilityRecord.update({
             where: { id: elig.id },
             data: {
-              status: elig.feeCleared ? EligibilityStatus.APPROVED_OVERRIDE : EligibilityStatus.ATTENDANCE_AND_FEE_BLOCK,
+              feeCleared: liveFeeCleared,
+              status: liveFeeCleared ? EligibilityStatus.APPROVED_OVERRIDE : EligibilityStatus.ATTENDANCE_AND_FEE_BLOCK,
               condonationStatus: CondonationStatus.APPROVED_AND_PAID,
-              reasonCode: elig.feeCleared ? 'CONDONATION_PAID_AND_APPROVED' : 'CONDONATION_PAID_OTHER_FEES_DUE',
+              reasonCode: liveFeeCleared ? 'CONDONATION_PAID_AND_APPROVED' : 'CONDONATION_PAID_OTHER_FEES_DUE',
             },
           });
         }
@@ -1038,9 +1111,10 @@ export class FeesController {
         await tx.eligibilityRecord.updateMany({
           where: { studentId: txRecord.studentId, condonationStatus: CondonationStatus.REQUESTED, approvedBy: { not: null } },
           data: {
-            status: EligibilityStatus.APPROVED_OVERRIDE,
+            feeCleared: liveFeeCleared,
+            status: liveFeeCleared ? EligibilityStatus.APPROVED_OVERRIDE : EligibilityStatus.ATTENDANCE_AND_FEE_BLOCK,
             condonationStatus: CondonationStatus.APPROVED_AND_PAID,
-            reasonCode: 'CONDONATION_PAID_AND_APPROVED',
+            reasonCode: liveFeeCleared ? 'CONDONATION_PAID_AND_APPROVED' : 'CONDONATION_PAID_OTHER_FEES_DUE',
           },
         });
       }

@@ -966,16 +966,21 @@ model StudentDocumentSubmission {
 }
 
 model Certificate {
-  id            String   @id @default(uuid()) @db.Uuid
-  studentId     String   @db.Uuid
-  title         String
-  type          String
-  certificateNo String   @unique
-  issuedAt      DateTime @default(now()) @db.Date
-  source        String   @default("Template")
-  fileName      String
-  storageUri    String?
-  student       Student  @relation(fields: [studentId], references: [id])
+  id               String    @id @default(uuid()) @db.Uuid
+  studentId        String    @db.Uuid
+  title            String
+  type             String
+  certificateNo    String    @unique
+  issuedAt         DateTime  @default(now()) @db.Date
+  source           String    @default("Template")
+  fileName         String
+  storageUri       String?
+  status           String    @default("Issued")
+  revokedAt        DateTime? @db.Timestamptz(6)
+  revokedBy        String?
+  revokeReason     String?
+  replacedByCertId String?
+  student          Student   @relation(fields: [studentId], references: [id])
 }
 
 model StudentRequest {
@@ -1003,6 +1008,7 @@ model FeeStructure {
   courseId       String       @db.Uuid
   branchId       String       @db.Uuid
   semesterId     String       @db.Uuid
+  examId         String?      @db.Uuid
   amountPaise    Int
   dueDate        String
   description    String
@@ -1025,6 +1031,7 @@ model StudentFeeRecord {
   category         FeeCategory
   academicYearId   String       @db.Uuid
   semesterId       String       @db.Uuid
+  examId           String?      @db.Uuid
   assignedPaise    Int
   paidPaise        Int          @default(0)
   outstandingPaise Int
@@ -1369,12 +1376,13 @@ model HallTicketBatch {
 }
 
 model HallTicket {
-  id            String           @id @default(uuid()) @db.Uuid
-  examId        String           @db.Uuid
-  studentId     String           @db.Uuid
-  batchRecordId String?          @db.Uuid
-  ticketNumber  String           @unique
-  version       Int              @default(1)
+  id                String           @id @default(uuid()) @db.Uuid
+  examId            String           @db.Uuid
+  studentId         String           @db.Uuid
+  batchRecordId     String?          @db.Uuid
+  ticketNumber      String           @unique
+  verificationToken String?          @unique
+  version           Int              @default(1)
   revokeReason  String?
   documentUri   String?
   generatedAt   DateTime         @default(now()) @db.Timestamptz(6)
@@ -2437,6 +2445,10 @@ model ExaminationTimetableSession {
   examinationId        String   @db.Uuid
   examinationSubjectId String   @db.Uuid
   subjectId            String   @db.Uuid
+  roomId               String?  @db.Uuid
+  facultyId            String?  @db.Uuid
+  sessionType          String   @default("THEORY")
+  periodNumbers        Int[]    @default([])
   examinationDate      String
   startTime            String
   endTime              String

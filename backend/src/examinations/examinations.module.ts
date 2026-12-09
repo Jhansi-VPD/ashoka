@@ -30,6 +30,7 @@ import {
   StudentStatus,
   UserRole,
 } from '@prisma/client';
+import { randomBytes } from 'crypto';
 import { IsArray, IsBoolean, IsEnum, IsInt, IsOptional, IsString } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
@@ -52,6 +53,7 @@ import {
   getElectiveAttendanceTransitionPolicy,
   getExamFeePaise,
   getHallTicketShortagePolicy,
+  getMaxSupplementaryAttempts,
   getMinAttendancePct,
   getSeatingAdjacencyMode,
   getZeroSessionAttendancePolicy,
@@ -602,6 +604,33 @@ export class ExaminationsController {
     });
     if (existing) throw new ConflictException('Duplicate registration not allowed');
 
+    if (isSupplementary && typeof this.prisma.marksRecord?.findMany === 'function') {
+      const publishedMarks = await this.prisma.marksRecord.findMany({
+        where: { studentId: user.studentId, exam: { status: ExamStatus.RESULTS_PUBLISHED } },
+        select: { subjectId: true, passed: true, grade: true },
+      });
+      if (publishedMarks.length > 0) {
+        const passedSubIds = new Set(publishedMarks.filter((m) => m.passed === true || (m.grade && m.grade !== 'F' && m.grade !== 'MP' && m.grade !== 'AB')).map((m) => m.subjectId));
+        const alreadyPassed = dto.subjectIds.filter((id) => passedSubIds.has(id));
+        if (alreadyPassed.length > 0) {
+          throw new BadRequestException('Cannot register for supplementary examination in a subject already passed');
+        }
+      }
+      const maxAttempts = await getMaxSupplementaryAttempts(this.prisma);
+      if (maxAttempts && maxAttempts > 0) {
+        const priorSupplRegs = await this.prisma.examRegistration.findMany({
+          where: { studentId: user.studentId, status: { not: ExamRegistrationStatus.WITHDRAWN }, exam: { type: ExamType.SUPPLEMENTARY } },
+          select: { subjectIds: true },
+        });
+        for (const sid of dto.subjectIds) {
+          const attempts = priorSupplRegs.filter((r) => r.subjectIds.includes(sid)).length;
+          if (attempts >= maxAttempts) {
+            throw new ConflictException(`Maximum supplementary attempts (${maxAttempts}) reached for subject`);
+          }
+        }
+      }
+    }
+
     // Stage 2 pre-registration eligibility & fee clearance verification
     const [priorFees, approvedExtension, attendanceRecs, condonations, rule, statusTypes, zeroSessionPolicy] = await Promise.all([
       this.prisma.studentFeeRecord.findMany({ where: { studentId: user.studentId, outstandingPaise: { gt: 0 } } }),
@@ -1063,6 +1092,14 @@ export class ExaminationsController {
   @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/seating/generate')
   async generateSeating(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Body() dto: GenerateSeatingDto) {
+    const publishedPlan = await this.prisma.seatingPlan.findFirst({
+      where: { examId, status: 'PUBLISHED' },
+    });
+    if (publishedPlan) {
+      throw new ConflictException(
+        'A published seating plan already exists for this examination. Archive or unpublish it before regenerating.',
+      );
+    }
     const slots = await this.prisma.examTimetableSlot.findMany({
       where: { examId, ...(dto?.slotId ? { id: dto.slotId } : {}) },
     });
@@ -1125,6 +1162,10 @@ export class ExaminationsController {
     const latestPlan = await this.prisma.seatingPlan.findFirst({
       where: { examId },
       orderBy: { version: 'desc' },
+    });
+    await this.prisma.seatingPlan.updateMany({
+      where: { examId, status: 'GENERATED' },
+      data: { status: 'ARCHIVED' },
     });
     const plan = await this.prisma.seatingPlan.create({
       data: {
@@ -1199,6 +1240,12 @@ export class ExaminationsController {
     if (conflict) throw new ConflictException(`Seat ${dto.seatNumber} already occupied in this session`);
 
     const parsed = parseGridSeatCode(dto.seatNumber, room.columnsCount);
+    const rowIdx = parsed.rowLabel ? parsed.rowLabel.charCodeAt(0) - 64 : 0;
+    if (rowIdx < 1 || rowIdx > room.rowsCount || parsed.colNumber < 1 || parsed.colNumber > room.columnsCount) {
+      throw new BadRequestException(
+        `Seat ${dto.seatNumber} exceeds room ${room.roomNumber} grid (${room.rowsCount} rows x ${room.columnsCount} columns)`,
+      );
+    }
     const unavailable = new Set(((room as { unavailableSeats?: string[] }).unavailableSeats ?? []).map((s) => s.toUpperCase()));
     if (unavailable.has(dto.seatNumber.toUpperCase()) || unavailable.has(`${parsed.rowLabel}${parsed.colNumber}`)) {
       throw new ConflictException(`Seat ${dto.seatNumber} is marked unavailable in room ${room.roomNumber}`);
@@ -1212,6 +1259,14 @@ export class ExaminationsController {
       },
       include: { slot: true },
     });
+    const crossSlotSeatConflict = sameShiftAllocs.find(
+      (a) => a.id !== allocationId && a.seatNumber.toUpperCase() === dto.seatNumber.toUpperCase(),
+    );
+    if (crossSlotSeatConflict) {
+      throw new ConflictException(
+        `Seat ${dto.seatNumber} in room ${room.roomNumber} is already occupied in this date/shift session`,
+      );
+    }
     const adjacencyCheck = validateHorizontalSeatAdjacency(
       [
         ...sameShiftAllocs
@@ -1809,6 +1864,7 @@ export class ExaminationsController {
       }
 
       const ticketNumber = `HT-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 89999)}`;
+      const verificationToken = randomBytes(16).toString('hex');
       const documentUri = this.storage.buildPrivateUri('hall-tickets', reg.studentId, `${ticketNumber}.pdf`);
       let ht;
       if (!existing) {
@@ -1818,6 +1874,7 @@ export class ExaminationsController {
             studentId: reg.studentId,
             batchRecordId: batch.id,
             ticketNumber,
+            verificationToken,
             documentUri,
           },
         });
@@ -1827,6 +1884,7 @@ export class ExaminationsController {
           data: {
             batchRecordId: batch.id,
             ticketNumber,
+            verificationToken,
             documentUri,
             status: 'Generated',
             revokeReason: null,
@@ -1862,6 +1920,8 @@ export class ExaminationsController {
         subtitle: `${exam.name} (${exam.type})`,
         metaRows: [
           { label: 'Ticket Number', value: ht.ticketNumber },
+          { label: 'Verification Token', value: ht.verificationToken ?? verificationToken },
+          { label: 'Verify URL', value: `/api/v1/hall-tickets/verify/${ht.verificationToken ?? verificationToken}` },
           { label: 'Roll Number', value: stu?.rollNumber ?? '-' },
           { label: 'Student Name', value: stu?.name ?? '-' },
           { label: 'Course / Branch', value: `${stu?.course?.name ?? '-'} / ${stu?.branch?.name ?? '-'}` },
@@ -1976,6 +2036,30 @@ export class ExaminationsController {
       include: { student: { select: { id: true, rollNumber: true, name: true } } },
       orderBy: { generatedAt: 'desc' },
     });
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN, UserRole.FACULTY)
+  @Get('hall-tickets/verify/:token')
+  async verifyHallTicketByToken(@Param('token') token: string) {
+    const ticket = await this.prisma.hallTicket.findUnique({
+      where: { verificationToken: token },
+      include: {
+        student: { select: { id: true, rollNumber: true, name: true, status: true } },
+        exam: { select: { id: true, name: true, type: true, examStart: true, examEnd: true } },
+      },
+    });
+    if (!ticket) throw new NotFoundException('Invalid hall ticket verification token');
+    if (ticket.status === 'Revoked') {
+      throw new BadRequestException(`Hall ticket ${ticket.ticketNumber} has been revoked`);
+    }
+    return {
+      valid: true,
+      ticketNumber: ticket.ticketNumber,
+      status: ticket.status,
+      version: ticket.version,
+      student: ticket.student,
+      exam: ticket.exam,
+    };
   }
 
   @Roles(UserRole.EXAMINATION)
@@ -2094,21 +2178,45 @@ export class ExaminationsController {
     if (!user.studentId) throw new NotFoundException('Student profile not linked');
     const student = await this.prisma.student.findUnique({ where: { id: user.studentId } });
     if (!student) throw new NotFoundException('Student profile not found');
-    return this.prisma.examination.findMany({
-      where: {
-        type: ExamType.SUPPLEMENTARY,
-        status: { not: ExamStatus.DRAFT },
-        courseId: student.courseId,
-        branchId: student.branchId,
-      },
-      include: {
-        semester: true,
-        subjects: { include: { subject: true } },
-        registrations: { where: { studentId: user.studentId } },
-        hallTickets: { where: { studentId: user.studentId, status: 'Published' } },
-      },
-      orderBy: { examStart: 'desc' },
-    });
+    const [exams, publishedMarks] = await Promise.all([
+      this.prisma.examination.findMany({
+        where: {
+          type: ExamType.SUPPLEMENTARY,
+          status: { not: ExamStatus.DRAFT },
+          courseId: student.courseId,
+          branchId: student.branchId,
+        },
+        include: {
+          semester: true,
+          subjects: { include: { subject: true } },
+          registrations: { where: { studentId: user.studentId } },
+          hallTickets: { where: { studentId: user.studentId, status: 'Published' } },
+        },
+        orderBy: { examStart: 'desc' },
+      }),
+      typeof this.prisma.marksRecord?.findMany === 'function'
+        ? this.prisma.marksRecord.findMany({
+            where: { studentId: user.studentId, exam: { status: ExamStatus.RESULTS_PUBLISHED } },
+            select: { subjectId: true, passed: true, grade: true },
+          })
+        : Promise.resolve([]),
+    ]);
+    const passedSet = new Set(
+      publishedMarks
+        .filter((m) => m.passed === true || (m.grade && m.grade !== 'F' && m.grade !== 'MP' && m.grade !== 'AB'))
+        .map((m) => m.subjectId),
+    );
+    const failedSet = new Set(
+      publishedMarks
+        .filter((m) => !passedSet.has(m.subjectId) && (m.passed === false || m.grade === 'F' || m.grade === 'AB'))
+        .map((m) => m.subjectId),
+    );
+    return exams.map((ex) => ({
+      ...ex,
+      eligibleBacklogSubjectIds: ex.subjects
+        .map((s) => s.subjectId)
+        .filter((sid) => failedSet.has(sid) && !passedSet.has(sid)),
+    }));
   }
 
   @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.SUPER_ADMIN)

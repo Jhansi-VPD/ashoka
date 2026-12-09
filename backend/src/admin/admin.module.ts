@@ -98,6 +98,8 @@ export class AdminController {
       if (existingFac) {
         if (!existingFac.userId) {
           await tx.faculty.update({ where: { id: existingFac.id }, data: { userId: account.id } });
+        } else if (existingFac.userId !== account.id) {
+          throw new ConflictException('Faculty profile is already linked to another login account');
         }
         return;
       }
@@ -124,6 +126,8 @@ export class AdminController {
       if (existingStu) {
         if (!existingStu.userId) {
           await tx.student.update({ where: { id: existingStu.id }, data: { userId: account.id } });
+        } else if (existingStu.userId !== account.id) {
+          throw new ConflictException('Student profile is already linked to another login account');
         }
         return;
       }
@@ -201,18 +205,18 @@ export class AdminController {
         select: { id: true, email: true, name: true, role: true, active: true, permissions: true },
       });
       await this.ensureRoleProfileInTx(tx, account, dto, user.name);
+      await this.audit.log({
+        actorId: user.id,
+        actorName: user.name,
+        role: user.role,
+        action: 'CREATE_USER',
+        module: 'Admin',
+        entityId: account.id,
+        details: `Created user ${account.email} (${account.role})`,
+      }, tx);
       return account;
     });
 
-    await this.audit.log({
-      actorId: user.id,
-      actorName: user.name,
-      role: user.role,
-      action: 'CREATE_USER',
-      module: 'Admin',
-      entityId: created.id,
-      details: `Created user ${created.email} (${created.role})`,
-    });
     return created;
   }
 

@@ -1,5 +1,8 @@
 import { Global, Injectable, Module } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+
+type AuditWriter = Pick<Prisma.TransactionClient, 'auditLog'>;
 
 @Injectable()
 export class AuditService {
@@ -16,8 +19,8 @@ export class AuditService {
     oldValue?: string;
     newValue?: string;
     ipAddress?: string;
-  }) {
-    return this.prisma.auditLog.create({
+  }, writer: AuditWriter = this.prisma) {
+    return writer.auditLog.create({
       data: {
         actorId: params.actorId,
         actorName: params.actorName,

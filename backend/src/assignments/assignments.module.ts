@@ -1007,6 +1007,9 @@ export class AssignmentsController {
     if (!win.allowed) {
       throw new ConflictException(`Submission deadline (${win.effectiveDeadline}) has passed`);
     }
+    if (win.isLate && !recipient.assignment.allowLateSubmission) {
+      throw new ConflictException(`Late submissions are disabled for this assignment (deadline: ${win.effectiveDeadline})`);
+    }
 
     const prevLatest = await this.prisma.assignmentSubmission.findFirst({
       where: { assignmentId, studentId: user.studentId, isLatestVersion: true },

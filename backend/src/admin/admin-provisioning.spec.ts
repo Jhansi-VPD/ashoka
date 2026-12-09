@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { UserRole } from '@prisma/client';
 import { AuditService } from '../common/audit.module';
@@ -277,10 +277,36 @@ describe('Admin Account Creation & Immediate Login Provisioning', () => {
       password: 'FacPass@999',
     });
 
+    await expect(authService.login('meera.sen@ashoka.edu', 'IncorrectPassword')).rejects.toThrow(UnauthorizedException);
     const loginRes = await authService.login('meera.sen@ashoka.edu', 'FacPass@999');
     expect(loginRes.user.role).toBe(UserRole.FACULTY);
     expect(loginRes.user.facultyId).toBe(createdFac.id);
     expect(loginRes.user.mustResetPassword).toBe(false);
+  });
+
+  it('creates non-profile role accounts that authenticate with the supplied password', async () => {
+    const { prisma } = createProvisioningPrismaMock();
+    const audit = { log: jest.fn() } as unknown as AuditService;
+    const adminCtrl = new AdminController(prisma, audit);
+    const authService = new AuthService(prisma, new JwtService({ secret: 'test-secret' }), audit);
+
+    for (const role of [UserRole.EXAMINATION, UserRole.ACCOUNTS, UserRole.SUPER_ADMIN]) {
+      const email = `${role.toLowerCase()}-new@ashoka.edu`;
+      await adminCtrl.createUser(adminUser, {
+        name: `${role} User`,
+        email,
+        password: 'SecurePass@123',
+        role,
+      });
+
+      expect(audit.log).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'CREATE_USER', entityId: expect.any(String) }),
+        prisma
+      );
+      const result = await authService.login(email, 'SecurePass@123');
+      expect(result.user.role).toBe(role);
+      expect(result.user.email).toBe(email);
+    }
   });
 
   it('provisions linked Student & Faculty profiles via AdminController.createUser so login never fails with 404 unlinked profile', async () => {

@@ -378,17 +378,19 @@ export class FacultyController {
   @Roles(UserRole.SUPER_ADMIN)
   @Post('faculty')
   async createFaculty(@CurrentUser() user: AuthUser, @Body() dto: CreateFacultyDto) {
-    const created = await this.prisma.$transaction((tx) => provisionFacultyInTx(tx, dto));
-    await this.audit.log({
-      actorId: user.id,
-      actorName: user.name,
-      role: user.role,
-      action: 'CREATE_FACULTY',
-      module: 'Faculty',
-      entityId: created.id,
-      details: `${created.facultyCode} (${created.name}) with provisioned faculty credentials`,
+    return this.prisma.$transaction(async (tx) => {
+      const created = await provisionFacultyInTx(tx, dto);
+      await this.audit.log({
+        actorId: user.id,
+        actorName: user.name,
+        role: user.role,
+        action: 'CREATE_FACULTY',
+        module: 'Faculty',
+        entityId: created.id,
+        details: `${created.facultyCode} (${created.name}) with provisioned faculty credentials`,
+      }, tx);
+      return created;
     });
-    return created;
   }
 
   @Roles(UserRole.SUPER_ADMIN)

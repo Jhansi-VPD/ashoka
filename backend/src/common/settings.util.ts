@@ -21,6 +21,7 @@ export const SETTING_KEYS = {
   seatingAdjacencyMode: 'exams.seatingAdjacencyMode',
   electiveAttendanceTransitionPolicy: 'attendance.electiveTransitionPolicy',
   zeroSessionPolicy: 'attendance.zeroSessionPolicy',
+  maxSupplementaryAttempts: 'exams.maxSupplementaryAttempts',
 } as const;
 
 export const DEFAULT_GRADE_BANDS: GradeBand[] = [
@@ -137,4 +138,8 @@ export function getZeroSessionAttendancePolicy(
     SETTING_KEYS.zeroSessionPolicy,
     'REQUIRE_SESSIONS'
   );
+}
+
+export function getMaxSupplementaryAttempts(prisma: PrismaService): Promise<number | null> {
+  return getSetting<number | null>(prisma, SETTING_KEYS.maxSupplementaryAttempts, null);
 }

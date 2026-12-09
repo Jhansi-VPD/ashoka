@@ -97,6 +97,7 @@ import {
   submitSem8ProjectDeliverableApi,
   updateMyStudentProfileApi,
   verifyRazorpayPaymentApi,
+  openProtectedFile,
 } from '@/lib/apiClient';
 import {
   ASSIGNMENT_ALLOWED_FORMATS,
@@ -1510,9 +1511,13 @@ export default function StudentDashboardPage() {
                     <div className="flex items-center gap-2">
                       <Badge tone="green">{ht.status}</Badge>
                       {ht.signedUrl && (
-                        <a href={ht.signedUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white">
+                        <button
+                          type="button"
+                          onClick={() => void openProtectedFile(ht.signedUrl!, `${ht.ticketNumber}.pdf`)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white"
+                        >
                           <Download className="h-3.5 w-3.5" /> Download PDF
-                        </a>
+                        </button>
                       )}
                       <button type="button" onClick={() => setTicketModal(ht)} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700">
                         Details
@@ -1574,7 +1579,7 @@ export default function StudentDashboardPage() {
                                 <button
                                   type="button"
                                   disabled={busyAction === `reg-${exam.id}`}
-                                  onClick={() => void handleExamRegister(exam.id, defaultSubIds, true)}
+                                  onClick={() => void handleExamRegister(exam.id, currentSelection, true)}
                                   className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50"
                                 >
                                   Register &amp; Pay Fee ({formatPaiseInr(exam.examFeePaise)})
@@ -1582,7 +1587,7 @@ export default function StudentDashboardPage() {
                                 <button
                                   type="button"
                                   disabled={busyAction === `reg-${exam.id}`}
-                                  onClick={() => void handleExamRegister(exam.id, defaultSubIds, false)}
+                                  onClick={() => void handleExamRegister(exam.id, currentSelection, false)}
                                   className="rounded-lg border border-slate-300 bg-white px-4 py-2 font-semibold text-slate-700"
                                 >
                                   Register Only (Pay Later)
@@ -1592,7 +1597,7 @@ export default function StudentDashboardPage() {
                               <button
                                 type="button"
                                 disabled={busyAction === `reg-${exam.id}`}
-                                onClick={() => void handleExamRegister(exam.id, defaultSubIds, false)}
+                                onClick={() => void handleExamRegister(exam.id, currentSelection, false)}
                                 className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50"
                               >
                                 Submit Exam Registration

@@ -762,6 +762,47 @@ export class RequestsController {
     };
   }
 
+  @Roles(UserRole.SUPER_ADMIN)
+  @Post('certificates/:id/revoke')
+  async revokeCertificate(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: { reason?: string; replacedByCertId?: string },
+  ) {
+    const cert = await this.prisma.certificate.findUnique({ where: { id } });
+    if (!cert) throw new NotFoundException('Certificate not found');
+    const updated = await this.prisma.certificate.update({
+      where: { id },
+      data: {
+        status: dto.replacedByCertId ? 'Replaced' : 'Revoked',
+        revokedAt: new Date(),
+        revokedBy: user.name,
+        revokeReason: dto.reason?.trim() || 'Revoked by Admin',
+        ...(dto.replacedByCertId ? { replacedByCertId: dto.replacedByCertId } : {}),
+      },
+    });
+    await this.prisma.notification.create({
+      data: {
+        title: `Certificate ${updated.status}: ${cert.certificateNo}`,
+        message: `Certificate ${cert.title} (${cert.certificateNo}) was marked ${updated.status}. Reason: ${updated.revokeReason}`,
+        type: NotificationType.DOCUMENT,
+        targetRoles: [UserRole.STUDENT],
+        targetStudentId: cert.studentId,
+        createdBy: user.name,
+      },
+    });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'REVOKE_CERTIFICATE',
+      module: 'Certificates',
+      entityId: id,
+      details: `${cert.certificateNo} -> ${updated.status}: ${updated.revokeReason}`,
+    });
+    return updated;
+  }
+
   @Roles(UserRole.STUDENT)
   @Get('certificates/me')
   async myCertificates(@CurrentUser() user: AuthUser) {
