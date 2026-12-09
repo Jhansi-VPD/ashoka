@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Award, FileCheck2, ShieldCheck, Upload } from 'lucide-react';
+import { FileCheck2, ShieldCheck, Upload } from 'lucide-react';
 
 export interface CertificatePreviewCardProps {
   certificateNo?: string;
@@ -128,107 +128,148 @@ export function CertificatePreviewCard({
         : `(${academicYearLabel} · ${semesterLabel}), holds institutional record status: ${studentStatus}.`;
 
   return (
-    <div className="rounded-xl border-2 border-[#0E326B] bg-white p-1.5 shadow-sm">
-      <div className="relative rounded-lg border border-amber-500/80 bg-white overflow-hidden">
-        {/* Top Masthead */}
-        <div className="border-b border-amber-500/60 bg-gradient-to-r from-[#F3F7FC] via-[#EDF4FC] to-[#F3F7FC] px-4 py-3 text-center">
-          <p className="text-xs sm:text-sm font-bold tracking-wider uppercase text-[#0E326B]">
-            Ashoka Institute of Technology &amp; Management
-          </p>
-          <p className="text-[10px] font-semibold tracking-widest uppercase text-slate-600 mt-0.5">
-            Office of the Registrar &amp; Controller of Examinations
+    <div className="rounded-lg border-[4px] border-[#5B2324] bg-[#FFFEFA] p-1.5 shadow-lg">
+      <div className="relative rounded border-2 border-[#C59B27] bg-[#FFFEFA] overflow-hidden">
+        {/* Ornamental Corner Accents */}
+        <span className="pointer-events-none absolute top-2 left-2 h-4 w-4 border-t-2 border-l-2 border-[#5B2324]/70" />
+        <span className="pointer-events-none absolute top-2 right-2 h-4 w-4 border-t-2 border-r-2 border-[#5B2324]/70" />
+        <span className="pointer-events-none absolute bottom-2 left-2 h-4 w-4 border-b-2 border-l-2 border-[#5B2324]/70" />
+        <span className="pointer-events-none absolute bottom-2 right-2 h-4 w-4 border-b-2 border-r-2 border-[#5B2324]/70" />
+
+        {/* Subtle Centered Watermark */}
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.045] select-none">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/ashoka-logo.png" alt="" className="w-72 max-w-[70%] object-contain grayscale" />
+        </div>
+
+        {/* Top Institutional Masthead */}
+        <div className="relative border-b-2 border-[#C59B27]/70 bg-gradient-to-b from-[#FAF4ED] via-[#FFFDF9] to-[#FAF4ED] px-6 py-4 text-center">
+          <div className="flex justify-center">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/ashoka-logo.png"
+              alt="Ashoka Women's Engineering College (Autonomous)"
+              className={compact ? 'h-12 w-auto object-contain' : 'h-16 w-auto object-contain'}
+            />
+          </div>
+          <p className="mt-2 text-[10px] font-bold tracking-[0.26em] uppercase text-[#5B2324]">
+            Office of the Principal &amp; Registrar · Autonomous Institution
           </p>
         </div>
 
-        <div className={compact ? 'p-4 space-y-3' : 'p-5 sm:p-6 space-y-4'}>
+        <div className={`relative ${compact ? 'p-5 space-y-4' : 'p-7 sm:p-9 space-y-6'}`}>
           {/* Meta strip */}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <span className="font-mono font-semibold text-[#0E326B]">
-              Certificate No: {displayCertNo}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#5B2324]/15 pb-2.5 text-[11px]">
+            <span className="font-mono font-semibold text-[#5B2324]">
+              Certificate No: <span className="text-slate-900">{displayCertNo}</span>
             </span>
             <span className="font-medium text-slate-600">
-              Issued Date: <strong className="text-slate-800">{displayDate}</strong>
+              Date of Issue: <strong className="text-slate-900">{displayDate}</strong>
             </span>
           </div>
 
-          {/* Type Pill & Title */}
-          <div className="text-center space-y-1.5 pt-1">
-            <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50/90 px-3 py-0.5 text-[10px] font-bold uppercase tracking-widest text-[#0E326B]">
-              <Award className="h-3 w-3 text-amber-600" />
+          {/* Title Block */}
+          <div className="text-center space-y-1.5">
+            <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-[#9A7414]">
               {certificateType} Certificate
-            </span>
-            <h3 className={`${compact ? 'text-base' : 'text-lg sm:text-xl'} font-bold uppercase tracking-wide text-slate-900`}>
+            </p>
+            <h3 className={`${compact ? 'text-lg' : 'text-xl sm:text-2xl'} font-serif font-bold uppercase tracking-[0.08em] text-[#5B2324]`}>
               {displayTitle}
             </h3>
-            <div className="mx-auto h-0.5 w-32 bg-amber-500/80 rounded-full" />
+            <div className="mx-auto flex items-center justify-center gap-2 pt-0.5">
+              <span className="h-[1.5px] w-16 bg-gradient-to-r from-transparent to-[#C59B27]" />
+              <span className="h-2 w-2 rotate-45 border border-[#C59B27] bg-[#5B2324]" />
+              <span className="h-[1.5px] w-16 bg-gradient-to-l from-transparent to-[#C59B27]" />
+            </div>
           </div>
 
-          {/* Citation body */}
-          <div className="mx-auto max-w-2xl text-center space-y-1.5 text-xs text-slate-700 leading-relaxed">
-            <p className="text-slate-500">This is to certify that</p>
-            <p className="text-base font-bold text-[#0E326B]">{studentName}</p>
-            <p>
-              bearing Roll Number <span className="font-mono font-semibold text-slate-900">{rollNumber}</span>, enrolled in{' '}
-              <strong className="text-slate-900">{courseName} — {branchName}</strong> {statusClause}
+          {/* Formal Citation Body */}
+          <div className="mx-auto max-w-2xl text-center space-y-3 text-[13px] text-slate-800 leading-7">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-500">
+              To Whomsoever It May Concern
             </p>
-            {remarks?.trim() && (
-              <p className="pt-1 text-[11px] italic text-slate-600">
-                Note / Purpose: {remarks.trim()}
-              </p>
-            )}
+            <p>
+              This is to certify that{' '}
+              <span className="inline-block border-b border-[#C59B27] px-1.5 font-serif text-base sm:text-lg font-bold text-[#5B2324]">
+                Mr./Ms. {studentName}
+              </span>
+              , bearing Roll Number <span className="font-mono font-bold text-slate-900">{rollNumber}</span> and Admission Number{' '}
+              <span className="font-mono font-bold text-slate-900">{registrationNumber}</span>, is a bonafide student of our institution.
+            </p>
+            <p>
+              {studentStatus === 'Passed Out' ? (
+                <>
+                  He/She has completed <strong className="text-slate-900">{courseName} – {branchName}</strong>,{' '}
+                  <strong className="text-slate-900">{semesterLabel}</strong>, during the academic year{' '}
+                  <strong className="text-slate-900">{academicYearLabel}</strong>.
+                </>
+              ) : (
+                <>
+                  He/She is currently pursuing <strong className="text-slate-900">{courseName} – {branchName}</strong>,{' '}
+                  <strong className="text-slate-900">{semesterLabel}</strong>, during the academic year{' '}
+                  <strong className="text-slate-900">{academicYearLabel}</strong>.
+                </>
+              )}
+            </p>
+            <p>
+              This certificate is issued upon the student&apos;s request for the purpose of{' '}
+              <strong className="text-[#5B2324]">{remarks?.trim() || 'Scholarship Application'}</strong>.
+            </p>
           </div>
 
-          {/* Structured Student Metadata Box */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2.5 text-[11px]">
-            <div>
-              <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Roll Number</p>
-              <p className="font-mono font-semibold text-slate-800 truncate">{rollNumber}</p>
-            </div>
-            <div>
-              <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Registration No</p>
-              <p className="font-mono font-semibold text-slate-800 truncate">{registrationNumber}</p>
-            </div>
-            <div>
-              <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Course / Branch</p>
-              <p className="font-semibold text-slate-800 truncate">{courseName} · {branchName}</p>
-            </div>
-            <div>
-              <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Year / Semester</p>
-              <p className="font-semibold text-slate-800 truncate">{academicYearLabel} · {semesterLabel}</p>
+          {/* Official Registrar Metadata Table */}
+          <div className="overflow-hidden rounded border border-[#5B2324]/25 bg-[#FAF5F0]/50">
+            <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#5B2324]/15 text-[11px]">
+              <div className="px-3.5 py-2.5">
+                <p className="text-[9px] font-bold uppercase tracking-wider text-[#5B2324]/70">Roll Number</p>
+                <p className="mt-0.5 font-mono font-semibold text-slate-900 break-words">{rollNumber}</p>
+              </div>
+              <div className="px-3.5 py-2.5">
+                <p className="text-[9px] font-bold uppercase tracking-wider text-[#5B2324]/70">Registration No</p>
+                <p className="mt-0.5 font-mono font-semibold text-slate-900 break-words">{registrationNumber}</p>
+              </div>
+              <div className="px-3.5 py-2.5">
+                <p className="text-[9px] font-bold uppercase tracking-wider text-[#5B2324]/70">Course / Branch</p>
+                <p className="mt-0.5 font-semibold text-slate-900 break-words">{courseName} · {branchName}</p>
+              </div>
+              <div className="px-3.5 py-2.5">
+                <p className="text-[9px] font-bold uppercase tracking-wider text-[#5B2324]/70">Academic Period</p>
+                <p className="mt-0.5 font-semibold text-slate-900 break-words">{academicYearLabel} · {semesterLabel}</p>
+              </div>
             </div>
           </div>
 
-          {/* Signatories & Seal */}
-          <div className="grid grid-cols-3 items-end gap-3 pt-3">
+          {/* Signatories & Official Seal */}
+          <div className="grid grid-cols-3 items-end gap-4 pt-5">
             <div className="text-left">
-              <div className="h-px w-full max-w-[160px] bg-slate-400 mb-1" />
-              <p className="text-[11px] font-semibold text-slate-800 truncate">{authorizedBy}</p>
+              <div className="h-px w-full max-w-[175px] bg-[#5B2324]/50 mb-1.5" />
+              <p className="text-xs font-semibold text-slate-900 truncate">{authorizedBy}</p>
               <p className="text-[10px] text-slate-500">Authorized Signatory</p>
             </div>
 
             <div className="flex justify-center">
-              <div className="flex h-14 w-14 flex-col items-center justify-center rounded-full border-2 border-[#0E326B] ring-1 ring-inset ring-amber-500/80 bg-blue-50/40 text-center">
-                <ShieldCheck className="h-3.5 w-3.5 text-[#0E326B]" />
-                <span className="text-[7px] font-bold tracking-wider uppercase text-[#0E326B] leading-tight">
+              <div className="flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 border-[#5B2324] ring-2 ring-inset ring-[#C59B27] bg-[#FAF5F0] text-center shadow-sm">
+                <ShieldCheck className="h-4 w-4 text-[#8B1E22]" />
+                <span className="text-[7px] font-bold tracking-wider uppercase text-[#5B2324] leading-tight">
                   Verified
                 </span>
-                <span className="text-[6px] font-semibold uppercase text-amber-700 leading-tight">
+                <span className="text-[6px] font-semibold uppercase text-[#9A7414] leading-tight">
                   Official
                 </span>
               </div>
             </div>
 
             <div className="text-right">
-              <div className="ml-auto h-px w-full max-w-[160px] bg-slate-400 mb-1" />
-              <p className="text-[11px] font-semibold text-slate-800">Controller of Examinations</p>
-              <p className="text-[10px] text-slate-500">Registrar &amp; Examination Cell</p>
+              <div className="ml-auto h-px w-full max-w-[175px] bg-[#5B2324]/50 mb-1.5" />
+              <p className="text-xs font-semibold text-slate-900">Principal / Registrar</p>
+              <p className="text-[10px] text-slate-500">Ashoka Women&apos;s Engineering College</p>
             </div>
           </div>
         </div>
 
         {/* Footer */}
-        <div className="border-t border-slate-100 bg-slate-50/70 px-4 py-1.5 text-center text-[10px] text-slate-500">
-          System-Verified Institutional Certificate · Ref: <span className="font-mono">{displayCertNo}</span>
+        <div className="relative border-t border-[#C59B27]/50 bg-[#FAF4ED] px-4 py-2 text-center text-[10px] text-[#5B2324]/85">
+          Digitally Verified Institutional Record · Reference ID: <span className="font-mono font-semibold">{displayCertNo}</span>
         </div>
       </div>
     </div>

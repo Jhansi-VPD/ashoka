@@ -36,6 +36,7 @@ class UpdateSelfProfileDto {
   @IsOptional() @IsString() emergencyContactRelation?: string;
   @IsOptional() @IsString() emergencyContactNumber?: string;
   @IsOptional() @IsString() address?: string;
+  @IsOptional() @IsString() aadhaar?: string;
 }
 
 class CreateStudentDto {
@@ -443,7 +444,7 @@ export class StudentsController {
     const existing = await this.prisma.student.findUnique({ where: { id: user.studentId } });
     if (!existing) throw new NotFoundException('Student not found');
 
-    const fields: (keyof UpdateSelfProfileDto)[] = [
+    const fields: Array<Exclude<keyof UpdateSelfProfileDto, 'aadhaar'>> = [
       'mobile',
       'personalEmail',
       'emergencyContactName',
@@ -458,6 +459,16 @@ export class StudentsController {
         changes.push({ field: f, previousValue: existing[f] ?? '', newValue: next });
       }
     }
+    const aadhaarDigits = dto.aadhaar !== undefined && dto.aadhaar.trim() ? dto.aadhaar.replace(/\D/g, '') : '';
+    if (dto.aadhaar !== undefined && dto.aadhaar.trim() && aadhaarDigits.length !== 12) {
+      throw new BadRequestException('Aadhaar number must contain exactly 12 digits');
+    }
+    const nextAadhaarMasked = aadhaarDigits ? maskAadhaar(aadhaarDigits) : null;
+    if (nextAadhaarMasked && nextAadhaarMasked !== existing.aadhaarMasked) {
+      changes.push({ field: 'aadhaarMasked', previousValue: existing.aadhaarMasked ?? '', newValue: nextAadhaarMasked });
+    } else if (aadhaarDigits) {
+      changes.push({ field: 'aadhaarMasked', previousValue: existing.aadhaarMasked ?? '', newValue: nextAadhaarMasked! });
+    }
     if (changes.length === 0) return { updated: false, message: 'No changes detected' };
 
     const updated = await this.prisma.$transaction(async (tx) => {
@@ -470,6 +481,12 @@ export class StudentsController {
           ...(dto.emergencyContactRelation !== undefined ? { emergencyContactRelation: dto.emergencyContactRelation } : {}),
           ...(dto.emergencyContactNumber !== undefined ? { emergencyContactNumber: dto.emergencyContactNumber } : {}),
           ...(dto.address !== undefined ? { address: dto.address } : {}),
+          ...(aadhaarDigits
+            ? {
+                aadhaarEncrypted: encryptSensitive(aadhaarDigits),
+                aadhaarMasked: nextAadhaarMasked!,
+              }
+            : {}),
         },
       });
       await tx.studentProfileHistory.createMany({

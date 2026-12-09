@@ -178,6 +178,7 @@ export default function StudentDashboardPage() {
   const [emergencyContactRelation, setEmergencyContactRelation] = useState('');
   const [emergencyContactNumber, setEmergencyContactNumber] = useState('');
   const [address, setAddress] = useState('');
+  const [aadhaarInput, setAadhaarInput] = useState('');
 
   // Electives & Sem 8 forms
   const [selectedOptByGroup, setSelectedOptByGroup] = useState<Record<string, string[]>>({});
@@ -416,6 +417,11 @@ export default function StudentDashboardPage() {
       setToast('Mobile number must contain 10 to 15 digits.');
       return;
     }
+    const aadhaarDigits = aadhaarInput.replace(/\D/g, '');
+    if (aadhaarInput.trim() && aadhaarDigits.length !== 12) {
+      setToast('Aadhaar number must contain exactly 12 digits.');
+      return;
+    }
     setBusyAction('profile');
     try {
       const res = await updateMyStudentProfileApi({
@@ -425,11 +431,13 @@ export default function StudentDashboardPage() {
         emergencyContactRelation: emergencyContactRelation.trim(),
         emergencyContactNumber: emergencyContactNumber.trim(),
         address: address.trim(),
+        ...(aadhaarDigits ? { aadhaar: aadhaarDigits } : {}),
       });
       if ('updated' in res && res.updated === false) {
         setToast(res.message);
         return;
       }
+      setAadhaarInput('');
       await loadAllStudentData();
       setToast('Profile saved to database with audit trail entry.');
     } catch (err) {
@@ -1034,6 +1042,16 @@ export default function StudentDashboardPage() {
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Emergency Contact Number</label>
                   <input value={emergencyContactNumber} onChange={(e) => setEmergencyContactNumber(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" required />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Aadhaar Number (12 digits, encrypted)</label>
+                  <input
+                    value={aadhaarInput}
+                    onChange={(e) => setAadhaarInput(e.target.value)}
+                    placeholder={`Current: ${profile.aadhaarMasked || 'Not set'} — enter 12 digits to add or update`}
+                    maxLength={14}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono"
+                  />
                 </div>
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Residential Address</label>
@@ -2059,10 +2077,25 @@ export default function StudentDashboardPage() {
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-mono text-slate-500">{c.fileName}</span>
                     <div className="flex gap-2">
-                      {c.signedUrl && (
-                        <a href={c.signedUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white">
+                      {c.source === 'Uploaded' && c.signedUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => void openProtectedFile(c.signedUrl!, c.fileName)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white"
+                        >
                           <Download className="h-3.5 w-3.5" /> Download PDF
-                        </a>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCertModal(c);
+                            setTimeout(() => window.print(), 150);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#5B2324] px-3 py-1.5 font-semibold text-white hover:bg-[#481b1c]"
+                        >
+                          <Download className="h-3.5 w-3.5" /> Print / Save PDF
+                        </button>
                       )}
                       <button type="button" onClick={() => setCertModal(c)} className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold text-slate-700">
                         Preview
@@ -2331,23 +2364,43 @@ export default function StudentDashboardPage() {
       <Modal open={!!certModal} onClose={() => setCertModal(null)} title="Institutional Certificate" maxWidth="max-w-3xl">
         {certModal && (
           <div className="space-y-4">
-            <CertificatePreviewCard
-              certificateNo={certModal.certificateNo}
-              title={certModal.title}
-              certificateType={certModal.type}
-              issuedDate={certModal.issuedAt}
-              studentName={profile.name}
-              rollNumber={profile.rollNumber}
-              registrationNumber={profile.registrationNumber}
-              courseName={profile.course?.name}
-              branchName={profile.branch?.name}
-              academicYearLabel={profile.academicYear?.label}
-              semesterLabel={profile.semester?.label}
-              studentStatus={profile.status}
-              mode={certModal.source === 'Uploaded' ? 'Uploaded' : 'Template'}
-              uploadedFileName={certModal.fileName}
-            />
+            <style>{`@page { size: A4 portrait; margin: 10mm; } @media print { html, body { width: 210mm !important; height: 297mm !important; margin: 0 !important; padding: 0 !important; background: #ffffff !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; } body * { visibility: hidden !important; } #printable-certificate-area, #printable-certificate-area * { visibility: visible !important; } #printable-certificate-area { position: fixed !important; left: 0 !important; top: 0 !important; width: 190mm !important; min-height: 277mm !important; margin: 0 !important; padding: 0 !important; background: #ffffff !important; z-index: 99999 !important; display: flex !important; flex-direction: column !important; } #printable-certificate-area > div { flex: 1 1 auto !important; display: flex !important; flex-direction: column !important; } #printable-certificate-area > div > div { flex: 1 1 auto !important; display: flex !important; flex-direction: column !important; justify-content: space-between !important; } }`}</style>
+            <div id="printable-certificate-area">
+              <CertificatePreviewCard
+                certificateNo={certModal.certificateNo}
+                title={certModal.title}
+                certificateType={certModal.type}
+                issuedDate={certModal.issuedAt}
+                studentName={profile.name}
+                rollNumber={profile.rollNumber}
+                registrationNumber={profile.registrationNumber}
+                courseName={profile.course?.name}
+                branchName={profile.branch?.name}
+                academicYearLabel={profile.academicYear?.label}
+                semesterLabel={profile.semester?.label}
+                studentStatus={profile.status}
+                mode={certModal.source === 'Uploaded' ? 'Uploaded' : 'Template'}
+                uploadedFileName={certModal.fileName}
+              />
+            </div>
             <div className="flex items-center justify-end gap-2">
+              {certModal.source === 'Uploaded' && certModal.signedUrl ? (
+                <button
+                  type="button"
+                  onClick={() => void openProtectedFile(certModal.signedUrl!, certModal.fileName)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
+                >
+                  <Download className="h-3.5 w-3.5" /> Download PDF
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#5B2324] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#481b1c]"
+                >
+                  <Download className="h-3.5 w-3.5" /> Print / Save as PDF
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setCertModal(null)}

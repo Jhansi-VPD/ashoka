@@ -1440,6 +1440,7 @@ export const updateMyStudentProfileApi = (payload: {
   emergencyContactRelation?: string;
   emergencyContactNumber?: string;
   address?: string;
+  aadhaar?: string;
 }) =>
   apiRequest<StudentMeApi | { updated: false; message: string }>('/students/me/profile', {
     method: 'PATCH',
