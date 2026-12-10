@@ -2628,7 +2628,7 @@ export const listAllReceiptsAdminApi = () =>
 
 export const listAuditLogsApi = (moduleName?: string) =>
   apiRequest<Array<{ id: string; actorName: string; role: string; action: string; module: string; details: string; timestamp: string }>>(
-    `/audit-logs${moduleName ? `?module=${encodeURIComponent(moduleName)}` : ''}`,
+    `/admin/audit-logs${moduleName ? `?module=${encodeURIComponent(moduleName)}` : ''}`,
   );
 
 export const getFeeCollectionReportApi = () =>

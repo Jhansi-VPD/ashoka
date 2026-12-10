@@ -1,4 +1,4 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 
 function buildSafeDatasourceUrl(): string | undefined {
@@ -20,6 +20,9 @@ function buildSafeDatasourceUrl(): string | undefined {
     if (!parsed.searchParams.has('pool_timeout')) {
       parsed.searchParams.set('pool_timeout', '20');
     }
+    if (!parsed.searchParams.has('connect_timeout')) {
+      parsed.searchParams.set('connect_timeout', '15');
+    }
     return parsed.toString();
   } catch {
     if (/connection_limit=/i.test(url)) return url;
@@ -30,6 +33,8 @@ function buildSafeDatasourceUrl(): string | undefined {
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(PrismaService.name);
+
   constructor() {
     const datasourceUrl = buildSafeDatasourceUrl();
     super({
@@ -42,7 +47,22 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   }
 
   async onModuleInit() {
-    await this.$connect();
+    const maxAttempts = 5;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        await this.$connect();
+        return;
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (attempt === maxAttempts) {
+          throw err;
+        }
+        this.logger.warn(
+          `Database connection attempt ${attempt}/${maxAttempts} failed (${message.split('\n')[0]}); retrying in 2000ms...`
+        );
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+    }
   }
 
   async onModuleDestroy() {
