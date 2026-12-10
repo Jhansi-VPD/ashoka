@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
   Archive,
@@ -55,7 +56,7 @@ import {
   WelcomeBanner,
   Select,
 } from '@/components/ui/SharedUI';
-import { useCms } from '@/context/CmsContext';
+import { roleDashboardPath, useCms } from '@/context/CmsContext';
 import {
   ExamSettingsApi,
   ExamShiftConfigApi,
@@ -348,7 +349,8 @@ const LIFECYCLE_STEPS: ExamStatus[] = [
 ];
 
 export default function ExaminationDashboardPage() {
-  const { currentUser } = useCms();
+  const { currentUser, hydrated } = useCms();
+  const router = useRouter();
   const [liveState, setLiveState] = useState<CmsState>(EMPTY_EXAM_STATE);
   const state = liveState;
   const [tab, setTab] = useState('overview');
@@ -443,6 +445,9 @@ export default function ExaminationDashboardPage() {
   const [iaEntryRemarks, setIaEntryRemarks] = useState('Mid-Sem Internal Test');
 
   const loadExamPortalData = useCallback(async (overrideExamId?: string) => {
+    // Examination endpoints are EXAMINATION/SUPER_ADMIN-only on the backend;
+    // don't fire them for other roles (would only 403 in the console).
+    if (!currentUser || (currentUser.role !== 'exam' && currentUser.role !== 'admin')) return;
     try {
       const [masterRes, batchesRes, studentsRes, examsRes, roomsRes, reqsRes, revalsRes, notifsRes, suppRes, settingsRes, shiftsRes] =
         await Promise.allSettled([
@@ -797,6 +802,12 @@ export default function ExaminationDashboardPage() {
       setToast(msg);
     }
   }, [selectedExamId, iaSubId, iaSemId, currentUser]);
+
+  useEffect(() => {
+    if (hydrated && currentUser && currentUser.role !== 'exam' && currentUser.role !== 'admin') {
+      router.replace(roleDashboardPath(currentUser.role));
+    }
+  }, [hydrated, currentUser, router]);
 
   useEffect(() => {
     const id = window.setTimeout(() => {
