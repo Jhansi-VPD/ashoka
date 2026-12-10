@@ -31,6 +31,7 @@ import {
   TableWrap,
   Toast,
   WelcomeBanner,
+  Select,
 } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import {
@@ -409,42 +410,42 @@ export default function AccountsDashboardPage() {
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-600 mb-1">Category</label>
-                  <select value={feeCategory} onChange={(e) => setFeeCategory(e.target.value as typeof feeCategory)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+                  <Select value={feeCategory} onChange={(e) => setFeeCategory(e.target.value as typeof feeCategory)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                     <option value="SEMESTER_FEE">Semester Fee</option>
                     <option value="EXAMINATION_FEE">Examination Fee</option>
                     <option value="CONDONATION_FEE">Condonation Fee</option>
                     <option value="REVALUATION_FEE">Revaluation Fee</option>
-                  </select>
+                  </Select>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Academic Year</label>
-                    <select value={feeAyId} onChange={(e) => setFeeAyId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <Select value={feeAyId} onChange={(e) => setFeeAyId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       {(refs?.academicYears ?? []).map((y) => <option key={y.id} value={y.id}>{y.label}</option>)}
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Semester</label>
-                    <select value={feeSemesterId} onChange={(e) => setFeeSemesterId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <Select value={feeSemesterId} onChange={(e) => setFeeSemesterId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       {(refs?.semesters ?? []).map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                    </select>
+                    </Select>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Course</label>
-                    <select value={feeCourseId} onChange={(e) => setFeeCourseId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <Select value={feeCourseId} onChange={(e) => setFeeCourseId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       {(refs?.courses ?? []).map((c) => <option key={c.id} value={c.id}>{c.code}</option>)}
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Branch</label>
-                    <select value={feeBranchId} onChange={(e) => setFeeBranchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <Select value={feeBranchId} onChange={(e) => setFeeBranchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       {(refs?.branches ?? []).filter((b) => !feeCourseId || b.courseId === feeCourseId).map((b) => <option key={b.id} value={b.id}>{b.code}</option>)}
-                    </select>
+                    </Select>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Amount (INR)</label>
                     <input type="number" min={1} value={feeAmountRupees} onChange={(e) => setFeeAmountRupees(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" required />
@@ -503,17 +504,17 @@ export default function AccountsDashboardPage() {
 
           <Card title="Assign Fee Structure to Specific Student" topAccent="cyan">
             <form onSubmit={(e) => void handleAssignToStudent(e)} className="flex flex-wrap gap-3 text-xs items-end">
-              <div className="flex-1 min-w-[200px]">
+              <div className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] min-w-0">
                 <label className="block font-semibold text-slate-600 mb-1">Fee Structure</label>
-                <select value={assignFsId} onChange={(e) => setAssignFsId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+                <Select value={assignFsId} onChange={(e) => setAssignFsId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                   {feeStructures.map((fs) => <option key={fs.id} value={fs.id}>{fs.name} ({formatPaiseInr(fs.amountPaise)})</option>)}
-                </select>
+                </Select>
               </div>
-              <div className="flex-1 min-w-[200px]">
+              <div className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] min-w-0">
                 <label className="block font-semibold text-slate-600 mb-1">Student</label>
-                <select value={assignStudentId} onChange={(e) => setAssignStudentId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+                <Select value={assignStudentId} onChange={(e) => setAssignStudentId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                   {students.map((st) => <option key={st.id} value={st.id}>{st.rollNumber} — {st.name}</option>)}
-                </select>
+                </Select>
               </div>
               <button type="submit" disabled={busy === 'assign-fee'} className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white">
                 Assign Fee
@@ -527,12 +528,12 @@ export default function AccountsDashboardPage() {
             actions={
               <div className="flex flex-wrap gap-2">
                 <input value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search roll no, name, fee..." className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs" />
-                <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs">
+                <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs">
                   <option value="all">All Statuses</option>
                   <option value="PAID">Paid</option>
                   <option value="UNPAID">Unpaid</option>
                   <option value="PARTIAL">Partial</option>
-                </select>
+                </Select>
               </div>
             }
           />
@@ -698,7 +699,7 @@ export default function AccountsDashboardPage() {
                 >
                   <p className="text-xs text-slate-600 mb-3">{t.reconciliationNote}</p>
                   <div className="flex flex-wrap items-center gap-2">
-                    <input value={reconNotes[t.id] ?? ''} onChange={(e) => setReconNotes((p) => ({ ...p, [t.id]: e.target.value }))} placeholder="Enter reconciliation audit reason..." className="flex-1 min-w-[220px] rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                    <input value={reconNotes[t.id] ?? ''} onChange={(e) => setReconNotes((p) => ({ ...p, [t.id]: e.target.value }))} placeholder="Enter reconciliation audit reason..." className="w-full sm:w-auto sm:flex-1 sm:min-w-[220px] rounded-lg border border-slate-300 px-3 py-2 text-xs" />
                     <button type="button" disabled={busy === `recon-${t.id}`} onClick={() => void handleReconcile(t.id, 'RECONCILED')} className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
                       Verify &amp; Reconcile Paid
                     </button>
@@ -737,13 +738,13 @@ export default function AccountsDashboardPage() {
                     <td className="px-4 py-2.5">{r.feeName}</td>
                     <td className="px-4 py-2.5 text-right font-semibold">{formatPaiseInr(r.amountPaise)}</td>
                     <td className="px-4 py-2.5">{r.issuedAt.slice(0, 10)}</td>
-                    <td className="px-4 py-2.5 text-right space-x-2">
+                    <td className="px-4 py-2.5 text-right whitespace-nowrap space-x-1">
                       {r.signedUrl && (
-                        <a href={r.signedUrl} target="_blank" rel="noreferrer" className="text-[#0061F2] font-semibold hover:underline">
+                        <a href={r.signedUrl} target="_blank" rel="noreferrer" className="inline-flex items-center rounded px-2 py-1 text-[#0061F2] font-semibold hover:bg-blue-50 hover:underline">
                           Download PDF
                         </a>
                       )}
-                      <button type="button" onClick={() => setPreviewReceipt(r)} className="text-slate-700 font-semibold hover:underline">
+                      <button type="button" onClick={() => setPreviewReceipt(r)} className="inline-flex items-center rounded px-2 py-1 text-slate-700 font-semibold hover:bg-slate-100 hover:underline">
                         View
                       </button>
                     </td>

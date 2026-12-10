@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Badge, BadgeTone, Card, EmptyState, SectionHeader, TableWrap } from '@/components/ui/SharedUI';
+import { Badge, BadgeTone, Card, EmptyState, SectionHeader, TableWrap, Select } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import {
   LabRecordApi,
@@ -308,17 +308,17 @@ export function PracticalPanel({ onToast }: { onToast: (msg: string) => void }) 
         <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div>
             <label className={labelCls}>Examination</label>
-            <select value={examId} onChange={(e) => { setExamId(e.target.value); setDetail(null); }} className={inputCls}>
+            <Select value={examId} onChange={(e) => { setExamId(e.target.value); setDetail(null); }} className={inputCls}>
               {exams.length === 0 && <option value="">No examinations</option>}
               {exams.map((e) => <option key={e.id} value={e.id}>{e.name} ({e.status})</option>)}
-            </select>
+            </Select>
           </div>
           <div>
             <label className={labelCls}>Subject filter</label>
-            <select value={batchSubject} onChange={(e) => setBatchSubject(e.target.value)} className={inputCls}>
+            <Select value={batchSubject} onChange={(e) => setBatchSubject(e.target.value)} className={inputCls}>
               <option value="">All subjects</option>
               {subjectOptions.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
-            </select>
+            </Select>
           </div>
         </div>
 
@@ -329,7 +329,6 @@ export function PracticalPanel({ onToast }: { onToast: (msg: string) => void }) 
         )}
         {batches.length > 0 && (
           <TableWrap>
-            <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 uppercase text-slate-500">
                 <tr>
                   <th className="px-3 py-2">Batch</th><th className="px-3 py-2">Subject</th>
@@ -350,7 +349,6 @@ export function PracticalPanel({ onToast }: { onToast: (msg: string) => void }) 
                   </tr>
                 ))}
               </tbody>
-            </table>
           </TableWrap>
         )}
       </Card>
@@ -360,10 +358,10 @@ export function PracticalPanel({ onToast }: { onToast: (msg: string) => void }) 
           <form onSubmit={handleCreateBatch} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className={labelCls}>Subject</label>
-              <select value={batchForm.subjectId} onChange={(e) => setBatchForm({ ...batchForm, subjectId: e.target.value })} required className={inputCls}>
+              <Select value={batchForm.subjectId} onChange={(e) => setBatchForm({ ...batchForm, subjectId: e.target.value })} required className={inputCls}>
                 <option value="">Select subject</option>
                 {subjectOptions.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
-              </select>
+              </Select>
             </div>
             <div>
               <label className={labelCls}>Batch name</label>
@@ -454,14 +452,14 @@ export function PracticalPanel({ onToast }: { onToast: (msg: string) => void }) 
                 <form onSubmit={handleCreateSession} className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
                     <label className={labelCls}>Laboratory / room</label>
-                    <select value={sessionForm.roomId} onChange={(e) => setSessionForm({ ...sessionForm, roomId: e.target.value })} required className={inputCls}>
+                    <Select value={sessionForm.roomId} onChange={(e) => setSessionForm({ ...sessionForm, roomId: e.target.value })} required className={inputCls}>
                       <option value="">Select room</option>
                       {rooms.map((r) => (
                         <option key={r.id} value={r.id}>
                           {r.roomNumber}{r.building ? ` · ${r.building}` : ''} · capacity {r.capacity - (r.blockedSeats?.length ?? 0)}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className={labelCls}>Date</label>
@@ -473,10 +471,10 @@ export function PracticalPanel({ onToast }: { onToast: (msg: string) => void }) 
                   </div>
                   <div>
                     <label className={labelCls}>Examiner (optional)</label>
-                    <select value={sessionForm.examinerFacultyId} onChange={(e) => setSessionForm({ ...sessionForm, examinerFacultyId: e.target.value })} className={inputCls}>
+                    <Select value={sessionForm.examinerFacultyId} onChange={(e) => setSessionForm({ ...sessionForm, examinerFacultyId: e.target.value })} className={inputCls}>
                       <option value="">Not assigned</option>
                       {faculty.map((f) => <option key={f.id} value={f.id}>{f.name}{f.facultyCode ? ` (${f.facultyCode})` : ''}</option>)}
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className={labelCls}>Lab-record deadline (optional)</label>
@@ -497,7 +495,6 @@ export function PracticalPanel({ onToast }: { onToast: (msg: string) => void }) 
           <EmptyState title="No sessions" description="Sessions for this examination will appear here." />
         ) : (
           <TableWrap>
-            <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 uppercase text-slate-500">
                 <tr>
                   <th className="px-3 py-2">Date / Shift</th><th className="px-3 py-2">Batch</th>
@@ -517,7 +514,6 @@ export function PracticalPanel({ onToast }: { onToast: (msg: string) => void }) 
                   </tr>
                 ))}
               </tbody>
-            </table>
           </TableWrap>
         )}
       </Card>
@@ -527,7 +523,6 @@ export function PracticalPanel({ onToast }: { onToast: (msg: string) => void }) 
           <EmptyState title="No lab records" description="Student lab-record submissions for this examination will appear here." />
         ) : (
           <TableWrap>
-            <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 uppercase text-slate-500">
                 <tr>
                   <th className="px-3 py-2">Student</th><th className="px-3 py-2">Subject</th>
@@ -555,7 +550,6 @@ export function PracticalPanel({ onToast }: { onToast: (msg: string) => void }) 
                   </tr>
                 ))}
               </tbody>
-            </table>
           </TableWrap>
         )}
       </Card>

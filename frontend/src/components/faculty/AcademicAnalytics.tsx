@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Award, ShieldAlert, TrendingUp, Users } from 'lucide-react';
-import { Badge, Card, EmptyState, SectionHeader, StatCard } from '@/components/ui/SharedUI';
+import { Badge, Card, EmptyState, SectionHeader, StatCard, Select } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import { apiRequest, getMyFacultyAllocationsApi } from '@/lib/apiClient';
 import { downloadCsv } from '@/lib/cmsUtils';
@@ -107,24 +107,24 @@ export function AcademicAnalytics() {
       {/* Filters */}
       <Card title="Analytics Filters" topAccent="blue">
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
-          <select value={semFilter} onChange={(e) => setSemFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+          <Select value={semFilter} onChange={(e) => setSemFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
             <option value="ALL">All Semesters</option>
             {filterSemesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-          </select>
-          <select value={subFilter} onChange={(e) => setSubFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+          </Select>
+          <Select value={subFilter} onChange={(e) => setSubFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
             <option value="ALL">All My Subjects</option>
             {filterSubjects.map((s) => (
               <option key={s.id} value={s.id}>{s.code} — {s.name}</option>
             ))}
-          </select>
-          <select value={batchFilter} onChange={(e) => setBatchFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+          </Select>
+          <Select value={batchFilter} onChange={(e) => setBatchFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
             <option value="ALL">All Batches</option>
             {filterBatches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </select>
-          <select value={assessFilter} onChange={(e) => setAssessFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+          </Select>
+          <Select value={assessFilter} onChange={(e) => setAssessFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
             <option value="ALL">All Assessments</option>
             {assessmentsList.map((a) => <option key={a.id} value={a.id}>{a.title}</option>)}
-          </select>
+          </Select>
         </div>
       </Card>
 
@@ -178,7 +178,7 @@ export function AcademicAnalytics() {
                 <button type="button" onClick={() => downloadCsv('pass-fail.csv', ['Status', 'Count'], [['Pass', data.passFail.passCount], ['Fail', data.passFail.failCount]])} className="rounded border border-slate-300 px-2 py-1 text-[11px] font-semibold">CSV</button>
               }
             >
-              <div className="flex items-center justify-around py-4">
+              <div className="flex flex-wrap items-center justify-around gap-4 py-4">
                 <svg id="chart-passfail" viewBox="0 0 140 140" className="h-36 w-36">
                   <circle cx="70" cy="70" r="52" fill="none" stroke="#F64E60" strokeWidth="18" />
                   <circle
@@ -213,11 +213,11 @@ export function AcademicAnalytics() {
               <div className="space-y-3 text-xs">
                 {data.subjectComparison.map((s) => (
                   <div key={s.subjectCode} className="space-y-1">
-                    <div className="flex justify-between font-semibold">
+                    <div className="flex flex-wrap justify-between gap-1 font-semibold">
                       <span>{s.subjectCode} — {s.subjectName}</span>
                       <span className="font-mono">Marks {s.avgMarksPct}% · Att {s.avgAttendancePct}%</span>
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div className="h-2 rounded-full bg-slate-100 overflow-hidden"><div className="h-full bg-[#0061F2]" style={{ width: `${s.avgMarksPct}%` }} /></div>
                       <div className="h-2 rounded-full bg-slate-100 overflow-hidden"><div className="h-full bg-[#0BB7AF]" style={{ width: `${s.avgAttendancePct}%` }} /></div>
                     </div>
@@ -314,8 +314,8 @@ export function AcademicAnalytics() {
               ) : (
                 <div className="space-y-2 text-xs">
                   {data.atRiskStudents.map((s) => (
-                    <div key={s.studentId} className="rounded-lg border border-rose-200 bg-rose-50/50 p-2.5 flex justify-between items-center">
-                      <div>
+                    <div key={s.studentId} className="rounded-lg border border-rose-200 bg-rose-50/50 p-2.5 flex flex-wrap justify-between gap-2 items-center">
+                      <div className="min-w-0">
                         <p className="font-semibold text-slate-900">{s.rollNumber} — {s.name}</p>
                         <p className="text-[11px] text-rose-700 font-mono">Att {s.attendancePct}% · Marks {s.avgMarksPct}%</p>
                       </div>
@@ -329,8 +329,8 @@ export function AcademicAnalytics() {
             <Card title="Top Performers" topAccent="green">
               <div className="space-y-2 text-xs">
                 {data.toppers.map((s, idx) => (
-                  <div key={s.studentId} className="rounded-lg border border-slate-200 p-2.5 flex justify-between items-center">
-                    <div>
+                  <div key={s.studentId} className="rounded-lg border border-slate-200 p-2.5 flex flex-wrap justify-between gap-2 items-center">
+                    <div className="min-w-0">
                       <p className="font-semibold text-slate-900">#{idx + 1} {s.rollNumber} — {s.name}</p>
                       <p className="text-[11px] text-slate-500 font-mono">Att {s.attendancePct}%</p>
                     </div>

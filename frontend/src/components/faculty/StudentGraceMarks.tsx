@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Badge, BadgeTone, Card, EmptyState, TableWrap } from '@/components/ui/SharedUI';
+import { Badge, BadgeTone, Card, EmptyState, TableWrap, Select } from '@/components/ui/SharedUI';
 import { GraceMarkRequestApi, apiRequest, listGraceMarkRequestsApi } from '@/lib/apiClient';
 
 const STATUS_TONE: Record<string, BadgeTone> = {
@@ -58,10 +58,10 @@ export function StudentGraceMarks({ onToast }: { onToast: (msg: string) => void 
     <div className="space-y-6">
       <div className="max-w-sm">
         <label className={labelCls}>Examination</label>
-        <select value={examId} onChange={(e) => setExamId(e.target.value)} className={inputCls}>
+        <Select value={examId} onChange={(e) => setExamId(e.target.value)} className={inputCls}>
           {exams.length === 0 && <option value="">No examinations</option>}
           {exams.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
-        </select>
+        </Select>
       </div>
       <Card title="My Grace Mark Requests" topAccent="amber">
         <p className="mb-3 text-xs text-slate-500">
@@ -73,7 +73,6 @@ export function StudentGraceMarks({ onToast }: { onToast: (msg: string) => void 
         )}
         {requests.length > 0 && (
           <TableWrap>
-            <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 uppercase text-slate-500">
                 <tr>
                   <th className="px-3 py-2">Reference</th><th className="px-3 py-2">Subject</th>
@@ -94,7 +93,6 @@ export function StudentGraceMarks({ onToast }: { onToast: (msg: string) => void 
                   </tr>
                 ))}
               </tbody>
-            </table>
           </TableWrap>
         )}
       </Card>

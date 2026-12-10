@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { KeyRound, Monitor, Moon, Save, Sun, Trash2 } from 'lucide-react';
-import { Card, ConfirmDialog, SectionHeader, TableWrap } from '@/components/ui/SharedUI';
+import { Card, ConfirmDialog, SectionHeader, TableWrap, Select } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import { apiRequest } from '@/lib/apiClient';
 
@@ -133,7 +133,7 @@ export function FacultySettings({ onToast }: { onToast: (msg: string) => void })
 
             <div>
               <label className="block font-semibold text-slate-600 mb-1">Default Landing View</label>
-              <select value={defaultLanding} onChange={(e) => setDefaultLanding(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <Select value={defaultLanding} onChange={(e) => setDefaultLanding(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                 <option value="overview">Overview</option>
                 <option value="schedule">My Teaching Timetable</option>
                 <option value="subjects">Subjects & Syllabus</option>
@@ -143,12 +143,12 @@ export function FacultySettings({ onToast }: { onToast: (msg: string) => void })
                 <option value="duties">Exam Duties & Seating</option>
                 <option value="analytics">Analytics & Reports</option>
                 <option value="notifications">Notifications</option>
-              </select>
+              </Select>
             </div>
 
             <div>
               <label className="block font-semibold text-slate-600 mb-1.5">Workspace Theme</label>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => setTheme('light')}

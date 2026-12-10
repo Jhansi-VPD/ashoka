@@ -11,7 +11,7 @@ import {
   ShieldAlert,
   Trash2,
 } from 'lucide-react';
-import { Badge, Card, Modal } from '@/components/ui/SharedUI';
+import { Badge, Card, Modal, Select } from '@/components/ui/SharedUI';
 import {
   AcademicCalendarApi,
   CalendarEventTypeApi,
@@ -656,7 +656,7 @@ export function AdminCalendarBuilderForm({
             <label className="block font-semibold text-slate-700 mb-1">
               Academic Year <span className="text-rose-600">*</span>
             </label>
-            <select
+            <Select
               aria-label="Academic Year"
               value={academicYearId}
               onChange={(e) => setAcademicYearId(e.target.value)}
@@ -667,10 +667,10 @@ export function AdminCalendarBuilderForm({
                   {ay.label} {ay.isCurrent ? '(Current)' : ''}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
               <label className="block font-semibold text-slate-700 mb-1">
                 Start Date <span className="text-rose-600">*</span>
@@ -835,7 +835,7 @@ export function AdminCalendarBuilderForm({
                       className="rounded-xl border border-slate-200 bg-slate-50/40 overflow-hidden"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-2.5 text-xs">
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
                           <input
                             type="checkbox"
                             aria-label={`Enable ${yearLabel(yr)}`}
@@ -852,7 +852,7 @@ export function AdminCalendarBuilderForm({
 
                         <div className="flex items-center gap-2">
                           <label className="text-[11px] font-semibold text-slate-600">Regulation:</label>
-                          <select
+                          <Select
                             aria-label={`${activeCourse.code} ${yearLabel(yr)} Regulation`}
                             value={blk.regulationName}
                             onChange={(e) =>
@@ -867,7 +867,7 @@ export function AdminCalendarBuilderForm({
                             {regulationChoices.map((reg) => (
                               <option key={reg} value={reg}>{reg}</option>
                             ))}
-                          </select>
+                          </Select>
                         </div>
                       </div>
 
@@ -878,7 +878,7 @@ export function AdminCalendarBuilderForm({
                             { semInYear: 2 as const, label: 'Semester 2 (Even Semester)', slots: blk.semester2, accent: 'text-emerald-700' },
                           ]).map((semPanel) => (
                             <div key={semPanel.semInYear} className="p-4 space-y-3 bg-white/80">
-                              <div className="flex items-center justify-between">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
                                 <h4 className={`text-xs font-bold uppercase tracking-wider ${semPanel.accent}`}>
                                   {semPanel.label}
                                 </h4>
@@ -1040,7 +1040,7 @@ export function AdminCalendarBuilderForm({
                   </div>
                   <div className="sm:col-span-2">
                     <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">Holiday Type</label>
-                    <select
+                    <Select
                       aria-label={`Holiday ${idx + 1} Type`}
                       value={h.holidayType}
                       onChange={(e) =>
@@ -1053,7 +1053,7 @@ export function AdminCalendarBuilderForm({
                       {refs.holidayTypes.map((ht) => (
                         <option key={ht} value={ht}>{ht}</option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                   <div className="sm:col-span-2">
                     <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">Start Date</label>
@@ -1169,7 +1169,7 @@ export function AdminCalendarBuilderForm({
                 </div>
                 <div className="sm:col-span-3">
                   <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">Window Type</label>
-                  <select
+                  <Select
                     aria-label={`Window ${idx + 1} Type`}
                     value={w.eventType}
                     onChange={(e) =>
@@ -1184,11 +1184,11 @@ export function AdminCalendarBuilderForm({
                     {EXAM_WINDOW_TYPE_OPTIONS.map((o) => (
                       <option key={o.value} value={o.value}>{o.label}</option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
                 <div className="sm:col-span-2">
                   <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">Course</label>
-                  <select
+                  <Select
                     aria-label={`Window ${idx + 1} Course`}
                     value={w.courseId ?? ''}
                     onChange={(e) =>
@@ -1202,11 +1202,11 @@ export function AdminCalendarBuilderForm({
                     {refs.courses.map((c) => (
                       <option key={c.id} value={c.id}>{c.code}</option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
                 <div className="sm:col-span-2">
                   <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">Academic Year</label>
-                  <select
+                  <Select
                     aria-label={`Window ${idx + 1} Year`}
                     value={w.yearNumber ?? ''}
                     onChange={(e) =>
@@ -1223,11 +1223,11 @@ export function AdminCalendarBuilderForm({
                     <option value="2">2nd Year</option>
                     <option value="3">3rd Year</option>
                     <option value="4">4th Year</option>
-                  </select>
+                  </Select>
                 </div>
                 <div className="sm:col-span-2">
                   <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">Semester</label>
-                  <select
+                  <Select
                     aria-label={`Window ${idx + 1} Semester`}
                     value={w.semesterId ?? ''}
                     onChange={(e) =>
@@ -1241,7 +1241,7 @@ export function AdminCalendarBuilderForm({
                     {refs.semesters.map((s) => (
                       <option key={s.id} value={s.id}>{s.label}</option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
                 <div className="sm:col-span-3">
                   <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">Start Date</label>

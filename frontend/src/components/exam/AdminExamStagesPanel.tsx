@@ -14,7 +14,7 @@ import {
   ResultApprovalStatusApi,
   reviewFeeExtensionRequestApi,
 } from '@/lib/apiClient';
-import { Badge, Card, EmptyState, TableWrap } from '@/components/ui/SharedUI';
+import { Badge, Card, EmptyState, TableWrap, Select } from '@/components/ui/SharedUI';
 
 export function AdminFeeExtensionsPanel({ onToast }: { onToast: (msg: string) => void }) {
   const [requests, setRequests] = useState<FeeExtensionRequestApi[]>([]);
@@ -111,7 +111,7 @@ export function AdminFeeExtensionsPanel({ onToast }: { onToast: (msg: string) =>
                     value={remarks[r.id] ?? ''}
                     onChange={(e) => setRemarks((p) => ({ ...p, [r.id]: e.target.value }))}
                     placeholder="Admin remarks..."
-                    className="flex-1 min-w-[160px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
+                    className="w-full sm:w-auto sm:flex-1 sm:min-w-[160px] min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
                   />
                   <button
                     type="button"
@@ -217,10 +217,10 @@ export function AdminResultApprovalPanel({ onToast }: { onToast: (msg: string) =
       topAccent="green"
       subtitle="Examination Controller verifies & submits → Admin reviews SGPA and holds final approval & publication authority"
       action={
-        <select
+        <Select
           value={selectedExamId}
           onChange={(e) => setSelectedExamId(e.target.value)}
-          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700"
+          className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700"
         >
           {exams.length === 0 ? (
             <option value="">No examinations found</option>
@@ -231,7 +231,7 @@ export function AdminResultApprovalPanel({ onToast }: { onToast: (msg: string) =
               </option>
             ))
           )}
-        </select>
+        </Select>
       }
     >
       {!statusData || statusData.totalRecords === 0 ? (
@@ -241,7 +241,7 @@ export function AdminResultApprovalPanel({ onToast }: { onToast: (msg: string) =
         />
       ) : (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 md:grid-cols-5 gap-3">
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs">
               <p className="text-slate-500">Draft</p>
               <p className="text-base font-bold text-slate-900">{statusData.statuses.draft}</p>
@@ -281,7 +281,7 @@ export function AdminResultApprovalPanel({ onToast }: { onToast: (msg: string) =
               value={comments}
               onChange={(e) => setComments(e.target.value)}
               placeholder="Approval comments or return-for-correction reason..."
-              className="flex-1 min-w-[220px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+              className="w-full sm:w-auto sm:flex-1 sm:min-w-[220px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
             />
             <button
               type="button"

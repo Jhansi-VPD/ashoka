@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Badge, BadgeTone, Card, EmptyState, SectionHeader, TableWrap } from '@/components/ui/SharedUI';
+import { Badge, BadgeTone, Card, EmptyState, SectionHeader, TableWrap, Select } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import {
   apiRequest,
@@ -319,24 +319,24 @@ export function MalpracticeCasePanel({ onToast }: { onToast: (msg: string) => vo
         <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-4">
           <div>
             <label className={labelCls}>Examination</label>
-            <select value={examId} onChange={(e) => { setExamId(e.target.value); setDetail(null); }} className={inputCls}>
+            <Select value={examId} onChange={(e) => { setExamId(e.target.value); setDetail(null); }} className={inputCls}>
               {exams.length === 0 && <option value="">No examinations</option>}
               {exams.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
-            </select>
+            </Select>
           </div>
           <div>
             <label className={labelCls}>Subject</label>
-            <select value={subjectFilter} onChange={(e) => setSubjectFilter(e.target.value)} className={inputCls}>
+            <Select value={subjectFilter} onChange={(e) => setSubjectFilter(e.target.value)} className={inputCls}>
               <option value="">All subjects</option>
               {subjectOptions.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
-            </select>
+            </Select>
           </div>
           <div>
             <label className={labelCls}>Status</label>
-            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={inputCls}>
+            <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={inputCls}>
               <option value="">All statuses</option>
               {ALL_STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
-            </select>
+            </Select>
           </div>
           <div>
             <label className={labelCls}>Search (student / case ref)</label>
@@ -351,7 +351,6 @@ export function MalpracticeCasePanel({ onToast }: { onToast: (msg: string) => vo
         )}
         {cases.length > 0 && (
           <TableWrap>
-            <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 uppercase text-slate-500">
                 <tr>
                   <th className="px-3 py-2">Case</th><th className="px-3 py-2">Student</th>
@@ -373,7 +372,6 @@ export function MalpracticeCasePanel({ onToast }: { onToast: (msg: string) => vo
                   </tr>
                 ))}
               </tbody>
-            </table>
           </TableWrap>
         )}
       </Card>
@@ -383,40 +381,40 @@ export function MalpracticeCasePanel({ onToast }: { onToast: (msg: string) => vo
           <form onSubmit={handleRegister} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className={labelCls}>Student (registered for this examination)</label>
-              <select value={form.studentId} onChange={(e) => setForm({ ...form, studentId: e.target.value })} required className={inputCls}>
+              <Select value={form.studentId} onChange={(e) => setForm({ ...form, studentId: e.target.value })} required className={inputCls}>
                 <option value="">Select student</option>
                 {regs.map((r) => (
                   <option key={r.id} value={r.studentId}>
                     {studentLabel(r.studentId)} · {r.applicationNo}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div>
               <label className={labelCls}>Examination slot (optional)</label>
-              <select value={form.slotId} onChange={(e) => setForm({ ...form, slotId: e.target.value })} className={inputCls}>
+              <Select value={form.slotId} onChange={(e) => setForm({ ...form, slotId: e.target.value })} className={inputCls}>
                 <option value="">Not linked to a slot</option>
                 {slots.map((s) => (
                   <option key={s.id} value={s.id}>{s.date} · {s.shift} · {slotSubjectLabel(s.id)}</option>
                 ))}
-              </select>
+              </Select>
               {form.slotId && <p className="mt-1 text-[11px] text-slate-500">Subject is taken from the slot: {slotSubjectLabel(form.slotId)}</p>}
             </div>
             {!form.slotId && (
               <div>
                 <label className={labelCls}>Subject</label>
-                <select value={form.subjectId} onChange={(e) => setForm({ ...form, subjectId: e.target.value })} className={inputCls}>
+                <Select value={form.subjectId} onChange={(e) => setForm({ ...form, subjectId: e.target.value })} className={inputCls}>
                   <option value="">Select subject</option>
                   {subjectOptions.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
-                </select>
+                </Select>
               </div>
             )}
             <div>
               <label className={labelCls}>Room (optional, auto-filled from seating if available)</label>
-              <select value={form.roomId} onChange={(e) => setForm({ ...form, roomId: e.target.value })} className={inputCls}>
+              <Select value={form.roomId} onChange={(e) => setForm({ ...form, roomId: e.target.value })} className={inputCls}>
                 <option value="">Auto / not specified</option>
                 {rooms.map((r) => <option key={r.id} value={r.id}>{r.roomNumber}{r.building ? ` · ${r.building}` : ''}</option>)}
-              </select>
+              </Select>
             </div>
             <div>
               <label className={labelCls}>Case category</label>
@@ -520,10 +518,10 @@ export function MalpracticeCasePanel({ onToast }: { onToast: (msg: string) => vo
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
                         <label className={labelCls}>Investigating officer (faculty)</label>
-                        <select value={assignedToId} onChange={(e) => setAssignedToId(e.target.value)} className={inputCls}>
+                        <Select value={assignedToId} onChange={(e) => setAssignedToId(e.target.value)} className={inputCls}>
                           <option value="">Select faculty</option>
                           {faculty.map((f) => <option key={f.id} value={f.id}>{f.name}{f.facultyCode ? ` (${f.facultyCode})` : ''}</option>)}
-                        </select>
+                        </Select>
                       </div>
                       <div>
                         <label className={labelCls}>Or examination staff user ID</label>

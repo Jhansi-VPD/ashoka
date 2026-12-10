@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, ShieldAlert, UserCheck } from 'lucide-react';
-import { Badge, Card, EmptyState, SectionHeader, SubTabs, TableWrap } from '@/components/ui/SharedUI';
+import { Badge, Card, EmptyState, SectionHeader, SubTabs, TableWrap, Select } from '@/components/ui/SharedUI';
 import { AdminResultVerification } from './AdminResultVerification';
 import { useCms } from '@/context/CmsContext';
 import { apiRequest } from '@/lib/apiClient';
@@ -346,30 +346,30 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
             <form onSubmit={handleAssignEvaluator} className="space-y-3 text-xs">
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">Examination</label>
-                <select value={evalExamId} onChange={(e) => setEvalExamId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                <Select value={evalExamId} onChange={(e) => setEvalExamId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                   {exams.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-                </select>
+                </Select>
               </div>
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">Subject</label>
-                <select value={evalSubId} onChange={(e) => setEvalSubId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                <Select value={evalSubId} onChange={(e) => setEvalSubId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                   {subjects.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
-                </select>
+                </Select>
               </div>
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">Faculty Evaluator</label>
-                <select value={evalFacId} onChange={(e) => setEvalFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                <Select value={evalFacId} onChange={(e) => setEvalFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                   {facultyList.map((f) => <option key={f.id} value={f.id}>{f.name} ({f.facultyCode})</option>)}
-                </select>
+                </Select>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block font-semibold text-slate-600 mb-1">Role</label>
-                  <select value={evalRole} onChange={(e) => setEvalRole(e.target.value as typeof evalRole)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2">
+                  <Select value={evalRole} onChange={(e) => setEvalRole(e.target.value as typeof evalRole)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2">
                     <option value="EVALUATOR">Evaluator</option>
                     <option value="MODERATOR">Moderator</option>
                     <option value="CHIEF_EXAMINER">Chief Examiner</option>
-                  </select>
+                  </Select>
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-600 mb-1">Scripts</label>
@@ -434,42 +434,42 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
               <form onSubmit={handleAssignDuty} className="space-y-3 text-xs">
                 <div>
                   <label className="block font-semibold text-slate-600 mb-1">Examination</label>
-                  <select value={dutyExamId} onChange={(e) => setDutyExamId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  <Select value={dutyExamId} onChange={(e) => setDutyExamId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                     {exams.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-                  </select>
+                  </Select>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Room</label>
-                    <select value={dutyRoomId} onChange={(e) => setDutyRoomId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2">
+                    <Select value={dutyRoomId} onChange={(e) => setDutyRoomId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2">
                       {rooms.map((r) => <option key={r.id} value={r.id}>{r.roomNumber}</option>)}
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Role</label>
-                    <select value={dutyRole} onChange={(e) => setDutyRole(e.target.value as typeof dutyRole)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2">
+                    <Select value={dutyRole} onChange={(e) => setDutyRole(e.target.value as typeof dutyRole)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2">
                       <option value="ROOM_INVIGILATOR">Room Invigilator</option>
                       <option value="CHIEF_INVIGILATOR">Chief Invigilator</option>
-                    </select>
+                    </Select>
                   </div>
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-600 mb-1">Faculty</label>
-                  <select value={dutyFacId} onChange={(e) => setDutyFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  <Select value={dutyFacId} onChange={(e) => setDutyFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                     {facultyList.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-                  </select>
+                  </Select>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Date</label>
                     <input type="date" value={dutyDate} onChange={(e) => setDutyDate(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Shift</label>
-                    <select value={dutyShift} onChange={(e) => setDutyShift(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2">
+                    <Select value={dutyShift} onChange={(e) => setDutyShift(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2">
                       <option value="Morning (09:30 - 12:30)">Morning (09:30 - 12:30)</option>
                       <option value="Afternoon (14:00 - 17:00)">Afternoon (14:00 - 17:00)</option>
-                    </select>
+                    </Select>
                   </div>
                 </div>
                 <button type="submit" className="w-full rounded-lg bg-[#14233C] px-4 py-2 font-semibold text-white hover:bg-[#0061F2]">
@@ -485,7 +485,7 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
                 <div className="space-y-2.5 text-xs">
                   {swaps.map((s) => (
                     <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-3">
-                      <div>
+                      <div className="min-w-0 flex-1">
                         <p className="font-semibold text-slate-900">
                           {s.fromFaculty.name} → {s.toFaculty?.name ?? 'Open Swap'} · Room {s.duty.room.roomNumber} ({s.duty.date})
                         </p>
@@ -540,15 +540,15 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
             <form onSubmit={handleAuthorizeFaculty} className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs items-end">
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">Subject</label>
-                <select value={authSubId} onChange={(e) => setAuthSubId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                <Select value={authSubId} onChange={(e) => setAuthSubId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                   {subjects.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
-                </select>
+                </Select>
               </div>
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">Faculty</label>
-                <select value={authFacId} onChange={(e) => setAuthFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                <Select value={authFacId} onChange={(e) => setAuthFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                   {facultyList.map((f) => <option key={f.id} value={f.id}>{f.name} ({f.facultyCode})</option>)}
-                </select>
+                </Select>
               </div>
               <button type="submit" className="rounded-lg bg-[#14233C] px-4 py-2 font-semibold text-white hover:bg-[#0061F2]">
                 Grant Exam Session Access
@@ -563,7 +563,7 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
               <div className="space-y-2 text-xs">
                 {queue.correctionRequests.map((c) => (
                   <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-3">
-                    <div>
+                    <div className="min-w-0 flex-1">
                       <p className="font-semibold text-slate-900">
                         {c.student.rollNumber} {c.student.name} · {c.subject.code} ({c.assessment?.title ?? 'Exam'})
                       </p>
@@ -647,13 +647,13 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
                     <td className="px-4 py-2.5"><Badge>{r.status}</Badge></td>
                     <td className="px-4 py-2.5">
                       <div className="flex items-center gap-2">
-                        <select
+                        <Select
                           value={revalAssignFac[r.id] || r.assignedFacultyId || facultyList[0]?.id || ''}
                           onChange={(e) => setRevalAssignFac((p) => ({ ...p, [r.id]: e.target.value }))}
                           className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
                         >
                           {facultyList.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-                        </select>
+                        </Select>
                         <button
                           type="button"
                           onClick={() => void handleAssignRevaluation(r.id)}

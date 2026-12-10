@@ -16,7 +16,7 @@ import {
   reviewElectiveChangeApi,
   updateExamShiftApi,
 } from '@/lib/apiClient';
-import { Badge, Card, EmptyState, TableWrap } from '@/components/ui/SharedUI';
+import { Badge, Card, EmptyState, TableWrap, Select } from '@/components/ui/SharedUI';
 
 export function ExamAdminElectiveQueuePanel({ onToast }: { onToast: (msg: string) => void }) {
   const [rows, setRows] = useState<EnrichedElectiveChangeRequestApi[]>([]);
@@ -127,7 +127,7 @@ export function ExamAdminElectiveQueuePanel({ onToast }: { onToast: (msg: string
                     value={remarks[r.id] ?? ''}
                     onChange={(e) => setRemarks((p) => ({ ...p, [r.id]: e.target.value }))}
                     placeholder="Decision remarks for student & audit log..."
-                    className="flex-1 min-w-[200px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                    className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
                   />
                   <button
                     type="button"
@@ -236,7 +236,7 @@ export function ExamShiftAndDraftBatchPanel({ examId, onToast }: { examId?: stri
       >
         <form onSubmit={handleAddShift} className="mb-3 flex flex-wrap items-center gap-2 text-xs">
           <input value={shiftCode} onChange={(e) => setShiftCode(e.target.value)} placeholder="Code (e.g. FN)" className="w-24 rounded-lg border border-slate-300 px-2.5 py-1.5" />
-          <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Label (e.g. Morning Session)" className="flex-1 min-w-[160px] rounded-lg border border-slate-300 px-2.5 py-1.5" />
+          <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Label (e.g. Morning Session)" className="w-full sm:w-auto sm:flex-1 sm:min-w-[160px] min-w-0 rounded-lg border border-slate-300 px-2.5 py-1.5" />
           <input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1.5" />
           <input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1.5" />
           <input type="time" value={reportingTime} onChange={(e) => setReportingTime(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1.5" />
@@ -344,14 +344,15 @@ export function PassedOutArchiveSearchPanel({ onToast }: { onToast: (msg: string
       topAccent="cyan"
       subtitle="Historical records remain preserved and searchable without deleting attendance, exams, or marks memos"
       action={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           <input
+            aria-label="Search archive roll number or name"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search roll no or name..."
-            className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+            className="min-w-0 flex-1 sm:w-48 rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
           />
-          <button type="button" onClick={runSearch} className="inline-flex items-center gap-1 rounded-lg bg-[#0061F2] px-2.5 py-1 text-xs font-semibold text-white">
+          <button type="button" onClick={runSearch} className="inline-flex items-center gap-1 rounded-lg bg-[#0061F2] px-2.5 py-1 text-xs font-semibold text-white shrink-0">
             <Search className="h-3.5 w-3.5" /> Search
           </button>
         </div>
@@ -453,7 +454,7 @@ export function PendingPolicyConfigPanel({ onToast }: { onToast: (msg: string) =
           <p className="inline-flex items-center gap-1 font-semibold text-slate-900">
             <Sliders className="h-3.5 w-3.5 text-amber-600" /> D1: Subject Shortage vs Hall Ticket
           </p>
-          <select
+          <Select
             value={htPolicy}
             onChange={(e) => {
               const v = e.target.value as 'BLOCK_ALL' | 'PARTIAL_ELIGIBLE_SUBJECTS';
@@ -464,14 +465,14 @@ export function PendingPolicyConfigPanel({ onToast }: { onToast: (msg: string) =
           >
             <option value="BLOCK_ALL">Hold Entire Hall Ticket (Default)</option>
             <option value="PARTIAL_ELIGIBLE_SUBJECTS">Issue Only for Eligible Subjects</option>
-          </select>
+          </Select>
         </div>
 
         <div className="rounded-lg border border-slate-200 p-3 space-y-1.5">
           <p className="inline-flex items-center gap-1 font-semibold text-slate-900">
             <Clock className="h-3.5 w-3.5 text-amber-600" /> D2: Elective Change Attendance
           </p>
-          <select
+          <Select
             value={electiveAtt}
             onChange={(e) => {
               const v = e.target.value as 'SEPARATE_HISTORY' | 'CARRY_FORWARD';
@@ -482,14 +483,14 @@ export function PendingPolicyConfigPanel({ onToast }: { onToast: (msg: string) =
           >
             <option value="SEPARATE_HISTORY">Separate History (Preserve Original)</option>
             <option value="CARRY_FORWARD">Authorized Carry-Forward Adjustment</option>
-          </select>
+          </Select>
         </div>
 
         <div className="rounded-lg border border-slate-200 p-3 space-y-1.5">
           <p className="inline-flex items-center gap-1 font-semibold text-slate-900">
             <ShieldAlert className="h-3.5 w-3.5 text-amber-600" /> D3: Seating Non-Adjacency Axis
           </p>
-          <select
+          <Select
             value={adjMode}
             onChange={(e) => {
               const v = e.target.value as 'HORIZONTAL' | 'CHECKERBOARD_2D';
@@ -500,7 +501,7 @@ export function PendingPolicyConfigPanel({ onToast }: { onToast: (msg: string) =
           >
             <option value="HORIZONTAL">Horizontal Side-by-Side (col ± 1)</option>
             <option value="CHECKERBOARD_2D">2D Grid (Horizontal + Vertical row ± 1)</option>
-          </select>
+          </Select>
         </div>
       </div>
     </Card>

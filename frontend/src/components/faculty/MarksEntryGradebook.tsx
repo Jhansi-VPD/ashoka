@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Download, FileSpreadsheet, Lock, Save, Send, Upload } from 'lucide-react';
-import { Badge, Card, ConfirmDialog, EmptyState, Modal, SectionHeader, StatCard, SubTabs, TableWrap } from '@/components/ui/SharedUI';
+import { Badge, Card, ConfirmDialog, EmptyState, Modal, SectionHeader, StatCard, SubTabs, TableWrap, Select } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import { apiRequest } from '@/lib/apiClient';
 import { downloadCsv } from '@/lib/cmsUtils';
@@ -479,39 +479,39 @@ export function MarksEntryGradebook({
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">Subject</label>
-                <select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+                <Select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                   {uniqueSubjects.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
-                </select>
+                </Select>
               </div>
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">Batch</label>
-                <select value={batchId} onChange={(e) => setBatchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+                <Select value={batchId} onChange={(e) => setBatchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                   {uniqueBatches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                </select>
+                </Select>
               </div>
               {view === 'entry' && (
                 <>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Source Mode</label>
-                    <select value={mode} onChange={(e) => setMode(e.target.value as typeof mode)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+                    <Select value={mode} onChange={(e) => setMode(e.target.value as typeof mode)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                       <option value="ASSESSMENT">Internal Assessment</option>
                       <option value="EXAM" disabled={scopedExams.length === 0}>
                         External Exam Session {scopedExams.length === 0 ? '(Not Authorized)' : '(Authorized)'}
                       </option>
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">
                       {mode === 'ASSESSMENT' ? 'Assessment' : 'Authorized Exam Session'}
                     </label>
                     {mode === 'ASSESSMENT' ? (
-                      <select value={selectedAssessmentId} onChange={(e) => setSelectedAssessmentId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+                      <Select value={selectedAssessmentId} onChange={(e) => setSelectedAssessmentId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                         {scopedAssessments.map((a) => <option key={a.id} value={a.id}>{a.title} ({a.status})</option>)}
-                      </select>
+                      </Select>
                     ) : (
-                      <select value={selectedExamId} onChange={(e) => setSelectedExamId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+                      <Select value={selectedExamId} onChange={(e) => setSelectedExamId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                         {scopedExams.map((e) => <option key={e.examId} value={e.examId}>{e.exam.name}</option>)}
-                      </select>
+                      </Select>
                     )}
                   </div>
                 </>

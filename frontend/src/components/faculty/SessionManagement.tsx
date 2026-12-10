@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Badge, BadgeTone, Card, EmptyState, SectionHeader, TableWrap } from '@/components/ui/SharedUI';
+import { Badge, BadgeTone, Card, EmptyState, SectionHeader, TableWrap, Select } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import {
   ExaminationSessionApi,
@@ -249,31 +249,31 @@ export function SessionManagement({ onToast }: { onToast: (msg: string) => void 
         <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-5">
           <div>
             <label className={labelCls}>Status</label>
-            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={inputCls}>
+            <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={inputCls}>
               <option value="">All statuses</option>
               {SESSION_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
-            </select>
+            </Select>
           </div>
           <div>
             <label className={labelCls}>Type</label>
-            <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className={inputCls}>
+            <Select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className={inputCls}>
               <option value="">All types</option>
               {SESSION_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-            </select>
+            </Select>
           </div>
           <div>
             <label className={labelCls}>Academic year</label>
-            <select value={ayFilter} onChange={(e) => setAyFilter(e.target.value)} className={inputCls}>
+            <Select value={ayFilter} onChange={(e) => setAyFilter(e.target.value)} className={inputCls}>
               <option value="">All years</option>
               {academicYears.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
-            </select>
+            </Select>
           </div>
           <div>
             <label className={labelCls}>Semester</label>
-            <select value={semFilter} onChange={(e) => setSemFilter(e.target.value)} className={inputCls}>
+            <Select value={semFilter} onChange={(e) => setSemFilter(e.target.value)} className={inputCls}>
               <option value="">All semesters</option>
               {semesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-            </select>
+            </Select>
           </div>
           <div>
             <label className={labelCls}>Search</label>
@@ -296,7 +296,6 @@ export function SessionManagement({ onToast }: { onToast: (msg: string) => void 
         )}
         {sessions.length > 0 && (
           <TableWrap>
-            <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 uppercase text-slate-500">
                 <tr>
                   <th className="px-3 py-2">Session</th><th className="px-3 py-2">Type</th>
@@ -326,7 +325,6 @@ export function SessionManagement({ onToast }: { onToast: (msg: string) => void 
                   </tr>
                 ))}
               </tbody>
-            </table>
           </TableWrap>
         )}
       </Card>
@@ -344,25 +342,25 @@ export function SessionManagement({ onToast }: { onToast: (msg: string) => void 
             </div>
             <div>
               <label className={labelCls}>Session type</label>
-              <select value={form.sessionType} onChange={(e) => setForm({ ...form, sessionType: e.target.value })} className={inputCls}>
+              <Select value={form.sessionType} onChange={(e) => setForm({ ...form, sessionType: e.target.value })} className={inputCls}>
                 {SESSION_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-              </select>
+              </Select>
             </div>
             {!editingId && (
               <>
                 <div>
                   <label className={labelCls}>Academic year</label>
-                  <select value={form.academicYearId} onChange={(e) => setForm({ ...form, academicYearId: e.target.value })} required className={inputCls}>
+                  <Select value={form.academicYearId} onChange={(e) => setForm({ ...form, academicYearId: e.target.value })} required className={inputCls}>
                     <option value="">Select academic year</option>
                     {academicYears.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
-                  </select>
+                  </Select>
                 </div>
                 <div>
                   <label className={labelCls}>Semester</label>
-                  <select value={form.semesterId} onChange={(e) => setForm({ ...form, semesterId: e.target.value })} required className={inputCls}>
+                  <Select value={form.semesterId} onChange={(e) => setForm({ ...form, semesterId: e.target.value })} required className={inputCls}>
                     <option value="">Select semester</option>
                     {semesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                  </select>
+                  </Select>
                 </div>
               </>
             )}
@@ -428,12 +426,12 @@ export function SessionManagement({ onToast }: { onToast: (msg: string) => void 
               </div>
               {canManage && detail.status !== 'LOCKED' && (
                 <div className="flex flex-wrap items-end gap-2">
-                  <div className="min-w-[260px] flex-1">
+                  <div className="w-full sm:w-auto sm:min-w-[260px] sm:flex-1">
                     <label className={labelCls}>Associate examination (currently unassociated)</label>
-                    <select value={associateExamId} onChange={(e) => setAssociateExamId(e.target.value)} className={inputCls}>
+                    <Select value={associateExamId} onChange={(e) => setAssociateExamId(e.target.value)} className={inputCls}>
                       <option value="">Select examination</option>
                       {unassociatedExams.map((e) => <option key={e.id} value={e.id}>{e.name} ({e.status})</option>)}
-                    </select>
+                    </Select>
                   </div>
                   <button type="button" disabled={!associateExamId} onClick={() => void handleAssociate()} className="rounded-lg bg-[#6B46C1] px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50">
                     Associate

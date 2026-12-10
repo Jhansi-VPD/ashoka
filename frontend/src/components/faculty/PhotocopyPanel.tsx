@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Badge, BadgeTone, Card, EmptyState, SectionHeader, TableWrap } from '@/components/ui/SharedUI';
+import { Badge, BadgeTone, Card, EmptyState, SectionHeader, TableWrap, Select } from '@/components/ui/SharedUI';
 import { apiRequest, getPhotocopyRequestApi, getPhotocopyScanAccessUrlApi, listPhotocopyRequestsApi, transitionPhotocopyRequestApi, uploadPhotocopyScanApi, PhotocopyRequestApi, PhotocopyRequestStatusApi } from '@/lib/apiClient';
 
 const STATUS_LABEL: Record<string, string> = {
@@ -177,24 +177,24 @@ export function PhotocopyPanel({ onToast }: { onToast: (msg: string) => void }) 
         <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-4">
           <div>
             <label className={labelCls}>Examination</label>
-            <select value={examId} onChange={(e) => { setExamId(e.target.value); setDetail(null); }} className={inputCls}>
+            <Select value={examId} onChange={(e) => { setExamId(e.target.value); setDetail(null); }} className={inputCls}>
               {exams.length === 0 && <option value="">No examinations</option>}
               {exams.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
-            </select>
+            </Select>
           </div>
           <div>
             <label className={labelCls}>Subject</label>
-            <select value={subjectFilter} onChange={(e) => setSubjectFilter(e.target.value)} className={inputCls}>
+            <Select value={subjectFilter} onChange={(e) => setSubjectFilter(e.target.value)} className={inputCls}>
               <option value="">All subjects</option>
               {subjectOptions.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
-            </select>
+            </Select>
           </div>
           <div>
             <label className={labelCls}>Status</label>
-            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={inputCls}>
+            <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={inputCls}>
               <option value="">All statuses</option>
               {ALL_STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
-            </select>
+            </Select>
           </div>
           <div>
             <label className={labelCls}>Search</label>
@@ -209,7 +209,6 @@ export function PhotocopyPanel({ onToast }: { onToast: (msg: string) => void }) 
         )}
         {requests.length > 0 && (
           <TableWrap>
-            <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 uppercase text-slate-500">
                 <tr>
                   <th className="px-3 py-2">Reference</th><th className="px-3 py-2">Student</th>
@@ -231,7 +230,6 @@ export function PhotocopyPanel({ onToast }: { onToast: (msg: string) => void }) 
                   </tr>
                 ))}
               </tbody>
-            </table>
           </TableWrap>
         )}
       </Card>

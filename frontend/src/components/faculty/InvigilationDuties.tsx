@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Calendar, CheckCircle2, Download, List, RefreshCw, XCircle } from 'lucide-react';
-import { Badge, Card, EmptyState, Modal, SectionHeader, SubTabs, TableWrap } from '@/components/ui/SharedUI';
+import { Badge, Card, EmptyState, Modal, SectionHeader, SubTabs, TableWrap, Select } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import { apiRequest, downloadBackendFile } from '@/lib/apiClient';
 
@@ -349,10 +349,10 @@ export function InvigilationDuties({
           <p className="text-slate-600">Swaps require Examination Cell / Admin approval before reassignment.</p>
           <div>
             <label className="block font-semibold text-slate-600 mb-1">Proposed Colleague (Optional — leave blank for Open Request)</label>
-            <select value={swapToFacultyId} onChange={(e) => setSwapToFacultyId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+            <Select value={swapToFacultyId} onChange={(e) => setSwapToFacultyId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
               <option value="">Open Swap Request (Admin assigns replacement)</option>
               {colleagues.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.facultyCode})</option>)}
-            </select>
+            </Select>
           </div>
           <div>
             <label className="block font-semibold text-slate-600 mb-1">Reason for Swap</label>

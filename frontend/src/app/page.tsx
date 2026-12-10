@@ -124,7 +124,7 @@ export default function LoginPage() {
                 <button
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded p-1.5 text-slate-400 hover:text-slate-700"
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
                   {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -135,7 +135,7 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={signingIn}
-              className="w-full flex items-center justify-center gap-2 rounded-lg bg-[#0061F2] px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-[#0052CC] disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-blue-500/40 transition-colors"
+              className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-lg bg-[#0061F2] px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-[#0052CC] disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-blue-500/40 transition-colors"
             >
               <ShieldCheck className="h-4 w-4" />
               {signingIn ? 'Signing In...' : 'Sign In to Dashboard'}
@@ -147,7 +147,7 @@ export default function LoginPage() {
               <button
                 type="button"
                 onClick={() => setShowCreds((v) => !v)}
-                className="w-full flex items-center justify-center gap-1.5 text-xs font-semibold text-[#0061F2] hover:text-[#0052CC]"
+                className="w-full min-h-[44px] flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold text-[#0061F2] hover:text-[#0052CC]"
               >
                 <KeyRound className="h-3.5 w-3.5" />
                 {showCreds ? 'Hide Role Credentials' : 'Show Assigned Role Credentials'}
@@ -166,9 +166,9 @@ export default function LoginPage() {
                       }}
                       className="w-full text-left rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 hover:border-[#0061F2]/40 hover:bg-blue-50/50 transition-colors"
                     >
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
                         <span className="text-xs font-semibold text-slate-900">{c.role}</span>
-                        <span className="font-mono text-[11px] text-[#0052CC]">
+                        <span className="font-mono text-[11px] text-[#0052CC] break-all">
                           {c.email} / {c.pass}
                         </span>
                       </div>

@@ -99,7 +99,7 @@ export function CertificatePreviewCard({
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-3 text-xs">
             <div className="flex items-center gap-2.5 min-w-0">
               <FileCheck2 className={`h-5 w-5 shrink-0 ${uploadedFileName ? 'text-emerald-600' : 'text-slate-400'}`} />
               <div className="min-w-0">
@@ -147,12 +147,12 @@ export function CertificatePreviewCard({
               className={compact ? 'h-12 w-auto object-contain' : 'h-16 w-auto object-contain'}
             />
           </div>
-          <p className="mt-2 text-[10px] font-bold tracking-[0.26em] uppercase text-[#5B2324]">
+          <p className="mt-2 text-[10px] font-bold tracking-[0.14em] sm:tracking-[0.26em] uppercase text-[#5B2324]">
             Office of the Principal &amp; Registrar · Autonomous Institution
           </p>
         </div>
 
-        <div className={`relative ${compact ? 'p-5 space-y-4' : 'p-7 sm:p-9 space-y-6'}`}>
+        <div className={`relative ${compact ? 'p-4 sm:p-5 space-y-4' : 'p-4 sm:p-9 space-y-5 sm:space-y-6'}`}>
           {/* Meta strip */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#5B2324]/15 pb-2.5 text-[11px]">
             <span className="font-mono font-semibold text-[#5B2324]">
@@ -165,10 +165,10 @@ export function CertificatePreviewCard({
 
           {/* Title Block */}
           <div className="text-center space-y-1.5">
-            <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-[#9A7414]">
+            <p className="text-[10px] font-bold uppercase tracking-[0.14em] sm:tracking-[0.24em] text-[#9A7414]">
               {certificateType} Certificate
             </p>
-            <h3 className={`${compact ? 'text-lg' : 'text-xl sm:text-2xl'} font-serif font-bold uppercase tracking-[0.08em] text-[#5B2324]`}>
+            <h3 className={`${compact ? 'text-base sm:text-lg' : 'text-lg sm:text-2xl'} font-serif font-bold uppercase tracking-[0.05em] sm:tracking-[0.08em] text-[#5B2324]`}>
               {displayTitle}
             </h3>
             <div className="mx-auto flex items-center justify-center gap-2 pt-0.5">
@@ -298,7 +298,7 @@ export function CertificatePreviewCard({
 
           {/* Official Registrar Metadata Table */}
           <div className="overflow-hidden rounded border border-[#5B2324]/25 bg-[#FAF5F0]/50">
-            <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#5B2324]/15 text-[11px]">
+            <div className="grid grid-cols-1 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#5B2324]/15 text-[11px]">
               <div className="px-3.5 py-2.5">
                 <p className="text-[9px] font-bold uppercase tracking-wider text-[#5B2324]/70">Roll Number</p>
                 <p className="mt-0.5 font-mono font-semibold text-slate-900 break-words">{rollNumber}</p>
@@ -319,9 +319,9 @@ export function CertificatePreviewCard({
           </div>
 
           {/* Signatories & Official Seal */}
-          <div className="grid grid-cols-3 items-end gap-4 pt-5">
-            <div className="text-left">
-              <div className="h-px w-full max-w-[175px] bg-[#5B2324]/50 mb-1.5" />
+          <div className="grid grid-cols-1 sm:grid-cols-3 print:grid-cols-3 items-center sm:items-end gap-5 sm:gap-4 pt-5">
+            <div className="text-center sm:text-left">
+              <div className="mx-auto sm:mx-0 h-px w-full max-w-[175px] bg-[#5B2324]/50 mb-1.5" />
               <p className="text-xs font-semibold text-slate-900 truncate">{authorizedBy}</p>
               <p className="text-[10px] text-slate-500">Authorized Signatory</p>
             </div>
@@ -338,8 +338,8 @@ export function CertificatePreviewCard({
               </div>
             </div>
 
-            <div className="text-right">
-              <div className="ml-auto h-px w-full max-w-[175px] bg-[#5B2324]/50 mb-1.5" />
+            <div className="text-center sm:text-right">
+              <div className="mx-auto sm:ml-auto sm:mr-0 h-px w-full max-w-[175px] bg-[#5B2324]/50 mb-1.5" />
               <p className="text-xs font-semibold text-slate-900">Principal / Registrar</p>
               <p className="text-[10px] text-slate-500">Ashoka Women&apos;s Engineering College</p>
             </div>

@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { AdminCalendarBuilderForm } from '@/components/calendar/AdminCalendarBuilderForm';
 import { PublishedCalendarDetailView } from '@/components/calendar/PublishedCalendarDetailView';
-import { Badge, Card, EmptyState, Modal, SectionHeader, StatCard, TableWrap } from '@/components/ui/SharedUI';
+import { Badge, Card, EmptyState, Modal, SectionHeader, StatCard, TableWrap, Select } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import {
   AcademicCalendarApi,
@@ -437,10 +437,10 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
                     className="w-full rounded-lg border border-slate-300 px-3 py-2"
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Academic Year</label>
-                    <select
+                    <Select
                       aria-label="Academic Year"
                       value={calAyId}
                       onChange={(e) => setCalAyId(e.target.value)}
@@ -449,11 +449,11 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
                       {(refs?.academicYears ?? []).map((y) => (
                         <option key={y.id} value={y.id}>{y.label}</option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Course</label>
-                    <select
+                    <Select
                       aria-label="Course"
                       value={calCourseId}
                       onChange={(e) => setCalCourseId(e.target.value)}
@@ -463,13 +463,13 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
                       {(refs?.courses ?? []).map((c) => (
                         <option key={c.id} value={c.id}>{c.code} — {c.name}</option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Branch Scope</label>
-                    <select
+                    <Select
                       aria-label="Branch Scope"
                       value={calBranchId}
                       onChange={(e) => setCalBranchId(e.target.value)}
@@ -479,11 +479,11 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
                       {(refs?.branches ?? []).map((b) => (
                         <option key={b.id} value={b.id}>{b.code} — {b.name}</option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Semester Scope</label>
-                    <select
+                    <Select
                       aria-label="Semester Scope"
                       value={calSemId}
                       onChange={(e) => setCalSemId(e.target.value)}
@@ -493,10 +493,10 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
                       {(refs?.semesters ?? []).map((s) => (
                         <option key={s.id} value={s.id}>{s.label}</option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Start Date</label>
                     <input type="date" value={calStart} onChange={(e) => setCalStart(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
@@ -649,7 +649,7 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
                       placeholder="Event title (e.g. Sem 5 End-Sem Exam Period)"
                       className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5"
                     />
-                    <select
+                    <Select
                       aria-label="Event Type"
                       value={evType}
                       onChange={(e) => setEvType(e.target.value as CalendarEventTypeApi)}
@@ -658,22 +658,22 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
                       {EVENT_TYPE_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>{opt.label}</option>
                       ))}
-                    </select>
+                    </Select>
                     <input type="date" aria-label="Event Start Date" value={evStart} onChange={(e) => setEvStart(e.target.value)} className="rounded border border-slate-300 bg-white px-2 py-1.5" />
                     <input type="date" aria-label="Event End Date" value={evEnd} onChange={(e) => setEvEnd(e.target.value)} className="rounded border border-slate-300 bg-white px-2 py-1.5" />
 
-                    <select aria-label="Event Branch" value={evBranchId} onChange={(e) => setEvBranchId(e.target.value)} className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5">
+                    <Select aria-label="Event Branch" value={evBranchId} onChange={(e) => setEvBranchId(e.target.value)} className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5">
                       <option value="">Default Calendar Branch</option>
                       {(refs?.branches ?? []).map((b) => (
                         <option key={b.id} value={b.id}>{b.code} — {b.name}</option>
                       ))}
-                    </select>
-                    <select aria-label="Event Semester" value={evSemId} onChange={(e) => setEvSemId(e.target.value)} className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5">
+                    </Select>
+                    <Select aria-label="Event Semester" value={evSemId} onChange={(e) => setEvSemId(e.target.value)} className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5">
                       <option value="">Default Calendar Semester</option>
                       {(refs?.semesters ?? []).map((s) => (
                         <option key={s.id} value={s.id}>{s.label}</option>
                       ))}
-                    </select>
+                    </Select>
                     <input
                       value={evDesc}
                       onChange={(e) => setEvDesc(e.target.value)}
@@ -842,9 +842,9 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
               value={examSearch}
               onChange={(e) => setExamSearch(e.target.value)}
               placeholder="Search examination, code, or branch..."
-              className="flex-1 min-w-52 rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              className="w-full sm:w-auto sm:flex-1 sm:min-w-52 rounded-lg border border-slate-300 px-3 py-2 text-xs"
             />
-            <select
+            <Select
               aria-label="Filter oversight status"
               value={examStatusFilter}
               onChange={(e) => setExamStatusFilter(e.target.value)}
@@ -857,7 +857,7 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
               <option value="PUBLISHED">Published</option>
               <option value="REJECTED">Rejected</option>
               <option value="FLAGGED">Calendar Revision Flagged</option>
-            </select>
+            </Select>
           </div>
           <TableWrap>
             <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
@@ -944,7 +944,7 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
               <label className="block font-semibold text-slate-600 mb-1">Calendar Name</label>
               <input value={editingCal.name} onChange={(e) => setEditingCal({ ...editingCal, name: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">Start Date</label>
                 <input type="date" value={editingCal.startDate} onChange={(e) => setEditingCal({ ...editingCal, startDate: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
@@ -968,7 +968,7 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
         {editingEvent && (
           <form onSubmit={handleSaveEditedEvent} className="space-y-3 text-xs">
             <input value={editingEvent.title} onChange={(e) => setEditingEvent({ ...editingEvent, title: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input type="date" value={editingEvent.startDate} onChange={(e) => setEditingEvent({ ...editingEvent, startDate: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2" />
               <input type="date" value={editingEvent.endDate} onChange={(e) => setEditingEvent({ ...editingEvent, endDate: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2" />
             </div>
@@ -1197,7 +1197,7 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
       >
         {previewExam && (
           <div className="space-y-4 text-xs">
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 rounded-lg bg-slate-50 border border-slate-200 p-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-lg bg-slate-50 border border-slate-200 p-3">
               <div><span className="text-slate-500">Type:</span> <strong>{previewExam.type}</strong></div>
               <div><span className="text-slate-500">Branch / Sem:</span> <strong>{previewExam.branch?.code} · {previewExam.semester?.label}</strong></div>
               <div><span className="text-slate-500">Dates:</span> <strong>{previewExam.examStart} → {previewExam.examEnd}</strong></div>

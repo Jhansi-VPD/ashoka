@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Badge, Card, EmptyState, SectionHeader, TableWrap } from '@/components/ui/SharedUI';
+import { Badge, Card, EmptyState, SectionHeader, TableWrap, Select } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import { apiRequest } from '@/lib/apiClient';
 
@@ -142,7 +142,7 @@ export function BulkHallTicketGeneration({ onToast }: { onToast: (msg: string) =
             </div>
             <div>
               <strong className="font-medium text-slate-600 text-xs mb-1">Filter</strong>
-              <select
+              <Select
                 value={state.selectedFilter}
                 onChange={(e: any) => {
                   setState(e.target.value);
@@ -154,7 +154,7 @@ export function BulkHallTicketGeneration({ onToast }: { onToast: (msg: string) =
                     {f.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           </div>
 
@@ -175,7 +175,7 @@ export function BulkHallTicketGeneration({ onToast }: { onToast: (msg: string) =
           </div>
 
           {/* Action Buttons */}
-          <div className="mt-6">
+          <div className="mt-6 flex flex-wrap gap-2">
             <button
               onClick={() => window.history.back()}
               className="inline-flex items-center gap-1 px-3 py-1 rounded border border-slate-300 text-sm hover:bg-slate-50"

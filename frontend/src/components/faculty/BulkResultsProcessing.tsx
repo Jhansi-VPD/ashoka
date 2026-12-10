@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Badge, Card, EmptyState, SectionHeader, TableWrap } from '@/components/ui/SharedUI';
+import { Badge, Card, EmptyState, SectionHeader, TableWrap, Select } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import { apiRequest } from '@/lib/apiClient';
 
@@ -138,7 +138,7 @@ export function BulkResultsProcessing({ onToast }: { onToast: (msg: string) => v
             </div>
             <div>
               <strong className="font-medium text-slate-600 text-xs mb-1">Filter</strong>
-              <select
+              <Select
                 value={state.selectedFilter}
                 onChange={(e) => handleFilterChange(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
@@ -148,7 +148,7 @@ export function BulkResultsProcessing({ onToast }: { onToast: (msg: string) => v
                     {f.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           </div>
 
@@ -169,7 +169,7 @@ export function BulkResultsProcessing({ onToast }: { onToast: (msg: string) => v
           </div>
 
           {/* Action Button */}
-          <div className="mt-6">
+          <div className="mt-6 flex flex-wrap gap-2">
             <button
               onClick={handleProcess}
               disabled={state.generating}

@@ -2,6 +2,9 @@
 
 import React from 'react';
 import { ArrowRight, X } from 'lucide-react';
+import { Select } from './ResponsiveSelect';
+
+export { Select };
 
 export type BadgeTone = 'slate' | 'blue' | 'green' | 'amber' | 'red' | 'indigo' | 'purple' | 'cyan';
 
@@ -202,9 +205,9 @@ export function WelcomeBanner({
   onCtaClick?: () => void;
 }) {
   return (
-    <div className="relative overflow-hidden rounded-xl bg-gradient-to-r from-[#0052CC] via-[#0B74DE] to-[#1DA1F2] px-6 py-5 text-white shadow-sm">
+    <div className="relative overflow-hidden rounded-xl bg-gradient-to-r from-[#0052CC] via-[#0B74DE] to-[#1DA1F2] px-4 sm:px-6 py-5 text-white shadow-sm">
       <div className="relative z-10 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="max-w-2xl">
+        <div className="max-w-2xl min-w-0">
           <h2 className="text-xl sm:text-2xl font-bold tracking-tight">Welcome, {name}!</h2>
           <p className="mt-1 text-xs sm:text-sm text-blue-100">{subtitle}</p>
           {meta && <p className="mt-1.5 font-mono text-[11px] text-blue-100/90">{meta}</p>}
@@ -237,12 +240,12 @@ export function SectionHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-slate-200/80 border-l-4 border-l-[#0061F2] bg-white px-5 py-4 shadow-xs">
-      <div>
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-slate-200/80 border-l-4 border-l-[#0061F2] bg-white px-4 sm:px-5 py-3.5 sm:py-4 shadow-xs">
+      <div className="min-w-0">
         <h2 className="text-base sm:text-lg font-bold text-slate-900">{title}</h2>
         {description && <p className="text-xs sm:text-sm text-slate-500 mt-0.5">{description}</p>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full w-full sm:w-auto">{actions}</div>}
     </div>
   );
 }
@@ -273,17 +276,17 @@ export function Card({
     : '';
 
   return (
-    <div className={`rounded-xl border border-slate-200/80 bg-white shadow-xs ${accentBorder} ${className}`}>
+    <div className={`min-w-0 max-w-full rounded-xl border border-slate-200/80 bg-white shadow-xs ${accentBorder} ${className}`}>
       {(title || action) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-3.5">
-          <div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 sm:px-5 py-3.5 min-w-0">
+          <div className="min-w-0">
             {title && <h3 className="text-sm font-bold text-slate-900">{title}</h3>}
             {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
           </div>
-          {action}
+          {action && <div className="min-w-0 max-w-full">{action}</div>}
         </div>
       )}
-      <div className="p-5">{children}</div>
+      <div className="p-4 sm:p-5 min-w-0">{children}</div>
     </div>
   );
 }
@@ -363,20 +366,20 @@ export function Modal({
 }) {
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4 backdrop-blur-[1px]">
       <div className={`w-full ${maxWidth} max-h-[90vh] flex flex-col rounded-xl bg-white shadow-xl border border-slate-200`}>
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5 no-print">
-          <h3 className="text-base font-bold text-slate-900">{title}</h3>
+        <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 sm:px-5 py-3 sm:py-3.5 no-print">
+          <h3 className="text-base font-bold text-slate-900 min-w-0 truncate">{title}</h3>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 shrink-0 items-center justify-center rounded-lg p-2 sm:p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
             aria-label="Close modal"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
-        <div className="overflow-y-auto p-5">{children}</div>
+        <div className="overflow-y-auto p-4 sm:p-5">{children}</div>
       </div>
     </div>
   );
@@ -385,9 +388,9 @@ export function Modal({
 export function Toast({ message, onClear }: { message: string | null; onClear: () => void }) {
   if (!message) return null;
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-lg bg-[#14233C] px-4 py-3 text-sm text-white shadow-lg no-print max-w-md border border-slate-700">
-      <span className="flex-1">{message}</span>
-      <button type="button" onClick={onClear} className="text-blue-300 hover:text-white text-xs font-semibold">
+    <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-4 z-50 flex items-center gap-3 rounded-lg bg-[#14233C] px-4 py-3 text-sm text-white shadow-lg no-print sm:w-full sm:max-w-md border border-slate-700">
+      <span className="flex-1 min-w-0 break-words">{message}</span>
+      <button type="button" onClick={onClear} className="inline-flex min-h-[44px] sm:min-h-0 items-center px-2 text-blue-300 hover:text-white text-xs font-semibold shrink-0">
         Dismiss
       </button>
     </div>
@@ -569,28 +572,29 @@ export function PaginationBar({
           Showing {startIdx + 1}–{startIdx + shownCount} of {total} {itemLabel}
         </span>
         <label className="inline-flex items-center gap-1.5">
-          <span>Rows per page:</span>
-          <select
+          <span className="whitespace-nowrap">Rows per page:</span>
+          <Select
+            data-compact-select="true"
             aria-label={`${itemLabel} rows per page`}
             value={pageSize}
             onChange={(e) => {
               onPageSizeChange(Number(e.target.value));
               onPageChange(1);
             }}
-            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700"
+            className="w-auto shrink-0 rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700"
           >
             <option value={10}>10</option>
             <option value={25}>25</option>
             <option value={50}>50</option>
-          </select>
+          </Select>
         </label>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           disabled={safePage <= 1}
           onClick={() => onPageChange(Math.max(1, safePage - 1))}
-          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+          className="min-h-[44px] sm:min-h-0 rounded-lg border border-slate-300 bg-white px-3.5 py-2 sm:px-3 sm:py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
         >
           Previous
         </button>
@@ -601,7 +605,7 @@ export function PaginationBar({
           type="button"
           disabled={safePage >= totalPages}
           onClick={() => onPageChange(Math.min(totalPages, safePage + 1))}
-          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+          className="min-h-[44px] sm:min-h-0 rounded-lg border border-slate-300 bg-white px-3.5 py-2 sm:px-3 sm:py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
         >
           Next
         </button>

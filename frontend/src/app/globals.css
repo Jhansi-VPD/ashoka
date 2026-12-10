@@ -7,12 +7,56 @@
 
 html {
   scrollbar-gutter: stable;
+  overflow-x: clip;
+  max-width: 100%;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
   font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  overflow-x: clip;
+  max-width: 100%;
+}
+
+/* Keep form controls & media strictly within parent container bounds */
+img,
+svg,
+video,
+canvas {
+  max-width: 100%;
+}
+
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]):not([type="file"]),
+select,
+textarea,
+[data-custom-select="true"] {
+  max-width: 100%;
+  min-width: 0;
+}
+
+select {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Mobile-first form legibility & zoom prevention (<640px) without altering desktop compact density */
+@media (max-width: 639px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]):not([type="file"]),
+  select:not([multiple]),
+  textarea,
+  [data-custom-select="true"]:not([data-compact-select="true"]) {
+    font-size: 16px;
+    min-height: 44px;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  /* Constrain standalone dropdowns outside scrollable tables to mobile container width */
+  select:not([multiple]):not(table select):not([data-compact-select="true"]),
+  [data-custom-select="true"]:not(table [data-custom-select="true"]):not([data-compact-select="true"]) {
+    width: 100%;
+  }
 }
 
 @media print {

@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Paperclip, Send } from 'lucide-react';
-import { Badge, Card, ConfirmDialog, EmptyState, SectionHeader } from '@/components/ui/SharedUI';
+import { Badge, Card, ConfirmDialog, EmptyState, SectionHeader, Select } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import { apiRequest } from '@/lib/apiClient';
 
@@ -144,22 +144,22 @@ export function StudentQueries({ onToast }: { onToast: (msg: string) => void }) 
 
       {/* Filter Bar */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+        <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
           <option value="ALL">All Statuses</option>
           <option value="OPEN">Open Only</option>
           <option value="RESOLVED">Resolved</option>
           <option value="ESCALATED">Escalated to Admin</option>
-        </select>
-        <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+        </Select>
+        <Select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
           <option value="ALL">All Priorities</option>
           <option value="HIGH">High Priority</option>
           <option value="MEDIUM">Medium Priority</option>
           <option value="LOW">Low Priority</option>
-        </select>
-        <select value={subjectFilter} onChange={(e) => setSubjectFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+        </Select>
+        <Select value={subjectFilter} onChange={(e) => setSubjectFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
           <option value="ALL">All Subjects</option>
           {subjects.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
-        </select>
+        </Select>
       </div>
 
       {loading ? (
@@ -283,7 +283,7 @@ export function StudentQueries({ onToast }: { onToast: (msg: string) => void }) 
                     className="w-full rounded-lg border border-slate-300 px-3 py-2"
                   />
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                    <div className="flex items-center gap-2 w-full sm:w-auto sm:flex-1 sm:min-w-[200px] min-w-0">
                       <Paperclip className="h-3.5 w-3.5 text-slate-400" />
                       <input
                         type="text"

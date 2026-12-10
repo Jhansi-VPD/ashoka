@@ -53,6 +53,7 @@ import {
   TableWrap,
   Toast,
   WelcomeBanner,
+  Select,
 } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import {
@@ -1490,19 +1491,19 @@ export default function ExaminationDashboardPage() {
       {/* Active Examination Selector Bar (shown on operational tabs; on overview KPIs come first) */}
       {exam && tab !== 'overview' && tab !== 'planning' && tab !== 'timetable_versions' && tab !== 'archives' && (
         <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-xs">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs min-w-0 max-w-full">
             <span className="font-semibold text-slate-600 uppercase tracking-wide">Active Examination:</span>
-            <select
+            <Select
               value={selectedExamId}
               onChange={(e) => switchActiveExam(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm font-semibold text-slate-900"
+              className="w-full sm:w-auto max-w-full min-w-0 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm font-semibold text-slate-900"
             >
               {state.examinations.map((e) => (
                 <option key={e.id} value={e.id}>
                   [{e.type}] {e.name}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
           <div className="flex items-center gap-2">
             <Badge>{exam.type}</Badge>
@@ -1648,14 +1649,14 @@ export default function ExaminationDashboardPage() {
           />
 
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-slate-200/80 bg-white px-4 py-3 shadow-xs">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-xs min-w-0 max-w-full">
               <span className="font-bold text-slate-600 uppercase tracking-wide">Switch Active Exam:</span>
-              <select
+              <Select
                 aria-label="Switch Active Exam"
                 value={selectedExamId}
                 disabled={state.examinations.length === 0}
                 onChange={(e) => switchActiveExam(e.target.value)}
-                className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm font-semibold text-slate-900 disabled:text-slate-500"
+                className="w-full sm:w-auto max-w-full min-w-0 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm font-semibold text-slate-900 disabled:text-slate-500"
               >
                 {state.examinations.length === 0 ? (
                   <option value="">
@@ -1672,7 +1673,7 @@ export default function ExaminationDashboardPage() {
                     </option>
                   ))
                 )}
-              </select>
+              </Select>
               {examLoadError && (
                 <button
                   type="button"
@@ -1809,26 +1810,26 @@ export default function ExaminationDashboardPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Type</label>
-                    <select value={newExamType} onChange={(e) => setNewExamType(e.target.value as Examination['type'])} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+                    <Select value={newExamType} onChange={(e) => setNewExamType(e.target.value as Examination['type'])} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
                       <option value="Regular">Regular</option>
                       <option value="Supplementary">Supplementary</option>
                       <option value="Internal">Internal</option>
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Branch</label>
-                    <select value={newExamBranchId} onChange={(e) => setNewExamBranchId(e.target.value)} aria-label="Branch" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+                    <Select value={newExamBranchId} onChange={(e) => setNewExamBranchId(e.target.value)} aria-label="Branch" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
                       {state.branches.map((b) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Semester</label>
-                    <select value={newExamSem} onChange={(e) => setNewExamSem(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+                    <Select value={newExamSem} onChange={(e) => setNewExamSem(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
                       {state.semesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                    </select>
+                    </Select>
                   </div>
                 </div>
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Reg Closes</label>
                     <input type="date" value={newExamRegEnd} onChange={(e) => setNewExamRegEnd(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2 py-2 text-xs" />
@@ -1856,10 +1857,10 @@ export default function ExaminationDashboardPage() {
 
             <Card title="Selected Examination Settings & Lifecycle Control" topAccent="amber">
               <dl className="space-y-2.5 text-xs mb-4">
-                <div className="flex justify-between"><dt className="text-slate-500">Registration Window</dt><dd className="font-medium">{exam?.regStart ?? '—'} → {exam?.regEnd ?? '—'}</dd></div>
-                <div className="flex justify-between"><dt className="text-slate-500">Examination Window</dt><dd className="font-medium">{exam?.examStart ?? '—'} → {exam?.examEnd ?? '—'}</dd></div>
-                <div className="flex justify-between"><dt className="text-slate-500">Min Attendance Threshold</dt><dd className="font-semibold">{exam?.minAttendancePct ?? 75}%</dd></div>
-                <div className="flex justify-between"><dt className="text-slate-500">Exam Fee / Condonation Fee</dt><dd className="font-semibold">{formatCurrency(exam?.examFeeAmount ?? 0)} / {formatCurrency(exam?.condonationFeeAmount ?? 0)}</dd></div>
+                <div className="flex flex-wrap justify-between gap-1"><dt className="text-slate-500">Registration Window</dt><dd className="font-medium">{exam?.regStart ?? '—'} → {exam?.regEnd ?? '—'}</dd></div>
+                <div className="flex flex-wrap justify-between gap-1"><dt className="text-slate-500">Examination Window</dt><dd className="font-medium">{exam?.examStart ?? '—'} → {exam?.examEnd ?? '—'}</dd></div>
+                <div className="flex flex-wrap justify-between gap-1"><dt className="text-slate-500">Min Attendance Threshold</dt><dd className="font-semibold">{exam?.minAttendancePct ?? 75}%</dd></div>
+                <div className="flex flex-wrap justify-between gap-1"><dt className="text-slate-500">Exam Fee / Condonation Fee</dt><dd className="font-semibold">{formatCurrency(exam?.examFeeAmount ?? 0)} / {formatCurrency(exam?.condonationFeeAmount ?? 0)}</dd></div>
               </dl>
               <p className="text-xs font-semibold text-slate-700 mb-2">Update Examination State</p>
               <div className="flex flex-wrap gap-2">
@@ -1928,15 +1929,15 @@ export default function ExaminationDashboardPage() {
               <form onSubmit={handlePublishExamNotification} className="space-y-3">
                 <input value={notifTitle} onChange={(e) => setNotifTitle(e.target.value)} placeholder="Notification title" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                 <textarea rows={3} value={notifMsg} onChange={(e) => setNotifMsg(e.target.value)} placeholder="Circular details, dates, rules..." className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-                <div className="grid grid-cols-2 gap-3">
-                  <select value={notifBranchId} onChange={(e) => setNotifBranchId(e.target.value)} aria-label="Target Branch" className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Select value={notifBranchId} onChange={(e) => setNotifBranchId(e.target.value)} aria-label="Target Branch" className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
                     <option value="all">All Branches</option>
                     {state.branches.map((b) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}
-                  </select>
-                  <select value={notifSemId} onChange={(e) => setNotifSemId(e.target.value)} aria-label="Target Semester" className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                  </Select>
+                  <Select value={notifSemId} onChange={(e) => setNotifSemId(e.target.value)} aria-label="Target Semester" className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
                     <option value="all">All Semesters</option>
                     {state.semesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                  </select>
+                  </Select>
                 </div>
                 <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
                   <input type="checkbox" checked={notifIncludeFaculty} onChange={(e) => setNotifIncludeFaculty(e.target.checked)} />
@@ -2266,7 +2267,7 @@ export default function ExaminationDashboardPage() {
                     <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
                       <div className="flex-1">
                         <label className="block text-xs font-semibold text-slate-600 mb-1">Select Student</label>
-                        <select
+                        <Select
                           aria-label="Select Student for Hall Ticket"
                           value={activeTargetId}
                           onChange={(e) => setSingleTicketStudentId(e.target.value)}
@@ -2289,7 +2290,7 @@ export default function ExaminationDashboardPage() {
                               </option>
                             );
                           })}
-                        </select>
+                        </Select>
                       </div>
                       <button
                         type="button"
@@ -2495,7 +2496,7 @@ export default function ExaminationDashboardPage() {
                         />
                       </td>
                       <td className="px-4 py-2.5">
-                        <select
+                        <Select
                           value={slot.shift}
                           onChange={async (e) => {
                             if (!exam) return;
@@ -2522,7 +2523,7 @@ export default function ExaminationDashboardPage() {
                               </option>
                             ));
                           })()}
-                        </select>
+                        </Select>
                       </td>
                       <td className="px-4 py-2.5"><Badge tone={slot.approved ? 'green' : 'amber'}>{slot.approved ? 'Approved' : 'Draft'}</Badge></td>
                     </tr>
@@ -2554,7 +2555,7 @@ export default function ExaminationDashboardPage() {
             description="Admin maintains rooms; Examination allocates eligible candidates per session or full exam batch with visual grid and manual adjustments."
             actions={
               <div className="flex flex-wrap items-center gap-2">
-                <select
+                <Select
                   value={seatingSlotScope}
                   onChange={(e) => setSeatingSlotScope(e.target.value)}
                   className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700"
@@ -2564,8 +2565,8 @@ export default function ExaminationDashboardPage() {
                     const sub = state.subjects.find((s) => s.id === slot.subjectId);
                     return <option key={slot.id} value={slot.id}>Slot: {sub?.code} ({slot.date})</option>;
                   })}
-                </select>
-                <select
+                </Select>
+                <Select
                   value={seatingPolicy}
                   onChange={(e) => setSeatingPolicy(e.target.value as SeatingPolicy)}
                   className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700"
@@ -2574,7 +2575,7 @@ export default function ExaminationDashboardPage() {
                   <option value="RANDOM">Random Distribution</option>
                   <option value="ALTERNATE">Alternate Bench (1-Gap)</option>
                   <option value="INTERLEAVED">Mixed / Interleaved Branch</option>
-                </select>
+                </Select>
                 <button type="button" onClick={handleGenerateSeating} className="rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
                   Run Seating Engine
                 </button>
@@ -2609,15 +2610,15 @@ export default function ExaminationDashboardPage() {
                 return (
                   <div className="space-y-3">
                     <div className="flex flex-wrap gap-2 text-xs">
-                      <select value={activeSlot.id} onChange={(e) => setGridViewSlotId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold">
+                      <Select value={activeSlot.id} onChange={(e) => setGridViewSlotId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold">
                         {examSlots.map((slot) => {
                           const sub = state.subjects.find((s) => s.id === slot.subjectId);
                           return <option key={slot.id} value={slot.id}>{sub?.code} — {slot.date}</option>;
                         })}
-                      </select>
-                      <select value={activeRoom.id} onChange={(e) => setGridViewRoomId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold">
+                      </Select>
+                      <Select value={activeRoom.id} onChange={(e) => setGridViewRoomId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold">
                         {state.examRooms.map((r) => <option key={r.id} value={r.id}>{r.roomNumber} ({r.building})</option>)}
-                      </select>
+                      </Select>
                     </div>
                     <div className="overflow-x-auto">
                       <div className="grid gap-1.5 min-w-[480px]" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
@@ -2705,7 +2706,7 @@ export default function ExaminationDashboardPage() {
                         <td className="px-4 py-2.5"><Badge tone={a.approved ? 'green' : 'amber'}>{a.approved ? 'Approved' : 'Draft'}</Badge></td>
                         <td className="px-4 py-2.5 text-right">
                           <div className="inline-flex items-center gap-1.5">
-                            <select
+                            <Select
                               value={a.roomId}
                               onChange={(e) => void handleManualReassignSeat(a.id, e.target.value)}
                               className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px]"
@@ -2713,8 +2714,8 @@ export default function ExaminationDashboardPage() {
                               {state.examRooms.filter((rm) => rm.status === 'Available').map((rm) => (
                                 <option key={rm.id} value={rm.id}>Room {rm.roomNumber}</option>
                               ))}
-                            </select>
-                            <select
+                            </Select>
+                            <Select
                               value={a.seatNumber}
                               onChange={(e) => void handleManualReassignSeat(a.id, a.roomId, e.target.value)}
                               className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-mono"
@@ -2722,7 +2723,7 @@ export default function ExaminationDashboardPage() {
                               {seatOptions.map((code) => (
                                 <option key={code} value={code}>{code}</option>
                               ))}
-                            </select>
+                            </Select>
                           </div>
                         </td>
                       </tr>
@@ -2756,7 +2757,7 @@ export default function ExaminationDashboardPage() {
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Exam Session Slot</label>
-                    <select
+                    <Select
                       value={examDaySlotId || examSlots[0]?.id}
                       onChange={(e) => setExamDaySlotId(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
@@ -2769,11 +2770,11 @@ export default function ExaminationDashboardPage() {
                           </option>
                         );
                       })}
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Examination Room</label>
-                    <select
+                    <Select
                       value={examDayRoomId || state.examRooms[0]?.id}
                       onChange={(e) => setExamDayRoomId(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
@@ -2783,7 +2784,7 @@ export default function ExaminationDashboardPage() {
                           {r.roomNumber} — {r.building}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                   <div className="flex items-end">
                     <button
@@ -2832,7 +2833,7 @@ export default function ExaminationDashboardPage() {
                               <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
                               <td className="px-4 py-2.5 font-mono">{seat} · {ticket?.ticketNumber ?? 'No Ticket'}</td>
                               <td className="px-4 py-2.5">
-                                <select
+                                <Select
                                   value={currentStatus}
                                   onChange={(e) =>
                                     setExamDayDraft((prev) => ({
@@ -2845,7 +2846,7 @@ export default function ExaminationDashboardPage() {
                                   <option value="Present">Present</option>
                                   <option value="Absent">Absent</option>
                                   <option value="Malpractice">Malpractice</option>
-                                </select>
+                                </Select>
                               </td>
                               <td className="px-4 py-2.5">
                                 <input
@@ -2886,28 +2887,28 @@ export default function ExaminationDashboardPage() {
               <form onSubmit={handleSaveIndividualMark} className="space-y-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Student</label>
-                  <select value={markStudentId} onChange={(e) => setMarkStudentId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+                  <Select value={markStudentId} onChange={(e) => setMarkStudentId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
                     {state.students.map((s) => <option key={s.id} value={s.id}>{s.rollNumber} — {s.name}</option>)}
-                  </select>
+                  </Select>
                 </div>
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Subject</label>
-                    <select value={markSubjectId} onChange={(e) => setMarkSubjectId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+                    <Select value={markSubjectId} onChange={(e) => setMarkSubjectId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
                       {(exam?.subjectIds ?? []).map((sid) => {
                         const sub = state.subjects.find((s) => s.id === sid);
                         return <option key={sid} value={sid}>{sub?.code} — {sub?.name}</option>;
                       })}
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Result Case</label>
-                    <select value={markResultCase} onChange={(e) => setMarkResultCase(e.target.value as ResultCase)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+                    <Select value={markResultCase} onChange={(e) => setMarkResultCase(e.target.value as ResultCase)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
                       <option value="Present">Present</option>
                       <option value="Absent">Absent (AB)</option>
                       <option value="Withheld">Withheld (WH)</option>
                       <option value="Exempted">Exempted (EX)</option>
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">
@@ -2933,7 +2934,7 @@ export default function ExaminationDashboardPage() {
             <Card title="Bulk CSV Import (RollNumber,SubjectCode,Marks)" topAccent="amber">
               <div className="space-y-3">
                 <textarea rows={4} value={csvInput} onChange={(e) => setCsvInput(e.target.value)} className="w-full rounded-lg border border-slate-300 p-2.5 font-mono text-xs" />
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <button type="button" onClick={handlePreviewCsv} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50">
                     Validate & Preview Rows
                   </button>
@@ -3323,11 +3324,12 @@ export default function ExaminationDashboardPage() {
             title="Examination Reports & Analytics"
             description="Operational reports across registrations, eligibility, shortages, hall tickets, marks, and results."
             actions={
-              <div className="flex items-center gap-2">
-                <select
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  aria-label="Report Type"
                   value={reportType}
                   onChange={(e) => setReportType(e.target.value as typeof reportType)}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                  className="w-full sm:w-auto rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
                 >
                   <option value="registrations">Registration Report</option>
                   <option value="eligibility">Eligibility Report</option>
@@ -3335,7 +3337,7 @@ export default function ExaminationDashboardPage() {
                   <option value="halltickets">Hall Tickets Report</option>
                   <option value="marks">Marks Report</option>
                   <option value="results">Results Report</option>
-                </select>
+                </Select>
                 <button
                   type="button"
                   onClick={handleExportReport}
@@ -3413,26 +3415,26 @@ export default function ExaminationDashboardPage() {
                   }}
                   className="space-y-3 text-xs"
                 >
-                  <div className="grid grid-cols-2 gap-2">
-                    <select value={iaSubId} onChange={(e) => setIaSubId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <Select aria-label="IA Subject" value={iaSubId} onChange={(e) => setIaSubId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       {state.subjects.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
-                    </select>
-                    <select value={iaSemId} onChange={(e) => setIaSemId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    </Select>
+                    <Select aria-label="IA Semester" value={iaSemId} onChange={(e) => setIaSemId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       {state.semesters.map((sm) => <option key={sm.id} value={sm.id}>{sm.label}</option>)}
-                    </select>
+                    </Select>
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <input value={iaCompName} onChange={(e) => setIaCompName(e.target.value)} placeholder="Component Name (e.g. Lab Assessment)" className="col-span-2 rounded-lg border border-slate-300 px-3 py-2" />
-                    <input type="number" min={1} max={100} value={iaCompMax} onChange={(e) => setIaCompMax(Number(e.target.value))} placeholder="Max Marks" className="rounded-lg border border-slate-300 px-2.5 py-2" />
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input aria-label="Component Name" value={iaCompName} onChange={(e) => setIaCompName(e.target.value)} placeholder="Component Name (e.g. Lab Assessment)" className="sm:col-span-2 rounded-lg border border-slate-300 px-3 py-2" />
+                    <input aria-label="Component Max Marks" type="number" min={1} max={100} value={iaCompMax} onChange={(e) => setIaCompMax(Number(e.target.value))} placeholder="Max Marks" className="rounded-lg border border-slate-300 px-2.5 py-2" />
                   </div>
-                  <div className="flex gap-2">
-                    <select value={iaCompType} onChange={(e) => setIaCompType(e.target.value as 'ASSIGNMENT' | 'TEST' | 'PRACTICAL' | 'OTHER')} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  <div className="flex flex-wrap gap-2">
+                    <Select aria-label="Component Type" value={iaCompType} onChange={(e) => setIaCompType(e.target.value as 'ASSIGNMENT' | 'TEST' | 'PRACTICAL' | 'OTHER')} className="w-full sm:w-auto rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       <option value="ASSIGNMENT">Assignment Component</option>
                       <option value="TEST">Internal Test</option>
                       <option value="PRACTICAL">Practical / Lab</option>
                       <option value="OTHER">Other</option>
-                    </select>
-                    <button type="submit" className="flex-1 rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
+                    </Select>
+                    <button type="submit" className="w-full sm:w-auto sm:flex-1 rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
                       Save Assessment Component
                     </button>
                   </div>
@@ -3471,22 +3473,22 @@ export default function ExaminationDashboardPage() {
                   }}
                   className="space-y-3 text-xs"
                 >
-                  <div className="grid grid-cols-2 gap-2">
-                    <select value={iaStuId} onChange={(e) => setIaStuId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <Select aria-label="Student for IA Marks" value={iaStuId} onChange={(e) => setIaStuId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       {state.students.filter((s) => s.status === 'Active').map((s) => (
                         <option key={s.id} value={s.id}>{s.rollNumber} — {s.name}</option>
                       ))}
-                    </select>
-                    <select value={iaEntryCompId || subComps[0]?.id || ''} onChange={(e) => setIaEntryCompId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    </Select>
+                    <Select aria-label="Assessment Component for IA Marks" value={iaEntryCompId || subComps[0]?.id || ''} onChange={(e) => setIaEntryCompId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       {comps.map((c) => {
                         const sb = state.subjects.find((x) => x.id === c.subjectId);
                         return <option key={c.id} value={c.id}>{sb?.code} · {c.name} (Max {c.maxMarks})</option>;
                       })}
-                    </select>
+                    </Select>
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <input type="number" min={0} step="0.5" value={iaEntryMarks} onChange={(e) => setIaEntryMarks(e.target.value)} placeholder="Marks" className="rounded-lg border border-slate-300 px-3 py-2" />
-                    <input value={iaEntryRemarks} onChange={(e) => setIaEntryRemarks(e.target.value)} placeholder="Remarks" className="col-span-2 rounded-lg border border-slate-300 px-3 py-2" />
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input aria-label="IA Marks Awarded" type="number" min={0} step="0.5" value={iaEntryMarks} onChange={(e) => setIaEntryMarks(e.target.value)} placeholder="Marks" className="rounded-lg border border-slate-300 px-3 py-2" />
+                    <input aria-label="IA Remarks" value={iaEntryRemarks} onChange={(e) => setIaEntryRemarks(e.target.value)} placeholder="Remarks" className="sm:col-span-2 rounded-lg border border-slate-300 px-3 py-2" />
                   </div>
                   <button type="submit" className="w-full rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-700">
                     Save Component Marks & Recalculate Total

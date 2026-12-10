@@ -146,7 +146,7 @@ export function ExaminationEvaluation({ onToast }: { onToast: (msg: string) => v
           title={`Script Evaluation — ${batchDetail.subject.code} (${batchDetail.exam.name})`}
           description={`Blinded evaluation mode (student identity hidden). Role: ${batchDetail.role} · Deadline: ${batchDetail.deadline}`}
           actions={
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => {
@@ -370,8 +370,8 @@ export function ExaminationEvaluation({ onToast }: { onToast: (msg: string) => v
                     <p className="text-xs text-slate-500">
                       {b.exam.name} · Deadline: <span className="font-mono font-semibold">{b.deadline}</span>
                     </p>
-                    <div className="flex items-center gap-3 pt-1">
-                      <div className="h-2 w-48 rounded-full bg-slate-100 overflow-hidden">
+                    <div className="flex flex-wrap items-center gap-3 pt-1">
+                      <div className="h-2 w-full sm:w-48 rounded-full bg-slate-100 overflow-hidden">
                         <div className="h-full bg-[#0061F2]" style={{ width: `${pct}%` }} />
                       </div>
                       <span className="text-[11px] font-mono text-slate-600">

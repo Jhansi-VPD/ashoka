@@ -262,28 +262,30 @@ export function PublishedCalendarDetailView({
                         {semCol.items.length === 0 ? (
                           <p className="text-[11px] text-slate-400 italic">No schedule entries configured.</p>
                         ) : (
-                          <table className="w-full text-xs border-collapse">
-                            <thead>
-                              <tr className="border-b border-slate-200 text-left text-[11px] text-slate-500">
-                                <th className="py-1.5 pr-2">Activity / Exam</th>
-                                <th className="py-1.5 pr-2">Dates</th>
-                                <th className="py-1.5">Instructions</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100">
-                              {semCol.items.map((item) => (
-                                <tr key={item.id}>
-                                  <td className="py-1.5 pr-2 font-semibold text-slate-900">{item.title}</td>
-                                  <td className="py-1.5 pr-2 font-mono text-[11px] text-slate-700 whitespace-nowrap">
-                                    {formatDateRange(item.startDate, item.endDate)}
-                                  </td>
-                                  <td className="py-1.5 text-[11px] text-slate-600">
-                                    {item.instructions || item.description || '—'}
-                                  </td>
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-xs border-collapse">
+                              <thead>
+                                <tr className="border-b border-slate-200 text-left text-[11px] text-slate-500">
+                                  <th className="py-1.5 pr-2">Activity / Exam</th>
+                                  <th className="py-1.5 pr-2">Dates</th>
+                                  <th className="py-1.5">Instructions</th>
                                 </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {semCol.items.map((item) => (
+                                  <tr key={item.id}>
+                                    <td className="py-1.5 pr-2 font-semibold text-slate-900">{item.title}</td>
+                                    <td className="py-1.5 pr-2 font-mono text-[11px] text-slate-700 whitespace-nowrap">
+                                      {formatDateRange(item.startDate, item.endDate)}
+                                    </td>
+                                    <td className="py-1.5 text-[11px] text-slate-600">
+                                      {item.instructions || item.description || '—'}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
                         )}
                       </div>
                     ))}
@@ -297,7 +299,7 @@ export function PublishedCalendarDetailView({
         {/* Approved Examination Windows */}
         {examWindows.length > 0 && (
           <div className="space-y-3 break-inside-avoid">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="h-4 w-4 text-emerald-600" />
                 <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Badge, BadgeTone, Card, EmptyState, TableWrap } from '@/components/ui/SharedUI';
+import { Badge, BadgeTone, Card, EmptyState, TableWrap, Select } from '@/components/ui/SharedUI';
 import {
   PhotocopyRequestApi,
   apiRequest,
@@ -111,17 +111,17 @@ export function StudentPhotocopyRequests({ onToast }: { onToast: (msg: string) =
         <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div>
             <label className={labelCls}>Examination</label>
-            <select value={examId} onChange={(e) => { setExamId(e.target.value); setSubjectId(''); }} className={inputCls}>
+            <Select value={examId} onChange={(e) => { setExamId(e.target.value); setSubjectId(''); }} className={inputCls}>
               {exams.length === 0 && <option value="">No examinations</option>}
               {exams.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
-            </select>
+            </Select>
           </div>
           <div>
             <label className={labelCls}>Subject</label>
-            <select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} required className={inputCls}>
+            <Select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} required className={inputCls}>
               <option value="">Select subject</option>
               {subjectOptions.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
-            </select>
+            </Select>
           </div>
           <div>
             <label className={labelCls}>Reason (optional)</label>
@@ -142,7 +142,6 @@ export function StudentPhotocopyRequests({ onToast }: { onToast: (msg: string) =
         )}
         {requests.length > 0 && (
           <TableWrap>
-            <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 uppercase text-slate-500">
                 <tr>
                   <th className="px-3 py-2">Reference</th><th className="px-3 py-2">Subject</th>
@@ -171,7 +170,6 @@ export function StudentPhotocopyRequests({ onToast }: { onToast: (msg: string) =
                   </tr>
                 ))}
               </tbody>
-            </table>
           </TableWrap>
         )}
       </Card>

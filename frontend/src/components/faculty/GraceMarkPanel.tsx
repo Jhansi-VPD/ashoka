@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Badge, BadgeTone, Card, EmptyState, SectionHeader, TableWrap } from '@/components/ui/SharedUI';
+import { Badge, BadgeTone, Card, EmptyState, SectionHeader, TableWrap, Select } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import {
   GraceEligibilityApi,
@@ -225,24 +225,24 @@ export function GraceMarkPanel({ onToast }: { onToast: (msg: string) => void }) 
         <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-4">
           <div>
             <label className={labelCls}>Examination</label>
-            <select value={examId} onChange={(e) => { setExamId(e.target.value); setDetail(null); setEligibility(null); }} className={inputCls}>
+            <Select value={examId} onChange={(e) => { setExamId(e.target.value); setDetail(null); setEligibility(null); }} className={inputCls}>
               {exams.length === 0 && <option value="">No examinations</option>}
               {exams.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
-            </select>
+            </Select>
           </div>
           <div>
             <label className={labelCls}>Subject</label>
-            <select value={subjectFilter} onChange={(e) => setSubjectFilter(e.target.value)} className={inputCls}>
+            <Select value={subjectFilter} onChange={(e) => setSubjectFilter(e.target.value)} className={inputCls}>
               <option value="">All subjects</option>
               {subjectOptions.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
-            </select>
+            </Select>
           </div>
           <div>
             <label className={labelCls}>Status</label>
-            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={inputCls}>
+            <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={inputCls}>
               <option value="">All statuses</option>
               {ALL_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
-            </select>
+            </Select>
           </div>
           <div>
             <label className={labelCls}>Search</label>
@@ -257,7 +257,6 @@ export function GraceMarkPanel({ onToast }: { onToast: (msg: string) => void }) 
         )}
         {requests.length > 0 && (
           <TableWrap>
-            <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 uppercase text-slate-500">
                 <tr>
                   <th className="px-3 py-2">Reference</th><th className="px-3 py-2">Student</th>
@@ -283,7 +282,6 @@ export function GraceMarkPanel({ onToast }: { onToast: (msg: string) => void }) 
                   </tr>
                 ))}
               </tbody>
-            </table>
           </TableWrap>
         )}
       </Card>
@@ -292,17 +290,17 @@ export function GraceMarkPanel({ onToast }: { onToast: (msg: string) => void }) 
         <form onSubmit={handleCreate} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div>
             <label className={labelCls}>Student</label>
-            <select value={form.studentId} onChange={(e) => { setForm({ ...form, studentId: e.target.value }); setEligibility(null); }} required className={inputCls}>
+            <Select value={form.studentId} onChange={(e) => { setForm({ ...form, studentId: e.target.value }); setEligibility(null); }} required className={inputCls}>
               <option value="">Select student</option>
               {studentOptions.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-            </select>
+            </Select>
           </div>
           <div>
             <label className={labelCls}>Subject</label>
-            <select value={form.subjectId} onChange={(e) => { setForm({ ...form, subjectId: e.target.value }); setEligibility(null); }} required className={inputCls}>
+            <Select value={form.subjectId} onChange={(e) => { setForm({ ...form, subjectId: e.target.value }); setEligibility(null); }} required className={inputCls}>
               <option value="">Select subject</option>
               {subjectOptions.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
-            </select>
+            </Select>
           </div>
           <div>
             <label className={labelCls}>Requested grace (≤ shortfall)</label>
@@ -316,7 +314,7 @@ export function GraceMarkPanel({ onToast }: { onToast: (msg: string) => void }) 
             <label className={labelCls}>Reason</label>
             <input value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} className={inputCls} />
           </div>
-          <div className="flex items-end gap-2 sm:col-span-3">
+          <div className="flex flex-wrap items-end gap-2 sm:col-span-3">
             <button type="button" disabled={eligibilityLoading} onClick={() => void checkEligibility()} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-50">
               {eligibilityLoading ? 'Checking…' : 'Check Eligibility'}
             </button>

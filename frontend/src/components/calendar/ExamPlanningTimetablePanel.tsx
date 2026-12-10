@@ -17,7 +17,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { PublishedCalendarDetailView } from '@/components/calendar/PublishedCalendarDetailView';
-import { Badge, Card, EmptyState, Modal, SectionHeader, StatCard, TableWrap } from '@/components/ui/SharedUI';
+import { Badge, Card, EmptyState, Modal, SectionHeader, StatCard, TableWrap, Select } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import {
   AcademicCalendarApi,
@@ -521,31 +521,31 @@ export function ExamPlanningTimetablePanel({
           </div>
 
           <Card title="Filter Approved Academic Calendar Exam Periods" topAccent="cyan">
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 text-xs">
-              <select aria-label="Academic Year Filter" value={filterAy} onChange={(e) => setFilterAy(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+            <div className="grid grid-cols-1 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 text-xs">
+              <Select aria-label="Academic Year Filter" value={filterAy} onChange={(e) => setFilterAy(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                 <option value="">All Years</option>
                 {(refs?.academicYears ?? []).map((y) => <option key={y.id} value={y.id}>{y.label}</option>)}
-              </select>
-              <select aria-label="Course Filter" value={filterCourse} onChange={(e) => setFilterCourse(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+              </Select>
+              <Select aria-label="Course Filter" value={filterCourse} onChange={(e) => setFilterCourse(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                 <option value="">All Courses</option>
                 {(refs?.courses ?? []).map((c) => <option key={c.id} value={c.id}>{c.code}</option>)}
-              </select>
-              <select aria-label="Branch Filter" value={filterBranch} onChange={(e) => setFilterBranch(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+              </Select>
+              <Select aria-label="Branch Filter" value={filterBranch} onChange={(e) => setFilterBranch(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                 <option value="">All Branches</option>
                 {(refs?.branches ?? []).map((b) => <option key={b.id} value={b.id}>{b.code}</option>)}
-              </select>
-              <select aria-label="Semester Filter" value={filterSem} onChange={(e) => setFilterSem(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+              </Select>
+              <Select aria-label="Semester Filter" value={filterSem} onChange={(e) => setFilterSem(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                 <option value="">All Semesters</option>
                 {(refs?.semesters ?? []).map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-              </select>
-              <select aria-label="Exam Type Filter" value={filterType} onChange={(e) => setFilterType(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+              </Select>
+              <Select aria-label="Exam Type Filter" value={filterType} onChange={(e) => setFilterType(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                 <option value="">All Types</option>
                 <option value="REGULAR">Regular</option>
                 <option value="INTERNAL">Internal</option>
                 <option value="SUPPLEMENTARY">Supplementary</option>
-              </select>
+              </Select>
               <input type="date" aria-label="Filter by Date" value={filterDate} onChange={(e) => setFilterDate(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-2" />
-              <select aria-label="Planning Status Filter" value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+              <Select aria-label="Planning Status Filter" value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                 <option value="">All Statuses</option>
                 <option value="UPCOMING">Upcoming</option>
                 <option value="PLANNING_REQUIRED">Planning Required</option>
@@ -554,7 +554,7 @@ export function ExamPlanningTimetablePanel({
                 <option value="AWAITING_APPROVAL">Awaiting Approval</option>
                 <option value="PUBLISHED">Published</option>
                 <option value="REVISION_REQUIRED">Revision Required</option>
-              </select>
+              </Select>
             </div>
           </Card>
 
@@ -647,18 +647,18 @@ export function ExamPlanningTimetablePanel({
         <div className="space-y-6">
           <Card title="Select Planned Examination" topAccent="blue">
             <div className="flex flex-wrap items-center gap-3">
-              <select
+              <Select
                 aria-label="Planned Examination"
                 value={selectedExamId}
                 onChange={(e) => setSelectedExamId(e.target.value)}
-                className="flex-1 min-w-64 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium"
+                className="w-full sm:w-auto sm:flex-1 sm:min-w-64 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium"
               >
                 {exams.map((ex) => (
                   <option key={ex.id} value={ex.id}>
                     {ex.name} ({ex.type} · {ex.branch?.code ?? ''} · {ex.semester?.label ?? ''}) — {ex.status}
                   </option>
                 ))}
-              </select>
+              </Select>
               {examDetails && (
                 <>
                   <button
@@ -883,7 +883,7 @@ export function ExamPlanningTimetablePanel({
                             </td>
                             {versionEditable && configuredShifts.length > 0 && (
                               <td className="px-2.5 py-2">
-                                <select
+                                <Select
                                   aria-label={`Shift Preset for ${row.subjectCode}`}
                                   value=""
                                   onChange={(e) => {
@@ -912,7 +912,7 @@ export function ExamPlanningTimetablePanel({
                                       {s.shiftCode} · {s.label}
                                     </option>
                                   ))}
-                                </select>
+                                </Select>
                               </td>
                             )}
                             <td className="px-2.5 py-2">
@@ -1185,7 +1185,7 @@ export function ExamPlanningTimetablePanel({
       >
         {activeEvent && (
           <div className="space-y-4 text-xs">
-            <div className="flex items-center justify-between rounded-lg bg-blue-50 border border-blue-200 px-3 py-2 text-blue-900">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-blue-50 border border-blue-200 px-3 py-2 text-blue-900">
               <span>
                 Approved Calendar Period: <strong>{activeEvent.startDate} → {activeEvent.endDate}</strong> ({activeEvent.branch?.code ?? 'All'} · {activeEvent.semester?.label ?? 'All'})
               </span>
@@ -1204,14 +1204,14 @@ export function ExamPlanningTimetablePanel({
                     <input value={wizCode} onChange={(e) => setWizCode(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono" />
                   </div>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Exam Type</label>
-                    <select value={wizType} onChange={(e) => setWizType(e.target.value as typeof wizType)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <Select value={wizType} onChange={(e) => setWizType(e.target.value as typeof wizType)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       <option value="REGULAR">Regular</option>
                       <option value="INTERNAL">Internal</option>
                       <option value="SUPPLEMENTARY">Supplementary</option>
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Category</label>
@@ -1226,7 +1226,7 @@ export function ExamPlanningTimetablePanel({
                     <input type="number" value={wizPassMarks} onChange={(e) => setWizPassMarks(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
                   </div>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Reg Start</label>
                     <input type="date" value={wizRegStart} onChange={(e) => setWizRegStart(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
@@ -1244,7 +1244,7 @@ export function ExamPlanningTimetablePanel({
                     <input type="date" value={wizEnd} onChange={(e) => setWizEnd(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Proposed Timetable Date</label>
                     <input type="date" value={wizTtDate} onChange={(e) => setWizTtDate(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
@@ -1460,7 +1460,7 @@ export function ExamPlanningTimetablePanel({
             }}
             className="space-y-3 text-xs"
           >
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">Exam Start</label>
                 <input type="date" value={editExamStart} onChange={(e) => setEditExamStart(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
@@ -1487,7 +1487,7 @@ export function ExamPlanningTimetablePanel({
         <div className="space-y-2 text-xs">
           {(examDetails?.auditLogs ?? []).map((log) => (
             <div key={log.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-              <div className="flex justify-between font-semibold text-slate-900">
+              <div className="flex flex-wrap justify-between gap-1 font-semibold text-slate-900">
                 <span>{log.action}</span>
                 <span className="text-[11px] font-normal text-slate-500">{log.performedAt.slice(0, 16).replace('T', ' ')}</span>
               </div>

@@ -8,7 +8,7 @@ import {
   getFacultyPublishedResultsApi,
   saveFacultyExternalMarksApi,
 } from '@/lib/apiClient';
-import { Badge, Card, EmptyState, SectionHeader, TableWrap } from '@/components/ui/SharedUI';
+import { Badge, Card, EmptyState, SectionHeader, TableWrap, Select } from '@/components/ui/SharedUI';
 
 export function FacultyExternalMarksPanel({ onToast }: { onToast: (msg: string) => void }) {
   const [workbench, setWorkbench] = useState<FacultyMarksWorkbenchApi | null>(null);
@@ -132,7 +132,7 @@ export function FacultyExternalMarksPanel({ onToast }: { onToast: (msg: string) 
         action={
           workbench && workbench.exams.length > 0 ? (
             <div className="flex flex-wrap gap-2">
-              <select
+              <Select
                 value={currentExam?.id ?? ''}
                 onChange={(e) => {
                   const ex = workbench.exams.find((x) => x.id === e.target.value);
@@ -146,8 +146,8 @@ export function FacultyExternalMarksPanel({ onToast }: { onToast: (msg: string) 
                     {ex.name}
                   </option>
                 ))}
-              </select>
-              <select
+              </Select>
+              <Select
                 value={activeSubjectId}
                 onChange={(e) => setSelectedSubjectId(e.target.value)}
                 className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
@@ -157,7 +157,7 @@ export function FacultyExternalMarksPanel({ onToast }: { onToast: (msg: string) 
                     {s.subject.code} — {s.subject.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           ) : null
         }

@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, RotateCcw, ShieldCheck, XCircle } from 'lucide-react';
-import { Badge, Card, EmptyState, Modal, SectionHeader, StatCard, TableWrap } from '@/components/ui/SharedUI';
+import { Badge, Card, EmptyState, Modal, SectionHeader, StatCard, TableWrap, Select } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import { apiRequest } from '@/lib/apiClient';
 
@@ -121,7 +121,7 @@ export function AdminResultVerification({ onToast, compact = false }: { onToast:
           title="Result Verification & Approval"
           description="Verify and approve faculty-submitted assessment and exam marks, inspect anomaly flags (missing marks, absentees, outliers), or send back for correction."
           actions={
-            <select
+            <Select
               value={deptFilter}
               onChange={(e) => setDeptFilter(e.target.value)}
               className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
@@ -130,7 +130,7 @@ export function AdminResultVerification({ onToast, compact = false }: { onToast:
               {departments.map((d) => (
                 <option key={d.id} value={d.id}>{d.code} — {d.name}</option>
               ))}
-            </select>
+            </Select>
           }
         />
       )}
@@ -154,7 +154,7 @@ export function AdminResultVerification({ onToast, compact = false }: { onToast:
             topAccent="blue"
             action={
               compact && (
-                <select
+                <Select
                   value={deptFilter}
                   onChange={(e) => setDeptFilter(e.target.value)}
                   className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
@@ -163,7 +163,7 @@ export function AdminResultVerification({ onToast, compact = false }: { onToast:
                   {departments.map((d) => (
                     <option key={d.id} value={d.id}>{d.code}</option>
                   ))}
-                </select>
+                </Select>
               )
             }
           >
@@ -270,14 +270,14 @@ export function AdminResultVerification({ onToast, compact = false }: { onToast:
             ) : (
               <div className="space-y-2 text-xs">
                 {history.map((h) => (
-                  <div key={h.id} className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2">
-                    <div>
+                  <div key={h.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2">
+                    <div className="min-w-0 flex-1">
                       <p className="font-semibold text-slate-900">{h.scopeLabel}</p>
                       <p className="text-slate-500">
                         {h.decidedByName || 'Admin'} ({h.decidedByRole || 'ADMIN'}) · {h.comment || h.action}
                       </p>
                     </div>
-                    <div className="text-right">
+                    <div className="text-right shrink-0">
                       <Badge tone={h.action === 'APPROVED' || h.action === 'VERIFIED' ? 'green' : 'red'}>{h.action}</Badge>
                       <p className="text-[10px] font-mono text-slate-400 mt-0.5">{String(h.decidedAt).slice(0, 16).replace('T', ' ')}</p>
                     </div>

@@ -49,6 +49,7 @@ import {
   TableWrap,
   Toast,
   WelcomeBanner,
+  Select,
 } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import {
@@ -1203,19 +1204,19 @@ export default function FacultyDashboardPage() {
                 }}
                 className="space-y-3 text-xs"
               >
-                <select value={ttReqEntryId || timetableEntries[0]?.id || ''} onChange={(e) => setTtReqEntryId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+                <Select aria-label="Scheduled Timetable Entry" value={ttReqEntryId || timetableEntries[0]?.id || ''} onChange={(e) => setTtReqEntryId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                   {timetableEntries.map((e) => (
                     <option key={e.id} value={e.id}>{e.dayOfWeek} P{e.periodNumbers.join('+')} — {e.subject.code}</option>
                   ))}
-                </select>
-                <div className="grid grid-cols-3 gap-2">
-                  <select value={ttReqDay} onChange={(e) => setTtReqDay(e.target.value as typeof ttReqDay)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                </Select>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <Select aria-label="Proposed Day" value={ttReqDay} onChange={(e) => setTtReqDay(e.target.value as typeof ttReqDay)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                     {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((d) => <option key={d}>{d}</option>)}
-                  </select>
-                  <input type="number" min={1} max={6} value={ttReqPeriod} onChange={(e) => setTtReqPeriod(Number(e.target.value))} placeholder="Period" className="rounded-lg border border-slate-300 px-2.5 py-2" />
-                  <input value={ttReqRoom} onChange={(e) => setTtReqRoom(e.target.value)} placeholder="Proposed Room" className="rounded-lg border border-slate-300 px-2.5 py-2" />
+                  </Select>
+                  <input aria-label="Proposed Period" type="number" min={1} max={6} value={ttReqPeriod} onChange={(e) => setTtReqPeriod(Number(e.target.value))} placeholder="Period" className="rounded-lg border border-slate-300 px-2.5 py-2" />
+                  <input aria-label="Proposed Room" value={ttReqRoom} onChange={(e) => setTtReqRoom(e.target.value)} placeholder="Proposed Room" className="rounded-lg border border-slate-300 px-2.5 py-2" />
                 </div>
-                <input value={ttReqReason} onChange={(e) => setTtReqReason(e.target.value)} placeholder="Reason for schedule change..." className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                <input aria-label="Reason for Schedule Change" value={ttReqReason} onChange={(e) => setTtReqReason(e.target.value)} placeholder="Reason for schedule change..." className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                 <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
                   Submit Change Request
                 </button>
@@ -1270,7 +1271,7 @@ export default function FacultyDashboardPage() {
                   subtitle={`${a.branch.name} · ${a.semester.label} · ${a.batch.name}`}
                   action={<Badge>Active</Badge>}
                 >
-                  <div className="flex items-center justify-between text-xs text-slate-600">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
                     <span>Submitted Sessions: <strong>{subSessions.filter((s) => toUiSessionStatus(s.status) !== 'Draft').length}</strong></span>
                     <button
                       type="button"
@@ -1298,7 +1299,7 @@ export default function FacultyDashboardPage() {
                 title="My Classes & Batches"
                 description="Scoped student lists from PostgreSQL: you only see students enrolled in your assigned teaching groups."
                 actions={
-                  <select
+                  <Select
                     value={classSubFilter}
                     onChange={(e) => setClassSubFilter(e.target.value)}
                     className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
@@ -1308,7 +1309,7 @@ export default function FacultyDashboardPage() {
                       const sub = myAllocations.find((a) => a.subjectId === sid)?.subject;
                       return <option key={sid} value={sid}>{sub?.code} — {sub?.name}</option>;
                     })}
-                  </select>
+                  </Select>
                 }
               />
               <Card title="Authorized Enrolled Students" topAccent="cyan">
@@ -1410,12 +1411,13 @@ export default function FacultyDashboardPage() {
                           {subs.map((s) => (
                             <p key={s.id} className="text-[11px] text-blue-700">• [{s.submissionType}] <span className="font-mono">{s.fileName}</span></p>
                           ))}
-                          <div className="flex gap-2 pt-1">
+                          <div className="flex flex-wrap gap-2 pt-1">
                             <input
+                              aria-label="New milestone title"
                               value={milestoneTitleByProj[proj.id] ?? ''}
                               onChange={(e) => setMilestoneTitleByProj((p) => ({ ...p, [proj.id]: e.target.value }))}
                               placeholder="New milestone title..."
-                              className="flex-1 rounded border border-slate-300 bg-white px-2.5 py-1"
+                              className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2.5 py-1"
                             />
                             <button
                               type="button"
@@ -1486,7 +1488,7 @@ export default function FacultyDashboardPage() {
 
                         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2">
                           <span className="font-semibold text-slate-800">Final Evaluation Marks (/ {maxMarks}):</span>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <input
                               type="number"
                               min={0}
@@ -1545,7 +1547,7 @@ export default function FacultyDashboardPage() {
                             <p key={d.id} className="text-[11px] text-blue-700">• [{d.documentType}] <span className="font-mono">{d.fileName}</span></p>
                           ))}
                         </div>
-                        <div className="grid grid-cols-4 gap-2 border-t border-slate-200 pt-2 items-end">
+                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 border-t border-slate-200 pt-2 items-end">
                           <div>
                             <label className="block text-[10px] text-slate-500">Supervisor (40)</label>
                             <input type="number" min={0} max={40} value={vals.sup} onChange={(e) => setInternEvalMap((p) => ({ ...p, [rec.id]: { ...vals, sup: Number(e.target.value) } }))} className="w-full rounded border border-slate-300 bg-white px-2 py-1" />
@@ -1620,7 +1622,7 @@ export default function FacultyDashboardPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Assigned Subject</label>
-                <select
+                <Select
                   value={regSubjectId}
                   onChange={(e) => {
                     setRegSubjectId(e.target.value);
@@ -1632,11 +1634,11 @@ export default function FacultyDashboardPage() {
                     const sub = myAllocations.find((a) => a.subjectId === sid)?.subject;
                     return <option key={sid} value={sid}>{sub?.code} — {sub?.name}</option>;
                   })}
-                </select>
+                </Select>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Assigned Batch</label>
-                <select
+                <Select
                   value={regBatchId}
                   onChange={(e) => {
                     setRegBatchId(e.target.value);
@@ -1648,7 +1650,7 @@ export default function FacultyDashboardPage() {
                     const bat = myAllocations.find((a) => a.batchId === bid)?.batch;
                     return <option key={bid} value={bid}>{bat?.name}</option>;
                   })}
-                </select>
+                </Select>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Session Date</label>
@@ -1661,16 +1663,16 @@ export default function FacultyDashboardPage() {
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Period ({regPeriodCount} period credit{regPeriodCount > 1 ? 's' : ''})</label>
-                <div className="flex gap-2">
-                  <select
+                <div className="flex flex-wrap gap-2">
+                  <Select
                     value={regPeriod}
                     onChange={(e) => setRegPeriod(e.target.value)}
-                    className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
+                    className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
                   >
                     {PERIODS.map((p) => (
                       <option key={p} value={p}>{p}</option>
                     ))}
-                  </select>
+                  </Select>
                   <input
                     type="number"
                     min={1}
@@ -1834,7 +1836,7 @@ export default function FacultyDashboardPage() {
             title="Attendance History"
             description="Review submitted and draft attendance sessions inside your assigned scope."
             actions={
-              <select
+              <Select
                 value={histSubjectFilter}
                 onChange={(e) => setHistSubjectFilter(e.target.value)}
                 className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
@@ -1844,7 +1846,7 @@ export default function FacultyDashboardPage() {
                   const sub = myAllocations.find((a) => a.subjectId === sid)?.subject;
                   return <option key={sid} value={sid}>{sub?.code} — {sub?.name}</option>;
                 })}
-              </select>
+              </Select>
             }
           />
           <Card title="Recorded Sessions" topAccent="blue">
@@ -1906,7 +1908,7 @@ export default function FacultyDashboardPage() {
               <form onSubmit={handleSubmitCorrection} className="space-y-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Submitted Session</label>
-                  <select
+                  <Select
                     value={corrSessionId}
                     onChange={(e) => {
                       setCorrSessionId(e.target.value);
@@ -1920,11 +1922,11 @@ export default function FacultyDashboardPage() {
                       .map((s) => (
                         <option key={s.id} value={s.id}>{s.date.slice(0, 10)} · {s.subject.code} · {s.period}</option>
                       ))}
-                  </select>
+                  </Select>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Student</label>
-                  <select
+                  <Select
                     value={corrStudentId}
                     onChange={(e) => setCorrStudentId(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
@@ -1933,11 +1935,11 @@ export default function FacultyDashboardPage() {
                     {(attendanceSessions.find((s) => s.id === corrSessionId)?.records ?? []).map((r) => (
                       <option key={r.studentId} value={r.studentId}>{r.student.rollNumber} — {r.student.name}</option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Corrected Status</label>
-                  <select
+                  <Select
                     value={corrNewStatus}
                     onChange={(e) => setCorrNewStatus(e.target.value as Exclude<AttendanceRecordStatus, 'Unmarked'>)}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
@@ -1947,7 +1949,7 @@ export default function FacultyDashboardPage() {
                     <option value="Late">Late</option>
                     <option value="On Duty">On Duty</option>
                     <option value="Medical Leave">Medical Leave</option>
-                  </select>
+                  </Select>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Reason</label>
@@ -2152,29 +2154,29 @@ export default function FacultyDashboardPage() {
                     <label className="block font-semibold text-slate-600 mb-1">Assignment Title *</label>
                     <input value={asgnTitle} onChange={(e) => setAsgnTitle(e.target.value)} placeholder="e.g. DBMS Normalization Task 2" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div>
                       <label className="block font-semibold text-slate-600 mb-1">Subject</label>
-                      <select value={asgnSubjectId} onChange={(e) => setAsgnSubjectId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                      <Select value={asgnSubjectId} onChange={(e) => setAsgnSubjectId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                         {mySubjectIds.map((sid) => {
                           const sub = myAllocations.find((a) => a.subjectId === sid)?.subject;
                           return <option key={sid} value={sid}>{sub?.code} — {sub?.name}</option>;
                         })}
-                      </select>
+                      </Select>
                     </div>
                     <div>
                       <label className="block font-semibold text-slate-600 mb-1">Batch</label>
-                      <select value={asgnBatchId} onChange={(e) => setAsgnBatchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                      <Select value={asgnBatchId} onChange={(e) => setAsgnBatchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                         {Array.from(new Set(myAllocations.map((a) => a.batchId))).map((bid) => {
                           const bat = myAllocations.find((a) => a.batchId === bid)?.batch;
                           return <option key={bid} value={bid}>{bat?.name}</option>;
                         })}
-                      </select>
+                      </Select>
                     </div>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Internal Assessment Component ({allocMatch?.semester.label ?? 'Exam Module'})</label>
-                    <select value={asgnIaComponentId || subjectComponents[0]?.id || ''} onChange={(e) => setAsgnIaComponentId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <Select value={asgnIaComponentId || subjectComponents[0]?.id || ''} onChange={(e) => setAsgnIaComponentId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       {subjectComponents.length === 0 ? (
                         <option value="">No component configured by Examination</option>
                       ) : (
@@ -2182,9 +2184,9 @@ export default function FacultyDashboardPage() {
                           <option key={c.id} value={c.id}>{c.name} ({c.componentType} · Max {c.maxMarks})</option>
                         ))
                       )}
-                    </select>
+                    </Select>
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <div>
                       <label className="block font-semibold text-slate-600 mb-1">Max Marks</label>
                       <input type="number" min={1} max={100} value={asgnMaxMarks} onChange={(e) => setAsgnMaxMarks(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
@@ -2256,7 +2258,7 @@ export default function FacultyDashboardPage() {
                   title="Submissions Overview, Individual Extensions & Grading"
                   topAccent="amber"
                   action={
-                    <select
+                    <Select
                       value={activeAsgn?.id ?? ''}
                       onChange={(e) => setActiveAsgnId(e.target.value)}
                       className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium"
@@ -2266,7 +2268,7 @@ export default function FacultyDashboardPage() {
                           {a.title} [{a.status} · {a.maxMarks} marks]
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   }
                 >
                   {!activeAsgn ? (
@@ -2421,14 +2423,14 @@ export default function FacultyDashboardPage() {
                       </TableWrap>
 
                       <form onSubmit={handleGrantExtension} className="grid grid-cols-1 sm:grid-cols-4 gap-2 rounded-lg border border-amber-200 bg-amber-50/40 p-3 text-xs">
-                        <select value={extStudentId} onChange={(e) => setExtStudentId(e.target.value)} className="rounded border border-slate-300 bg-white px-2.5 py-1.5">
+                        <Select value={extStudentId} onChange={(e) => setExtStudentId(e.target.value)} className="rounded border border-slate-300 bg-white px-2.5 py-1.5">
                           <option value="">Extend Deadline For...</option>
                           {activeAsgnSubmissions.map((row) => (
                             <option key={row.recipient.studentId} value={row.recipient.studentId}>
                               {row.recipient.student.rollNumber} — {row.recipient.student.name}
                             </option>
                           ))}
-                        </select>
+                        </Select>
                         <input type="date" value={extDate} onChange={(e) => setExtDate(e.target.value)} className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
                         <input value={extReason} onChange={(e) => setExtReason(e.target.value)} placeholder="Extension reason..." className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
                         <button type="submit" className="rounded-lg bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-700">
@@ -2457,14 +2459,14 @@ export default function FacultyDashboardPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Assigned Subject</label>
-                  <select value={docSubjectId} onChange={(e) => setDocSubjectId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+                  <Select value={docSubjectId} onChange={(e) => setDocSubjectId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
                     {mySubjectIds.map((sid) => {
                       const sub = myAllocations.find((a) => a.subjectId === sid)?.subject;
                       return <option key={sid} value={sid}>{sub?.code} — {sub?.name}</option>;
                     })}
-                  </select>
+                  </Select>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Deadline</label>
                     <input type="date" value={docDeadline} onChange={(e) => setDocDeadline(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs" />
@@ -2534,7 +2536,7 @@ export default function FacultyDashboardPage() {
                               value={reviewRemarks[sub.id] ?? ''}
                               onChange={(e) => setReviewRemarks((p) => ({ ...p, [sub.id]: e.target.value }))}
                               placeholder="Optional review remarks..."
-                              className="flex-1 min-w-[180px] rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                              className="w-full sm:w-auto sm:flex-1 sm:min-w-[180px] min-w-0 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
                             />
                             <button
                               type="button"
@@ -2740,7 +2742,7 @@ export default function FacultyDashboardPage() {
           const isLocked = uiStatus === 'Locked';
           return (
             <div className="space-y-3">
-              <div className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs ${isLocked ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-blue-200 bg-blue-50 text-blue-900'}`}>
+              <div className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${isLocked ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-blue-200 bg-blue-50 text-blue-900'}`}>
                 <span className="inline-flex items-center gap-1.5 font-semibold">
                   {isLocked ? <><Lock className="h-3.5 w-3.5" /> Locked by Admin ({s.lockedBy ?? 'Admin'}) — Direct Edits Blocked</> : `Session Status: ${uiStatus} — Assigned Faculty may edit directly until Admin locks`}
                 </span>

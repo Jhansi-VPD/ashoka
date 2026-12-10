@@ -180,7 +180,7 @@ export function DashboardShell({
   };
 
   return (
-    <div className={`min-h-screen flex ${theme === 'dark' ? 'bg-slate-950 text-slate-100' : 'bg-[#F3F6FB] text-slate-900'}`}>
+    <div className={`min-h-screen flex overflow-x-clip ${theme === 'dark' ? 'bg-slate-950 text-slate-100' : 'bg-[#F3F6FB] text-slate-900'}`}>
       {/* Mobile Sidebar Backdrop */}
       {sidebarOpen && (
         <div
@@ -208,7 +208,7 @@ export function DashboardShell({
           <button
             type="button"
             onClick={() => setSidebarOpen(false)}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white lg:hidden"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white lg:hidden"
             aria-label="Close sidebar"
           >
             <X className="h-4 w-4" />
@@ -238,7 +238,7 @@ export function DashboardShell({
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }
                 }}
-                className={`group sidebar-tab flex items-center justify-between gap-2.5 pl-4 pr-6 py-2 text-left text-xs sm:text-[13px] font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 focus-visible:ring-inset ${
+                className={`group sidebar-tab flex min-h-[44px] lg:min-h-0 items-center justify-between gap-2.5 pl-4 pr-6 py-2.5 lg:py-2 text-left text-sm lg:text-[13px] font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 focus-visible:ring-inset ${
                   active ? 'sidebar-tab-active' : ''
                 }`}
               >
@@ -265,32 +265,6 @@ export function DashboardShell({
             );
           })}
         </nav>
-
-        <div className="mt-1 mx-3 border-t border-white/10 pt-2.5 pb-3 shrink-0">
-          <div className="flex items-center justify-between gap-2 rounded-lg bg-white/5 px-2.5 py-2 border border-white/10">
-            <div className="flex items-center gap-2.5 min-w-0">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={avatarSrc}
-                alt={currentUser.name}
-                className="h-8 w-8 shrink-0 rounded-full border border-white/20 bg-white/10 object-cover"
-              />
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-white truncate">{currentUser.name}</p>
-                <p className="text-[11px] text-slate-400 truncate">{currentUser.email}</p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleLogout}
-              title="Sign Out"
-              aria-label="Sign Out"
-              className="shrink-0 rounded-md border border-white/15 bg-white/5 p-1.5 text-slate-200 hover:bg-white/15 hover:text-white transition-colors"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
       </aside>
 
       {/* Main Content */}
@@ -300,7 +274,7 @@ export function DashboardShell({
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
-              className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
               aria-label="Open menu"
             >
               <Menu className="h-4 w-4" />
@@ -369,7 +343,7 @@ export function DashboardShell({
                   setNotifOpen((v) => !v);
                   setProfileOpen(false);
                 }}
-                className="relative rounded-lg border border-slate-200 bg-slate-50 p-2 text-slate-600 hover:bg-slate-100"
+                className="relative inline-flex min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 p-2 text-slate-600 hover:bg-slate-100"
                 aria-label="Notifications"
               >
                 <Bell className="h-4 w-4" />
@@ -381,7 +355,7 @@ export function DashboardShell({
               </button>
 
               {notifOpen && (
-                <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-xl border border-slate-200 bg-white shadow-lg z-30">
+                <div className="fixed left-4 right-4 top-[4.25rem] sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-96 rounded-xl border border-slate-200 bg-white shadow-lg z-30">
                   <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5">
                     <span className="text-xs font-bold text-slate-900">
                       Recent Notifications ({unreadCount} unread)
@@ -389,7 +363,7 @@ export function DashboardShell({
                     <button
                       type="button"
                       onClick={() => setNotifOpen(false)}
-                      className="text-xs text-slate-400 hover:text-slate-700"
+                      className="inline-flex min-h-[44px] sm:min-h-0 items-center px-2 text-xs text-slate-400 hover:text-slate-700"
                     >
                       Close
                     </button>
@@ -455,7 +429,7 @@ export function DashboardShell({
                   setNotifOpen(false);
                 }}
                 aria-label="User Profile"
-                className="flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 pl-1.5 pr-2.5 py-1 hover:bg-slate-100 transition-colors"
+                className="flex min-h-[44px] sm:min-h-0 items-center gap-2 rounded-full border border-slate-200 bg-slate-50 pl-1.5 pr-2.5 py-1 hover:bg-slate-100 transition-colors"
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
@@ -471,7 +445,7 @@ export function DashboardShell({
               </button>
 
               {profileOpen && (
-                <div className="absolute right-0 mt-2 w-72 rounded-xl border border-slate-200 bg-white shadow-lg p-4 z-30">
+                <div className="fixed left-4 right-4 top-[4.25rem] sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-72 rounded-xl border border-slate-200 bg-white shadow-lg p-4 z-30">
                   <div className="flex items-center gap-3 pb-3 border-b border-slate-100">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
@@ -580,43 +554,35 @@ export function DashboardShell({
                       </form>
                     )}
 
-                    <div className="flex items-center gap-2">
-                      {hasProfileTab && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSelectTab('profile');
-                            setProfileOpen(false);
-                          }}
-                          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
-                        >
-                          <UserIcon className="h-3.5 w-3.5" />
-                          My Profile
-                        </button>
-                      )}
+                    {hasProfileTab && (
                       <button
                         type="button"
-                        onClick={handleLogout}
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        onClick={() => {
+                          onSelectTab('profile');
+                          setProfileOpen(false);
+                        }}
+                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
                       >
-                        <LogOut className="h-3.5 w-3.5" />
-                        Sign Out
+                        <UserIcon className="h-3.5 w-3.5" />
+                        My Profile
                       </button>
-                    </div>
+                    )}
                   </div>
                 </div>
               )}
             </div>
+
+            <span className="hidden sm:block h-5 w-px bg-slate-200" aria-hidden="true" />
 
             <button
               type="button"
               onClick={handleLogout}
               title="Sign Out"
               aria-label="Sign Out"
-              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 inline-flex items-center gap-1.5 transition-colors"
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 text-xs font-semibold text-slate-700 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 inline-flex items-center justify-center gap-1.5 transition-colors"
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">Sign Out</span>
+              <span className="hidden sm:inline">Sign Out</span>
             </button>
           </div>
         </header>
@@ -642,7 +608,7 @@ export function DashboardShell({
           </div>
         )}
 
-        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">{children}</main>
+        <main className="flex-1 min-w-0 p-3 sm:p-6 max-w-7xl w-full mx-auto">{children}</main>
       </div>
     </div>
   );

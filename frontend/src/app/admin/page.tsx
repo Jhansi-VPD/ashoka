@@ -44,6 +44,7 @@ import {
   TableWrap,
   Toast,
   WelcomeBanner,
+  Select,
 } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import {
@@ -2586,21 +2587,21 @@ export default function AdminDashboardPage() {
               }
             >
               <div className="space-y-3 text-xs">
-                <div className="flex items-center justify-between rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-3">
-                  <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-3">
+                  <div className="min-w-0">
                     <p className="font-bold text-rose-900">Attendance Shortages</p>
                     <p className="text-rose-700">{shortageList.length} subject-level flag(s)</p>
                   </div>
-                  <button type="button" onClick={() => setTab('attendance')} className="rounded-lg bg-[#F64E60] px-3 py-1.5 font-semibold text-white">Review</button>
+                  <button type="button" onClick={() => setTab('attendance')} className="rounded-lg bg-[#F64E60] px-3 py-1.5 font-semibold text-white shrink-0">Review</button>
                 </div>
-                <div className="flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3">
-                  <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3">
+                  <div className="min-w-0">
                     <p className="font-bold text-amber-900">Pending Approvals</p>
                     <p className="text-amber-700">{totalPendingApprovalsCount} student req(s)/escalations - {pendingCorrections.length} correction(s)</p>
                   </div>
-                  <button type="button" onClick={() => setTab('requests')} className="rounded-lg bg-[#FFA800] px-3 py-1.5 font-semibold text-white">Queue</button>
+                  <button type="button" onClick={() => setTab('requests')} className="rounded-lg bg-[#FFA800] px-3 py-1.5 font-semibold text-white shrink-0">Queue</button>
                 </div>
-                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex items-center justify-between">
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold text-slate-700">Outstanding Dues (Accounts)</span>
                   <span className="font-bold text-slate-900">{formatCurrency(totalOutstandingFees)}</span>
                 </div>
@@ -2643,14 +2644,14 @@ export default function AdminDashboardPage() {
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Type</label>
-                    <select value={circType} onChange={(e) => setCircType(e.target.value as NotificationItem['type'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <Select value={circType} onChange={(e) => setCircType(e.target.value as NotificationItem['type'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       <option>General</option>
                       <option>Exam</option>
                       <option>Fee</option>
                       <option>Attendance</option>
                       <option>Document</option>
                       <option>Certificate</option>
-                    </select>
+                    </Select>
                   </div>
                 </div>
                 <div>
@@ -2680,31 +2681,31 @@ export default function AdminDashboardPage() {
                 <p className="text-[11px] text-slate-500">Staff roles always see every circular; scope filters only narrow student recipients.</p>
                 <div>
                   <label className="block font-semibold text-slate-600 mb-1">Course</label>
-                  <select value={circCourseId} onChange={(e) => setCircCourseId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  <Select value={circCourseId} onChange={(e) => setCircCourseId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                     <option value="all">All Courses</option>
                     {state.courses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                  </select>
+                  </Select>
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-600 mb-1">Branch</label>
-                  <select value={circBranchId} onChange={(e) => setCircBranchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  <Select value={circBranchId} onChange={(e) => setCircBranchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                     <option value="all">All Branches</option>
                     {state.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                  </select>
+                  </Select>
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-600 mb-1">Semester</label>
-                  <select value={circSemesterId} onChange={(e) => setCircSemesterId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  <Select value={circSemesterId} onChange={(e) => setCircSemesterId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                     <option value="all">All Semesters</option>
                     {state.semesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                  </select>
+                  </Select>
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-600 mb-1">Batch</label>
-                  <select value={circBatchId} onChange={(e) => setCircBatchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  <Select value={circBatchId} onChange={(e) => setCircBatchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                     <option value="all">All Batches</option>
                     {state.batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                  </select>
+                  </Select>
                 </div>
                 <button type="submit" className="w-full rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
                   Publish Circular
@@ -2909,7 +2910,7 @@ export default function AdminDashboardPage() {
                 }
               >
                 <div className="mb-4 flex flex-wrap lg:flex-nowrap items-center gap-1.5 text-xs">
-                  <div className="relative flex-1 min-w-[140px]">
+                  <div className="relative w-full lg:w-auto lg:flex-1 lg:min-w-[140px]">
                     <input
                       type="search"
                       value={stuQuery}
@@ -2934,7 +2935,7 @@ export default function AdminDashboardPage() {
                     )}
                   </div>
 
-                  <select
+                  <Select
                     aria-label="Filter by department"
                     value={stuDeptFilter}
                     onChange={(e) => {
@@ -2943,15 +2944,15 @@ export default function AdminDashboardPage() {
                       setStuBatchFilter('');
                       setStuDirPage(1);
                     }}
-                    className="h-9 w-[98px] shrink-0 rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                    className="h-9 w-full sm:w-[98px] shrink-0 rounded-lg border border-slate-300 bg-white px-2 text-xs"
                   >
                     <option value="">All Depts</option>
                     {state.departments.map((d) => (
                       <option key={d.id} value={d.id}>{d.code}</option>
                     ))}
-                  </select>
+                  </Select>
 
-                  <select
+                  <Select
                     aria-label="Filter by branch"
                     value={stuBranchFilter}
                     onChange={(e) => {
@@ -2959,7 +2960,7 @@ export default function AdminDashboardPage() {
                       setStuBatchFilter('');
                       setStuDirPage(1);
                     }}
-                    className="h-9 w-[108px] shrink-0 rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                    className="h-9 w-full sm:w-[108px] shrink-0 rounded-lg border border-slate-300 bg-white px-2 text-xs"
                   >
                     <option value="">All Branches</option>
                     {state.branches
@@ -2967,9 +2968,9 @@ export default function AdminDashboardPage() {
                       .map((b) => (
                         <option key={b.id} value={b.id}>{b.code}</option>
                       ))}
-                  </select>
+                  </Select>
 
-                  <select
+                  <Select
                     aria-label="Filter by semester"
                     value={stuSemFilter}
                     onChange={(e) => {
@@ -2977,7 +2978,7 @@ export default function AdminDashboardPage() {
                       setStuBatchFilter('');
                       setStuDirPage(1);
                     }}
-                    className="h-9 w-[98px] shrink-0 rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                    className="h-9 w-full sm:w-[98px] shrink-0 rounded-lg border border-slate-300 bg-white px-2 text-xs"
                   >
                     <option value="">All Sems</option>
                     {state.semesters
@@ -2986,16 +2987,16 @@ export default function AdminDashboardPage() {
                       .map((sm) => (
                         <option key={sm.id} value={sm.id}>{sm.label}</option>
                       ))}
-                  </select>
+                  </Select>
 
-                  <select
+                  <Select
                     aria-label="Filter by batch"
                     value={stuBatchFilter}
                     onChange={(e) => {
                       setStuBatchFilter(e.target.value);
                       setStuDirPage(1);
                     }}
-                    className="h-9 w-[112px] shrink-0 rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                    className="h-9 w-full sm:w-[112px] shrink-0 rounded-lg border border-slate-300 bg-white px-2 text-xs"
                   >
                     <option value="">All Batches</option>
                     {state.batches
@@ -3011,16 +3012,16 @@ export default function AdminDashboardPage() {
                       .map((bt) => (
                         <option key={bt.id} value={bt.id}>{bt.name}</option>
                       ))}
-                  </select>
+                  </Select>
 
-                  <select
+                  <Select
                     aria-label="Filter by status"
                     value={stuStatusFilter}
                     onChange={(e) => {
                       setStuStatusFilter(e.target.value);
                       setStuDirPage(1);
                     }}
-                    className="h-9 w-[98px] shrink-0 rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                    className="h-9 w-full sm:w-[98px] shrink-0 rounded-lg border border-slate-300 bg-white px-2 text-xs"
                   >
                     <option value="all">All Status</option>
                     <option value="Active">Active</option>
@@ -3028,15 +3029,15 @@ export default function AdminDashboardPage() {
                     <option value="Discontinued">Discontinued</option>
                     <option value="Transferred">Transferred</option>
                     <option value="Suspended">Suspended</option>
-                  </select>
+                  </Select>
 
-                  <div ref={stuExportMenuRef} className="relative shrink-0">
+                  <div ref={stuExportMenuRef} className="relative w-full sm:w-auto shrink-0">
                     <button
                       type="button"
                       onClick={() => setStuExportMenuOpen((o) => !o)}
                       aria-expanded={stuExportMenuOpen}
                       aria-haspopup="menu"
-                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      className="inline-flex h-9 min-h-[44px] sm:min-h-0 w-full sm:w-auto items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
                       <Download className="h-3.5 w-3.5" />
                       <span>Download</span>
@@ -3045,7 +3046,7 @@ export default function AdminDashboardPage() {
                     {stuExportMenuOpen && (
                       <div
                         role="menu"
-                        className="absolute right-0 z-20 mt-1.5 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
+                        className="absolute left-0 right-0 sm:left-auto sm:right-0 z-20 mt-1.5 sm:w-52 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
                       >
                         <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                           Choose Format ({filteredStudents.length} row{filteredStudents.length === 1 ? '' : 's'})
@@ -3168,7 +3169,7 @@ export default function AdminDashboardPage() {
                         </span>
                         <label className="inline-flex items-center gap-1.5">
                           <span>Rows per page:</span>
-                          <select
+                          <Select
                             aria-label="Student rows per page"
                             value={stuDirPageSize}
                             onChange={(e) => {
@@ -3181,7 +3182,7 @@ export default function AdminDashboardPage() {
                             <option value={10}>10</option>
                             <option value={25}>25</option>
                             <option value={50}>50</option>
-                          </select>
+                          </Select>
                         </label>
                       </div>
 
@@ -3327,7 +3328,7 @@ export default function AdminDashboardPage() {
                         <label htmlFor="stu-branch" className="block font-semibold text-slate-600">
                           Branch <span className="text-red-500">*</span>
                         </label>
-                        <select
+                        <Select
                           id="stu-branch"
                           value={newStuBranchId}
                           onChange={(e) => {
@@ -3363,7 +3364,7 @@ export default function AdminDashboardPage() {
                           {state.branches.map((b) => (
                             <option key={b.id} value={b.id} className="text-slate-900">{b.code} - {b.name}</option>
                           ))}
-                        </select>
+                        </Select>
                         {stuFieldErrors.branchId && <p className="text-[11px] font-medium text-red-600">{stuFieldErrors.branchId}</p>}
                       </div>
 
@@ -3371,7 +3372,7 @@ export default function AdminDashboardPage() {
                         <label htmlFor="stu-entry" className="block font-semibold text-slate-600">
                           Admission Type / Joining Sem <span className="text-red-500">*</span>
                         </label>
-                        <select
+                        <Select
                           id="stu-entry"
                           value={newStuEntryType}
                           onChange={(e) => {
@@ -3406,7 +3407,7 @@ export default function AdminDashboardPage() {
                           <option value="">Select admission type...</option>
                           <option value="REGULAR" className="text-slate-900">Semester 1 - Regular Entry</option>
                           <option value="LATERAL" className="text-slate-900">Semester 3 - B.Tech Lateral Entry</option>
-                        </select>
+                        </Select>
                         {stuFieldErrors.entryType && <p className="text-[11px] font-medium text-red-600">{stuFieldErrors.entryType}</p>}
                       </div>
 
@@ -3414,7 +3415,7 @@ export default function AdminDashboardPage() {
                         <label htmlFor="stu-batch" className="block font-semibold text-slate-600">
                           Batch / Section <span className="text-red-500">*</span>
                         </label>
-                        <select
+                        <Select
                           id="stu-batch"
                           value={newStuBatchId}
                           onChange={(e) => {
@@ -3446,7 +3447,7 @@ export default function AdminDashboardPage() {
                               ))}
                             </>
                           )}
-                        </select>
+                        </Select>
                         {stuFieldErrors.batchId && <p className="text-[11px] font-medium text-red-600">{stuFieldErrors.batchId}</p>}
                         {newStuBranchId && newStuEntryType && regBatches.length === 0 && !stuFieldErrors.batchId && (
                           <p className="text-[11px] font-medium text-amber-700">
@@ -3626,7 +3627,7 @@ export default function AdminDashboardPage() {
                         <label htmlFor="stu-gender" className="block font-semibold text-slate-600">
                           Gender <span className="text-red-500">*</span>
                         </label>
-                        <select
+                        <Select
                           id="stu-gender"
                           value={newStuGender}
                           onChange={(e) => {
@@ -3649,7 +3650,7 @@ export default function AdminDashboardPage() {
                           <option value="Male" className="text-slate-900">Male</option>
                           <option value="Female" className="text-slate-900">Female</option>
                           <option value="Other" className="text-slate-900">Other</option>
-                        </select>
+                        </Select>
                         {stuFieldErrors.gender && <p className="text-[11px] font-medium text-red-600">{stuFieldErrors.gender}</p>}
                       </div>
 
@@ -3973,15 +3974,15 @@ export default function AdminDashboardPage() {
                                   <td className="px-1.5 py-1.5"><input title={ce.mobile} value={r.mobile} onChange={(e) => updateStagedCell(r.rowNumber, 'mobile', e.target.value)} className={cellCls(ce.mobile, 'w-28')} /></td>
                                   <td className="px-1.5 py-1.5"><input title={ce.admissionNumber} value={r.admissionNumber} onChange={(e) => updateStagedCell(r.rowNumber, 'admissionNumber', e.target.value)} className={cellCls(ce.admissionNumber, 'w-24')} /></td>
                                   <td className="px-1.5 py-1.5">
-                                    <select title={ce.branchCode} value={r.branchCode} onChange={(e) => updateStagedCell(r.rowNumber, 'branchCode', e.target.value)} className={cellCls(ce.branchCode, 'w-24 bg-white')}>
+                                    <Select title={ce.branchCode} value={r.branchCode} onChange={(e) => updateStagedCell(r.rowNumber, 'branchCode', e.target.value)} className={cellCls(ce.branchCode, 'w-24 bg-white')}>
                                       {!state.branches.some((b) => b.code.toUpperCase() === r.branchCode.trim().toUpperCase()) && (
                                         <option value={r.branchCode}>{r.branchCode || 'Select...'}</option>
                                       )}
                                       {state.branches.map((b) => <option key={b.id} value={b.code}>{b.code}</option>)}
-                                    </select>
+                                    </Select>
                                   </td>
                                   <td className="px-1.5 py-1.5">
-                                    <select title={ce.semesterNumber} value={r.semesterNumber} onChange={(e) => updateStagedCell(r.rowNumber, 'semesterNumber', e.target.value)} className={cellCls(ce.semesterNumber, 'w-28 bg-white')}>
+                                    <Select title={ce.semesterNumber} value={r.semesterNumber} onChange={(e) => updateStagedCell(r.rowNumber, 'semesterNumber', e.target.value)} className={cellCls(ce.semesterNumber, 'w-28 bg-white')}>
                                       {!state.semesters.some((s) => String(s.number) === r.semesterNumber.trim()) && (
                                         <option value={r.semesterNumber}>{r.semesterNumber || 'Select...'}</option>
                                       )}
@@ -3990,17 +3991,17 @@ export default function AdminDashboardPage() {
                                       {state.semesters.filter((s) => s.number !== 1 && s.number !== 3).map((s) => (
                                         <option key={s.id} value={String(s.number)}>Sem {s.number}</option>
                                       ))}
-                                    </select>
+                                    </Select>
                                   </td>
                                   <td className="px-1.5 py-1.5">
-                                    <select title={ce.gender} value={r.gender} onChange={(e) => updateStagedCell(r.rowNumber, 'gender', e.target.value)} className={cellCls(ce.gender, 'w-24 bg-white')}>
+                                    <Select title={ce.gender} value={r.gender} onChange={(e) => updateStagedCell(r.rowNumber, 'gender', e.target.value)} className={cellCls(ce.gender, 'w-24 bg-white')}>
                                       {!['Male', 'Female', 'Other'].includes(r.gender) && (
                                         <option value={r.gender}>{r.gender || 'Select...'}</option>
                                       )}
                                       <option value="Male">Male</option>
                                       <option value="Female">Female</option>
                                       <option value="Other">Other</option>
-                                    </select>
+                                    </Select>
                                   </td>
                                   <td className="px-2.5 py-1.5 max-w-xs">
                                     {status?.valid ? (
@@ -4077,7 +4078,7 @@ export default function AdminDashboardPage() {
                     </div>
                   )}
                   <form onSubmit={handleEnrolOrProgressStudent} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                    <select
+                    <Select
                       value={enrolStuId}
                       onChange={(e) => {
                         const nextId = e.target.value;
@@ -4096,8 +4097,8 @@ export default function AdminDashboardPage() {
                       {state.students.map((s) => (
                         <option key={s.id} value={s.id}>{s.rollNumber} - {s.name} ({s.status})</option>
                       ))}
-                    </select>
-                    <select
+                    </Select>
+                    <Select
                       value={enrolSemId}
                       onChange={(e) => {
                         const nextSem = e.target.value;
@@ -4111,8 +4112,8 @@ export default function AdminDashboardPage() {
                       className="rounded-lg border border-slate-300 bg-white px-3 py-2"
                     >
                       {state.semesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                    </select>
-                    <select
+                    </Select>
+                    <Select
                       value={activeBatchId}
                       onChange={(e) => {
                         setEnrolBatchId(e.target.value);
@@ -4125,7 +4126,7 @@ export default function AdminDashboardPage() {
                       ) : (
                         matchingEnrolBatches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)
                       )}
-                    </select>
+                    </Select>
                     <button
                       type="submit"
                       disabled={!selectedEnrolStu || selectedEnrolStu.status !== 'Active' || matchingEnrolBatches.length === 0 || isSamePlacement}
@@ -4205,7 +4206,7 @@ export default function AdminDashboardPage() {
 
                       <div>
                         <label className="block font-semibold text-slate-700 mb-1.5">Issuance Mode</label>
-                        <div className="grid grid-cols-2 rounded-lg border border-slate-300 bg-slate-100 p-1 gap-1">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 rounded-lg border border-slate-300 bg-slate-100 p-1 gap-1">
                           <button
                             type="button"
                             onClick={() => {
@@ -4257,7 +4258,7 @@ export default function AdminDashboardPage() {
                             className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] w-44"
                           />
                         </div>
-                        <select
+                        <Select
                           value={selectedCertStu?.id ?? ''}
                           onChange={(e) => {
                             setCertStudentId(e.target.value);
@@ -4274,7 +4275,7 @@ export default function AdminDashboardPage() {
                               </option>
                             ))
                           )}
-                        </select>
+                        </Select>
                         {selectedCertStu && (
                           <div className="rounded-lg border border-slate-200 bg-slate-50/90 px-3 py-2 space-y-1 text-[11px]">
                             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -4305,7 +4306,7 @@ export default function AdminDashboardPage() {
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <label className="block font-semibold text-slate-700 mb-1">Certificate Type</label>
-                          <select
+                          <Select
                             value={certType}
                             onChange={(e) => {
                               const nextType = e.target.value as typeof certType;
@@ -4321,7 +4322,7 @@ export default function AdminDashboardPage() {
                             <option value="Transfer & Conduct">Transfer &amp; Conduct</option>
                             <option value="Merit">Academic Merit</option>
                             <option value="Official">Official / Other</option>
-                          </select>
+                          </Select>
                         </div>
                         <div>
                           <label className="block font-semibold text-slate-700 mb-1">Certificate Title</label>
@@ -4478,7 +4479,7 @@ export default function AdminDashboardPage() {
                       value={certSearch}
                       onChange={(e) => setCertSearch(e.target.value)}
                       placeholder="Search roll no, student, type, or cert #"
-                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs w-64"
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs w-full sm:w-64"
                     />
                   }
                 >
@@ -4680,42 +4681,42 @@ export default function AdminDashboardPage() {
                       </button>
                     )}
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <select
+                  <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto min-w-0">
+                    <Select
                       aria-label="Filter by department"
                       value={facDeptFilter}
                       onChange={(e) => {
                         setFacDeptFilter(e.target.value);
                         setFacPage(1);
                       }}
-                      className="h-9 max-w-[240px] rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                      className="h-9 w-full sm:w-auto sm:max-w-[240px] min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-xs"
                     >
                       <option value="">All Departments</option>
                       {state.departments.map((d) => (
                         <option key={d.id} value={d.id}>{d.code} - {d.name}</option>
                       ))}
-                    </select>
-                    <select
+                    </Select>
+                    <Select
                       aria-label="Filter by status"
                       value={facStatusFilter}
                       onChange={(e) => {
                         setFacStatusFilter(e.target.value as 'all' | 'Active' | 'Inactive');
                         setFacPage(1);
                       }}
-                      className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                      className="h-9 w-full sm:w-auto rounded-lg border border-slate-300 bg-white px-3 text-xs"
                     >
                       <option value="all">All Statuses</option>
                       <option value="Active">Active</option>
                       <option value="Inactive">Inactive</option>
-                    </select>
+                    </Select>
 
-                    <div ref={facExportMenuRef} className="relative">
+                    <div ref={facExportMenuRef} className="relative w-full sm:w-auto">
                       <button
                         type="button"
                         onClick={() => setFacExportMenuOpen((o) => !o)}
                         aria-expanded={facExportMenuOpen}
                         aria-haspopup="menu"
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        className="inline-flex h-9 min-h-[44px] sm:min-h-0 w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                       >
                         <Download className="h-3.5 w-3.5" />
                         <span>Download</span>
@@ -4724,7 +4725,7 @@ export default function AdminDashboardPage() {
                       {facExportMenuOpen && (
                         <div
                           role="menu"
-                          className="absolute right-0 z-20 mt-1.5 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
+                          className="absolute left-0 right-0 sm:left-auto sm:right-0 z-20 mt-1.5 sm:w-52 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
                         >
                           <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                             Choose Format ({filteredFaculty.length} row{filteredFaculty.length === 1 ? '' : 's'})
@@ -4833,7 +4834,7 @@ export default function AdminDashboardPage() {
                         </span>
                         <label className="inline-flex items-center gap-1.5">
                           <span>Rows per page:</span>
-                          <select
+                          <Select
                             aria-label="Faculty rows per page"
                             value={facPageSize}
                             onChange={(e) => {
@@ -4846,7 +4847,7 @@ export default function AdminDashboardPage() {
                             <option value={10}>10</option>
                             <option value={25}>25</option>
                             <option value={50}>50</option>
-                          </select>
+                          </Select>
                         </label>
                       </div>
 
@@ -5061,7 +5062,7 @@ export default function AdminDashboardPage() {
                                     <td className="px-2 py-1"><input title={ce.mobile} value={r.mobile} onChange={(e) => updateStagedFacCell(r.rowNumber, 'mobile', e.target.value)} className={cellCls(ce.mobile, 'w-32')} /></td>
                                     <td className="px-2 py-1"><input title={ce.departmentCode} value={r.departmentCode} onChange={(e) => updateStagedFacCell(r.rowNumber, 'departmentCode', e.target.value)} className={cellCls(ce.departmentCode, 'w-20 uppercase')} /></td>
                                     <td className="px-2 py-1">
-                                      <select
+                                      <Select
                                         title={ce.designation}
                                         value={ALLOWED_FACULTY_DESIGNATIONS.find((d) => d.toLowerCase() === r.designation.trim().toLowerCase()) ?? r.designation}
                                         onChange={(e) => updateStagedFacCell(r.rowNumber, 'designation', e.target.value)}
@@ -5073,7 +5074,7 @@ export default function AdminDashboardPage() {
                                         {ALLOWED_FACULTY_DESIGNATIONS.map((d) => (
                                           <option key={d} value={d}>{d}</option>
                                         ))}
-                                      </select>
+                                      </Select>
                                     </td>
                                     <td className="px-2 py-1"><input title={ce.facultyCode} value={r.facultyCode} onChange={(e) => updateStagedFacCell(r.rowNumber, 'facultyCode', e.target.value)} placeholder="Auto" className={cellCls(ce.facultyCode, 'w-24')} /></td>
                                     <td className="px-2 py-1 text-center">
@@ -5346,7 +5347,7 @@ export default function AdminDashboardPage() {
                     <label htmlFor="fac-dept" className="block text-xs font-semibold text-slate-700">
                       Department <span className="text-red-500">*</span>
                     </label>
-                    <select
+                    <Select
                       id="fac-dept"
                       value={newFacDeptId}
                       onChange={(e) => {
@@ -5373,7 +5374,7 @@ export default function AdminDashboardPage() {
                             {d.code} - {d.name}
                           </option>
                         ))}
-                    </select>
+                    </Select>
                     {facFieldErrors.departmentId && (
                       <p className="text-[11px] font-medium text-red-600">{facFieldErrors.departmentId}</p>
                     )}
@@ -5383,7 +5384,7 @@ export default function AdminDashboardPage() {
                     <label htmlFor="fac-desig" className="block text-xs font-semibold text-slate-700">
                       Designation <span className="text-red-500">*</span>
                     </label>
-                    <select
+                    <Select
                       id="fac-desig"
                       value={newFacDesig}
                       onChange={(e) => {
@@ -5406,7 +5407,7 @@ export default function AdminDashboardPage() {
                       {ALLOWED_FACULTY_DESIGNATIONS.map((d) => (
                         <option key={d} value={d} className="text-slate-900">{d}</option>
                       ))}
-                    </select>
+                    </Select>
                     {facFieldErrors.designation && (
                       <p className="text-[11px] font-medium text-red-600">{facFieldErrors.designation}</p>
                     )}
@@ -5711,13 +5712,13 @@ export default function AdminDashboardPage() {
                 description="Create manual weekly grids or auto-generated drafts, verify zero clashes, and publish to Faculty & Student dashboards."
               />
               <div className="mt-4 flex flex-wrap items-end justify-between gap-4 border-b border-slate-100 pb-4">
-                <div className="flex flex-wrap items-center gap-3">
-                  <div>
+                <div className="flex flex-wrap items-center gap-3 min-w-0 max-w-full w-full sm:w-auto">
+                  <div className="min-w-0 max-w-full w-full sm:w-auto">
                     <label className="block text-[11px] font-semibold uppercase text-slate-500 mb-1">Active Version</label>
-                    <select
+                    <Select
                       value={activeVer?.id ?? ''}
                       onChange={(e) => setTtVersionId(e.target.value)}
-                      className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium"
+                      className="w-full sm:w-auto max-w-full min-w-0 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium"
                     >
                       {versions.map((v) => {
                         const bName = state.batches.find((b) => b.id === v.batchId)?.name ?? v.batchId;
@@ -5727,7 +5728,7 @@ export default function AdminDashboardPage() {
                           </option>
                         );
                       })}
-                    </select>
+                    </Select>
                   </div>
                   {activeVer && (
                     <div className="flex items-center gap-2 pt-4">
@@ -5756,11 +5757,11 @@ export default function AdminDashboardPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <input type="date" value={ttEffectiveFrom} onChange={(e) => setTtEffectiveFrom(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1 text-xs" title="Effective From" />
                   <input type="date" value={ttEffectiveTo} onChange={(e) => setTtEffectiveTo(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1 text-xs" title="Effective To" />
-                  <select value={ttBatchId} onChange={(e) => setTtBatchId(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs">
+                  <Select value={ttBatchId} onChange={(e) => setTtBatchId(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs">
                     {state.batches.map((b) => (
                       <option key={b.id} value={b.id}>{b.name}</option>
                     ))}
-                  </select>
+                  </Select>
                   <button type="button" onClick={() => handleCreateVersion('MANUAL')} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
                     + Manual Draft
                   </button>
@@ -5789,21 +5790,21 @@ export default function AdminDashboardPage() {
                 <form onSubmit={handleAddManualSlot} className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-6 text-xs">
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Day</label>
-                    <select value={ttDay} onChange={(e) => setTtDay(e.target.value as ClassTimetableEntry['dayOfWeek'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <Select value={ttDay} onChange={(e) => setTtDay(e.target.value as ClassTimetableEntry['dayOfWeek'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       {days.map((d) => <option key={d} value={d}>{d}</option>)}
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Subject</label>
-                    <select value={ttSubId} onChange={(e) => setTtSubId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <Select value={ttSubId} onChange={(e) => setTtSubId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       {state.subjects.map((s) => <option key={s.id} value={s.id}>{s.code} - {s.name}</option>)}
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Faculty</label>
-                    <select value={ttFacId} onChange={(e) => setTtFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <Select value={ttFacId} onChange={(e) => setTtFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       {state.faculty.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Room / Lab</label>
@@ -5811,12 +5812,12 @@ export default function AdminDashboardPage() {
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Class Type</label>
-                    <select value={ttClassType} onChange={(e) => setTtClassType(e.target.value as ClassTimetableEntry['classType'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <Select value={ttClassType} onChange={(e) => setTtClassType(e.target.value as ClassTimetableEntry['classType'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       <option value="THEORY">Theory</option>
                       <option value="LAB">Lab (Consecutive)</option>
                       <option value="PRACTICAL">Practical (Consecutive)</option>
                       <option value="TUTORIAL">Tutorial</option>
-                    </select>
+                    </Select>
                   </div>
                   <div className="flex flex-col justify-end">
                     <button type="submit" disabled={activeVer.status === 'Published'} className="w-full rounded-lg bg-[#0061F2] px-3 py-2 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
@@ -5935,16 +5936,16 @@ export default function AdminDashboardPage() {
                     setToast(err instanceof Error ? err.message : 'Failed to create bell period.');
                   }
                 }}
-                className="mt-3 grid grid-cols-2 sm:grid-cols-6 gap-2 text-xs"
+                className="mt-3 grid grid-cols-1 sm:grid-cols-6 gap-2 text-xs"
               >
                 <input type="number" min={1} max={15} value={newPeriodNo} onChange={(e) => setNewPeriodNo(Number(e.target.value))} placeholder="Period #" className="rounded-lg border border-slate-300 px-3 py-1.5" />
                 <input value={newPeriodName} onChange={(e) => setNewPeriodName(e.target.value)} placeholder="Label (e.g. Period 1)" className="rounded-lg border border-slate-300 px-3 py-1.5" />
                 <input type="time" value={newPeriodStart} onChange={(e) => setNewPeriodStart(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5" />
                 <input type="time" value={newPeriodEnd} onChange={(e) => setNewPeriodEnd(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5" />
-                <select value={newPeriodType} onChange={(e) => setNewPeriodType(e.target.value as 'CLASS' | 'BREAK')} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
+                <Select value={newPeriodType} onChange={(e) => setNewPeriodType(e.target.value as 'CLASS' | 'BREAK')} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
                   <option value="CLASS">CLASS</option>
                   <option value="BREAK">BREAK</option>
-                </select>
+                </Select>
                 <button type="submit" className="rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC]">+ Add Period</button>
               </form>
             </Card>
@@ -6079,15 +6080,15 @@ export default function AdminDashboardPage() {
           <SectionHeader title="Faculty Allocation" description="Assign faculty to subjects, classes, and batches with duplicate conflict checking." />
           <Card title="Assign Faculty to Subject & Batch" topAccent="blue">
             <form onSubmit={handleAllocateFaculty} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-              <select value={allocFacId} onChange={(e) => setAllocFacId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+              <Select value={allocFacId} onChange={(e) => setAllocFacId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
                 {state.faculty.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-              </select>
-              <select value={allocSubId} onChange={(e) => setAllocSubId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+              </Select>
+              <Select value={allocSubId} onChange={(e) => setAllocSubId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
                 {state.subjects.map((s) => <option key={s.id} value={s.id}>{s.code} - {s.name}</option>)}
-              </select>
-              <select value={allocBatchId} onChange={(e) => setAllocBatchId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+              </Select>
+              <Select value={allocBatchId} onChange={(e) => setAllocBatchId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
                 {state.batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-              </select>
+              </Select>
               <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">Save Allocation</button>
             </form>
           </Card>
@@ -6137,14 +6138,14 @@ export default function AdminDashboardPage() {
             description="Filter by batch or subject, download institutional reports, lock sessions, and review escalated corrections."
             actions={
               <div className="flex flex-wrap items-center gap-2">
-                <select value={attBatchFilter} onChange={(e) => setAttBatchFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                <Select value={attBatchFilter} onChange={(e) => setAttBatchFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
                   <option value="all">All Batches</option>
                   {state.batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                </select>
-                <select value={attSubFilter} onChange={(e) => setAttSubFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                </Select>
+                <Select value={attSubFilter} onChange={(e) => setAttSubFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
                   <option value="all">All Subjects</option>
                   {state.subjects.map((s) => <option key={s.id} value={s.id}>{s.code} - {s.name}</option>)}
-                </select>
+                </Select>
                 <button
                   type="button"
                   onClick={() =>
@@ -6375,7 +6376,7 @@ export default function AdminDashboardPage() {
                           value={reqRemarks[r.id] ?? ''}
                           onChange={(e) => setReqRemarks((p) => ({ ...p, [r.id]: e.target.value }))}
                           placeholder="Review remarks..."
-                          className="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                          className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] min-w-0 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
                         />
                         <button type="button" onClick={() => handleReviewStudentRequest(r.id, 'Approved')} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700">Approve</button>
                         <button type="button" onClick={() => handleReviewStudentRequest(r.id, 'Rejected')} className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700">Reject</button>
@@ -6414,16 +6415,16 @@ export default function AdminDashboardPage() {
             >
               <input required value={docReqTitle} onChange={(e) => setDocReqTitle(e.target.value)} placeholder="Request Title (e.g. Scholarship Verification)" className="rounded-lg border border-slate-300 px-3 py-1.5" />
               <input required value={docReqDesc} onChange={(e) => setDocReqDesc(e.target.value)} placeholder="Description / instructions" className="rounded-lg border border-slate-300 px-3 py-1.5" />
-              <select value={docReqCat} onChange={(e) => setDocReqCat(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
+              <Select value={docReqCat} onChange={(e) => setDocReqCat(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
                 <option value="Identity">Identity</option>
                 <option value="Academic">Academic</option>
                 <option value="Scholarship">Scholarship</option>
                 <option value="Medical">Medical</option>
-              </select>
-              <select value={docReqBatchId} onChange={(e) => setDocReqBatchId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
+              </Select>
+              <Select value={docReqBatchId} onChange={(e) => setDocReqBatchId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
                 <option value="">All Batches</option>
                 {state.batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-              </select>
+              </Select>
               <div className="flex gap-2">
                 <input type="date" value={docReqDeadline} onChange={(e) => setDocReqDeadline(e.target.value)} className="flex-1 rounded-lg border border-slate-300 px-2 py-1.5" />
                 <button type="submit" className="rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC]">Publish</button>
@@ -6593,7 +6594,7 @@ export default function AdminDashboardPage() {
                 }}
                 className="space-y-2 text-xs"
               >
-                <select
+                <Select
                   value={adjustFeeId}
                   onChange={(e) => {
                     const f = state.studentFeeRecords.find((x) => x.id === e.target.value);
@@ -6607,7 +6608,7 @@ export default function AdminDashboardPage() {
                     const st = state.students.find((s) => s.id === f.studentId);
                     return <option key={f.id} value={f.id}>{st?.rollNumber} - {f.feeName} (Due: {formatCurrency(f.outstandingAmount)})</option>;
                   })}
-                </select>
+                </Select>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input type="number" min={0} value={adjustFeeAmt} onChange={(e) => setAdjustFeeAmt(Number(e.target.value))} placeholder="Revised Assigned Amount (₹)" className="rounded-lg border border-slate-300 px-3 py-2" />
                   <input required value={adjustFeeReason} onChange={(e) => setAdjustFeeReason(e.target.value)} placeholder="Mandatory concession / adjustment reason" className="rounded-lg border border-slate-300 px-3 py-2" />
@@ -6839,7 +6840,7 @@ export default function AdminDashboardPage() {
               <input required value={newUserName} onChange={(e) => setNewUserName(e.target.value)} placeholder="Full Name" className="rounded-lg border border-slate-300 px-3 py-2" />
               <input required type="email" value={newUserEmail} onChange={(e) => setNewUserEmail(e.target.value)} placeholder="Email" className="rounded-lg border border-slate-300 px-3 py-2" />
               <input required minLength={6} type="password" value={newUserPassword} onChange={(e) => setNewUserPassword(e.target.value)} placeholder="Initial Password (min 6)" className="rounded-lg border border-slate-300 px-3 py-2" />
-              <select value={newUserRole} onChange={(e) => setNewUserRole(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+              <Select value={newUserRole} onChange={(e) => setNewUserRole(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                 <option value="STUDENT">STUDENT</option>
                 <option value="FACULTY">FACULTY</option>
                 <option value="EXAMINATION">EXAMINATION</option>
@@ -6847,7 +6848,7 @@ export default function AdminDashboardPage() {
                 {(currentUser?.permissions?.includes('user.manage') || currentUser?.role === 'admin') && (
                   <option value="SUPER_ADMIN">SUPER_ADMIN</option>
                 )}
-              </select>
+              </Select>
               {newUserRole === 'STUDENT' && (
                 <input
                   required
@@ -6869,14 +6870,14 @@ export default function AdminDashboardPage() {
             topAccent="blue"
             action={
               <div className="flex flex-wrap gap-2">
-                <select value={userRoleFilter} onChange={(e) => setUserRoleFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                <Select value={userRoleFilter} onChange={(e) => setUserRoleFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
                   <option value="ALL">All Roles</option>
                   <option value="STUDENT">STUDENT</option>
                   <option value="FACULTY">FACULTY</option>
                   <option value="EXAMINATION">EXAMINATION</option>
                   <option value="ACCOUNTS">ACCOUNTS</option>
                   <option value="SUPER_ADMIN">SUPER_ADMIN</option>
-                </select>
+                </Select>
                 <input value={userSearch} onChange={(e) => setUserSearch(e.target.value)} placeholder="Search user name/email..." className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs" />
               </div>
             }
@@ -6909,13 +6910,13 @@ export default function AdminDashboardPage() {
                         <td className="px-4 py-2.5 font-mono">{u.email}</td>
                         <td className="px-4 py-2.5 uppercase font-semibold text-[#0052CC]">
                           {isEditing ? (
-                            <select value={editUserRole} onChange={(e) => setEditUserRole(e.target.value)} className="rounded border border-slate-300 bg-white px-2 py-1 text-xs">
+                            <Select value={editUserRole} onChange={(e) => setEditUserRole(e.target.value)} className="rounded border border-slate-300 bg-white px-2 py-1 text-xs">
                               <option value="STUDENT">STUDENT</option>
                               <option value="FACULTY">FACULTY</option>
                               <option value="EXAMINATION">EXAMINATION</option>
                               <option value="ACCOUNTS">ACCOUNTS</option>
                               <option value="SUPER_ADMIN">SUPER_ADMIN</option>
-                            </select>
+                            </Select>
                           ) : (
                             backendRole
                           )}
@@ -7057,7 +7058,7 @@ export default function AdminDashboardPage() {
                   <label className="block font-semibold text-slate-600 mb-1">Institution Name</label>
                   <input value={instName} onChange={(e) => setInstName(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                 </div>
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Min Attendance %</label>
                     <input type="number" value={minAtt} onChange={(e) => setMinAtt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
@@ -7071,28 +7072,28 @@ export default function AdminDashboardPage() {
                     <input type="number" min={1} max={720} value={editWinHours} onChange={(e) => setEditWinHours(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                   </div>
                 </div>
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Rounding Method</label>
-                    <select value={rounding} onChange={(e) => setRounding(e.target.value as InstitutionSettings['roundingMethod'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <Select value={rounding} onChange={(e) => setRounding(e.target.value as InstitutionSettings['roundingMethod'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       <option value="Round Nearest">Round Nearest</option>
                       <option value="Floor">Floor</option>
                       <option value="Ceil">Ceil</option>
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Overall Calculation</label>
-                    <select value={overallCalc} onChange={(e) => setOverallCalc(e.target.value as 'WEIGHTED' | 'SIMPLE_AVERAGE')} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <Select value={overallCalc} onChange={(e) => setOverallCalc(e.target.value as 'WEIGHTED' | 'SIMPLE_AVERAGE')} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       <option value="WEIGHTED">Weighted (Recommended)</option>
                       <option value="SIMPLE_AVERAGE">Simple Subject Average</option>
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Lab / Practical Counting</label>
-                    <select value={practicalMode} onChange={(e) => setPracticalMode(e.target.value as 'PERIOD_WISE' | 'SESSION_WISE')} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <Select value={practicalMode} onChange={(e) => setPracticalMode(e.target.value as 'PERIOD_WISE' | 'SESSION_WISE')} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       <option value="PERIOD_WISE">Period-Wise Weight</option>
                       <option value="SESSION_WISE">1 Count Per Session</option>
-                    </select>
+                    </Select>
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
@@ -7100,7 +7101,7 @@ export default function AdminDashboardPage() {
                     <input type="checkbox" checked={autoLockOn} onChange={(e) => setAutoLockOn(e.target.checked)} />
                     Enable Auto-Lock After Deadline
                   </label>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-slate-600">Deadline (hrs):</span>
                     <input type="number" min={1} max={720} value={autoLockHrs} onChange={(e) => setAutoLockHrs(Number(e.target.value))} className="w-20 rounded border border-slate-300 px-2 py-1" />
                   </div>
@@ -7109,7 +7110,7 @@ export default function AdminDashboardPage() {
                   <p className="font-semibold text-slate-700">Attendance Status Counting Policy</p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {statusConfigs.map((cfg) => (
-                      <label key={cfg.code} className="flex items-center justify-between rounded border border-slate-100 bg-slate-50 px-2.5 py-1.5">
+                      <label key={cfg.code} className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-100 bg-slate-50 px-2.5 py-1.5">
                         <span className="font-medium text-slate-700">{cfg.label}</span>
                         <span className="inline-flex items-center gap-2">
                           <input
@@ -7132,7 +7133,7 @@ export default function AdminDashboardPage() {
                 </div>
                 <div className="rounded-lg border border-slate-200 p-3 space-y-2">
                   <p className="font-semibold text-slate-700">Examination Fees &amp; Grade Bands (PRD §8)</p>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div>
                       <label className="block font-semibold text-slate-600 mb-1">Exam Fee (₹)</label>
                       <input type="number" min={0} value={examFeeAmt} onChange={(e) => setExamFeeAmt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
@@ -7225,12 +7226,12 @@ export default function AdminDashboardPage() {
               }
             >
               <div className="mb-3 flex flex-wrap gap-2 text-xs">
-                <select value={auditModuleFilter} onChange={(e) => setAuditModuleFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
+                <Select value={auditModuleFilter} onChange={(e) => setAuditModuleFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
                   <option value="ALL">All Modules</option>
                   {Array.from(new Set(backendAuditLogs.map((a) => a.module))).map((m) => (
                     <option key={m} value={m}>{m}</option>
                   ))}
-                </select>
+                </Select>
                 <input value={auditSearch} onChange={(e) => setAuditSearch(e.target.value)} placeholder="Filter action, actor, or details..." className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5" />
               </div>
               <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 text-xs">
@@ -7270,7 +7271,7 @@ export default function AdminDashboardPage() {
           const docs = state.documentSubmissions.filter((d) => d.studentId === stu.id);
           return (
             <div className="space-y-4 text-xs">
-              <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-3 border border-slate-200">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-lg bg-slate-50 p-3 border border-slate-200">
                 <div><span className="text-slate-500">Name:</span> <strong>{stu.name}</strong></div>
                 <div><span className="text-slate-500">Roll No:</span> <strong className="font-mono">{stu.rollNumber}</strong></div>
                 <div><span className="text-slate-500">Email:</span> <strong>{stu.institutionalEmail}</strong></div>
@@ -7345,15 +7346,15 @@ export default function AdminDashboardPage() {
                   <input type="email" value={editStuEmail} onChange={(e) => { setEditStuEmail(e.target.value); setEditStuError(null); }} placeholder="Institutional Email" className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
                   <input value={editStuMobile} onChange={(e) => { setEditStuMobile(e.target.value); setEditStuError(null); }} placeholder="Mobile" className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
                   <input value={editStuGuardian} onChange={(e) => { setEditStuGuardian(e.target.value); setEditStuError(null); }} placeholder="Guardian Name" className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
-                  <select value={editStuBranchId} onChange={(e) => setEditStuBranchId(e.target.value)} className="rounded border border-slate-300 bg-white px-2.5 py-1.5">
+                  <Select value={editStuBranchId} onChange={(e) => setEditStuBranchId(e.target.value)} className="rounded border border-slate-300 bg-white px-2.5 py-1.5">
                     {state.branches.map((b) => <option key={b.id} value={b.id}>{b.code} - {b.name}</option>)}
-                  </select>
-                  <select value={editStuSemId} onChange={(e) => setEditStuSemId(e.target.value)} className="rounded border border-slate-300 bg-white px-2.5 py-1.5">
+                  </Select>
+                  <Select value={editStuSemId} onChange={(e) => setEditStuSemId(e.target.value)} className="rounded border border-slate-300 bg-white px-2.5 py-1.5">
                     {state.semesters.map((sm) => <option key={sm.id} value={sm.id}>{sm.label}</option>)}
-                  </select>
-                  <select value={editStuBatchId} onChange={(e) => setEditStuBatchId(e.target.value)} className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5">
+                  </Select>
+                  <Select value={editStuBatchId} onChange={(e) => setEditStuBatchId(e.target.value)} className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5">
                     {state.batches.map((bt) => <option key={bt.id} value={bt.id}>{bt.name}</option>)}
-                  </select>
+                  </Select>
                   <button type="submit" disabled={stuModalSubmitting} className="rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
                     {stuModalSubmitting ? 'Saving...' : 'Save Modifications'}
                   </button>
@@ -7363,7 +7364,7 @@ export default function AdminDashboardPage() {
               <form noValidate onSubmit={handleTransitionStudentLifecycle} className="space-y-2 rounded-lg border border-amber-200 bg-amber-50/50 p-3">
                 <p className="font-semibold text-slate-800">Lifecycle Status Transition (Preserves Academic History)</p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <select
+                  <Select
                     value={lifecycleNextStatus}
                     onChange={(e) => {
                       setLifecycleNextStatus(e.target.value as StudentLifecycleStatus);
@@ -7377,7 +7378,7 @@ export default function AdminDashboardPage() {
                     <option value="Discontinued">Discontinued</option>
                     <option value="Transferred">Transferred</option>
                     <option value="Suspended">Suspended</option>
-                  </select>
+                  </Select>
                   <input
                     value={lifecycleReason}
                     onChange={(e) => {

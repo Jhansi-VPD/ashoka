@@ -1,10 +1,15 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { CmsProvider } from '@/context/CmsContext';
 
 export const metadata: Metadata = {
   title: 'Ashoka CMS — College Management System',
   description: 'Integrated Academic, Examination, Accounts, Faculty, and Student Portal',
+};
+
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

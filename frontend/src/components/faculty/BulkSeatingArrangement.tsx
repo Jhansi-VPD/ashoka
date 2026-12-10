@@ -161,6 +161,7 @@ export function BulkSeatingArrangement({ onToast }: { onToast: (msg: string) => 
             <strong className="font-medium text-slate-600 text-xs mb-1">Select Slots</strong>
             <select
               multiple
+              className="w-full rounded-lg border border-slate-300 bg-white p-2 text-xs"
               style={{ height: '200px' }}
             >
               {config.timetableSlots.map((s: any) => (
@@ -172,7 +173,7 @@ export function BulkSeatingArrangement({ onToast }: { onToast: (msg: string) => 
           </div>
 
           {/* Action Buttons */}
-          <div className="mt-6">
+          <div className="mt-6 flex flex-wrap gap-2">
             <button
               onClick={() => navigate()}
               className="inline-flex items-center gap-1 px-3 py-1 rounded border border-slate-300 text-sm hover:bg-slate-50"
@@ -255,7 +256,7 @@ export function BulkSeatingArrangement({ onToast }: { onToast: (msg: string) => 
 
           {/* Action Buttons */}
           {preview.plan && preview.plan.status === 'GENERATED' && (
-            <div className="mt-6">
+            <div className="mt-6 flex flex-wrap gap-2">
               <button
                 onClick={() => navigate()}
                 className="inline-flex items-center gap-1 px-3 py-1 rounded border border-slate-300 text-sm hover:bg-slate-50"

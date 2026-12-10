@@ -241,8 +241,10 @@ export function PublishedScheduleAndCalendarPanel({
                         <tr key={s.id}>
                           <td className="px-3 py-2 font-mono font-semibold text-slate-900">{s.examinationDate}</td>
                           <td className="px-3 py-2 font-semibold">{s.subject?.code} — {s.subject?.name}</td>
-                          <td className="px-3 py-2 inline-flex items-center gap-1 whitespace-nowrap">
-                            <Clock className="h-3 w-3 text-slate-400" /> {s.startTime} – {s.endTime}
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="h-3 w-3 text-slate-400" /> {s.startTime} – {s.endTime}
+                            </span>
                           </td>
                           <td className="px-3 py-2 font-mono">{s.reportingTime}</td>
                           <td className="px-3 py-2">{s.sessionName}</td>
@@ -272,10 +274,10 @@ export function PublishedScheduleAndCalendarPanel({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
             {calendarEvents.map((ev) => (
               <div key={ev.id} className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
-                <div className="flex items-start justify-between gap-2">
-                  <span className="font-semibold text-slate-900 flex items-center gap-1.5">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <span className="min-w-0 font-semibold text-slate-900 flex items-center gap-1.5">
                     <CalendarIcon className="h-3.5 w-3.5 text-[#0061F2] shrink-0" />
-                    {ev.title}
+                    <span className="break-words">{ev.title}</span>
                   </span>
                   <Badge tone={ev.eventType === 'HOLIDAY' ? 'red' : 'blue'}>{ev.eventType.replace(/_/g, ' ')}</Badge>
                 </div>
@@ -300,7 +302,7 @@ export function PublishedScheduleAndCalendarPanel({
                 <p className="font-bold text-slate-700 mb-2">Previous Published (v{compareExam.previousVersion.versionNumber})</p>
                 <div className="space-y-1.5">
                   {compareExam.previousVersion.sessions.map((s) => (
-                    <div key={s.id} className="flex justify-between border-b border-slate-200 pb-1">
+                    <div key={s.id} className="flex flex-wrap justify-between gap-1 border-b border-slate-200 pb-1">
                       <span>{s.subject?.code}</span>
                       <span className="font-mono">{s.examinationDate} · {s.startTime}–{s.endTime}</span>
                     </div>
@@ -311,7 +313,7 @@ export function PublishedScheduleAndCalendarPanel({
                 <p className="font-bold text-emerald-900 mb-2">Current Official (v{compareExam.versionNumber})</p>
                 <div className="space-y-1.5">
                   {compareExam.sessions.map((s) => (
-                    <div key={s.id} className="flex justify-between border-b border-emerald-200 pb-1">
+                    <div key={s.id} className="flex flex-wrap justify-between gap-1 border-b border-emerald-200 pb-1">
                       <span>{s.subject?.code}</span>
                       <span className="font-mono">{s.examinationDate} · {s.startTime}–{s.endTime}</span>
                     </div>

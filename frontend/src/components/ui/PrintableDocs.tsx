@@ -28,12 +28,12 @@ export function HallTicketView({
         <button
           type="button"
           onClick={() => window.print()}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
+          className="inline-flex min-h-[44px] sm:min-h-0 items-center gap-1.5 rounded-lg bg-[#0061F2] px-4 py-2 sm:px-3 sm:py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
         >
           <Printer className="h-3.5 w-3.5" /> Print Hall Ticket
         </button>
       </div>
-      <div className="rounded-xl border-2 border-slate-800 p-5 space-y-4 bg-white">
+      <div className="rounded-xl border-2 border-slate-800 p-4 sm:p-5 space-y-4 bg-white">
         <div className="border-b border-slate-300 pb-3 text-center">
           <p className="text-base font-bold uppercase tracking-wide text-slate-900">
             {state.settings.institutionName}
@@ -44,7 +44,7 @@ export function HallTicketView({
           <p className="text-xs text-slate-600 mt-0.5">{exam.name}</p>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-3 text-xs">
           <div><span className="text-slate-500">Hall Ticket No:</span> <strong className="font-mono">{ticket.ticketNumber}</strong> <span className="text-[10px] text-slate-500">(v{ticket.version ?? 1})</span></div>
           <div><span className="text-slate-500">Roll Number:</span> <strong className="font-mono">{student.rollNumber}</strong></div>
           <div><span className="text-slate-500">Student Name:</span> <strong>{student.name}</strong></div>
@@ -89,7 +89,7 @@ export function HallTicketView({
           </table>
         </div>
 
-        <div className="flex items-center justify-between pt-4 text-[11px] text-slate-500 border-t border-slate-200">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-4 text-xs text-slate-500 border-t border-slate-200">
           <span>Issued: {ticket.generatedAt}</span>
           <span>Controller of Examinations (Verified Digital Copy)</span>
         </div>
@@ -137,12 +137,12 @@ export function MarksMemoView({
         <button
           type="button"
           onClick={() => window.print()}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
+          className="inline-flex min-h-[44px] sm:min-h-0 items-center gap-1.5 rounded-lg bg-[#0061F2] px-4 py-2 sm:px-3 sm:py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
         >
           <Printer className="h-3.5 w-3.5" /> Print Marks Memo
         </button>
       </div>
-      <div className="rounded-xl border-2 border-slate-800 p-5 space-y-4 bg-white">
+      <div className="rounded-xl border-2 border-slate-800 p-4 sm:p-5 space-y-4 bg-white">
         <div className="border-b border-slate-300 pb-3 text-center">
           <p className="text-base font-bold uppercase tracking-wide text-slate-900">
             {state.settings.institutionName}
@@ -151,7 +151,7 @@ export function MarksMemoView({
           <p className="text-xs text-slate-600 mt-0.5">{exam.name}</p>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-3 text-xs">
           <div><span className="text-slate-500">Student Name:</span> <strong>{student.name}</strong></div>
           <div><span className="text-slate-500">Roll Number:</span> <strong className="font-mono">{student.rollNumber}</strong></div>
           <div><span className="text-slate-500">Program / Branch:</span> <strong>{course} — {branch}</strong></div>
@@ -224,7 +224,7 @@ export function MarksMemoView({
           </table>
         </div>
 
-        <div className="flex items-center justify-between pt-3 text-[11px] text-slate-500 border-t border-slate-200">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 text-xs text-slate-500 border-t border-slate-200">
           <span>Published Date: {exam.examEnd} · Memo v{memoVersion}</span>
           <span>Examination Branch — Official Digital Memo</span>
         </div>
@@ -252,12 +252,12 @@ export function ReceiptView({
         <button
           type="button"
           onClick={() => window.print()}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
+          className="inline-flex min-h-[44px] sm:min-h-0 items-center gap-1.5 rounded-lg bg-[#0061F2] px-4 py-2 sm:px-3 sm:py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
         >
           <Printer className="h-3.5 w-3.5" /> Print Receipt
         </button>
       </div>
-      <div className="rounded-xl border-2 border-slate-800 p-5 space-y-4 bg-white">
+      <div className="rounded-xl border-2 border-slate-800 p-4 sm:p-5 space-y-4 bg-white">
         <div className="border-b border-slate-300 pb-3 text-center">
           <p className="text-base font-bold uppercase tracking-wide text-slate-900">
             {state.settings.institutionName}
@@ -265,7 +265,7 @@ export function ReceiptView({
           <p className="text-xs font-semibold text-emerald-700 mt-0.5">OFFICIAL FEE PAYMENT RECEIPT</p>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-3 text-xs">
           <div><span className="text-slate-500">Receipt No:</span> <strong className="font-mono">{receipt.receiptNumber}</strong></div>
           <div><span className="text-slate-500">Issued Date:</span> <strong>{receipt.issuedAt}</strong></div>
           <div><span className="text-slate-500">Student Name:</span> <strong>{student.name}</strong></div>
@@ -274,12 +274,12 @@ export function ReceiptView({
           <div><span className="text-slate-500">Gateway Ref:</span> <strong className="font-mono">{tx?.gatewayTxId ?? 'VERIFIED'}</strong></div>
         </div>
 
-        <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 flex items-center justify-between text-sm">
-          <div>
+        <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 flex flex-wrap items-center justify-between gap-3 text-sm">
+          <div className="min-w-0">
             <p className="font-semibold text-slate-900">{receipt.feeName}</p>
             <p className="text-xs text-slate-500">Category: {receipt.category}</p>
           </div>
-          <div className="text-right">
+          <div className="text-right shrink-0">
             <p className="text-lg font-bold text-emerald-700">{formatCurrency(receipt.amount)}</p>
             <p className="text-[11px] font-medium text-emerald-600 uppercase">Paid & Verified</p>
           </div>

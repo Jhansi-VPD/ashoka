@@ -39,6 +39,7 @@ import {
   TableWrap,
   Toast,
   WelcomeBanner,
+  Select,
 } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import {
@@ -796,7 +797,7 @@ export default function StudentDashboardPage() {
     <DashboardShell role="student" navItems={navItems} activeTab={tab} onSelectTab={setTab}>
       <Toast message={toast} onClear={() => setToast(null)} />
       {loadError && (
-        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800">
           <span>{loadError}</span>
           <button type="button" onClick={() => void loadAllStudentData()} className="inline-flex items-center gap-1 font-semibold underline">
             <RefreshCw className="h-3.5 w-3.5" /> Retry
@@ -1001,15 +1002,15 @@ export default function StudentDashboardPage() {
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
             <Card title="Linked Institutional Record (Read-Only)" topAccent="blue" className="lg:col-span-1">
               <dl className="space-y-2.5 text-xs">
-                <div className="flex items-center justify-between rounded-lg border border-blue-100 bg-blue-50/70 px-3 py-2">
-                  <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-100 bg-blue-50/70 px-3 py-2">
+                  <div className="min-w-0">
                     <dt className="text-[10px] font-bold uppercase tracking-wide text-[#0052CC]">Linked Account</dt>
-                    <dd className="font-mono font-semibold text-slate-900 mt-0.5">{profile.institutionalEmail}</dd>
+                    <dd className="font-mono font-semibold text-slate-900 mt-0.5 break-all">{profile.institutionalEmail}</dd>
                   </div>
                   <Badge tone="green">Verified UUID</Badge>
                 </div>
                 <div><dt className="text-slate-500">Full Name</dt><dd className="font-semibold text-slate-900 mt-0.5">{profile.name}</dd></div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div><dt className="text-slate-500">Roll Number</dt><dd className="font-mono font-semibold text-slate-900 mt-0.5">{profile.rollNumber}</dd></div>
                   <div><dt className="text-slate-500">Reg. No.</dt><dd className="font-mono font-semibold text-slate-900 mt-0.5">{profile.registrationNumber}</dd></div>
                 </div>
@@ -1018,7 +1019,7 @@ export default function StudentDashboardPage() {
                   <dd className="mt-0.5 font-mono font-semibold text-slate-900">{profile.aadhaarMasked || 'Protected'}</dd>
                 </div>
                 <div><dt className="text-slate-500">Course &amp; Branch</dt><dd className="font-medium text-slate-900 mt-0.5">{profile.course?.name} — {profile.branch?.name}</dd></div>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <div><dt className="text-slate-500">Year</dt><dd className="font-medium text-slate-900 mt-0.5">{profile.academicYear?.label}</dd></div>
                   <div><dt className="text-slate-500">Semester</dt><dd className="font-medium text-slate-900 mt-0.5">{profile.semester?.label}</dd></div>
                   <div><dt className="text-slate-500">Batch</dt><dd className="font-medium text-slate-900 mt-0.5">{profile.batch?.name}</dd></div>
@@ -1162,8 +1163,8 @@ export default function StudentDashboardPage() {
                     const activePick = selectedOptByGroup[grp.id] ?? mySels.map((s) => s.electiveOptionId);
                     return (
                       <div key={grp.id} className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-3">
-                        <div className="flex items-start justify-between">
-                          <div>
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0">
                             <p className="font-bold text-slate-900">{grp.name}</p>
                             <p className="text-[11px] text-slate-500">Pick {grp.minSelections}–{grp.maxSelections}</p>
                           </div>
@@ -1174,7 +1175,7 @@ export default function StudentDashboardPage() {
                             const checked = activePick.includes(opt.id);
                             const count = opt.selections.filter((s) => s.status !== 'CHANGED').length;
                             return (
-                              <label key={opt.id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 cursor-pointer">
+                              <label key={opt.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 cursor-pointer">
                                 <span className="flex items-center gap-2">
                                   <input
                                     type="checkbox"
@@ -1219,13 +1220,13 @@ export default function StudentDashboardPage() {
                   <div className="space-y-3 text-xs">
                     <p className="font-bold text-slate-900">{sem8.majorProject.title}</p>
                     <p className="text-slate-600">{sem8.majorProject.description}</p>
-                    <div className="flex gap-2">
-                      <select value={projSubType} onChange={(e) => setProjSubType(e.target.value as typeof projSubType)} className="rounded border border-slate-300 px-2 py-1.5">
+                    <div className="flex flex-wrap gap-2">
+                      <Select aria-label="Deliverable type" value={projSubType} onChange={(e) => setProjSubType(e.target.value as typeof projSubType)} className="w-full sm:w-auto rounded border border-slate-300 px-2 py-1.5">
                         <option value="PROGRESS">Progress Update</option>
                         <option value="DELIVERABLE">Deliverable</option>
                         <option value="FINAL_REPORT">Final Project Report</option>
-                      </select>
-                      <input value={projFileName} onChange={(e) => setProjFileName(e.target.value)} placeholder="deliverable.pdf" className="flex-1 rounded border border-slate-300 px-2.5 py-1.5" />
+                      </Select>
+                      <input aria-label="Deliverable filename" value={projFileName} onChange={(e) => setProjFileName(e.target.value)} placeholder="deliverable.pdf" className="min-w-0 flex-1 rounded border border-slate-300 px-2.5 py-1.5" />
                       <button
                         type="button"
                         onClick={async () => {
@@ -1259,9 +1260,9 @@ export default function StudentDashboardPage() {
                     }}
                     className="space-y-2 text-xs"
                   >
-                    <input value={projTitle} onChange={(e) => setProjTitle(e.target.value)} placeholder="Project Title" className="w-full rounded border border-slate-300 px-3 py-2" required />
-                    <input value={projDomain} onChange={(e) => setProjDomain(e.target.value)} placeholder="Domain" className="w-full rounded border border-slate-300 px-3 py-2" />
-                    <textarea rows={2} value={projDesc} onChange={(e) => setProjDesc(e.target.value)} placeholder="Synopsis" className="w-full rounded border border-slate-300 px-3 py-2" required />
+                    <input aria-label="Project Title" value={projTitle} onChange={(e) => setProjTitle(e.target.value)} placeholder="Project Title" className="w-full rounded border border-slate-300 px-3 py-2" required />
+                    <input aria-label="Project Domain" value={projDomain} onChange={(e) => setProjDomain(e.target.value)} placeholder="Domain" className="w-full rounded border border-slate-300 px-3 py-2" />
+                    <textarea aria-label="Project Synopsis" rows={2} value={projDesc} onChange={(e) => setProjDesc(e.target.value)} placeholder="Synopsis" className="w-full rounded border border-slate-300 px-3 py-2" required />
                     <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white">Submit Proposal</button>
                   </form>
                 )}
@@ -1271,14 +1272,14 @@ export default function StudentDashboardPage() {
                 {sem8?.internship ? (
                   <div className="space-y-3 text-xs">
                     <p className="font-bold text-slate-900">{sem8.internship.organizationName} — {sem8.internship.roleTitle}</p>
-                    <div className="flex gap-2">
-                      <select value={internDocType} onChange={(e) => setInternDocType(e.target.value as typeof internDocType)} className="rounded border border-slate-300 px-2 py-1.5">
+                    <div className="flex flex-wrap gap-2">
+                      <Select aria-label="Internship document type" value={internDocType} onChange={(e) => setInternDocType(e.target.value as typeof internDocType)} className="w-full sm:w-auto rounded border border-slate-300 px-2 py-1.5">
                         <option value="OFFER_LETTER">Offer Letter</option>
                         <option value="PROGRESS_LOG">Progress Log</option>
                         <option value="COMPLETION_CERTIFICATE">Completion Certificate</option>
                         <option value="FINAL_REPORT">Internship Report</option>
-                      </select>
-                      <input value={internFileName} onChange={(e) => setInternFileName(e.target.value)} placeholder="internship_doc.pdf" className="flex-1 rounded border border-slate-300 px-2.5 py-1.5" />
+                      </Select>
+                      <input aria-label="Internship document filename" value={internFileName} onChange={(e) => setInternFileName(e.target.value)} placeholder="internship_doc.pdf" className="min-w-0 flex-1 rounded border border-slate-300 px-2.5 py-1.5" />
                       <button
                         type="button"
                         onClick={async () => {
@@ -1319,17 +1320,17 @@ export default function StudentDashboardPage() {
                         setToast(err instanceof Error ? err.message : 'Unable to submit internship');
                       }
                     }}
-                    className="grid grid-cols-2 gap-2 text-xs"
+                    className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs"
                   >
-                    <input value={internOrg} onChange={(e) => setInternOrg(e.target.value)} placeholder="Organization" className="rounded border border-slate-300 px-2.5 py-1.5" required />
-                    <input value={internRole} onChange={(e) => setInternRole(e.target.value)} placeholder="Role" className="rounded border border-slate-300 px-2.5 py-1.5" required />
-                    <input value={internLoc} onChange={(e) => setInternLoc(e.target.value)} placeholder="Location" className="rounded border border-slate-300 px-2.5 py-1.5" />
-                    <input type="number" min={1} value={internWeeks} onChange={(e) => setInternWeeks(Number(e.target.value))} className="rounded border border-slate-300 px-2.5 py-1.5" />
-                    <input type="date" value={internStart} onChange={(e) => setInternStart(e.target.value)} className="rounded border border-slate-300 px-2.5 py-1.5" />
-                    <input type="date" value={internEnd} onChange={(e) => setInternEnd(e.target.value)} className="rounded border border-slate-300 px-2.5 py-1.5" />
-                    <input value={internMentor} onChange={(e) => setInternMentor(e.target.value)} placeholder="Mentor Name" className="rounded border border-slate-300 px-2.5 py-1.5" />
-                    <input value={internContact} onChange={(e) => setInternContact(e.target.value)} placeholder="Mentor Contact" className="rounded border border-slate-300 px-2.5 py-1.5" />
-                    <button type="submit" className="col-span-2 rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white">Submit Internship</button>
+                    <input aria-label="Organization" value={internOrg} onChange={(e) => setInternOrg(e.target.value)} placeholder="Organization" className="rounded border border-slate-300 px-2.5 py-1.5" required />
+                    <input aria-label="Role" value={internRole} onChange={(e) => setInternRole(e.target.value)} placeholder="Role" className="rounded border border-slate-300 px-2.5 py-1.5" required />
+                    <input aria-label="Location" value={internLoc} onChange={(e) => setInternLoc(e.target.value)} placeholder="Location" className="rounded border border-slate-300 px-2.5 py-1.5" />
+                    <input aria-label="Duration Weeks" type="number" min={1} value={internWeeks} onChange={(e) => setInternWeeks(Number(e.target.value))} className="rounded border border-slate-300 px-2.5 py-1.5" />
+                    <input aria-label="Start Date" type="date" value={internStart} onChange={(e) => setInternStart(e.target.value)} className="rounded border border-slate-300 px-2.5 py-1.5" />
+                    <input aria-label="End Date" type="date" value={internEnd} onChange={(e) => setInternEnd(e.target.value)} className="rounded border border-slate-300 px-2.5 py-1.5" />
+                    <input aria-label="Mentor Name" value={internMentor} onChange={(e) => setInternMentor(e.target.value)} placeholder="Mentor Name" className="rounded border border-slate-300 px-2.5 py-1.5" />
+                    <input aria-label="Mentor Contact" value={internContact} onChange={(e) => setInternContact(e.target.value)} placeholder="Mentor Contact" className="rounded border border-slate-300 px-2.5 py-1.5" />
+                    <button type="submit" className="sm:col-span-2 rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white">Submit Internship</button>
                   </form>
                 )}
               </Card>
@@ -1342,12 +1343,12 @@ export default function StudentDashboardPage() {
                 <form onSubmit={(e) => void handleElectiveChangeSubmit(e)} className="space-y-3 text-xs">
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Target Replacement Elective</label>
-                    <select value={reqNewElective} onChange={(e) => setReqNewElective(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white">
+                    <Select value={reqNewElective} onChange={(e) => setReqNewElective(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white">
                       <option value="">Select replacement elective...</option>
                       {dropdownElectives.map((s) => (
                         <option key={s.id} value={s.id}>{s.code} — {s.name}</option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Reason for Request</label>
@@ -2092,9 +2093,9 @@ export default function StudentDashboardPage() {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               {certificates.map((c) => (
                 <Card key={c.id} title={c.title} topAccent="cyan" subtitle={`Cert No: ${c.certificateNo} · Issued: ${c.issuedAt}`} action={<Badge tone="green">{c.type}</Badge>}>
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-mono text-slate-500">{c.fileName}</span>
-                    <div className="flex gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-mono text-slate-500 break-all">{c.fileName}</span>
+                    <div className="flex flex-wrap gap-2">
                       {c.source === 'Uploaded' && c.signedUrl ? (
                         <button
                           type="button"
@@ -2222,7 +2223,7 @@ export default function StudentDashboardPage() {
       <Modal open={!!rzpOrder} onClose={closeRzpCheckout} title="Razorpay Secure Checkout" maxWidth="max-w-lg">
         {rzpOrder && (
           <div className="space-y-4 text-xs">
-            <div className="flex items-center justify-between rounded-xl bg-gradient-to-r from-[#0A2540] to-[#0B5FFF] p-4 text-white">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-gradient-to-r from-[#0A2540] to-[#0B5FFF] p-4 text-white">
               <div className="min-w-0">
                 <p className="text-[10px] uppercase tracking-widest text-white/70">
                   {rzpOrder.mode === 'dummy' ? 'Sandbox Simulation (Test Mode)' : 'Razorpay Live Checkout'}
@@ -2230,7 +2231,7 @@ export default function StudentDashboardPage() {
                 <p className="truncate text-sm font-semibold">{rzpOrder.feeName}</p>
                 <p className="truncate font-mono text-[10px] text-white/70">{rzpOrder.orderId}</p>
               </div>
-              <div className="text-right">
+              <div className="text-right shrink-0">
                 <p className="text-2xl font-bold">{formatPaiseInr(rzpOrder.amountPaise)}</p>
                 <p className="text-[10px] text-white/70">Server Order Verified</p>
               </div>
@@ -2281,7 +2282,7 @@ export default function StudentDashboardPage() {
                   <span className="text-slate-500">Amount</span>
                   <strong className="text-base text-slate-900">{formatPaiseInr(rzpOrder.amountPaise)}</strong>
                 </div>
-                <div className="grid grid-cols-2 gap-2 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                   <button type="button" onClick={closeRzpCheckout} className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-semibold text-slate-600">
                     Cancel
                   </button>
@@ -2401,7 +2402,7 @@ export default function StudentDashboardPage() {
                 uploadedFileName={certModal.fileName}
               />
             </div>
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               {certModal.source === 'Uploaded' && certModal.signedUrl ? (
                 <button
                   type="button"

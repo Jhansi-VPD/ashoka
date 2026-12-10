@@ -128,7 +128,7 @@ export function StudentExamGateAndSeatingPanel({
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                   placeholder="Reason for fee extension request..."
-                  className="flex-1 min-w-[200px] rounded-lg border border-amber-300 bg-white px-2.5 py-1.5"
+                  className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] min-w-0 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5"
                 />
                 <input
                   type="date"
@@ -194,8 +194,10 @@ export function StudentExamGateAndSeatingPanel({
                   <td className="px-3 py-2 font-medium text-slate-900">
                     {s.slot.subject.code} — {s.slot.subject.name}
                   </td>
-                  <td className="px-3 py-2 inline-flex items-center gap-1">
-                    <Building2 className="h-3.5 w-3.5 text-slate-400" /> {s.room.roomNumber} ({s.room.building})
+                  <td className="px-3 py-2">
+                    <span className="inline-flex items-center gap-1">
+                      <Building2 className="h-3.5 w-3.5 text-slate-400 shrink-0" /> {s.room.roomNumber} ({s.room.building})
+                    </span>
                   </td>
                   <td className="px-3 py-2 font-mono font-bold text-[#0061F2]">{s.seatNumber}</td>
                 </tr>

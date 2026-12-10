@@ -22,6 +22,7 @@ import {
   SectionHeader,
   StatCard,
   TableWrap,
+  Select,
 } from '@/components/ui/SharedUI';
 import {
   addElectiveOptionApi,
@@ -1034,7 +1035,7 @@ export function AcademicConfigPanel({
       </div>
 
       {subTab === 'departments' && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard
             tag="Org Units"
             label="Active Departments"
@@ -1067,7 +1068,7 @@ export function AcademicConfigPanel({
       )}
 
       {subTab === 'programs' && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard
             tag="Session"
             label="Current Academic Year"
@@ -1100,7 +1101,7 @@ export function AcademicConfigPanel({
       )}
 
       {subTab === 'curriculum' && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard
             tag="Registry"
             label="Total Subjects"
@@ -1137,7 +1138,7 @@ export function AcademicConfigPanel({
       )}
 
       {subTab === 'rooms' && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard
             tag="Campuses"
             label="Exam Centres"
@@ -1217,9 +1218,9 @@ export function AcademicConfigPanel({
                     setDeptPage(1);
                   }}
                   placeholder="Search code, name, branch, or HOD..."
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 w-56"
+                  className="w-full sm:w-56 rounded-lg border border-slate-300 bg-white px-3 py-1.5"
                 />
-                <select
+                <Select
                   value={deptStatusFilter}
                   onChange={(e) => {
                     setDeptStatusFilter(e.target.value as 'all' | 'Active' | 'Inactive');
@@ -1230,7 +1231,7 @@ export function AcademicConfigPanel({
                   <option value="all">All Status</option>
                   <option value="Active">Active</option>
                   <option value="Inactive">Inactive</option>
-                </select>
+                </Select>
                 <button
                   type="button"
                   onClick={() => {
@@ -1304,7 +1305,7 @@ export function AcademicConfigPanel({
                         </div>
 
                         <div className="mt-4 space-y-3">
-                          <div className="grid grid-cols-4 gap-2 text-center text-[11px]">
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-[11px]">
                             <div className="rounded-lg border border-slate-100 bg-slate-50/60 py-1.5">
                               <p className="font-bold text-slate-900">{deptCourses.length}</p>
                               <p className="text-[10px] text-slate-500">Courses</p>
@@ -1323,7 +1324,7 @@ export function AcademicConfigPanel({
                             </div>
                           </div>
 
-                          <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-[11px]">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-[11px]">
                             <button type="button" onClick={() => onViewDepartmentFaculty(dept.id)} className="font-semibold text-[#0052CC] hover:underline">
                               View Faculty ({facultyCount})
                             </button>
@@ -1572,9 +1573,9 @@ export function AcademicConfigPanel({
                       setCoursePage(1);
                     }}
                     placeholder="Search course code or name..."
-                    className="flex-1 min-w-[160px] rounded-lg border border-slate-300 bg-white px-3 py-1.5"
+                    className="w-full sm:w-auto sm:flex-1 sm:min-w-[160px] min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-1.5"
                   />
-                  <select
+                  <Select
                     value={courseDeptFilter}
                     onChange={(e) => {
                       setCourseDeptFilter(e.target.value);
@@ -1586,7 +1587,7 @@ export function AcademicConfigPanel({
                     {state.departments.map((d) => (
                       <option key={d.id} value={d.id}>{d.code}</option>
                     ))}
-                  </select>
+                  </Select>
                   {(courseSearch || courseDeptFilter) && (
                     <button
                       type="button"
@@ -1696,9 +1697,9 @@ export function AcademicConfigPanel({
                       setBranchPage(1);
                     }}
                     placeholder="Search branch code or name..."
-                    className="flex-1 min-w-[160px] rounded-lg border border-slate-300 bg-white px-3 py-1.5"
+                    className="w-full sm:w-auto sm:flex-1 sm:min-w-[160px] min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-1.5"
                   />
-                  <select
+                  <Select
                     value={branchDeptFilter}
                     onChange={(e) => {
                       setBranchDeptFilter(e.target.value);
@@ -1710,7 +1711,7 @@ export function AcademicConfigPanel({
                     {state.departments.map((d) => (
                       <option key={d.id} value={d.id}>{d.code}</option>
                     ))}
-                  </select>
+                  </Select>
                   {(branchSearch || branchDeptFilter) && (
                     <button
                       type="button"
@@ -1854,7 +1855,7 @@ export function AcademicConfigPanel({
 
                 <div className="space-y-2 text-xs">
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
-                    <select
+                    <Select
                       value={secDeptFilter}
                       onChange={(e) => {
                         setSecDeptFilter(e.target.value);
@@ -1865,8 +1866,8 @@ export function AcademicConfigPanel({
                     >
                       <option value="">All Departments</option>
                       {state.departments.map((d) => <option key={d.id} value={d.id}>{d.code} — {d.name}</option>)}
-                    </select>
-                    <select
+                    </Select>
+                    <Select
                       value={secCourseFilter}
                       onChange={(e) => {
                         setSecCourseFilter(e.target.value);
@@ -1877,8 +1878,8 @@ export function AcademicConfigPanel({
                     >
                       <option value="">All Courses</option>
                       {state.courses.map((c) => <option key={c.id} value={c.id}>{c.code} — {c.name}</option>)}
-                    </select>
-                    <select
+                    </Select>
+                    <Select
                       value={secBranchFilter}
                       onChange={(e) => {
                         setSecBranchFilter(e.target.value);
@@ -1890,8 +1891,8 @@ export function AcademicConfigPanel({
                       {state.branches
                         .filter((b) => (!secDeptFilter || b.departmentId === secDeptFilter) && (!secCourseFilter || b.courseId === secCourseFilter))
                         .map((b) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}
-                    </select>
-                    <select
+                    </Select>
+                    <Select
                       value={secAyFilter}
                       onChange={(e) => {
                         setSecAyFilter(e.target.value);
@@ -1901,8 +1902,8 @@ export function AcademicConfigPanel({
                     >
                       <option value="">All Academic Years</option>
                       {state.academicYears.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
-                    </select>
-                    <select
+                    </Select>
+                    <Select
                       value={secSemFilter}
                       onChange={(e) => {
                         setSecSemFilter(e.target.value);
@@ -1919,7 +1920,7 @@ export function AcademicConfigPanel({
                             {formatDerivedAcademicYear(s.number)} · {s.label}
                           </option>
                         ))}
-                    </select>
+                    </Select>
                   </div>
                   <div className="flex items-center gap-2">
                     <input
@@ -2195,7 +2196,7 @@ export function AcademicConfigPanel({
                       placeholder="Search subject code or name..."
                       className="rounded-lg border border-slate-300 bg-white px-3 py-2"
                     />
-                    <select
+                    <Select
                       value={subCourseFilter}
                       onChange={(e) => {
                         setSubCourseFilter(e.target.value);
@@ -2206,8 +2207,8 @@ export function AcademicConfigPanel({
                     >
                       <option value="">All Courses</option>
                       {state.courses.map((c) => <option key={c.id} value={c.id}>{c.code} — {c.name}</option>)}
-                    </select>
-                    <select
+                    </Select>
+                    <Select
                       value={subBranchFilter}
                       onChange={(e) => {
                         setSubBranchFilter(e.target.value);
@@ -2219,8 +2220,8 @@ export function AcademicConfigPanel({
                       {state.branches
                         .filter((b) => !subCourseFilter || b.courseId === subCourseFilter)
                         .map((b) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}
-                    </select>
-                    <select
+                    </Select>
+                    <Select
                       value={subSemFilter}
                       onChange={(e) => {
                         setSubSemFilter(e.target.value);
@@ -2235,7 +2236,7 @@ export function AcademicConfigPanel({
                         .map((s) => (
                           <option key={s.id} value={s.id}>{formatDerivedAcademicYear(s.number)} · {s.label}</option>
                         ))}
-                    </select>
+                    </Select>
                   </div>
                 </div>
 
@@ -2368,7 +2369,7 @@ export function AcademicConfigPanel({
                                     },
                                   })
                                 }
-                                className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
+                                className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:h-5 sm:w-5 h-7 w-7 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
                               >
                                 <X className="h-3 w-3" />
                               </button>
@@ -2394,13 +2395,13 @@ export function AcademicConfigPanel({
                           setToast(err instanceof Error ? err.message : 'Failed to add regulation.');
                         }
                       }}
-                      className="flex items-center gap-2"
+                      className="flex flex-wrap items-center gap-2"
                     >
                       <input
                         value={newRegulationCode}
                         onChange={(e) => setNewRegulationCode(e.target.value)}
                         placeholder="New code (e.g. R27)"
-                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono uppercase w-36"
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono uppercase w-full sm:w-36"
                       />
                       <button type="submit" className="rounded-lg border border-[#0061F2] bg-white px-3 py-1.5 font-semibold text-[#0052CC] hover:bg-blue-50">
                         + Add Regulation
@@ -2427,7 +2428,7 @@ export function AcademicConfigPanel({
                       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50/50 px-3.5 py-2.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-semibold text-slate-700">Active Blueprint:</span>
-                          <select
+                          <Select
                             value={activeStruct?.id ?? ''}
                             onChange={(e) => setSelectedCurrStructId(e.target.value)}
                             className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-900"
@@ -2437,7 +2438,7 @@ export function AcademicConfigPanel({
                                 {st.name} · {st.regulationName}
                               </option>
                             ))}
-                          </select>
+                          </Select>
                         </div>
                         {activeStruct && (
                           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
@@ -2497,7 +2498,7 @@ export function AcademicConfigPanel({
                                 <span className="ml-1">Semester {cs.semesterNumber}</span>
                               </td>
                               <td className="px-4 py-2.5">
-                                <select
+                                <Select
                                   value={cs.structureType}
                                   onChange={async (e) => {
                                     const nextType = e.target.value as 'REGULAR' | 'ELECTIVE' | 'FINAL_YEAR';
@@ -2522,7 +2523,7 @@ export function AcademicConfigPanel({
                                   <option value="REGULAR">Regular (Core Only)</option>
                                   <option value="ELECTIVE">Elective Semester (5–7)</option>
                                   <option value="FINAL_YEAR">Final Year (Project + Internship)</option>
-                                </select>
+                                </Select>
                               </td>
                               <td className="px-4 py-2.5">
                                 <div className="flex flex-wrap gap-1">
@@ -2633,8 +2634,8 @@ export function AcademicConfigPanel({
                         const sem = state.semesters.find((s) => s.id === grp.semesterId);
                         return (
                           <div key={grp.id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
-                            <div className="flex items-start justify-between gap-2">
-                              <div>
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <div className="min-w-0">
                                 <div className="flex items-center gap-2">
                                   <p className="font-bold text-sm text-slate-900">{grp.name}</p>
                                   {sem && <Badge tone="purple">{sem.label}</Badge>}
@@ -2715,7 +2716,7 @@ export function AcademicConfigPanel({
                                               },
                                             })
                                           }
-                                          className="inline-flex h-5 w-5 items-center justify-center rounded border border-slate-200 text-slate-500 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 disabled:cursor-not-allowed disabled:opacity-40"
+                                          className="inline-flex min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:h-5 sm:w-5 h-7 w-7 items-center justify-center rounded border border-slate-200 text-slate-500 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 disabled:cursor-not-allowed disabled:opacity-40"
                                         >
                                           <X className="h-3 w-3" />
                                         </button>
@@ -2732,7 +2733,7 @@ export function AcademicConfigPanel({
                   )}
 
                   {pendingElectiveReqsCount > 0 && (
-                    <div className="flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs">
                       <span><strong>{pendingElectiveReqsCount}</strong> pending elective change request(s) awaiting review.</span>
                       <button type="button" onClick={onOpenRequestQueue} className="rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC]">Open Request Queue</button>
                     </div>
@@ -2758,9 +2759,9 @@ export function AcademicConfigPanel({
                       setInternPage(1);
                     }}
                     placeholder="Search student roll no, project title, or organization..."
-                    className="flex-1 min-w-[220px] rounded-lg border border-slate-300 bg-white px-3 py-2"
+                    className="w-full sm:w-auto sm:flex-1 sm:min-w-[220px] rounded-lg border border-slate-300 bg-white px-3 py-2"
                   />
-                  <select
+                  <Select
                     value={capStatusFilter}
                     onChange={(e) => {
                       setCapStatusFilter(e.target.value as 'all' | 'Submitted' | 'In Progress' | 'Approved' | 'Evaluated');
@@ -2774,7 +2775,7 @@ export function AcademicConfigPanel({
                     <option value="In Progress">In Progress</option>
                     <option value="Approved">Approved</option>
                     <option value="Evaluated">Evaluated</option>
-                  </select>
+                  </Select>
                   {(capSearch || capStatusFilter !== 'all') && (
                     <button
                       type="button"
@@ -2809,7 +2810,7 @@ export function AcademicConfigPanel({
                             const chosenFac = projSupMap[proj.id] ?? activeSup?.facultyId ?? activeFacultyList[0]?.id ?? '';
                             return (
                               <div key={proj.id} className="rounded-lg border border-slate-200 bg-white p-3 space-y-2 shadow-xs">
-                                <div className="flex items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
                                   <span className="font-semibold text-slate-900">{proj.title}</span>
                                   <Badge>{proj.status}</Badge>
                                 </div>
@@ -2817,10 +2818,10 @@ export function AcademicConfigPanel({
                                   <span className="font-mono font-semibold text-slate-800">{stu?.rollNumber}</span> — {stu?.name} · Supervisor:{' '}
                                   <strong className={supFac ? 'text-emerald-700' : 'text-amber-700'}>{supFac?.name ?? 'Unassigned'}</strong>
                                 </p>
-                                <div className="flex gap-2">
-                                  <select value={chosenFac} onChange={(e) => setProjSupMap((p) => ({ ...p, [proj.id]: e.target.value }))} className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
+                                <div className="flex flex-wrap gap-2">
+                                  <Select value={chosenFac} onChange={(e) => setProjSupMap((p) => ({ ...p, [proj.id]: e.target.value }))} className="w-full sm:w-auto sm:flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
                                     {activeFacultyList.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-                                  </select>
+                                  </Select>
                                   <button
                                     type="button"
                                     disabled={!chosenFac}
@@ -2874,7 +2875,7 @@ export function AcademicConfigPanel({
                             const chosenFac = internSupMap[rec.id] ?? activeSup?.facultyId ?? activeFacultyList[0]?.id ?? '';
                             return (
                               <div key={rec.id} className="rounded-lg border border-slate-200 bg-white p-3 space-y-2 shadow-xs">
-                                <div className="flex items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
                                   <span className="font-semibold text-slate-900">{rec.organizationName} — {rec.roleTitle}</span>
                                   <Badge tone={rec.status === 'Approved' || rec.status === 'Evaluated' ? 'green' : 'amber'}>{rec.status}</Badge>
                                 </div>
@@ -2882,10 +2883,10 @@ export function AcademicConfigPanel({
                                   <span className="font-mono font-semibold text-slate-800">{stu?.rollNumber}</span> ({stu?.name}) · {rec.durationWeeks} wks · Coordinator:{' '}
                                   <strong className={supFac ? 'text-emerald-700' : 'text-amber-700'}>{supFac?.name ?? 'Unassigned'}</strong>
                                 </p>
-                                <div className="flex gap-2">
-                                  <select value={chosenFac} onChange={(e) => setInternSupMap((p) => ({ ...p, [rec.id]: e.target.value }))} className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
+                                <div className="flex flex-wrap gap-2">
+                                  <Select value={chosenFac} onChange={(e) => setInternSupMap((p) => ({ ...p, [rec.id]: e.target.value }))} className="w-full sm:w-auto sm:flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
                                     {activeFacultyList.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-                                  </select>
+                                  </Select>
                                   <button
                                     type="button"
                                     onClick={async () => {
@@ -3105,7 +3106,7 @@ export function AcademicConfigPanel({
                     placeholder="Search room number, building, or centre..."
                     className="rounded-lg border border-slate-300 bg-white px-3 py-2"
                   />
-                  <select
+                  <Select
                     value={roomCentreFilter}
                     onChange={(e) => {
                       setRoomCentreFilter(e.target.value);
@@ -3118,8 +3119,8 @@ export function AcademicConfigPanel({
                       <option key={c.id} value={c.id}>{c.code} — {c.name}</option>
                     ))}
                     <option value="__unassigned__">Unassigned to Centre</option>
-                  </select>
-                  <select
+                  </Select>
+                  <Select
                     value={roomStatusFilter}
                     onChange={(e) => {
                       setRoomStatusFilter(e.target.value as 'all' | 'Available' | 'Maintenance');
@@ -3130,7 +3131,7 @@ export function AcademicConfigPanel({
                     <option value="all">All Status</option>
                     <option value="Available">Available Only</option>
                     <option value="Maintenance">Maintenance Only</option>
-                  </select>
+                  </Select>
                   {(roomSearch || roomCentreFilter || roomStatusFilter !== 'all') && (
                     <button
                       type="button"
@@ -3311,10 +3312,10 @@ export function AcademicConfigPanel({
                 </div>
                 <div className="space-y-1">
                   <label className="block font-semibold text-slate-600">Status</label>
-                  <select value={editDeptStatus} onChange={(e) => { setEditDeptStatus(e.target.value as 'Active' | 'Inactive'); setEditDeptStatusConfirm(false); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+                  <Select value={editDeptStatus} onChange={(e) => { setEditDeptStatus(e.target.value as 'Active' | 'Inactive'); setEditDeptStatusConfirm(false); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                     <option value="Active">Active</option>
                     <option value="Inactive">Inactive</option>
-                  </select>
+                  </Select>
                 </div>
               </div>
               <div className="space-y-1">
@@ -3324,10 +3325,10 @@ export function AcademicConfigPanel({
               </div>
               <div className="space-y-1">
                 <label className="block font-semibold text-slate-600">Head of Department (HOD)</label>
-                <select value={editDeptHodId} onChange={(e) => setEditDeptHodId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+                <Select value={editDeptHodId} onChange={(e) => setEditDeptHodId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                   <option value="">Unassigned</option>
                   {deptActiveFaculty.map((f) => <option key={f.id} value={f.id}>{f.name} ({f.facultyCode} · {f.designation})</option>)}
-                </select>
+                </Select>
               </div>
               <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
                 Linked active records: <strong>{activeStuCount}</strong> student(s) · <strong>{deptActiveFaculty.length}</strong> faculty · <strong>{deptBranches.length}</strong> branch(es)
@@ -3382,7 +3383,7 @@ export function AcademicConfigPanel({
       >
         <form noValidate onSubmit={handleSaveSemester} className="space-y-4 text-xs">
           {semErrors.form && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700">{semErrors.form}</div>}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
               <label className="block font-semibold text-slate-600">Semester Number (1–12)</label>
               <input
@@ -3431,10 +3432,10 @@ export function AcademicConfigPanel({
           </div>
           <div className="space-y-1">
             <label className="block font-semibold text-slate-600">Host Department <span className="text-red-500">*</span></label>
-            <select value={courseDeptId} onChange={(e) => { setCourseDeptId(e.target.value); setCourseErrors({}); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+            <Select value={courseDeptId} onChange={(e) => { setCourseDeptId(e.target.value); setCourseErrors({}); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
               <option value="">Select active department...</option>
               {activeDepts.map((d) => <option key={d.id} value={d.id}>{d.code} — {d.name}</option>)}
-            </select>
+            </Select>
             {courseErrors.departmentId && <p className="text-[11px] text-red-600">{courseErrors.departmentId}</p>}
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
@@ -3448,21 +3449,21 @@ export function AcademicConfigPanel({
       <Modal open={branchModalOpen} onClose={() => { if (!branchSubmitting) setBranchModalOpen(false); }} title={editingBranch ? `Edit Branch — ${editingBranch.code}` : 'Add Branch'} maxWidth="max-w-md">
         <form noValidate onSubmit={handleSaveBranch} className="space-y-4 text-xs">
           {branchErrors.form && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700">{branchErrors.form}</div>}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
               <label className="block font-semibold text-slate-600">Course <span className="text-red-500">*</span></label>
-              <select value={branchCourseId} onChange={(e) => { setBranchCourseId(e.target.value); setBranchErrors({}); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <Select value={branchCourseId} onChange={(e) => { setBranchCourseId(e.target.value); setBranchErrors({}); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                 <option value="">Select course...</option>
                 {state.courses.map((c) => <option key={c.id} value={c.id}>{c.code} — {c.name}</option>)}
-              </select>
+              </Select>
               {branchErrors.courseId && <p className="text-[11px] text-red-600">{branchErrors.courseId}</p>}
             </div>
             <div className="space-y-1">
               <label className="block font-semibold text-slate-600">Department <span className="text-red-500">*</span></label>
-              <select value={branchDeptId} onChange={(e) => { setBranchDeptId(e.target.value); setBranchErrors({}); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <Select value={branchDeptId} onChange={(e) => { setBranchDeptId(e.target.value); setBranchErrors({}); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                 <option value="">Select department...</option>
                 {activeDepts.map((d) => <option key={d.id} value={d.id}>{d.code} — {d.name}</option>)}
-              </select>
+              </Select>
               {branchErrors.departmentId && <p className="text-[11px] text-red-600">{branchErrors.departmentId}</p>}
             </div>
           </div>
@@ -3490,34 +3491,34 @@ export function AcademicConfigPanel({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1">
               <label className="block font-semibold text-slate-600">Academic Year <span className="text-red-500">*</span></label>
-              <select value={secAyId} onChange={(e) => { setSecAyId(e.target.value); setSecErrors({}); }} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+              <Select value={secAyId} onChange={(e) => { setSecAyId(e.target.value); setSecErrors({}); }} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                 <option value="">Select year...</option>
                 {state.academicYears.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
-              </select>
+              </Select>
               {secErrors.academicYearId && <p className="text-[11px] text-red-600">{secErrors.academicYearId}</p>}
             </div>
             <div className="space-y-1">
               <label className="block font-semibold text-slate-600">Branch <span className="text-red-500">*</span></label>
-              <select value={secBranchId} onChange={(e) => { setSecBranchId(e.target.value); setSecErrors({}); }} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+              <Select value={secBranchId} onChange={(e) => { setSecBranchId(e.target.value); setSecErrors({}); }} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                 <option value="">Select branch...</option>
                 {state.branches.map((b) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}
-              </select>
+              </Select>
               {secErrors.branchId && <p className="text-[11px] text-red-600">{secErrors.branchId}</p>}
             </div>
             <div className="space-y-1">
               <label className="block font-semibold text-slate-600">Year &amp; Semester <span className="text-red-500">*</span></label>
-              <select value={secSemId} onChange={(e) => { setSecSemId(e.target.value); setSecErrors({}); }} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+              <Select value={secSemId} onChange={(e) => { setSecSemId(e.target.value); setSecErrors({}); }} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                 <option value="">Select semester...</option>
                 {state.semesters.map((s) => (
                   <option key={s.id} value={s.id}>{formatDerivedAcademicYear(s.number)} · {s.label}</option>
                 ))}
-              </select>
+              </Select>
               {secErrors.semesterId && <p className="text-[11px] text-red-600">{secErrors.semesterId}</p>}
             </div>
           </div>
 
           <div className="space-y-1">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="block font-semibold text-slate-600">
                 {editingBatchId ? 'Section / Batch Name' : 'Section / Batch Names (comma-separated for multiple)'} <span className="text-red-500">*</span>
               </label>
@@ -3571,20 +3572,20 @@ export function AcademicConfigPanel({
             </div>
             <div className="space-y-1">
               <label className="block font-semibold text-slate-600">Branch <span className="text-red-500">*</span></label>
-              <select value={subBranchId} onChange={(e) => { setSubBranchId(e.target.value); setSubErrors({}); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <Select value={subBranchId} onChange={(e) => { setSubBranchId(e.target.value); setSubErrors({}); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                 <option value="">Select branch...</option>
                 {state.branches.map((b) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}
-              </select>
+              </Select>
               {subErrors.branchId && <p className="text-[11px] text-red-600">{subErrors.branchId}</p>}
             </div>
             <div className="space-y-1">
               <label className="block font-semibold text-slate-600">Year · Semester <span className="text-red-500">*</span></label>
-              <select value={subSemId} onChange={(e) => { setSubSemId(e.target.value); setSubErrors({}); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <Select value={subSemId} onChange={(e) => { setSubSemId(e.target.value); setSubErrors({}); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                 <option value="">Select semester...</option>
                 {state.semesters.map((s) => (
                   <option key={s.id} value={s.id}>{formatDerivedAcademicYear(s.number)} · {s.label}</option>
                 ))}
-              </select>
+              </Select>
               {subErrors.semesterId && <p className="text-[11px] text-red-600">{subErrors.semesterId}</p>}
             </div>
             <div className="space-y-1">
@@ -3616,10 +3617,10 @@ export function AcademicConfigPanel({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
               <label className="block font-semibold text-slate-600">Academic Year <span className="text-red-500">*</span></label>
-              <select value={currAyId} onChange={(e) => { setCurrAyId(e.target.value); setCurrErrors({}); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <Select value={currAyId} onChange={(e) => { setCurrAyId(e.target.value); setCurrErrors({}); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                 <option value="">Select year...</option>
                 {state.academicYears.map((y) => <option key={y.id} value={y.id}>{y.label}</option>)}
-              </select>
+              </Select>
               {currErrors.academicYearId && <p className="text-[11px] text-red-600">{currErrors.academicYearId}</p>}
             </div>
             <div className="space-y-1">
@@ -3629,7 +3630,7 @@ export function AcademicConfigPanel({
             </div>
             <div className="space-y-1">
               <label className="block font-semibold text-slate-600">Course <span className="text-red-500">*</span></label>
-              <select
+              <Select
                 value={currCourseId}
                 onChange={(e) => {
                   const nextCourseId = e.target.value;
@@ -3642,15 +3643,15 @@ export function AcademicConfigPanel({
               >
                 <option value="">Select course...</option>
                 {state.courses.map((c) => <option key={c.id} value={c.id}>{c.code} — {c.name}</option>)}
-              </select>
+              </Select>
               {currErrors.courseId && <p className="text-[11px] text-red-600">{currErrors.courseId}</p>}
             </div>
             <div className="space-y-1">
               <label className="block font-semibold text-slate-600">Branch <span className="text-red-500">*</span></label>
-              <select value={currBranchId} onChange={(e) => { setCurrBranchId(e.target.value); setCurrErrors({}); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <Select value={currBranchId} onChange={(e) => { setCurrBranchId(e.target.value); setCurrErrors({}); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                 <option value="">Select branch...</option>
                 {state.branches.filter((b) => !currCourseId || b.courseId === currCourseId).map((b) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}
-              </select>
+              </Select>
               {currErrors.branchId && <p className="text-[11px] text-red-600">{currErrors.branchId}</p>}
             </div>
             <div className="sm:col-span-2 space-y-1">
@@ -3673,11 +3674,11 @@ export function AcademicConfigPanel({
           {csErrors.form && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700">{csErrors.form}</div>}
           <div className="space-y-1">
             <label className="block font-semibold text-slate-600">Structure Type</label>
-            <select value={csType} onChange={(e) => { setCsType(e.target.value as 'REGULAR' | 'ELECTIVE' | 'FINAL_YEAR'); setCsErrors({}); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+            <Select value={csType} onChange={(e) => { setCsType(e.target.value as 'REGULAR' | 'ELECTIVE' | 'FINAL_YEAR'); setCsErrors({}); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
               <option value="REGULAR">Regular (Core Only)</option>
               <option value="ELECTIVE">Elective Semester (5–7)</option>
               <option value="FINAL_YEAR">Final Year (Project + Internship)</option>
-            </select>
+            </Select>
           </div>
           {csType === 'ELECTIVE' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -3756,19 +3757,19 @@ export function AcademicConfigPanel({
           {elecError && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700">{elecError}</div>}
           <div className="space-y-1">
             <label className="block font-semibold text-slate-600">Elective Semester <span className="text-red-500">*</span></label>
-            <select value={newGrpCurSemId} onChange={(e) => setNewGrpCurSemId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+            <Select value={newGrpCurSemId} onChange={(e) => setNewGrpCurSemId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
               {(state.curriculumSemesters ?? [])
                 .filter((cs) => cs.hasElectives)
                 .map((cs) => (
                   <option key={cs.id} value={cs.id}>Semester {cs.semesterNumber}</option>
                 ))}
-            </select>
+            </Select>
           </div>
           <div className="space-y-1">
             <label className="block font-semibold text-slate-600">Group Name <span className="text-red-500">*</span></label>
             <input value={newGrpName} onChange={(e) => setNewGrpName(e.target.value)} placeholder="e.g. Professional Elective - I" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
               <label className="block font-semibold text-slate-600">Min Selections</label>
               <input type="number" min={1} max={4} value={newGrpMin} onChange={(e) => setNewGrpMin(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
@@ -3830,29 +3831,29 @@ export function AcademicConfigPanel({
           {elecError && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700">{elecError}</div>}
           <div className="space-y-1">
             <label className="block font-semibold text-slate-600">Elective Group <span className="text-red-500">*</span></label>
-            <select value={newOptGroupId} onChange={(e) => setNewOptGroupId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+            <Select value={newOptGroupId} onChange={(e) => setNewOptGroupId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
               {(state.electiveGroups ?? []).map((g) => (
                 <option key={g.id} value={g.id}>{g.name}</option>
               ))}
-            </select>
+            </Select>
           </div>
           <div className="space-y-1">
             <label className="block font-semibold text-slate-600">Elective Subject <span className="text-red-500">*</span></label>
-            <select value={newOptSubId} onChange={(e) => setNewOptSubId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+            <Select value={newOptSubId} onChange={(e) => setNewOptSubId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
               {state.subjects.filter((s) => s.isElective).map((s) => (
                 <option key={s.id} value={s.id}>{s.code} — {s.name}</option>
               ))}
-            </select>
+            </Select>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
               <label className="block font-semibold text-slate-600">Assigned Faculty</label>
-              <select value={newOptFacId} onChange={(e) => setNewOptFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <Select value={newOptFacId} onChange={(e) => setNewOptFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                 <option value="">Unassigned Faculty</option>
                 {state.faculty.filter((f) => f.status === 'Active').map((f) => (
                   <option key={f.id} value={f.id}>{f.name}</option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div className="space-y-1">
               <label className="block font-semibold text-slate-600">Seat Capacity (1–500)</label>
@@ -3957,12 +3958,12 @@ export function AcademicConfigPanel({
             </div>
             <div className="space-y-1">
               <label className="block font-semibold text-slate-600">Exam Centre</label>
-              <select value={roomCentreId} onChange={(e) => { setRoomCentreId(e.target.value); setRoomError(null); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <Select value={roomCentreId} onChange={(e) => { setRoomCentreId(e.target.value); setRoomError(null); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                 <option value="">Unassigned / General Pool</option>
                 {examCentres.map((c) => (
                   <option key={c.id} value={c.id}>{c.code} — {c.name}</option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div className="space-y-1">
               <label className="block font-semibold text-slate-600">Building <span className="text-red-500">*</span></label>
@@ -4019,10 +4020,10 @@ export function AcademicConfigPanel({
             </div>
             <div className="space-y-1">
               <label className="block font-semibold text-slate-600">Room Status</label>
-              <select value={roomStatus} onChange={(e) => setRoomStatus(e.target.value as 'Available' | 'Maintenance')} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <Select value={roomStatus} onChange={(e) => setRoomStatus(e.target.value as 'Available' | 'Maintenance')} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                 <option value="Available">Available</option>
                 <option value="Maintenance">Maintenance</option>
-              </select>
+              </Select>
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">

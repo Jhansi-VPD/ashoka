@@ -159,7 +159,7 @@ export function RevaluationRequests({ onToast }: { onToast: (msg: string) => voi
               {activeReq.reason && <p className="text-slate-600">Candidate Reason: {activeReq.reason}</p>}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="rounded-lg border border-slate-200 p-3">
                 <p className="text-[11px] uppercase font-semibold text-slate-500">Original Marks</p>
                 <p className="text-xl font-bold font-mono text-slate-900 mt-1">{activeReq.originalMarks} / {activeReq.subject.maxMarks}</p>

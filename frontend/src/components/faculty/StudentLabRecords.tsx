@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Badge, BadgeTone, Card, EmptyState, TableWrap } from '@/components/ui/SharedUI';
+import { Badge, BadgeTone, Card, EmptyState, TableWrap, Select } from '@/components/ui/SharedUI';
 import {
   LabRecordApi,
   apiRequest,
@@ -130,26 +130,26 @@ export function StudentLabRecords({ onToast }: { onToast: (msg: string) => void 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div>
           <label className={labelCls}>Examination</label>
-          <select value={examId} onChange={(e) => setExamId(e.target.value)} className={inputCls}>
+          <Select value={examId} onChange={(e) => setExamId(e.target.value)} className={inputCls}>
             {exams.length === 0 && <option value="">No examinations</option>}
             {exams.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
-          </select>
+          </Select>
         </div>
         <div>
           <label className={labelCls}>Subject</label>
-          <select value={form.subjectId} onChange={(e) => setForm({ ...form, subjectId: e.target.value })} className={inputCls}>
+          <Select value={form.subjectId} onChange={(e) => setForm({ ...form, subjectId: e.target.value })} className={inputCls}>
             <option value="">Select subject</option>
             {subjectIds.map((sid) => <option key={sid} value={sid}>{sid}</option>)}
-          </select>
+          </Select>
         </div>
         <div>
           <label className={labelCls}>Practical session (optional)</label>
-          <select value={form.sessionId} onChange={(e) => setForm({ ...form, sessionId: e.target.value })} className={inputCls}>
+          <Select value={form.sessionId} onChange={(e) => setForm({ ...form, sessionId: e.target.value })} className={inputCls}>
             <option value="">Not linked</option>
             {sessions.map((s) => (
               <option key={s.id} value={s.id}>{s.date} · {s.shift}{s.submissionDeadline ? ` · deadline ${s.submissionDeadline}` : ''}</option>
             ))}
-          </select>
+          </Select>
         </div>
       </div>
 
@@ -166,7 +166,6 @@ export function StudentLabRecords({ onToast }: { onToast: (msg: string) => void 
         )}
         {records.length > 0 && (
           <TableWrap>
-            <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 uppercase text-slate-500">
                 <tr>
                   <th className="px-3 py-2">Subject</th><th className="px-3 py-2">File</th>
@@ -188,7 +187,6 @@ export function StudentLabRecords({ onToast }: { onToast: (msg: string) => void 
                   </tr>
                 ))}
               </tbody>
-            </table>
           </TableWrap>
         )}
       </Card>

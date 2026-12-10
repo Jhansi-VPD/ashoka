@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Download, Grid, Search, X } from 'lucide-react';
-import { Badge, Card, ConfirmDialog, EmptyState, SectionHeader, TableWrap } from '@/components/ui/SharedUI';
+import { Badge, Card, ConfirmDialog, EmptyState, SectionHeader, TableWrap, Select } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import { apiRequest, downloadBackendFile } from '@/lib/apiClient';
 import type { InvigilationDutyRow } from './InvigilationDuties';
@@ -188,12 +188,13 @@ export function RoomSeatingDetails({
 
   // Get attendance button class
   const getAttendanceButtonClass = (status: 'PRESENT' | 'ABSENT' | 'MALPRACTICE', entryStatus: 'PRESENT' | 'ABSENT' | 'MALPRACTICE') => {
+    const base = 'px-2.5 py-1.5 min-h-[36px] sm:min-h-0 text-xs font-semibold rounded border transition-colors ';
     if (status === entryStatus) {
-      return status === 'PRESENT'
+      return base + (status === 'PRESENT'
         ? 'bg-emerald-600 text-white border-emerald-600'
-        : 'bg-[#F64E60] text-white border-[#F64E60]';
+        : 'bg-[#F64E60] text-white border-[#F64E60]');
     }
-    return 'bg-white text-slate-600 border-slate-300';
+    return base + 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50';
   };
 
   // Block a seat
@@ -323,13 +324,13 @@ export function RoomSeatingDetails({
 
       <Card title="Select Assigned Exam Hall & Slot" topAccent="blue">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-          <select value={selectedDutyId} onChange={(e) => setSelectedDutyId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+          <Select value={selectedDutyId} onChange={(e) => setSelectedDutyId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
             {duties.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.date} · Room {d.room.roomNumber} · {d.subject?.code ?? d.exam.name} ({d.shift})
               </option>
             ))}
-          </select>
+          </Select>
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
             <input

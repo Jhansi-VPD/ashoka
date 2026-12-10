@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { BookOpen, Calendar, CheckSquare, Plus, Square } from 'lucide-react';
-import { Badge, Card, EmptyState, Modal } from '@/components/ui/SharedUI';
+import { Badge, Card, EmptyState, Modal, Select } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import { apiRequest } from '@/lib/apiClient';
 
@@ -139,9 +139,9 @@ export function SubjectSyllabusTab({ onToast }: { onToast: (msg: string) => void
         topAccent="blue"
         action={
           <div className="flex flex-wrap items-center gap-2">
-            <select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs">
+            <Select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs">
               {subjects.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
-            </select>
+            </Select>
             <button
               type="button"
               onClick={() => setAddOpen(true)}
@@ -214,12 +214,12 @@ export function SubjectSyllabusTab({ onToast }: { onToast: (msg: string) => void
 
       <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add Syllabus Unit" maxWidth="max-w-md">
         <form onSubmit={handleAddUnit} className="space-y-3 text-xs">
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <div>
               <label className="block font-semibold text-slate-600 mb-1">Unit #</label>
               <input type="number" min={1} value={unitNumber} onChange={(e) => setUnitNumber(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
             </div>
-            <div className="col-span-2">
+            <div className="sm:col-span-2">
               <label className="block font-semibold text-slate-600 mb-1">Planned Completion</label>
               <input type="date" value={unitPlannedDate} onChange={(e) => setUnitPlannedDate(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
             </div>

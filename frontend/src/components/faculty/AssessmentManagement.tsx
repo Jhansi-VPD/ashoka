@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Calendar, CheckCircle2, Edit3, Lock, Plus, Trash2 } from 'lucide-react';
-import { Badge, Card, ConfirmDialog, EmptyState, Modal, SectionHeader, StatCard, TableWrap } from '@/components/ui/SharedUI';
+import { Badge, Card, ConfirmDialog, EmptyState, Modal, SectionHeader, StatCard, TableWrap, Select } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import { apiRequest } from '@/lib/apiClient';
 
@@ -319,29 +319,29 @@ export function AssessmentManagement({
       {/* Filters */}
       <Card title={`Assessments (${filtered.length})`} topAccent="blue">
         <div className="mb-4 grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
-          <select value={filterSub} onChange={(e) => setFilterSub(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+          <Select value={filterSub} onChange={(e) => setFilterSub(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
             <option value="ALL">All Subjects</option>
             {uniqueSubjects.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
-          </select>
-          <select value={filterBatch} onChange={(e) => setFilterBatch(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+          </Select>
+          <Select value={filterBatch} onChange={(e) => setFilterBatch(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
             <option value="ALL">All Batches</option>
             {uniqueBatches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </select>
-          <select value={filterType} onChange={(e) => setFilterType(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+          </Select>
+          <Select value={filterType} onChange={(e) => setFilterType(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
             <option value="ALL">All Types</option>
             <option value="INTERNAL_TEST">Internal Test</option>
             <option value="QUIZ">Quiz</option>
             <option value="PRACTICAL">Practical</option>
             <option value="MID_TERM">Mid-Term</option>
-          </select>
-          <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+          </Select>
+          <Select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
             <option value="ALL">All Statuses</option>
             <option value="DRAFT">Draft</option>
             <option value="SCHEDULED">Scheduled</option>
             <option value="CONDUCTED">Conducted</option>
             <option value="MARKS_ENTERED">Marks Entered</option>
             <option value="LOCKED">Locked</option>
-          </select>
+          </Select>
         </div>
 
         {loading ? (
@@ -432,15 +432,15 @@ export function AssessmentManagement({
             <label className="block font-semibold text-slate-600 mb-1">Title</label>
             <input type="text" required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Unit 3 Internal Test" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block font-semibold text-slate-600 mb-1">Type</label>
-              <select value={type} onChange={(e) => setType(e.target.value as BackendAssessment['type'])} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <Select value={type} onChange={(e) => setType(e.target.value as BackendAssessment['type'])} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                 <option value="INTERNAL_TEST">Internal Test</option>
                 <option value="QUIZ">Quiz</option>
                 <option value="PRACTICAL">Practical</option>
                 <option value="MID_TERM">Mid-Term</option>
-              </select>
+              </Select>
             </div>
             <div>
               <label className="block font-semibold text-slate-600 mb-1">Date</label>
@@ -448,22 +448,22 @@ export function AssessmentManagement({
             </div>
           </div>
           {!editing && (
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">Subject</label>
-                <select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+                <Select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                   {uniqueSubjects.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
-                </select>
+                </Select>
               </div>
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">Batch</label>
-                <select value={batchId} onChange={(e) => setBatchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+                <Select value={batchId} onChange={(e) => setBatchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                   {uniqueBatches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                </select>
+                </Select>
               </div>
             </div>
           )}
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
             <div>
               <label className="block font-semibold text-slate-600 mb-1">Max Marks</label>
               <input type="number" min={1} max={500} value={maxMarks} onChange={(e) => setMaxMarks(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
