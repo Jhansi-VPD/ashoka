@@ -381,13 +381,32 @@ export class TimetablesController {
     if (!user.studentId) throw new NotFoundException('Student profile not linked');
     const stu = await this.prisma.student.findUnique({ where: { id: user.studentId } });
     if (!stu) throw new NotFoundException('Student not found');
-    const versions = await this.prisma.classTimetableVersion.findMany({
-      where: { batchId: stu.batchId, status: 'PUBLISHED' },
-      include: { entries: { include: { subject: true, faculty: true } } },
-      orderBy: { versionNumber: 'desc' },
-      take: 1,
-    });
-    return versions[0] ?? null;
+    const [versions, periods] = await Promise.all([
+      this.prisma.classTimetableVersion.findMany({
+        where: { batchId: stu.batchId, status: 'PUBLISHED' },
+        include: { entries: { include: { subject: true, faculty: true } } },
+        orderBy: { versionNumber: 'desc' },
+        take: 1,
+      }),
+      this.prisma.timetablePeriod.findMany({ orderBy: { periodNumber: 'asc' } }),
+    ]);
+    const latest = versions[0] ?? null;
+    return {
+      version: latest
+        ? {
+            id: latest.id,
+            versionNumber: latest.versionNumber,
+            publishedAt: latest.publishedAt,
+          }
+        : null,
+      entries: latest?.entries ?? [],
+      periods: periods.map((p) => ({
+        periodNumber: p.periodNumber,
+        label: p.name,
+        startTime: p.startTime,
+        endTime: p.endTime,
+      })),
+    };
   }
 
   @Roles(UserRole.FACULTY)

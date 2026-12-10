@@ -1397,12 +1397,19 @@ export default function StudentDashboardPage() {
       {tab === 'timetable' && (
         <div className="space-y-6">
           <SectionHeader title="Class & Examination Timetable" description="Published weekly class timetable from Admin and approved exam schedule from Examination Cell." />
+          {(() => {
+            const legacyMeta = timetable as unknown as { versionNumber?: number; publishedAt?: string | null } | null;
+            const ttVersion = timetable?.version ?? (legacyMeta?.versionNumber ? { versionNumber: legacyMeta.versionNumber, publishedAt: legacyMeta.publishedAt } : null);
+            const ttEntries = timetable?.entries ?? [];
+            const ttPeriods = timetable?.periods ?? [];
+            const publishedDateStr = typeof ttVersion?.publishedAt === 'string' ? ttVersion.publishedAt.slice(0, 10) : undefined;
+            return (
           <Card
-            title={`Weekly Class Timetable${timetable?.version ? ` (v${timetable.version.versionNumber} · Published)` : ''}`}
+            title={`Weekly Class Timetable${ttVersion ? ` (v${ttVersion.versionNumber} · Published)` : ''}`}
             topAccent="blue"
-            subtitle={timetable?.version?.publishedAt ? `Published ${timetable.version.publishedAt.slice(0, 10)}` : undefined}
+            subtitle={publishedDateStr ? `Published ${publishedDateStr}` : undefined}
           >
-            {!timetable || timetable.entries.length === 0 ? (
+            {ttEntries.length === 0 ? (
               <EmptyState title="No published class timetable yet" description="Draft schedules remain hidden until Admin validates conflicts and publishes." />
             ) : (
               <TableWrap>
@@ -1417,16 +1424,19 @@ export default function StudentDashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {timetable.entries.map((e) => {
-                    const pFirst = timetable.periods.find((p) => p.periodNumber === e.periodNumbers[0]);
-                    const pLast = timetable.periods.find((p) => p.periodNumber === e.periodNumbers[e.periodNumbers.length - 1]);
+                  {ttEntries.map((e) => {
+                    const pNums = e.periodNumbers ?? [];
+                    const pFirst = pNums.length > 0 ? ttPeriods.find((p) => p.periodNumber === pNums[0]) : undefined;
+                    const pLast = pNums.length > 0 ? ttPeriods.find((p) => p.periodNumber === pNums[pNums.length - 1]) : undefined;
+                    const startLabel = pFirst?.startTime ?? e.startTime;
+                    const endLabel = pLast?.endTime ?? e.endTime;
                     return (
                       <tr key={e.id}>
                         <td className="px-4 py-2.5 font-semibold text-slate-900">{e.dayOfWeek}</td>
-                        <td className="px-4 py-2.5 font-mono">{pFirst && pLast ? `${pFirst.startTime} - ${pLast.endTime} ` : ''}(P{e.periodNumbers.join('+')})</td>
-                        <td className="px-4 py-2.5 font-medium">{e.subject.code} — {e.subject.name}</td>
+                        <td className="px-4 py-2.5 font-mono">{startLabel && endLabel ? `${startLabel} - ${endLabel} ` : ''}{pNums.length > 0 ? `(P${pNums.join('+')})` : ''}</td>
+                        <td className="px-4 py-2.5 font-medium">{e.subject?.code} — {e.subject?.name}</td>
                         <td className="px-4 py-2.5"><Badge tone={e.classType === 'LAB' || e.classType === 'PRACTICAL' ? 'purple' : 'blue'}>{e.classType}</Badge></td>
-                        <td className="px-4 py-2.5">{e.faculty.name}</td>
+                        <td className="px-4 py-2.5">{e.faculty?.name}</td>
                         <td className="px-4 py-2.5 font-mono">{e.roomLabel}</td>
                       </tr>
                     );
@@ -1435,6 +1445,8 @@ export default function StudentDashboardPage() {
               </TableWrap>
             )}
           </Card>
+            );
+          })()}
 
           <Card title="My Examination Schedule & Seating" topAccent="amber">
             {seatingSlots.length === 0 ? (

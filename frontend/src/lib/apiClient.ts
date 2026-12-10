@@ -1494,6 +1494,8 @@ export interface StudentClassTimetableEntryApi {
   id: string;
   dayOfWeek: string;
   periodNumbers: number[];
+  startTime?: string;
+  endTime?: string;
   roomLabel: string;
   classType: string;
   subject: { id: string; code: string; name: string };
