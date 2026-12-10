@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Bell,
@@ -81,6 +81,39 @@ export function DashboardShell({
   const [confirmPw, setConfirmPw] = useState('');
   const [pwFeedback, setPwFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [navSearch, setNavSearch] = useState('');
+  const navSearchRef = useRef<HTMLDivElement>(null);
+  const notifRef = useRef<HTMLDivElement>(null);
+  const profileRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!notifOpen && !profileOpen && !navSearch) return;
+    const onPointerDown = (ev: MouseEvent) => {
+      const target = ev.target as Node | null;
+      if (!target) return;
+      if (notifOpen && notifRef.current && !notifRef.current.contains(target)) {
+        setNotifOpen(false);
+      }
+      if (profileOpen && profileRef.current && !profileRef.current.contains(target)) {
+        setProfileOpen(false);
+      }
+      if (navSearch && navSearchRef.current && !navSearchRef.current.contains(target)) {
+        setNavSearch('');
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setNotifOpen(false);
+        setProfileOpen(false);
+        setNavSearch('');
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [notifOpen, profileOpen, navSearch]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -222,7 +255,7 @@ export function DashboardShell({
         </div>
 
         <nav
-          className="min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar pl-3 pr-0 pt-5 pb-5 space-y-2.5"
+          className="min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar px-3 py-4 space-y-1.5"
           style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
         >
           {navItems.map((item) => {
@@ -238,7 +271,7 @@ export function DashboardShell({
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }
                 }}
-                className={`group sidebar-tab flex min-h-[44px] lg:min-h-0 items-center justify-between gap-2.5 pl-4 pr-6 py-2.5 lg:py-2 text-left text-sm lg:text-[13px] font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 focus-visible:ring-inset ${
+                className={`group sidebar-tab flex min-h-[44px] lg:min-h-0 items-center justify-between gap-2.5 px-3.5 py-2.5 lg:py-2 text-left text-sm lg:text-[13px] font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 focus-visible:ring-inset ${
                   active ? 'sidebar-tab-active' : ''
                 }`}
               >
@@ -308,7 +341,7 @@ export function DashboardShell({
 
           <div className="flex items-center gap-2 sm:gap-3">
             {/* Interactive Module Search */}
-            <div className="relative hidden md:block w-56 lg:w-64">
+            <div ref={navSearchRef} className="relative hidden md:block w-56 lg:w-64">
               <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
               <input
                 value={navSearch}
@@ -336,7 +369,7 @@ export function DashboardShell({
               )}
             </div>
 
-            <div className="relative">
+            <div ref={notifRef} className="relative">
               <button
                 type="button"
                 onClick={() => {
@@ -421,7 +454,7 @@ export function DashboardShell({
               )}
             </div>
 
-            <div className="relative">
+            <div ref={profileRef} className="relative">
               <button
                 type="button"
                 onClick={() => {
@@ -590,7 +623,7 @@ export function DashboardShell({
         {currentUser.mustResetPassword && (
           <div className="bg-amber-50 border-b border-amber-200 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 no-print">
             <span>
-              <strong>First-Time Login Security:</strong> Your account uses the temporary default password (
+              <strong>First-Time Login Security:</strong> Your account uses a temporary password (newly provisioned accounts default to{' '}
               <span className="font-mono">{DEFAULT_INITIAL_PASSWORD}</span>). Please reset your password now.
             </span>
             <button
@@ -598,7 +631,7 @@ export function DashboardShell({
               onClick={() => {
                 setProfileOpen(true);
                 setPwOpen(true);
-                setCurPw(DEFAULT_INITIAL_PASSWORD);
+                setCurPw('');
                 setPwFeedback(null);
               }}
               className="rounded-lg bg-amber-600 px-3 py-1 font-semibold text-white hover:bg-amber-700"
