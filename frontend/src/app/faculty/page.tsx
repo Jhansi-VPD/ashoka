@@ -440,6 +440,7 @@ export default function FacultyDashboardPage() {
   }, []);
 
   useEffect(() => {
+    if (!currentUser || currentUser.role !== 'faculty') return;
     const id = window.setTimeout(() => {
       void loadFacultyWorkspace();
     }, 0);
@@ -449,7 +450,7 @@ export default function FacultyDashboardPage() {
       window.clearTimeout(id);
       window.removeEventListener('ashoka-auth-ready', onAuthReady);
     };
-  }, [loadFacultyWorkspace]);
+  }, [currentUser, loadFacultyWorkspace]);
 
   const effectiveAsgnSubjectId = asgnSubjectId || myAllocations[0]?.subjectId || '';
   useEffect(() => {

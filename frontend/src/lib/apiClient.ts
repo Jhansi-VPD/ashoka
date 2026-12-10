@@ -189,7 +189,12 @@ export async function apiRequest<T>(
     path !== '/auth/refresh'
   ) {
     try {
-      const refreshed = await authRefreshApi();
+      if (!inFlightRefresh) {
+        inFlightRefresh = authRefreshApi().finally(() => {
+          inFlightRefresh = null;
+        });
+      }
+      const refreshed = await inFlightRefresh;
       setStoredApiToken(refreshed.accessToken);
       return apiRequest<T>(path, { ...options, token: refreshed.accessToken, _retried: true });
     } catch {
@@ -264,6 +269,8 @@ export async function authLoginApi(email: string, password: string) {
 export async function authMeApi(token?: string | null) {
   return apiRequest<BackendAuthUser>('/auth/me', { token });
 }
+
+let inFlightRefresh: Promise<{ accessToken: string; user: BackendAuthUser }> | null = null;
 
 export async function authRefreshApi() {
   return apiRequest<{ accessToken: string; user: BackendAuthUser }>('/auth/refresh', {
