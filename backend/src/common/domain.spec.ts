@@ -19,15 +19,20 @@ import {
   detectExamScheduleClashes,
   evaluateHallTicketSubjectPolicy,
   evaluateSubmissionWindow,
+  findBlockingLinksMessage,
   formatRollNumber,
   normalizeAttendanceStatusCode,
   packExamSchedule,
   parseGridSeatCode,
   toCsv,
+  validateAcademicCodeAndName,
+  validateAcademicYearLabel,
   validateAssignmentFileUpload,
+  validateDepartmentFields,
   validateElectiveSelectionRules,
   validateExaminationTimetable,
   validateHorizontalSeatAdjacency,
+  validateSectionNamesInput,
   validateStudentRowInput,
 } from './domain.util';
 
@@ -400,5 +405,54 @@ describe('CMS Domain & Security Utilities', () => {
       permittedSubjectIds: ['math', 'chem'],
       blockedSubjectIds: ['physics'],
     });
+  });
+
+  it('validates and normalizes department code and display name fields', () => {
+    expect(validateDepartmentFields({ code: ' cs-ai ', name: 'Artificial Intelligence & Data Science' })).toEqual({
+      valid: true,
+      normalizedCode: 'CS-AI',
+      normalizedName: 'Artificial Intelligence & Data Science',
+    });
+    expect(validateDepartmentFields({ code: '  ', name: 'Computer Science' }).field).toBe('code');
+    expect(validateDepartmentFields({ code: 'CS AI', name: 'Computer Science' }).field).toBe('code');
+    expect(validateDepartmentFields({ code: 'CSE', name: '12345' }).field).toBe('name');
+  });
+
+  it('validates academic years, codes/names, and multi-section batches', () => {
+    expect(validateAcademicYearLabel(' 2026-2027 ')).toEqual({
+      valid: true,
+      normalizedLabel: '2026-2027',
+    });
+    expect(validateAcademicYearLabel('2026-2025').valid).toBe(false);
+    expect(validateAcademicYearLabel('2026').valid).toBe(false);
+
+    expect(
+      validateAcademicCodeAndName({ code: 'cs101', name: '101 C Programming' }, 'Subject', {
+        allowNumericStartName: true,
+      })
+    ).toMatchObject({ valid: true, normalizedCode: 'CS101' });
+    expect(validateAcademicCodeAndName({ code: 'BTECH', name: '1234' }, 'Course').field).toBe('name');
+
+    expect(validateSectionNamesInput(['Sec A', 'Sec B', 'Sec C'])).toEqual({
+      valid: true,
+      normalizedNames: ['Sec A', 'Sec B', 'Sec C'],
+    });
+    expect(validateSectionNamesInput(['Sec A', 'sec a']).valid).toBe(false);
+  });
+
+  it('formats dependency blocking message for guarded academic deletes', () => {
+    expect(
+      findBlockingLinksMessage('Course', 'BTECH — Bachelor of Technology', [
+        ['branch(es)', 0],
+        ['student(s)', 0],
+      ])
+    ).toBeNull();
+    expect(
+      findBlockingLinksMessage('Branch', 'CSE — Computer Science', [
+        ['section/batch(es)', 3],
+        ['subject(s)', 0],
+        ['student(s)', 8],
+      ])
+    ).toBe('Cannot delete Branch "CSE — Computer Science" because it is linked to 3 section/batch(es), 8 student(s).');
   });
 });

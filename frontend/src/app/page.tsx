@@ -14,6 +14,9 @@ import {
 } from 'lucide-react';
 import { roleDashboardPath, useCms } from '@/context/CmsContext';
 
+const SHOW_DEMO_CREDENTIALS =
+  process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_ENABLE_DEMO_LOGIN !== 'false';
+
 const ROLE_CARDS = [
   { role: 'Student', email: 'student@ashoka.edu', pass: 'Student@123', desc: 'Attendance, exam registration, hall tickets, results & fees' },
   { role: 'Faculty', email: 'faculty@ashoka.edu', pass: 'Faculty@123', desc: 'Assigned subjects, syllabus, attendance, assessments, marks & exam duties' },
@@ -139,41 +142,43 @@ export default function LoginPage() {
             </button>
           </form>
 
-          <div className="mt-5 border-t border-slate-100 pt-4">
-            <button
-              type="button"
-              onClick={() => setShowCreds((v) => !v)}
-              className="w-full flex items-center justify-center gap-1.5 text-xs font-semibold text-[#0061F2] hover:text-[#0052CC]"
-            >
-              <KeyRound className="h-3.5 w-3.5" />
-              {showCreds ? 'Hide Role Credentials' : 'Show Assigned Role Credentials'}
-            </button>
+          {SHOW_DEMO_CREDENTIALS && (
+            <div className="mt-5 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                onClick={() => setShowCreds((v) => !v)}
+                className="w-full flex items-center justify-center gap-1.5 text-xs font-semibold text-[#0061F2] hover:text-[#0052CC]"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                {showCreds ? 'Hide Role Credentials' : 'Show Assigned Role Credentials'}
+              </button>
 
-            {showCreds && (
-              <div className="mt-3 space-y-2">
-                {ROLE_CARDS.map((c) => (
-                  <button
-                    key={c.email}
-                    type="button"
-                    onClick={() => {
-                      setEmail(c.email);
-                      setPassword(c.pass);
-                      setError(null);
-                    }}
-                    className="w-full text-left rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 hover:border-[#0061F2]/40 hover:bg-blue-50/50 transition-colors"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-slate-900">{c.role}</span>
-                      <span className="font-mono text-[11px] text-[#0052CC]">
-                        {c.email} / {c.pass}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-slate-500">{c.desc}</p>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+              {showCreds && (
+                <div className="mt-3 space-y-2">
+                  {ROLE_CARDS.map((c) => (
+                    <button
+                      key={c.email}
+                      type="button"
+                      onClick={() => {
+                        setEmail(c.email);
+                        setPassword(c.pass);
+                        setError(null);
+                      }}
+                      className="w-full text-left rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 hover:border-[#0061F2]/40 hover:bg-blue-50/50 transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-900">{c.role}</span>
+                        <span className="font-mono text-[11px] text-[#0052CC]">
+                          {c.email} / {c.pass}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-slate-500">{c.desc}</p>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <p className="mt-5 text-center text-xs text-slate-500">

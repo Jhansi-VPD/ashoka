@@ -40,6 +40,37 @@ class UpdateUserDto {
   @IsOptional() @IsArray() @IsString({ each: true }) permissions?: string[];
 }
 
+const ALLOWED_SETTING_KEYS = new Set<string>([
+  'institution.name',
+  'institutionName',
+  'attendance.minAttendancePct',
+  'minAttendancePct',
+  'attendance.condonationMinPct',
+  'roundingMethod',
+  'facultyDirectCorrection',
+  'editWindowHours',
+  'attendance.overallCalculationMethod',
+  'attendance.practicalCountingMode',
+  'attendance.autoLockEnabled',
+  'attendance.autoLockAfterHours',
+  'attendance.statusConfigs',
+  'attendance.electiveTransitionPolicy',
+  'attendance.zeroSessionPolicy',
+  'exams.maxSupplementaryAttempts',
+  'fees.examFeePaise',
+  'fees.condonationFeePaise',
+  'fees.revaluationFeePaise',
+  'examinerRemuneration.invigilationPerDutyPaise',
+  'examinerRemuneration.evaluationPerScriptPaise',
+  'examinerRemuneration.practicalPerSessionPaise',
+  'exams.revaluationWindowDays',
+  'exams.revaluationDiffThreshold',
+  'exams.hallTicketShortagePolicy',
+  'exams.seatingAdjacencyMode',
+  'notifications.channels',
+  'grading.gradeBands',
+]);
+
 @ApiTags('Admin & Governance')
 @ApiBearerAuth()
 @Controller('admin')
@@ -263,6 +294,69 @@ export class AdminController {
   @Roles(UserRole.SUPER_ADMIN)
   @Put('settings/:key')
   async updateSetting(@CurrentUser() user: AuthUser, @Param('key') key: string, @Body('value') value: unknown) {
+    if (!ALLOWED_SETTING_KEYS.has(key)) {
+      throw new BadRequestException(`Unsupported institution setting key: ${key}`);
+    }
+    if (value === undefined) {
+      throw new BadRequestException('Setting value is required');
+    }
+    if (
+      key === 'attendance.minAttendancePct' ||
+      key === 'minAttendancePct' ||
+      key === 'attendance.condonationMinPct'
+    ) {
+      const pct = Number(value);
+      if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
+        throw new BadRequestException(`${key} must be a percentage between 0 and 100`);
+      }
+    } else if (
+      key === 'fees.examFeePaise' ||
+      key === 'fees.condonationFeePaise' ||
+      key === 'fees.revaluationFeePaise' ||
+      key === 'examinerRemuneration.invigilationPerDutyPaise' ||
+      key === 'examinerRemuneration.evaluationPerScriptPaise' ||
+      key === 'examinerRemuneration.practicalPerSessionPaise'
+    ) {
+      const paise = Number(value);
+      if (!Number.isFinite(paise) || !Number.isInteger(paise) || paise < 0) {
+        throw new BadRequestException(`${key} must be a non-negative integer`);
+      }
+    } else if (key === 'exams.revaluationWindowDays' || key === 'exams.revaluationDiffThreshold') {
+      const n = Number(value);
+      if (!Number.isFinite(n) || n < 0) {
+        throw new BadRequestException(`${key} must be a non-negative number`);
+      }
+    } else if (
+      key === 'exams.hallTicketShortagePolicy' &&
+      value !== 'BLOCK_ALL' &&
+      value !== 'PARTIAL_ELIGIBLE_SUBJECTS'
+    ) {
+      throw new BadRequestException('Invalid hallTicketShortagePolicy value');
+    } else if (
+      key === 'exams.seatingAdjacencyMode' &&
+      value !== 'HORIZONTAL' &&
+      value !== 'CHECKERBOARD_2D'
+    ) {
+      throw new BadRequestException('Invalid seatingAdjacencyMode value');
+    } else if (
+      key === 'attendance.electiveTransitionPolicy' &&
+      value !== 'SEPARATE_HISTORY' &&
+      value !== 'CARRY_FORWARD'
+    ) {
+      throw new BadRequestException('Invalid electiveTransitionPolicy value');
+    } else if (
+      key === 'attendance.zeroSessionPolicy' &&
+      value !== 'REQUIRE_SESSIONS' &&
+      value !== 'ELIGIBLE'
+    ) {
+      throw new BadRequestException('Invalid zeroSessionPolicy value');
+    } else if (key === 'exams.maxSupplementaryAttempts' && value !== null) {
+      const n = Number(value);
+      if (!Number.isFinite(n) || !Number.isInteger(n) || n < 0) {
+        throw new BadRequestException('exams.maxSupplementaryAttempts must be a non-negative integer or null');
+      }
+    }
+
     const saved = await this.prisma.institutionSetting.upsert({
       where: { key },
       update: { value: value as never, updatedBy: user.name },

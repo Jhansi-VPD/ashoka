@@ -610,11 +610,12 @@ export class FacultyController {
   // Overview Summary & Live Badges
   @Roles(UserRole.FACULTY)
   @Get('faculty/overview-summary')
-  async overviewSummary(@CurrentUser() user: AuthUser) {
+  async overviewSummary(@CurrentUser() user: AuthUser, @Query('examId') examId?: string) {
     if (!user.facultyId) throw new NotFoundException('Faculty profile not linked');
     const fid = user.facultyId;
-    const fac = await this.prisma.faculty.findUnique({ where: { id: fid } });
     const today = new Date().toISOString().slice(0, 10);
+
+    const whereExam = examId ? { id: examId } : {};
 
     const [
       evalBatches,
@@ -625,12 +626,12 @@ export class FacultyController {
       notifications,
     ] = await Promise.all([
       this.prisma.evaluationBatch.findMany({
-        where: { facultyId: fid, status: { not: 'COMPLETED' } },
+        where: examId ? { facultyId: fid, examId } : { facultyId: fid, status: { not: 'COMPLETED' } },
         include: { scripts: { select: { status: true, totalMarks: true } } },
       }),
       this.prisma.invigilationDuty.findMany({
         where: { facultyId: fid },
-        include: { exam: { select: { name: true } }, room: { select: { roomNumber: true, building: true } }, subject: { select: { code: true, name: true } } },
+        include: { exam: { select: { name: true, type: true, status: true } }, room: { select: { roomNumber: true, building: true } }, subject: { select: { code: true, name: true } } },
         orderBy: { date: 'asc' },
       }),
       this.prisma.assessment.findMany({
@@ -680,6 +681,50 @@ export class FacultyController {
         (n) => !n.targetFacultyIds?.length || n.targetFacultyIds.includes(fid)
       ),
     };
+  }
+
+  // Reports
+  @Roles(UserRole.FACULTY)
+  @Get('reports/faculty/history')
+  async reportHistory(@CurrentUser() user: AuthUser, @Query('reportType') reportType?: string) {
+    if (!user.facultyId) throw new NotFoundException('Faculty profile not linked');
+    const fid = user.facultyId;
+    return this.prisma.reportHistory.findMany({
+      where: {
+        facultyId: fid,
+        ...(reportType ? { reportType } : {}),
+      },
+      include: { faculty: { select: { id: true, name: true, facultyCode: true } } },
+      orderBy: { generatedAt: 'desc' },
+      take: 50,
+    });
+  }
+
+  @Roles(UserRole.FACULTY)
+  @Post('reports/faculty/generate')
+  async reportGenerate(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: { reportType: string; format: string; title?: string; subjectId?: string; batchId?: string }
+  ) {
+    if (!user.facultyId) throw new NotFoundException('Faculty profile not linked');
+    const fid = user.facultyId;
+    const { reportType, format, title, subjectId, batchId } = dto;
+
+    const report = await this.prisma.reportHistory.create({
+      data: {
+        userId: user.id,
+        facultyId: fid,
+        reportType,
+        title: title?.trim() || `${reportType} (${format})`,
+        format,
+        parameters: {
+          ...(subjectId ? { subjectId } : {}),
+          ...(batchId ? { batchId } : {}),
+        },
+      },
+    });
+
+    return { id: report.id, title: report.title, format: report.format };
   }
 
   // Syllabus Management (My Subjects -> Syllabus tab)

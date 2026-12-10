@@ -536,3 +536,76 @@ export function NotificationTimeline({
     </Card>
   );
 }
+
+/**
+ * Shared client-side pagination bar matching Student & Faculty directory footers.
+ */
+export function PaginationBar({
+  page,
+  pageSize,
+  total,
+  itemLabel = 'record(s)',
+  onPageChange,
+  onPageSizeChange,
+}: {
+  page: number;
+  pageSize: number;
+  total: number;
+  itemLabel?: string;
+  onPageChange: (nextPage: number) => void;
+  onPageSizeChange: (nextSize: number) => void;
+}) {
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const startIdx = total === 0 ? 0 : (safePage - 1) * pageSize;
+  const shownCount = Math.min(pageSize, Math.max(0, total - startIdx));
+
+  if (total === 0) return null;
+
+  return (
+    <div className="mt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-t border-slate-200 pt-3 text-xs">
+      <div className="flex flex-wrap items-center gap-3 text-slate-500">
+        <span>
+          Showing {startIdx + 1}–{startIdx + shownCount} of {total} {itemLabel}
+        </span>
+        <label className="inline-flex items-center gap-1.5">
+          <span>Rows per page:</span>
+          <select
+            aria-label={`${itemLabel} rows per page`}
+            value={pageSize}
+            onChange={(e) => {
+              onPageSizeChange(Number(e.target.value));
+              onPageChange(1);
+            }}
+            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700"
+          >
+            <option value={10}>10</option>
+            <option value={25}>25</option>
+            <option value={50}>50</option>
+          </select>
+        </label>
+      </div>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          disabled={safePage <= 1}
+          onClick={() => onPageChange(Math.max(1, safePage - 1))}
+          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+        >
+          Previous
+        </button>
+        <span className="text-slate-600 font-medium">
+          Page {safePage} of {totalPages}
+        </span>
+        <button
+          type="button"
+          disabled={safePage >= totalPages}
+          onClick={() => onPageChange(Math.min(totalPages, safePage + 1))}
+          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+        >
+          Next
+        </button>
+      </div>
+    </div>
+  );
+}

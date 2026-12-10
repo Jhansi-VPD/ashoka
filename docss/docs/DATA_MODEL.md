@@ -138,3 +138,16 @@ Percentages and shortage lists are computed from records vs approved enrolments;
 5. Result transitions separate duties: Faculty (allocated subjects) → Controller (completeness + SGPA verify/submit) → College Admin (final approve & publish immutable `MarksMemo`).
 6. Payment transactions, receipts, condonation approvals, and audit logs are append-only; payment of condonation fee alone never approves attendance shortage.
 7. Detailed entity schemas, keys, indexes, and constraints live in `docs/TECHNICAL_SPECIFICATION.md` §14.
+
+### Question Papers (P5-01)
+
+**QuestionPaper** - one per (examination, subject): exam/subject/slot FKs, setter faculty, mirrored status, unique (examId, subjectId). **QuestionPaperVersion** - immutable file snapshot per version (fileName, private storageUri server-only, contentType, byteLength, SHA-256 checksum, moderation status DRAFT/SUBMITTED/UNDER_REVIEW/APPROVED/REVISION_REQUIRED/REJECTED, submitted/reviewed/approved audit fields, remarks/rejectedReason), unique (paperId, versionNumber). **QuestionPaperHistory** - append-only transition/upload events. Approved versions are locked: revision flows upload a new version after REVISION_REQUIRED.
+
+### Grace Marks (P5-04)
+
+**GraceMarkRequest** (`grace_mark_requests`) - one active request per (examination, student, subject) enforced by SQL-only partial unique index `grace_mark_requests_open_unique_idx` WHERE status NOT IN ('REJECTED','REVERSED'); status flow REQUESTED -> APPROVED/REJECTED -> APPLIED -> REVERSED (SUPER_ADMIN approval/rejection/reversal, EXAMINATION/SUPER_ADMIN application); snapshots passingMarks and originalMarks, required/requested grace capped at the exact shortfall to the existing passingMarks and at maxMarks, optional staff-entered regulationReference/reason, reviewed/applied/reversed actor fields. **GraceMarkRequestHistory** (`grace_mark_request_history`) - append-only transition events. Applying grace updates the linked MarksRecord (marksObtained/grade/gradePoints/passed via existing computeGrade + configured bands) only while DRAFT/SENT_BACK, preserving MarksRecord.originalMarks; published marks remain governed by the existing correction workflow.
+
+### Examiner Remuneration (P5-05)
+
+**ExaminerRemunerationClaim** (`examiner_remuneration_claims`) - one active claim per duty enforced by SQL-only partial unique index `examiner_remuneration_claims_open_unique_idx` on (dutyType, dutyId) WHERE status NOT IN ('REJECTED','REVERSED'); polymorphic dutyId (INVIGILATION InvigilationDuty / EVALUATION EvaluationBatch / PRACTICAL_EXAMINER PracticalSession) validated in application code against the source table within the same examination, with examId/facultyId/subjectId snapshotted FKs for isolation; status flow SUBMITTED -> UNDER_REVIEW -> APPROVED/REJECTED, APPROVED -> REVERSED; quantity snapshot (1 duty/session or evaluated-script count), unitPaiseSnapshot when RATE_CONFIGURED, amountPaise from institution-configured `examinerRemuneration.*Paise` settings (no code default) or a MANUAL entered amount, optional rateReference, reviewed/reversed actor fields. **ExaminerRemunerationClaimHistory** (`examiner_remuneration_claim_history`) - append-only transition events. No payment/disbursement records: APPROVED claims are cleared for payment outside the portal (Accounts Dashboard unchanged).
+

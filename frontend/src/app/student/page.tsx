@@ -23,6 +23,9 @@ import {
 import { PublishedScheduleAndCalendarPanel } from '@/components/calendar/PublishedScheduleAndCalendarPanel';
 import { CertificatePreviewCard } from '@/components/certificates/CertificatePreviewCard';
 import { StudentExamGateAndSeatingPanel, StudentSgpaMemosPanel } from '@/components/exam/StudentExamLifecyclePanel';
+import { StudentLabRecords } from '@/components/faculty/StudentLabRecords';
+import { StudentPhotocopyRequests } from '@/components/faculty/StudentPhotocopyRequests';
+import { StudentGraceMarks } from '@/components/faculty/StudentGraceMarks';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
 import {
   ActionTile,
@@ -777,6 +780,9 @@ export default function StudentDashboardPage() {
     { id: 'fees', label: 'Fees & Payments', icon: <CreditCard className="h-4 w-4" />, badge: totalOutstandingPaise > 0 ? 1 : 0 },
     { id: 'assignments', label: 'Assignments & Internal', icon: <FileText className="h-4 w-4" />, badge: pendingAssignmentsCount },
     { id: 'documents', label: 'Document Submissions', icon: <Upload className="h-4 w-4" />, badge: pendingDocsCount },
+    { id: 'lab-records', label: 'Lab Records', icon: <Upload className="h-4 w-4" /> },
+    { id: 'photocopy', label: 'Script Photocopy', icon: <Upload className="h-4 w-4" /> },
+    { id: 'grace-marks', label: 'Grace Marks', icon: <Upload className="h-4 w-4" /> },
     { id: 'certificates', label: 'Certificates', icon: <FileCheck2 className="h-4 w-4" /> },
     { id: 'circulars', label: 'Circulars & Alerts', icon: <Bell className="h-4 w-4" />, badge: unreadNotifs },
     { id: 'history', label: 'Academic History', icon: <History className="h-4 w-4" /> },
@@ -2010,6 +2016,18 @@ export default function StudentDashboardPage() {
             )}
           </Card>
         </div>
+      )}
+
+      {tab === 'lab-records' && (
+        <StudentLabRecords onToast={setToast} />
+      )}
+
+      {tab === 'photocopy' && (
+        <StudentPhotocopyRequests onToast={setToast} />
+      )}
+
+      {tab === 'grace-marks' && (
+        <StudentGraceMarks onToast={setToast} />
       )}
 
       {/* DOCUMENT SUBMISSIONS */}

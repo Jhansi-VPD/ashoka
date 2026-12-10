@@ -12,14 +12,15 @@ import {
   Req,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { MarksWorkflowStatus, NotificationType, UserRole } from '@prisma/client';
+import { MarksWorkflowStatus, NotificationType, Prisma, UserRole, ExamDayStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
 import { IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, Max, Min, ValidateNested } from 'class-validator';
 import type { Request } from 'express';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
-import { getGradeBands } from '../common/settings.util';
 import { PrismaService } from '../prisma/prisma.service';
+import { MarksProcessingService } from '../results/marks-processing.service';
+import { ResultsModule } from '../results/results.module';
 
 function getClientIp(req: Request): string {
   return req.ip || req.headers['x-forwarded-for']?.toString() || '127.0.0.1';
@@ -57,7 +58,8 @@ class SaveScriptMarksDto {
 export class EvaluationController {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly audit: AuditService
+    private readonly audit: AuditService,
+    private readonly marksProcessing: MarksProcessingService
   ) {}
 
   @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
@@ -99,54 +101,80 @@ export class EvaluationController {
     if (!exam || !subject || !faculty) throw new NotFoundException('Exam, subject, or faculty not found');
 
     const conflictByDept = dto.conflictFlagged ?? false;
-    const batch = await this.prisma.evaluationBatch.create({
-      data: {
-        examId: dto.examId,
-        subjectId: dto.subjectId,
-        facultyId: dto.facultyId,
-        role: dto.role,
-        scriptCount: dto.scriptCount,
-        deadline: dto.deadline,
-        status: 'ASSIGNED',
-        conflictFlagged: conflictByDept,
-        conflictReason: dto.conflictReason ?? (conflictByDept ? 'Same-department or instructor conflict flagged by Examination Cell' : null),
-        assignedBy: user.name,
-      },
-    });
+    const [absentAtt, absentMarks] = await Promise.all([
+      this.prisma.examCandidateAttendance.findMany({
+        where: {
+          examId: dto.examId,
+          status: ExamDayStatus.ABSENT,
+          slot: { subjectId: dto.subjectId },
+        },
+        select: { studentId: true },
+      }),
+      this.prisma.marksRecord.findMany({
+        where: { examId: dto.examId, subjectId: dto.subjectId, resultCase: 'ABSENT' },
+        select: { studentId: true },
+      }),
+    ]);
+    const excludedAbsentIds = Array.from(
+      new Set([...absentAtt.map((a) => a.studentId), ...absentMarks.map((m) => m.studentId)])
+    );
 
     const students = await this.prisma.student.findMany({
-      where: { status: 'ACTIVE', subjectEnrolments: { some: { subjectId: dto.subjectId, active: true } } },
+      where: {
+        status: 'ACTIVE',
+        ...(excludedAbsentIds.length > 0 ? { id: { notIn: excludedAbsentIds } } : {}),
+        subjectEnrolments: { some: { subjectId: dto.subjectId, active: true } },
+      },
       take: dto.scriptCount,
       orderBy: { rollNumber: 'asc' },
     });
 
     const stamp = Date.now().toString().slice(-4);
-    for (let i = 0; i < dto.scriptCount; i++) {
-      await this.prisma.scriptEvaluation.create({
+    const batch = await this.prisma.$transaction(async (tx) => {
+      const createdBatch = await tx.evaluationBatch.create({
         data: {
-          batchId: batch.id,
-          barcode: `BAR-${subject.code}-${stamp}-${String(i + 1).padStart(3, '0')}`,
-          studentId: students[i]?.id ?? null,
-          maxMarks: subject.maxMarks,
-          questionMarks: [
-            { qNo: 'Q1', max: Math.round(subject.maxMarks * 0.2), marks: 0 },
-            { qNo: 'Q2', max: Math.round(subject.maxMarks * 0.3), marks: 0 },
-            { qNo: 'Q3', max: subject.maxMarks - Math.round(subject.maxMarks * 0.2) - Math.round(subject.maxMarks * 0.3), marks: 0 },
-          ],
-          status: 'PENDING',
+          examId: dto.examId,
+          subjectId: dto.subjectId,
+          facultyId: dto.facultyId,
+          role: dto.role,
+          scriptCount: dto.scriptCount,
+          deadline: dto.deadline,
+          status: 'ASSIGNED',
+          conflictFlagged: conflictByDept,
+          conflictReason: dto.conflictReason ?? (conflictByDept ? 'Same-department or instructor conflict flagged by Examination Cell' : null),
+          assignedBy: user.name,
         },
       });
-    }
 
-    await this.prisma.notification.create({
-      data: {
-        title: `Evaluation Batch Assigned: ${subject.code} (${dto.scriptCount} Scripts)`,
-        message: `You are assigned as ${dto.role} for ${subject.code} — ${subject.name} (${exam.name}). Deadline: ${dto.deadline}.`,
-        type: NotificationType.EXAM,
-        targetRoles: [UserRole.FACULTY],
-        targetFacultyIds: [faculty.id],
-        createdBy: user.name,
-      },
+      for (let i = 0; i < dto.scriptCount; i++) {
+        await tx.scriptEvaluation.create({
+          data: {
+            batchId: createdBatch.id,
+            barcode: `BAR-${subject.code}-${stamp}-${String(i + 1).padStart(3, '0')}`,
+            studentId: students[i]?.id ?? null,
+            maxMarks: subject.maxMarks,
+            questionMarks: [
+              { qNo: 'Q1', max: Math.round(subject.maxMarks * 0.2), marks: 0 },
+              { qNo: 'Q2', max: Math.round(subject.maxMarks * 0.3), marks: 0 },
+              { qNo: 'Q3', max: subject.maxMarks - Math.round(subject.maxMarks * 0.2) - Math.round(subject.maxMarks * 0.3), marks: 0 },
+            ],
+            status: 'PENDING',
+          },
+        });
+      }
+
+      await tx.notification.create({
+        data: {
+          title: `Evaluation Batch Assigned: ${subject.code} (${dto.scriptCount} Scripts)`,
+          message: `You are assigned as ${dto.role} for ${subject.code} — ${subject.name} (${exam.name}). Deadline: ${dto.deadline}.`,
+          type: NotificationType.EXAM,
+          targetRoles: [UserRole.FACULTY],
+          targetFacultyIds: [faculty.id],
+          createdBy: user.name,
+        },
+      });
+
+      return createdBatch;
     });
 
     await this.audit.log({
@@ -274,8 +302,9 @@ export class EvaluationController {
       throw new BadRequestException(`Complete all scripts before submitting (${unevaluated.length} pending)`);
     }
 
-    const bands = await getGradeBands(this.prisma);
-    const sortedBands = [...bands].sort((a, b) => b.minPct - a.minPct);
+    const examSub = await this.prisma.examinationSubject.findUnique({
+      where: { examId_subjectId: { examId: batch.examId, subjectId: batch.subjectId } },
+    });
 
     await this.prisma.$transaction(async (tx) => {
       await tx.scriptEvaluation.updateMany({
@@ -287,43 +316,26 @@ export class EvaluationController {
         data: { status: 'COMPLETED', submittedAt: new Date() },
       });
 
-      // Feed Marks & Results queue for linked student scripts
+      // Feed Marks & Results queue for linked student scripts (shared IA-blended pipeline)
       for (const sc of batch.scripts) {
         if (!sc.studentId || sc.totalMarks === null) continue;
-        const pct = (sc.totalMarks / sc.maxMarks) * 100;
-        const hit = sortedBands.find((b) => pct >= b.minPct);
-        const marksInt = Math.round(sc.totalMarks);
-        await tx.marksRecord.upsert({
-          where: {
-            examId_studentId_subjectId: {
-              examId: batch.examId,
-              studentId: sc.studentId,
-              subjectId: batch.subjectId,
-            },
-          },
-          update: {
-            marksObtained: marksInt,
-            grade: hit?.grade ?? 'F',
-            passed: hit?.passed ?? false,
-            status: MarksWorkflowStatus.SUBMITTED,
-            enteredByFacultyId: user.facultyId!,
-            enteredByName: user.name,
-            remarks: `Evaluated via script ${sc.barcode}`,
-          },
-          create: {
+        const targetExtMax = examSub?.externalMaxMarks ?? sc.maxMarks;
+        const scaledExternal =
+          sc.maxMarks > 0 && targetExtMax !== sc.maxMarks
+            ? Math.round((sc.totalMarks / sc.maxMarks) * targetExtMax * 100) / 100
+            : sc.totalMarks;
+        await this.marksProcessing.process(
+          {
+            user,
             examId: batch.examId,
             studentId: sc.studentId,
             subjectId: batch.subjectId,
-            maxMarks: sc.maxMarks,
-            marksObtained: marksInt,
-            grade: hit?.grade ?? 'F',
-            passed: hit?.passed ?? false,
-            status: MarksWorkflowStatus.SUBMITTED,
-            enteredByFacultyId: user.facultyId!,
-            enteredByName: user.name,
+            externalMarks: scaledExternal,
+            targetStatus: MarksWorkflowStatus.SUBMITTED,
             remarks: `Evaluated via script ${sc.barcode}`,
           },
-        });
+          tx as unknown as Parameters<typeof MarksProcessingService.prototype.process>[1],
+        );
       }
     });
 
@@ -355,6 +367,7 @@ export class EvaluationController {
 }
 
 @Module({
+  imports: [ResultsModule],
   controllers: [EvaluationController],
 })
 export class EvaluationModule {}

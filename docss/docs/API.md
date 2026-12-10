@@ -151,3 +151,41 @@ All report endpoints support `format=json|csv` export.
 | GET/PUT | `/settings/{key}` | SUPER_ADMIN | Institution settings: thresholds, windows, schemes (PRD §2.3, §8) — changes audited |
 | GET | `/audit-logs` | SUPER_ADMIN | Query audit trail (filterable) (PRD §6) |
 | GET | `/system-health` | SUPER_ADMIN | System-wide monitoring (PRD §2.3) |
+
+## Question Papers (src/examinations, P5-01)
+
+Secure question-paper capture with moderation. Files live only in private storage; clients receive short-lived signed URLs (300s) after an authorization check. Storage URIs/credentials are never returned. Roles derived from existing precedents: setter = FACULTY with an active allocation for the subject (or EXAMINATION staff), moderator = EXAMINATION, final approval/rejection = SUPER_ADMIN. Students have no access.
+
+| Method | Path | Roles | Purpose / key errors |
+|---|---|---|---|
+| POST | `/examinations/{examId}/question-papers` | FACULTY (allocated), EXAMINATION, SUPER_ADMIN | Create paper (DRAFT); 403 unallocated faculty, 409 duplicate subject paper |
+| GET | `/examinations/{examId}/question-papers` | EXAMINATION, SUPER_ADMIN, setter FACULTY | List/filter by status, subject, search |
+| GET | `/examinations/{examId}/question-papers/{paperId}` | same scoping | Detail incl. versions (no storageUri) + history; audited VIEW |
+| POST | `/examinations/{examId}/question-papers/{paperId}/versions` | setter/staff | Upload new version (PDF/DOC/DOCX/TXT/RTF, max 10MB, SHA-256 recorded); 409 unless initial DRAFT or REVISION_REQUIRED |
+| POST | `/examinations/{examId}/question-papers/{paperId}/transition` | per-target roles | DRAFT to SUBMITTED (setter), to UNDER_REVIEW (EXAMINATION), to APPROVED/REJECTED (SUPER_ADMIN) or REVISION_REQUIRED (EXAMINATION, remarks required); 409 invalid/concurrent |
+| GET | `/examinations/{examId}/question-papers/{paperId}/versions/{versionId}/access-url` | same scoping | Signed URL (300s), disposition=view or download; 404 cross-paper version; audited |
+
+## Grace Marks (src/examinations, P5-04)
+
+No grace-mark regulation exists in the codebase or docs, so no eligibility/limit/window policy is invented. Eligibility derives only from existing data: a MarksRecord below the subject's existing passingMarks (ExaminationSubject.passingMarks, fallback Examination.defaultPassingMarks), resultCase PRESENT, and no malpractice/withheld flags. Grace is capped at the exact shortfall to passing and at maxMarks. Application only on pre-finalized marks (DRAFT/SENT_BACK); published marks use the existing correction workflow. Original marks are preserved (request snapshot + MarksRecord.originalMarks) and grade is recomputed with the existing computeGrade/getGradeBands.
+
+| Method | Path | Roles | Purpose / key errors |
+|---|---|---|---|
+| GET | `/examinations/{examId}/grace-marks/eligibility?studentId=&subjectId=` | EXAMINATION, SUPER_ADMIN, STUDENT (own) | Derived eligibility/shortfall; 400 missing params, 404 unknown exam |
+| POST | `/examinations/{examId}/grace-marks` | EXAMINATION, SUPER_ADMIN | Create REQUESTED request; 400 ineligible/exceeds shortfall/published, 409 duplicate active |
+| GET | `/examinations/{examId}/grace-marks` | EXAMINATION, SUPER_ADMIN, STUDENT (own scope) | List/filter by status, subject, search; examination-isolated |
+| GET | `/examinations/{examId}/grace-marks/{requestId}` | same scoping | Detail incl. history; audited VIEW; 404 cross-exam |
+| POST | `/examinations/{examId}/grace-marks/{requestId}/transition` | EXAMINATION, SUPER_ADMIN (APPROVED/REJECTED/REVERSED: SUPER_ADMIN only) | REQUESTED->APPROVED/REJECTED (remarks required to reject), APPROVED->APPLIED, APPLIED->REVERSED (reason required); 409 invalid/concurrent/marks moved on |
+
+## Examiner Remuneration (src/examinations, P5-05)
+
+Claims are linked to a real completed duty: ACCEPTED invigilation duty with hall attendance submitted by that examiner for the slot/room, a COMPLETED evaluation batch (quantity = evaluated scripts), or a COMPLETED practical session naming the examiner. No remuneration rate/allowance exists in settings or docs, so none is hardcoded: the amount is either computed from an institution-configured `examinerRemuneration.*Paise` setting (admin-managed, no default) times the factual quantity, or a manually entered approved amount verified at approval. APPROVED means cleared for payment outside the portal; no money transfer is performed here.
+
+| Method | Path | Roles | Purpose / key errors |
+|---|---|---|---|
+| GET | `/examinations/{examId}/remuneration/eligibility?dutyType=&dutyId=&facultyId=` | FACULTY (own), EXAMINATION, ACCOUNTS, SUPER_ADMIN | Completed-duty eligibility + quantity + configured rate/suggested amount; 400 missing/invalid dutyType |
+| POST | `/examinations/{examId}/remuneration-claims` | FACULTY (own duty), EXAMINATION, SUPER_ADMIN | Create SUBMITTED claim (optional amountPaise manual; else configured rate required); 400 ineligible/no rate, 409 duplicate active |
+| GET | `/examinations/{examId}/remuneration-claims` | FACULTY (own), EXAMINATION, ACCOUNTS, SUPER_ADMIN | List/filter by status, dutyType, faculty, search; examination-isolated |
+| GET | `/examinations/{examId}/remuneration-summary` | same scoping | Totals by status/dutyType + approved total (paise); faculty sees own only |
+| GET | `/examinations/{examId}/remuneration-claims/{claimId}` | same scoping | Detail incl. history; audited VIEW; 404 cross-exam |
+| POST | `/examinations/{examId}/remuneration-claims/{claimId}/transition` | EXAMINATION/ACCOUNTS/SUPER_ADMIN (per-target) | SUBMITTED->UNDER_REVIEW (EXAMINATION/SUPER_ADMIN), UNDER_REVIEW->APPROVED/REJECTED (ACCOUNTS/SUPER_ADMIN, remarks required to reject), SUBMITTED->REJECTED, APPROVED->REVERSED (SUPER_ADMIN only, reason required); 409 invalid/concurrent |

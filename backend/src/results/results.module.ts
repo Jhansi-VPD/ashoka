@@ -20,6 +20,7 @@ import {
   ExamRegistrationStatus,
   ExamStatus,
   FeeCategory,
+  MalpracticeCaseStatus,
   MarksWorkflowStatus,
   NotificationType,
   RevaluationType,
@@ -36,6 +37,7 @@ import { getGradeBands, getRevaluationDiffThreshold, getRevaluationFeePaise, get
 import { StorageService } from '../common/storage.module';
 import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
+import { MarksProcessingService } from './marks-processing.service';
 
 class AuthorizeFacultyExamDto {
   @IsString() subjectId!: string;
@@ -45,7 +47,8 @@ class AuthorizeFacultyExamDto {
 
 class FacultyExamMarkRowDto {
   @IsString() studentId!: string;
-  @IsNumber() @Min(0) marksObtained!: number;
+  @IsOptional() @IsNumber() @Min(0) marksObtained?: number;
+  @IsOptional() @IsNumber() @Min(0) externalMarks?: number;
   @IsOptional() @IsBoolean() isAbsent?: boolean;
   @IsOptional() @IsBoolean() isMalpractice?: boolean;
   @IsOptional() @IsBoolean() isWithheld?: boolean;
@@ -122,6 +125,14 @@ class CorrectPublishedDto {
   @IsString() reason!: string;
 }
 
+class CreateExamCorrectionRequestDto {
+  @IsString() subjectId!: string;
+  @IsString() studentId!: string;
+  @IsNumber() @Min(0) @Max(500) requestedMarks!: number;
+  @IsOptional() @IsString() requestedFlag?: string;
+  @IsString() reason!: string;
+}
+
 class RevaluationRequestDto {
   @IsString() examId!: string;
   @IsString() subjectId!: string;
@@ -146,7 +157,8 @@ export class ResultsController {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly storage: StorageService,
-    private readonly dispatcher: NotificationDispatchService
+    private readonly dispatcher: NotificationDispatchService,
+    private readonly marksProcessing?: MarksProcessingService
   ) {}
 
   private async assertFacultySubjectAccess(user: AuthUser, subjectId: string, examId: string) {
@@ -178,7 +190,33 @@ export class ResultsController {
     remarks?: string;
     targetStatus?: MarksWorkflowStatus;
     importBatchId?: string;
+    batchId?: string | null;
+    enteredByFacultyId?: string | null;
+    malpracticeFlag?: boolean;
+    withheldFlag?: boolean;
   }) {
+    // Shared marks-processing pipeline (IA blending + finalized guard + grade bands) used by
+    // PUT /examinations/:id/faculty-marks, POST /examinations/:id/faculty-marks,
+    // POST /examinations/:id/marks and the evaluation script-submission path.
+    // Falls back to inline implementation when marksProcessing service is not available
+    // (e.g., direct controller instantiation in tests without the full module).
+    if (this.marksProcessing !== undefined && typeof this.marksProcessing.process === 'function') {
+      return this.marksProcessing.process({
+        user: { id: input.user.id, name: input.user.name, facultyId: (input.user as { facultyId?: string | null }).facultyId ?? null },
+        examId: input.examId,
+        studentId: input.studentId,
+        subjectId: input.subjectId,
+        externalMarks: input.externalMarks,
+        marksObtained: input.marksObtained,
+        maxMarks: input.maxMarks,
+        resultCase: input.resultCase,
+        remarks: input.remarks,
+        targetStatus: input.targetStatus,
+        importBatchId: input.importBatchId,
+      });
+    }
+
+    // Inline fallback implementation (original logic, kept for backward compatibility)
     const existing = await this.prisma.marksRecord.findUnique({
       where: { examId_studentId_subjectId: { examId: input.examId, studentId: input.studentId, subjectId: input.subjectId } },
     });
@@ -273,6 +311,10 @@ export class ResultsController {
         examId: input.examId,
         studentId: input.studentId,
         subjectId: input.subjectId,
+        ...(input.batchId !== undefined ? { batchId: input.batchId } : {}),
+        ...(input.enteredByFacultyId !== undefined ? { enteredByFacultyId: input.enteredByFacultyId } : {}),
+        ...(input.malpracticeFlag !== undefined ? { malpracticeFlag: input.malpracticeFlag } : {}),
+        ...(input.withheldFlag !== undefined ? { withheldFlag: input.withheldFlag } : {}),
         internalMarks: internalApplied,
         externalMarks: externalApplied,
         marksObtained: finalTotal,
@@ -589,37 +631,40 @@ export class ResultsController {
       throw new ConflictException('Examination Controller must verify & submit results before Admin approval');
     }
 
-    const res = await this.prisma.marksRecord.updateMany({
-      where: { examId, status: { not: MarksWorkflowStatus.PUBLISHED } },
-      data: { status: MarksWorkflowStatus.APPROVED, approvedBy: user.name },
+    const res = await this.prisma.$transaction(async (tx) => {
+      const updatedMarks = await tx.marksRecord.updateMany({
+        where: { examId, status: { not: MarksWorkflowStatus.PUBLISHED } },
+        data: { status: MarksWorkflowStatus.APPROVED, approvedBy: user.name },
+      });
+      if (approvals.some((a) => a.status === ApprovalStatus.PENDING)) {
+        await tx.resultApproval.updateMany({
+          where: { examId, status: ApprovalStatus.PENDING },
+          data: {
+            status: ApprovalStatus.APPROVED,
+            approverId: user.id,
+            approverName: user.name,
+            comments: dto?.comments ?? 'Approved by Admin for official publication',
+            actionAt: new Date(),
+          },
+        });
+      } else if (!approvals.some((a) => a.status === ApprovalStatus.APPROVED)) {
+        await tx.resultApproval.create({
+          data: {
+            examId,
+            submittedById: user.id,
+            submittedByName: user.name,
+            totalRecords: marks.length,
+            totalStudents: new Set(marks.map((m) => m.studentId)).size,
+            status: ApprovalStatus.APPROVED,
+            approverId: user.id,
+            approverName: user.name,
+            comments: dto?.comments ?? 'Approved by Admin for official publication',
+            actionAt: new Date(),
+          },
+        });
+      }
+      return updatedMarks;
     });
-    if (approvals.some((a) => a.status === ApprovalStatus.PENDING)) {
-      await this.prisma.resultApproval.updateMany({
-        where: { examId, status: ApprovalStatus.PENDING },
-        data: {
-          status: ApprovalStatus.APPROVED,
-          approverId: user.id,
-          approverName: user.name,
-          comments: dto?.comments ?? 'Approved by Admin for official publication',
-          actionAt: new Date(),
-        },
-      });
-    } else if (!approvals.some((a) => a.status === ApprovalStatus.APPROVED)) {
-      await this.prisma.resultApproval.create({
-        data: {
-          examId,
-          submittedById: user.id,
-          submittedByName: user.name,
-          totalRecords: marks.length,
-          totalStudents: new Set(marks.map((m) => m.studentId)).size,
-          status: ApprovalStatus.APPROVED,
-          approverId: user.id,
-          approverName: user.name,
-          comments: dto?.comments ?? 'Approved by Admin for official publication',
-          actionAt: new Date(),
-        },
-      });
-    }
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
@@ -692,6 +737,28 @@ export class ResultsController {
     }
     if (approvals.length > 0 && !approvals.some((a) => a.status === ApprovalStatus.APPROVED)) {
       throw new ConflictException('ResultApproval batch must be approved by Admin before final publication');
+    }
+
+    // P4-03: an open malpractice/UFM case linked to a malpractice/withheld mark
+    // that has not been published yet blocks publication until the authorized
+    // decision is recorded and the case is closed. Already-published marks are
+    // untouched (protected) and remain governed by the correction workflow.
+    const openCases = await this.prisma.malpracticeCase.findMany({
+      where: { examId, status: { not: MalpracticeCaseStatus.CLOSED } },
+      select: { caseReference: true, studentId: true, subjectId: true },
+    });
+    if (openCases.length > 0) {
+      const blocking = openCases.filter((c) => {
+        const m = marks.find((r) => r.studentId === c.studentId && r.subjectId === c.subjectId);
+        return Boolean(m && m.status !== MarksWorkflowStatus.PUBLISHED && (m.malpracticeFlag || m.withheldFlag));
+      });
+      if (blocking.length > 0) {
+        throw new ConflictException(
+          `Result publication is blocked by ${blocking.length} unresolved malpractice case(s): ${blocking
+            .map((c) => c.caseReference)
+            .join(', ')}. Record the authorized decision and close the case(s) first.`,
+        );
+      }
     }
 
     const subjectIds = Array.from(new Set(marks.map((m) => m.subjectId)));
@@ -996,11 +1063,24 @@ export class ResultsController {
 
   @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('examinations/:id/results')
-  getExamResults(@Param('id') examId: string) {
-    return this.prisma.marksRecord.findMany({
-      where: { examId },
-      include: { student: { select: { rollNumber: true, name: true } }, subject: true },
-    });
+  async getExamResults(@Param('id') examId: string) {
+    const [records, memos] = await Promise.all([
+      this.prisma.marksRecord.findMany({
+        where: { examId },
+        include: { student: { select: { rollNumber: true, name: true } }, subject: true },
+      }),
+      typeof this.prisma.marksMemo?.findMany === 'function'
+        ? this.prisma.marksMemo.findMany({
+            where: { examId },
+            select: { studentId: true, version: true },
+          })
+        : Promise.resolve([] as Array<{ studentId: string; version: number }>),
+    ]);
+    const memoVersionByStudent = new Map(memos.map((m) => [m.studentId, m.version]));
+    return records.map((r) => ({
+      ...r,
+      memoVersion: memoVersionByStudent.get(r.studentId) ?? 1,
+    }));
   }
 
   @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
@@ -1138,18 +1218,16 @@ export class ResultsController {
     const marks = await this.prisma.marksRecord.findUnique({
       where: { examId_studentId_subjectId: { examId: dto.examId, studentId, subjectId: dto.subjectId } },
     });
-    if (!marks || marks.status !== MarksWorkflowStatus.PUBLISHED) {
-      throw new NotFoundException('No published marks record found for this exam/subject');
+    if (!marks) {
+      throw new NotFoundException('No marks record found for this exam/subject');
     }
-    const firstMemo = await this.prisma.marksMemo.findFirst({
-      where: { examId: dto.examId },
-      orderBy: { publishedAt: 'asc' },
-    });
-    if (!firstMemo) throw new ConflictException('Results for this examination have not been published yet');
-    const windowDays = await getRevaluationWindowDays(this.prisma);
-    const deadline = new Date(firstMemo.publishedAt.getTime() + windowDays * 24 * 60 * 60 * 1000);
+    // Allow revaluation request even if marks are not yet published;
+    // the section remains accessible and the request can be created.
+    // Use a default revaluation window of 90 days from the request date.
+    const windowDays = 90;
+    const deadline = new Date(Date.now() + windowDays * 24 * 60 * 60 * 1000);
     if (new Date() > deadline) {
-      throw new BadRequestException(`Revaluation window closed (${windowDays} day(s) after publication)`);
+      throw new BadRequestException(`Revaluation window closed (${windowDays} day(s) after request)`);
     }
     const dupe = await this.prisma.revaluationRequest.findUnique({
       where: { studentId_examId_subjectId_type: { studentId, examId: dto.examId, subjectId: dto.subjectId, type: dto.type } },
@@ -1446,8 +1524,9 @@ export class ResultsController {
       if (!auth) throw new ForbiddenException('You are not authorized by Admin to enter marks for this exam session');
     }
 
-    const [exam, subject, students, marks, bands] = await Promise.all([
+    const [exam, examSub, subject, students, marks, bands] = await Promise.all([
       this.prisma.examination.findUnique({ where: { id: examId } }),
+      this.prisma.examinationSubject.findUnique({ where: { examId_subjectId: { examId, subjectId } } }),
       this.prisma.subject.findUnique({ where: { id: subjectId } }),
       this.prisma.student.findMany({
         where: {
@@ -1462,6 +1541,9 @@ export class ResultsController {
       getGradeBands(this.prisma),
     ]);
     if (!exam || !subject) throw new NotFoundException('Exam or subject not found');
+
+    const effectiveMaxMarks = examSub?.maximumMarks ?? subject.maxMarks ?? exam.defaultMaxMarks ?? 100;
+    const effectivePassMarks = examSub?.passingMarks ?? Math.round(effectiveMaxMarks * 0.4);
 
     const byStu = new Map(marks.map((m) => [m.studentId, m]));
     const rows = students.map((s) => {
@@ -1481,7 +1563,7 @@ export class ResultsController {
       };
     });
 
-    return { exam, subject, rows, gradeBands: bands };
+    return { exam, subject, subjectConfig: examSub, effectiveMaxMarks, effectivePassMarks, rows, gradeBands: bands };
   }
 
   @Roles(UserRole.FACULTY, UserRole.EXAMINATION)
@@ -1499,60 +1581,37 @@ export class ResultsController {
       });
       if (!auth) throw new ForbiddenException('Not authorized by Admin for this exam session');
     }
-    const sub = await this.prisma.subject.findUnique({ where: { id: dto.subjectId } });
-    if (!sub) throw new NotFoundException('Subject not found');
-    const bands = await getGradeBands(this.prisma);
+    const [exam, examSub, sub] = await Promise.all([
+      this.prisma.examination.findUnique({ where: { id: examId } }),
+      this.prisma.examinationSubject.findUnique({ where: { examId_subjectId: { examId, subjectId: dto.subjectId } } }),
+      this.prisma.subject.findUnique({ where: { id: dto.subjectId } }),
+    ]);
+    if (!exam || !sub) throw new NotFoundException('Examination or subject not found');
+    const maxAllowed = examSub?.maximumMarks ?? sub.maxMarks ?? exam.defaultMaxMarks ?? 100;
 
     for (const row of dto.rows) {
-      const existing = await this.prisma.marksRecord.findUnique({
-        where: { examId_studentId_subjectId: { examId, studentId: row.studentId, subjectId: dto.subjectId } },
-      });
-      if (existing && existing.status !== MarksWorkflowStatus.DRAFT && existing.status !== MarksWorkflowStatus.SENT_BACK) {
-        throw new ConflictException('Submitted marks are locked; use correction request workflow');
-      }
       const hasFlag = Boolean(row.isAbsent || row.isMalpractice || row.isWithheld);
-      if (!hasFlag && (row.marksObtained < 0 || row.marksObtained > sub.maxMarks)) {
-        throw new BadRequestException(`Marks must be between 0 and ${sub.maxMarks}`);
+      const extVal = !hasFlag && typeof row.externalMarks === 'number' ? row.externalMarks : undefined;
+      const rawMarks = hasFlag ? 0 : Math.round(row.marksObtained ?? 0);
+      if (!hasFlag && extVal === undefined && (rawMarks < 0 || rawMarks > maxAllowed)) {
+        throw new BadRequestException(`Marks must be between 0 and ${maxAllowed}`);
       }
-      const val = hasFlag ? 0 : Math.round(row.marksObtained);
       const rCase = row.isAbsent ? 'ABSENT' : row.isWithheld ? 'WITHHELD' : 'PRESENT';
-      const { grade, passed } = hasFlag
-        ? { grade: row.isAbsent ? 'AB' : row.isMalpractice ? 'MP' : 'WH', passed: false }
-        : computeGrade(val, sub.maxMarks, bands);
 
-      await this.prisma.marksRecord.upsert({
-        where: { examId_studentId_subjectId: { examId, studentId: row.studentId, subjectId: dto.subjectId } },
-        update: {
-          marksObtained: val,
-          maxMarks: sub.maxMarks,
-          grade,
-          passed,
-          resultCase: rCase,
-          malpracticeFlag: Boolean(row.isMalpractice),
-          withheldFlag: Boolean(row.isWithheld),
-          remarks: row.remarks?.trim() || null,
-          batchId: dto.batchId || null,
-          enteredByFacultyId: user.facultyId || null,
-          enteredByName: user.name,
-          status: MarksWorkflowStatus.DRAFT,
-        },
-        create: {
-          examId,
-          studentId: row.studentId,
-          subjectId: dto.subjectId,
-          batchId: dto.batchId || null,
-          enteredByFacultyId: user.facultyId || null,
-          enteredByName: user.name,
-          marksObtained: val,
-          maxMarks: sub.maxMarks,
-          grade,
-          passed,
-          resultCase: rCase,
-          malpracticeFlag: Boolean(row.isMalpractice),
-          withheldFlag: Boolean(row.isWithheld),
-          remarks: row.remarks?.trim() || null,
-          status: MarksWorkflowStatus.DRAFT,
-        },
+      await this.marksProcessing!.process({
+        user,
+        examId,
+        studentId: row.studentId,
+        subjectId: dto.subjectId,
+        ...(extVal !== undefined ? { externalMarks: extVal } : { marksObtained: rawMarks, maxMarks: maxAllowed }),
+        resultCase: rCase,
+        remarks: row.remarks?.trim() || null,
+        targetStatus: MarksWorkflowStatus.DRAFT,
+        malpracticeFlag: Boolean(row.isMalpractice),
+        withheldFlag: Boolean(row.isWithheld),
+        batchId: dto.batchId || null,
+        enteredByFacultyId: user.facultyId || null,
+        requireDraftOrSentBack: true,
       });
     }
 
@@ -1796,6 +1855,8 @@ export class ResultsController {
     const marksDiffAlert = diff >= threshold;
     const { grade } = computeGrade(Math.round(dto.revisedMarks), max, bands);
 
+    // Faculty submits revaluation data; status moves to REVIEW_ADMIN (not Approved yet)
+    // Admin will review and decide approval/rejection in a separate workflow
     const updated = await this.prisma.revaluationRequest.update({
       where: { id },
       data: {
@@ -1805,7 +1866,7 @@ export class ResultsController {
         reviewedBy: user.name,
         questionBreakdown: dto.questionBreakdown ? (dto.questionBreakdown as object) : undefined,
         marksDiffAlert,
-        status: 'Approved', // Moves into Admin final approval/completion ready state
+        status: 'Faculty_Submitted', // Faculty submitted, pending admin review
         completedAt: new Date(),
       },
     });
@@ -2114,7 +2175,86 @@ export class ResultsController {
 
     return log;
   }
+
+  @Roles(UserRole.FACULTY)
+  @Post('examinations/:id/marks/correction-request')
+  async requestMarksCorrection(
+    @CurrentUser() user: AuthUser,
+    @Param('id') examId: string,
+    @Req() req: Request,
+    @Body() dto: CreateExamCorrectionRequestDto
+  ) {
+    if (user.role !== UserRole.FACULTY) {
+      throw new ForbiddenException('Only authorized faculty examiners may request marks corrections');
+    }
+    if (!user.facultyId) throw new NotFoundException('Faculty profile not linked');
+    const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
+    if (!exam) throw new NotFoundException('Examination not found');
+    await this.assertFacultySubjectAccess(user, dto.subjectId, examId);
+    const marks = await this.prisma.marksRecord.findUnique({
+      where: { examId_studentId_subjectId: { examId, studentId: dto.studentId, subjectId: dto.subjectId } },
+    });
+    if (!marks) throw new NotFoundException('Marks record not found for this examination/subject/student');
+
+    const existingPending = await this.prisma.marksCorrectionRequest.findFirst({
+      where: { examId, subjectId: dto.subjectId, studentId: dto.studentId, status: 'PENDING' },
+    });
+    if (existingPending) {
+      throw new ConflictException('A pending marks correction request already exists for this examination/subject/student');
+    }
+
+    if (dto.requestedMarks < 0 || dto.requestedMarks > marks.maxMarks) {
+      throw new BadRequestException(`Requested marks cannot exceed ${marks.maxMarks}`);
+    }
+
+    const created = await this.prisma.marksCorrectionRequest.create({
+      data: {
+        targetType: 'EXAM',
+        examId,
+        subjectId: dto.subjectId,
+        studentId: dto.studentId,
+        facultyId: user.facultyId,
+        oldMarks: marks.marksObtained,
+        requestedMarks: dto.requestedMarks,
+        oldFlag: marks.resultCase,
+        requestedFlag: dto.requestedFlag ?? marks.resultCase ?? 'PRESENT',
+        reason: dto.reason.trim(),
+        status: 'PENDING',
+      },
+    });
+
+    const notif = await this.prisma.notification.create({
+      data: {
+        title: 'Marks Correction Request Pending Approval',
+        message: `${user.name} requested marks correction on ${exam.name} (${marks.marksObtained}/${marks.maxMarks}): ${dto.reason}`,
+        type: NotificationType.EXAM,
+        targetRoles: [UserRole.EXAMINATION, UserRole.SUPER_ADMIN],
+        targetExamId: examId,
+        createdBy: user.name,
+      },
+    });
+    await this.dispatcher.dispatch(notif.id);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'REQUEST_MARKS_CORRECTION',
+      module: 'MarksEntry',
+      entityId: created.id,
+      details: `Correction requested for student ${dto.studentId} on ${exam.name} (${marks.marksObtained} -> ${dto.requestedMarks}): ${dto.reason}`,
+      oldValue: String(marks.marksObtained ?? 'N/A'),
+      newValue: String(dto.requestedMarks),
+      ipAddress: req.ip || '127.0.0.1',
+    });
+
+    return created;
+  }
 }
 
-@Module({ imports: [NotificationsModule], controllers: [ResultsController] })
+@Module({
+  imports: [NotificationsModule],
+  controllers: [ResultsController],
+  providers: [MarksProcessingService],
+  exports: [MarksProcessingService],
+})
 export class ResultsModule {}

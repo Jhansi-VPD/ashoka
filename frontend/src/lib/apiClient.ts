@@ -682,6 +682,12 @@ export interface TimetableValidationApi {
   sessionCount: number;
   windowStart: string;
   windowEnd: string;
+  capacityWarnings?: Array<{
+    date: string;
+    shift: string;
+    requiredCandidates: number;
+    usableCapacity: number;
+  }>;
 }
 
 export const listPlanningEventsApi = (params?: Record<string, string>) => {
@@ -1306,6 +1312,36 @@ export const createExamShiftApi = (payload: {
   reportingTime: string;
   durationMinutes?: number;
 }) => apiRequest<ExamShiftConfigApi>('/examination-shifts', { method: 'POST', body: JSON.stringify(payload) });
+
+export const updateExamShiftApi = (
+  id: string,
+  payload: Partial<{
+    shiftCode: string;
+    label: string;
+    startTime: string;
+    endTime: string;
+    reportingTime: string;
+    durationMinutes: number;
+    isActive: boolean;
+  }>,
+) => apiRequest<ExamShiftConfigApi>(`/examination-shifts/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
+export interface ExamSettingsApi {
+  institutionName: string;
+  minAttendancePct: number;
+  examFeePaise: number;
+  condonationFeePaise: number;
+  revaluationFeePaise: number;
+  revaluationWindowDays: number;
+  revaluationDiffThreshold: number;
+  hallTicketShortagePolicy: 'BLOCK_ALL' | 'PARTIAL_ELIGIBLE_SUBJECTS';
+  seatingAdjacencyMode: 'HORIZONTAL' | 'CHECKERBOARD_2D';
+  electiveTransitionPolicy: 'SEPARATE_HISTORY' | 'CARRY_FORWARD';
+  notificationChannels: { IN_APP: boolean; EMAIL: boolean; SMS: boolean; PUSH: boolean };
+  gradeBands: Array<{ minPct: number; grade: string; passed: boolean }>;
+}
+
+export const getExamSettingsApi = () => apiRequest<ExamSettingsApi>('/examinations/settings');
 
 export const listGenerationBatchesApi = (examId: string) =>
   apiRequest<
@@ -2289,7 +2325,8 @@ export const reviewDocumentSubmissionApi = (id: string, payload: { status: 'APPR
 
 // ---- Admin Provisioning, Timetables, Electives & Certificates ----
 
-export const listDepartmentsApi = () => apiRequest<Array<{ id: string; code: string; name: string }>>('/departments');
+export const listDepartmentsApi = () =>
+  apiRequest<Array<{ id: string; code: string; name: string; status?: string; createdAt?: string }>>('/departments');
 export const listSemestersApi = () => apiRequest<Array<{ id: string; number: number; label: string }>>('/semesters');
 export const getAttendanceRuleApi = () =>
   apiRequest<{
@@ -2598,9 +2635,19 @@ export const getFeeCollectionReportApi = () =>
 // ---- Exam Controller Additional Operations ----
 
 export const listExamRegistrationsApi = (examId: string) =>
-  apiRequest<Array<{ id: string; studentId: string; applicationNo: string; feePaid: boolean; status: string; verificationStatus?: string | null; student: { rollNumber: string; name: string } }>>(
-    `/examinations/${examId}/registrations`,
-  );
+  apiRequest<
+    Array<{
+      id: string;
+      studentId: string;
+      applicationNo: string;
+      subjectIds: string[];
+      feePaid: boolean;
+      status: string;
+      verificationStatus?: string | null;
+      registeredAt?: string;
+      student: { id?: string; rollNumber: string; name: string; status?: string };
+    }>
+  >(`/examinations/${examId}/registrations`);
 
 export const listExamEligibilityApi = (examId: string) =>
   apiRequest<
@@ -2813,7 +2860,19 @@ export const listStudentImportBatchesApi = () =>
   >('/students/import/batches');
 
 export const createDepartmentApi = (payload: { code: string; name: string }) =>
-  apiRequest('/departments', { method: 'POST', body: JSON.stringify(payload) });
+  apiRequest<{ id: string; code: string; name: string; status?: string }>('/departments', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+
+export const updateDepartmentApi = (
+  id: string,
+  payload: { code?: string; name?: string; status?: 'Active' | 'Inactive'; hodFacultyId?: string | null }
+) =>
+  apiRequest<{ id: string; code: string; name: string; status: string }>(`/departments/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
 
 export const createSubjectApi = (payload: {
   code: string;
@@ -2825,10 +2884,28 @@ export const createSubjectApi = (payload: {
   maxMarks?: number;
 }) => apiRequest('/subjects', { method: 'POST', body: JSON.stringify(payload) });
 
+export const updateSubjectApi = (
+  id: string,
+  payload: {
+    code?: string;
+    name?: string;
+    credits?: number;
+    branchId?: string;
+    semesterId?: string;
+    isElective?: boolean;
+    maxMarks?: number;
+  }
+) => apiRequest(`/subjects/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
+export const deleteSubjectApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/subjects/${id}`, { method: 'DELETE' });
+
 export const listExamRoomsApi = () =>
   apiRequest<
     Array<{
       id: string;
+      centreId?: string | null;
+      centre?: { id: string; code: string; name: string } | null;
       roomNumber: string;
       building: string;
       floor?: string | null;
@@ -2836,24 +2913,41 @@ export const listExamRoomsApi = () =>
       columnsCount: number;
       capacity: number;
       unavailableSeats?: string[];
+      accessible?: boolean;
       status: string;
     }>
   >('/exam-rooms');
 
 export const createExamRoomApi = (payload: {
+  centreId?: string | null;
   roomNumber: string;
   building: string;
   floor?: string;
   rowsCount?: number;
   columnsCount?: number;
   capacity: number;
+  accessible?: boolean;
   status?: string;
 }) => apiRequest('/exam-rooms', { method: 'POST', body: JSON.stringify(payload) });
 
 export const updateExamRoomApi = (
   id: string,
-  payload: { status?: string; floor?: string; rowsCount?: number; columnsCount?: number; capacity?: number; unavailableSeats?: string[] },
+  payload: {
+    centreId?: string | null;
+    roomNumber?: string;
+    building?: string;
+    floor?: string;
+    rowsCount?: number;
+    columnsCount?: number;
+    capacity?: number;
+    unavailableSeats?: string[];
+    accessible?: boolean;
+    status?: string;
+  },
 ) => apiRequest(`/exam-rooms/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
+export const deleteExamRoomApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/exam-rooms/${id}`, { method: 'DELETE' });
 
 export const listCurriculumStructuresApi = () =>
   apiRequest<
@@ -2878,9 +2972,21 @@ export const listCurriculumStructuresApi = () =>
         selectionStartDate?: string | null;
         selectionEndDate?: string | null;
         changeDeadlineDate?: string | null;
+        notes?: string | null;
       }>;
     }>
   >('/curriculum/structures');
+
+export const createCurriculumStructureApi = (payload: {
+  academicYearId: string;
+  courseId: string;
+  branchId?: string;
+  regulationName?: string;
+  name: string;
+}) => apiRequest<{ id: string; name: string }>('/curriculum/structures', { method: 'POST', body: JSON.stringify(payload) });
+
+export const deleteCurriculumStructureApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/curriculum/structures/${id}`, { method: 'DELETE' });
 
 export const updateCurriculumSemesterApi = (id: string, payload: Record<string, unknown>) =>
   apiRequest(`/curriculum/semesters/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
@@ -2892,10 +2998,16 @@ export const createElectiveGroupApi = (payload: {
   maxSelections: number;
 }) => apiRequest('/electives/groups', { method: 'POST', body: JSON.stringify(payload) });
 
+export const deleteElectiveGroupApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/electives/groups/${id}`, { method: 'DELETE' });
+
 export const addElectiveOptionApi = (
   groupId: string,
   payload: { subjectId: string; facultyId?: string; maxCapacity?: number },
 ) => apiRequest(`/electives/groups/${groupId}/options`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const deleteElectiveOptionApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/electives/options/${id}`, { method: 'DELETE' });
 
 export const listMajorProjectsAdminApi = () =>
   apiRequest<
@@ -3049,6 +3161,611 @@ export const listExamTimetableSlotsApi = (examId: string) =>
 export const updateExamTimetableSlotApi = (examId: string, slotId: string, payload: { date?: string; shift?: string }) =>
   apiRequest(`/examinations/${examId}/timetable-slots/${slotId}`, { method: 'PATCH', body: JSON.stringify(payload) });
 
+// ---- P4-03 Malpractice / UFM cases ----
+
+export type MalpracticeCaseStatusApi =
+  | 'DRAFT' | 'SUBMITTED' | 'UNDER_REVIEW' | 'INVESTIGATION' | 'DECISION_PENDING' | 'CLOSED';
+
+export interface MalpracticeCaseApi {
+  id: string;
+  caseReference: string;
+  examId: string;
+  studentId: string;
+  subjectId: string;
+  slotId?: string | null;
+  roomId?: string | null;
+  registrationId?: string | null;
+  candidateAttendanceId?: string | null;
+  seatNumber?: string | null;
+  sessionLabel?: string | null;
+  caseCategory: string;
+  description: string;
+  incidentDate?: string | null;
+  status: MalpracticeCaseStatusApi;
+  reportedByName: string;
+  reportedByRole?: string | null;
+  assignedToId?: string | null;
+  assignedToName?: string | null;
+  assignedAt?: string | null;
+  reviewedByName?: string | null;
+  studentResponse?: string | null;
+  studentResponseAt?: string | null;
+  recommendation?: string | null;
+  recommendationByName?: string | null;
+  findings?: string | null;
+  decision?: string | null;
+  penaltyOutcome?: string | null;
+  decisionRemarks?: string | null;
+  decisionByName?: string | null;
+  decisionDate?: string | null;
+  closedAt?: string | null;
+  createdAt: string;
+  student?: { id: string; rollNumber: string; name: string } | null;
+  subject?: { id: string; code: string; name: string } | null;
+  slot?: { id: string; date: string; shift: string; subjectId: string } | null;
+  room?: { id: string; roomNumber: string; building: string } | null;
+  registration?: { id: string; applicationNo: string; status: string } | null;
+  candidateAttendance?: { id: string; status: string; seatNumber: string; incidentNote?: string | null } | null;
+  exam?: { id: string; name: string; status: string } | null;
+  history?: Array<{
+    id: string; action: string; fromStatus?: string | null; toStatus?: string | null;
+    actorName: string; actorRole?: string | null; notes?: string | null; createdAt: string;
+  }>;
+  evidence?: Array<{ id: string; fileName: string; contentType?: string | null; byteLength?: number | null; uploadedByName: string; createdAt: string }>;
+}
+
+export const listMalpracticeCasesApi = (examId: string, params?: { status?: string; subjectId?: string; search?: string }) => {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set('status', params.status);
+  if (params?.subjectId) qs.set('subjectId', params.subjectId);
+  if (params?.search) qs.set('search', params.search);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiRequest<MalpracticeCaseApi[]>(`/examinations/${examId}/malpractice-cases${suffix}`);
+};
+
+export const getMalpracticeCaseSummaryApi = (examId: string) =>
+  apiRequest<{
+    total: number; draft: number; submitted: number; underReview: number;
+    investigation: number; decisionPending: number; closed: number; open: number;
+  }>(`/examinations/${examId}/malpractice-cases/summary`);
+
+export const getMalpracticeCaseApi = (caseId: string) =>
+  apiRequest<MalpracticeCaseApi>(`/malpractice-cases/${caseId}`);
+
+export const registerMalpracticeCaseApi = (
+  examId: string,
+  payload: {
+    studentId: string; subjectId?: string; slotId?: string; roomId?: string;
+    registrationId?: string; seatNumber?: string; caseCategory: string;
+    description: string; incidentDate?: string;
+  },
+) => apiRequest<MalpracticeCaseApi>(`/examinations/${examId}/malpractice-cases`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const transitionMalpracticeCaseApi = (
+  caseId: string,
+  payload: {
+    toStatus: MalpracticeCaseStatusApi; notes?: string; assignedToId?: string;
+    recommendation?: string; findings?: string; decision?: string;
+    penaltyOutcome?: string; decisionRemarks?: string;
+  },
+) => apiRequest<MalpracticeCaseApi>(`/malpractice-cases/${caseId}/transition`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const recordMalpracticeStudentResponseApi = (caseId: string, response: string) =>
+  apiRequest<MalpracticeCaseApi>(`/malpractice-cases/${caseId}/student-response`, {
+    method: 'POST', body: JSON.stringify({ response }),
+  });
+
+export const uploadMalpracticeEvidenceApi = (caseId: string, payload: { fileName: string; contentBase64: string; mimeType?: string }) =>
+  apiRequest<{ id: string; fileName: string }>(`/malpractice-cases/${caseId}/evidence`, {
+    method: 'POST', body: JSON.stringify(payload),
+  });
+
+export const getMalpracticeEvidenceAccessUrlApi = (caseId: string, evidenceId: string) =>
+  apiRequest<{ url: string; expiresInSeconds: number; fileName: string }>(
+    `/malpractice-cases/${caseId}/evidence/${evidenceId}/access-url`,
+  );
+
+// ---- P4-01 Examination Session Master ----
+
+export type ExaminationSessionStatusApi = 'DRAFT' | 'ACTIVE' | 'INACTIVE' | 'LOCKED';
+
+export interface ExaminationSessionApi {
+  id: string;
+  name: string;
+  description?: string | null;
+  sessionType: string;
+  academicYearId: string;
+  semesterId: string;
+  startDate: string;
+  endDate: string;
+  status: ExaminationSessionStatusApi;
+  createdByName: string;
+  createdAt: string;
+  academicYear?: { id: string; label: string } | null;
+  semester?: { id: string; number: number; label: string } | null;
+  _count?: { examinations: number };
+  examinations?: Array<{
+    id: string; name: string; type: string; status: string; examStart: string; examEnd: string;
+    _count?: { registrations: number; subjects: number };
+  }>;
+}
+
+export const listExaminationSessionsApi = (params?: { status?: string; academicYearId?: string; semesterId?: string; sessionType?: string; search?: string }) => {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set('status', params.status);
+  if (params?.academicYearId) qs.set('academicYearId', params.academicYearId);
+  if (params?.semesterId) qs.set('semesterId', params.semesterId);
+  if (params?.sessionType) qs.set('sessionType', params.sessionType);
+  if (params?.search) qs.set('search', params.search);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiRequest<ExaminationSessionApi[]>(`/examinations/sessions${suffix}`);
+};
+
+export const getExaminationSessionApi = (sessionId: string) =>
+  apiRequest<ExaminationSessionApi>(`/examinations/sessions/${sessionId}`);
+
+export const createExaminationSessionApi = (payload: {
+  name: string; description?: string; sessionType?: string;
+  academicYearId: string; semesterId: string; startDate: string; endDate: string;
+}) => apiRequest<ExaminationSessionApi>('/examinations/sessions', { method: 'POST', body: JSON.stringify(payload) });
+
+export const updateExaminationSessionApi = (sessionId: string, payload: {
+  name?: string; description?: string; sessionType?: string; startDate?: string; endDate?: string;
+}) => apiRequest<ExaminationSessionApi>(`/examinations/sessions/${sessionId}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
+export const deleteExaminationSessionApi = (sessionId: string) =>
+  apiRequest<{ message: string }>(`/examinations/sessions/${sessionId}`, { method: 'DELETE' });
+
+export const activateExaminationSessionApi = (sessionId: string) =>
+  apiRequest<ExaminationSessionApi>(`/examinations/sessions/${sessionId}/activate`, { method: 'POST', body: JSON.stringify({}) });
+
+export const deactivateExaminationSessionApi = (sessionId: string) =>
+  apiRequest<ExaminationSessionApi>(`/examinations/sessions/${sessionId}/deactivate`, { method: 'POST', body: JSON.stringify({}) });
+
+export const associateExamWithSessionApi = (examId: string, sessionId: string) =>
+  apiRequest(`/examinations/${examId}/session`, { method: 'POST', body: JSON.stringify({ sessionId }) });
+
+export const detachExamFromSessionApi = (examId: string) =>
+  apiRequest(`/examinations/${examId}/session`, { method: 'DELETE' });
+
+// ---- P5-01 Question Papers ----
+
+export type QuestionPaperStatusApi =
+  | 'DRAFT' | 'SUBMITTED' | 'UNDER_REVIEW' | 'APPROVED' | 'REVISION_REQUIRED' | 'REJECTED';
+
+export interface QuestionPaperVersionApi {
+  id: string;
+  paperId: string;
+  versionNumber: number;
+  fileName: string;
+  contentType?: string | null;
+  byteLength?: number | null;
+  checksumSha256: string;
+  status: QuestionPaperStatusApi;
+  remarks?: string | null;
+  submittedByName?: string | null;
+  submittedAt?: string | null;
+  reviewedByName?: string | null;
+  reviewedAt?: string | null;
+  approvedByName?: string | null;
+  approvedAt?: string | null;
+  rejectedReason?: string | null;
+  createdByName: string;
+  createdAt: string;
+}
+
+export interface QuestionPaperApi {
+  id: string;
+  examId: string;
+  subjectId: string;
+  slotId?: string | null;
+  title?: string | null;
+  setterFacultyId?: string | null;
+  status: QuestionPaperStatusApi;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+  subject?: { id: string; code: string; name: string } | null;
+  slot?: { id: string; date: string; shift: string; subjectId: string } | null;
+  setterFaculty?: { id: string; name: string; facultyCode: string } | null;
+  versions?: QuestionPaperVersionApi[];
+  history?: Array<{
+    id: string; action: string; fromStatus?: string | null; toStatus?: string | null;
+    actorName: string; notes?: string | null; createdAt: string;
+  }>;
+}
+
+export const listQuestionPapersApi = (examId: string, params?: { status?: string; subjectId?: string; search?: string }) => {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set('status', params.status);
+  if (params?.subjectId) qs.set('subjectId', params.subjectId);
+  if (params?.search) qs.set('search', params.search);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiRequest<QuestionPaperApi[]>(`/examinations/${examId}/question-papers${suffix}`);
+};
+
+export const getQuestionPaperApi = (examId: string, paperId: string) =>
+  apiRequest<QuestionPaperApi>(`/examinations/${examId}/question-papers/${paperId}`);
+
+export const createQuestionPaperApi = (examId: string, payload: { subjectId: string; slotId?: string; title?: string }) =>
+  apiRequest<QuestionPaperApi>(`/examinations/${examId}/question-papers`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const uploadQuestionPaperVersionApi = (examId: string, paperId: string, payload: { fileName: string; contentBase64: string; mimeType?: string }) =>
+  apiRequest<QuestionPaperVersionApi>(`/examinations/${examId}/question-papers/${paperId}/versions`, {
+    method: 'POST', body: JSON.stringify(payload),
+  });
+
+export const transitionQuestionPaperApi = (examId: string, paperId: string, payload: { toStatus: QuestionPaperStatusApi; remarks?: string; notes?: string }) =>
+  apiRequest<QuestionPaperApi>(`/examinations/${examId}/question-papers/${paperId}/transition`, {
+    method: 'POST', body: JSON.stringify(payload),
+  });
+
+export const getQuestionPaperAccessUrlApi = (examId: string, paperId: string, versionId: string, disposition: 'view' | 'download' = 'view') =>
+  apiRequest<{ url: string; expiresInSeconds: number; fileName: string; versionNumber: number }>(
+    `/examinations/${examId}/question-papers/${paperId}/versions/${versionId}/access-url?disposition=${disposition}`,
+  );
+
+// ---- P5-02 Practicals & Lab Records ----
+
+export interface PracticalBatchApi {
+  id: string;
+  examId: string;
+  subjectId: string;
+  sessionId?: string | null;
+  name: string;
+  maxStudents: number;
+  status: string;
+  subject?: { id: string; code: string; name: string } | null;
+  session?: { id: string; name: string; status: string } | null;
+  students?: Array<{ id: string; studentId: string; active: boolean; student?: { id: string; rollNumber: string; name: string } | null }>;
+  sessions?: PracticalSessionApi[];
+  _count?: { students: number };
+}
+
+export interface PracticalSessionApi {
+  id: string;
+  batchId: string;
+  examId: string;
+  subjectId: string;
+  roomId: string;
+  examinerFacultyId?: string | null;
+  date: string;
+  shift: string;
+  startTime?: string | null;
+  endTime?: string | null;
+  submissionDeadline?: string | null;
+  status: string;
+  batch?: { id: string; name: string; maxStudents: number } | null;
+  subject?: { id: string; code: string; name: string } | null;
+  room?: { id: string; roomNumber: string; building: string; capacity: number } | null;
+  examinerFaculty?: { id: string; name: string; facultyCode: string } | null;
+}
+
+export interface LabRecordApi {
+  id: string;
+  examId: string;
+  subjectId: string;
+  studentId: string;
+  practicalBatchId?: string | null;
+  sessionId?: string | null;
+  fileName: string;
+  contentType?: string | null;
+  byteLength?: number | null;
+  checksumSha256: string;
+  version: number;
+  status: 'SUBMITTED' | 'VERIFIED' | 'RETURNED';
+  deadline?: string | null;
+  reviewRemarks?: string | null;
+  reviewedByName?: string | null;
+  submittedAt: string;
+  subject?: { id: string; code: string; name: string } | null;
+  student?: { id: string; rollNumber: string; name: string } | null;
+  practicalBatch?: { id: string; name: string } | null;
+  session?: { id: string; date: string; shift: string } | null;
+  history?: Array<{ id: string; action: string; fromStatus?: string | null; toStatus?: string | null; actorName: string; notes?: string | null; createdAt: string }>;
+}
+
+export const listPracticalBatchesApi = (examId: string, params?: { subjectId?: string; status?: string; search?: string }) => {
+  const qs = new URLSearchParams();
+  if (params?.subjectId) qs.set('subjectId', params.subjectId);
+  if (params?.status) qs.set('status', params.status);
+  if (params?.search) qs.set('search', params.search);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiRequest<PracticalBatchApi[]>(`/examinations/${examId}/practical-batches${suffix}`);
+};
+
+export const getPracticalBatchApi = (examId: string, batchId: string) =>
+  apiRequest<PracticalBatchApi>(`/examinations/${examId}/practical-batches/${batchId}`);
+
+export const createPracticalBatchApi = (examId: string, payload: { subjectId: string; sessionId?: string; name: string; maxStudents: number }) =>
+  apiRequest<PracticalBatchApi>(`/examinations/${examId}/practical-batches`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const allocatePracticalStudentsApi = (examId: string, batchId: string, studentIds: string[]) =>
+  apiRequest<{ allocated: number; studentIds: string[] }>(`/examinations/${examId}/practical-batches/${batchId}/students`, {
+    method: 'POST', body: JSON.stringify({ studentIds }),
+  });
+
+export const autoAllocatePracticalStudentsApi = (examId: string, batchId: string) =>
+  apiRequest<{ allocated: number; skipped: number; studentIds: string[] }>(`/examinations/${examId}/practical-batches/${batchId}/students/auto-allocate`, {
+    method: 'POST', body: JSON.stringify({}),
+  });
+
+export const removePracticalStudentApi = (examId: string, batchId: string, studentId: string, reason?: string) =>
+  apiRequest(`/examinations/${examId}/practical-batches/${batchId}/students/${studentId}/remove`, {
+    method: 'POST', body: JSON.stringify({ reason }),
+  });
+
+export const listPracticalSessionsApi = (examId: string, params?: { batchId?: string; date?: string; status?: string }) => {
+  const qs = new URLSearchParams();
+  if (params?.batchId) qs.set('batchId', params.batchId);
+  if (params?.date) qs.set('date', params.date);
+  if (params?.status) qs.set('status', params.status);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiRequest<PracticalSessionApi[]>(`/examinations/${examId}/practical-sessions${suffix}`);
+};
+
+export const createPracticalSessionApi = (examId: string, payload: {
+  batchId: string; roomId: string; date: string; shift: string;
+  startTime?: string; endTime?: string; examinerFacultyId?: string; submissionDeadline?: string; notes?: string;
+}) => apiRequest<PracticalSessionApi>(`/examinations/${examId}/practical-sessions`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const completePracticalSessionApi = (examId: string, sessionId: string) =>
+  apiRequest<PracticalSessionApi>(`/examinations/${examId}/practical-sessions/${sessionId}/complete`, { method: 'POST', body: JSON.stringify({}) });
+
+export const cancelPracticalSessionApi = (examId: string, sessionId: string) =>
+  apiRequest<PracticalSessionApi>(`/examinations/${examId}/practical-sessions/${sessionId}/cancel`, { method: 'POST', body: JSON.stringify({}) });
+
+export const listLabRecordsApi = (examId: string, params?: { subjectId?: string; status?: string; search?: string }) => {
+  const qs = new URLSearchParams();
+  if (params?.subjectId) qs.set('subjectId', params.subjectId);
+  if (params?.status) qs.set('status', params.status);
+  if (params?.search) qs.set('search', params.search);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiRequest<LabRecordApi[]>(`/examinations/${examId}/lab-records${suffix}`);
+};
+
+export const getLabRecordApi = (examId: string, recordId: string) =>
+  apiRequest<LabRecordApi>(`/examinations/${examId}/lab-records/${recordId}`);
+
+export const submitLabRecordApi = (examId: string, payload: {
+  subjectId: string; practicalBatchId?: string; sessionId?: string; deadline?: string;
+  fileName: string; contentBase64: string; mimeType?: string;
+}) => apiRequest<LabRecordApi>(`/examinations/${examId}/lab-records`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const reviewLabRecordApi = (examId: string, recordId: string, payload: { toStatus: 'VERIFIED' | 'RETURNED'; remarks?: string }) =>
+  apiRequest<LabRecordApi>(`/examinations/${examId}/lab-records/${recordId}/review`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const getLabRecordAccessUrlApi = (examId: string, recordId: string, disposition: 'view' | 'download' = 'view') =>
+  apiRequest<{ url: string; expiresInSeconds: number; fileName: string }>(
+    `/examinations/${examId}/lab-records/${recordId}/access-url?disposition=${disposition}`,
+  );
+
+// ---- P5-03 Script Photocopies ----
+
+export type PhotocopyRequestStatusApi =
+  | 'SUBMITTED' | 'UNDER_REVIEW' | 'APPROVED' | 'READY' | 'RELEASED' | 'REJECTED';
+
+export interface PhotocopyRequestApi {
+  id: string;
+  requestReference: string;
+  examId: string;
+  subjectId: string;
+  studentId: string;
+  scriptEvaluationId?: string | null;
+  marksRecordId?: string | null;
+  status: PhotocopyRequestStatusApi;
+  reason?: string | null;
+  scanFileName?: string | null;
+  scanByteLength?: number | null;
+  scanChecksumSha256?: string | null;
+  feeReference?: string | null;
+  reviewedByName?: string | null;
+  reviewRemarks?: string | null;
+  uploadedByName?: string | null;
+  releasedByName?: string | null;
+  releasedAt?: string | null;
+  deliveryNote?: string | null;
+  createdAt: string;
+  subject?: { id: string; code: string; name: string } | null;
+  student?: { id: string; rollNumber: string; name: string } | null;
+  scriptEvaluation?: { id: string; barcode: string; status: string; totalMarks?: number | null } | null;
+  history?: Array<{ id: string; action: string; fromStatus?: string | null; toStatus?: string | null; actorName: string; notes?: string | null; createdAt: string }>;
+}
+
+export const listPhotocopyRequestsApi = (examId: string, params?: { status?: string; subjectId?: string; search?: string }) => {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set('status', params.status);
+  if (params?.subjectId) qs.set('subjectId', params.subjectId);
+  if (params?.search) qs.set('search', params.search);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiRequest<PhotocopyRequestApi[]>(`/examinations/${examId}/photocopy-requests${suffix}`);
+};
+
+export const getPhotocopyRequestApi = (examId: string, requestId: string) =>
+  apiRequest<PhotocopyRequestApi>(`/examinations/${examId}/photocopy-requests/${requestId}`);
+
+export const createPhotocopyRequestApi = (examId: string, payload: { subjectId: string; scriptEvaluationId?: string; reason?: string }) =>
+  apiRequest<PhotocopyRequestApi>(`/examinations/${examId}/photocopy-requests`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const transitionPhotocopyRequestApi = (examId: string, requestId: string, payload: {
+  toStatus: PhotocopyRequestStatusApi; remarks?: string; deliveryNote?: string; feeReference?: string;
+}) => apiRequest<PhotocopyRequestApi>(`/examinations/${examId}/photocopy-requests/${requestId}/transition`, {
+  method: 'POST', body: JSON.stringify(payload),
+});
+
+export const uploadPhotocopyScanApi = (examId: string, requestId: string, payload: {
+  fileName: string; contentBase64: string; mimeType?: string; feeReference?: string;
+}) => apiRequest<PhotocopyRequestApi>(`/examinations/${examId}/photocopy-requests/${requestId}/upload-scan`, {
+  method: 'POST', body: JSON.stringify(payload),
+});
+
+export const getPhotocopyScanAccessUrlApi = (examId: string, requestId: string, disposition: 'view' | 'download' = 'view') =>
+  apiRequest<{ url: string; expiresInSeconds: number; fileName: string }>(
+    `/examinations/${examId}/photocopy-requests/${requestId}/scan-access-url?disposition=${disposition}`,
+  );
+
+// ---- P5-04 Grace Marks ----
+
+export type GraceMarkRequestStatusApi = 'REQUESTED' | 'APPROVED' | 'REJECTED' | 'APPLIED' | 'REVERSED';
+
+export interface GraceMarkRequestApi {
+  id: string;
+  requestReference: string;
+  examId: string;
+  subjectId: string;
+  studentId: string;
+  marksRecordId?: string | null;
+  status: GraceMarkRequestStatusApi;
+  regulationReference?: string | null;
+  passingMarksSnapshot: number;
+  originalMarks: number;
+  requiredGraceMarks: number;
+  requestedGraceMarks: number;
+  adjustedMarks?: number | null;
+  resultingGrade?: string | null;
+  resultingPassed?: boolean | null;
+  reason?: string | null;
+  reviewRemarks?: string | null;
+  reviewedByName?: string | null;
+  appliedByName?: string | null;
+  reversedByName?: string | null;
+  reversalReason?: string | null;
+  createdAt: string;
+  subject?: { id: string; code: string; name: string } | null;
+  student?: { id: string; rollNumber: string; name: string } | null;
+  history?: Array<{ id: string; action: string; fromStatus?: string | null; toStatus?: string | null; actorName: string; notes?: string | null; createdAt: string }>;
+}
+
+export interface GraceEligibilityApi {
+  examId: string;
+  studentId: string;
+  subjectId: string;
+  eligible: boolean;
+  reason: string | null;
+  passingMarks: number | null;
+  originalMarks: number | null;
+  maxMarks: number | null;
+  requiredGraceMarks: number | null;
+  marksStatus: string | null;
+}
+
+export const getGraceEligibilityApi = (examId: string, studentId: string, subjectId: string) =>
+  apiRequest<GraceEligibilityApi>(`/examinations/${examId}/grace-marks/eligibility?studentId=${encodeURIComponent(studentId)}&subjectId=${encodeURIComponent(subjectId)}`);
+
+export const listGraceMarkRequestsApi = (examId: string, params?: { status?: string; subjectId?: string; search?: string }) => {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set('status', params.status);
+  if (params?.subjectId) qs.set('subjectId', params.subjectId);
+  if (params?.search) qs.set('search', params.search);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiRequest<GraceMarkRequestApi[]>(`/examinations/${examId}/grace-marks${suffix}`);
+};
+
+export const getGraceMarkRequestApi = (examId: string, requestId: string) =>
+  apiRequest<GraceMarkRequestApi>(`/examinations/${examId}/grace-marks/${requestId}`);
+
+export const createGraceMarkRequestApi = (examId: string, payload: {
+  studentId: string; subjectId: string; requestedGraceMarks?: number; regulationReference?: string; reason?: string;
+}) => apiRequest<GraceMarkRequestApi>(`/examinations/${examId}/grace-marks`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const transitionGraceMarkRequestApi = (examId: string, requestId: string, payload: {
+  toStatus: GraceMarkRequestStatusApi; remarks?: string;
+}) => apiRequest<GraceMarkRequestApi>(`/examinations/${examId}/grace-marks/${requestId}/transition`, {
+  method: 'POST', body: JSON.stringify(payload),
+});
+
+// ---- P5-05 Examiner Remuneration ----
+
+export type RemunerationDutyTypeApi = 'INVIGILATION' | 'EVALUATION' | 'PRACTICAL_EXAMINER';
+export type RemunerationClaimStatusApi = 'SUBMITTED' | 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED' | 'REVERSED';
+export type RemunerationBasisApi = 'RATE_CONFIGURED' | 'MANUAL';
+
+export interface RemunerationClaimApi {
+  id: string;
+  claimReference: string;
+  examId: string;
+  facultyId: string;
+  subjectId?: string | null;
+  dutyType: RemunerationDutyTypeApi;
+  dutyId: string;
+  dutyRole: string;
+  dutyDate?: string | null;
+  status: RemunerationClaimStatusApi;
+  quantity: number;
+  unitPaiseSnapshot?: number | null;
+  amountPaise: number;
+  calculationBasis: RemunerationBasisApi;
+  rateReference?: string | null;
+  claimNotes?: string | null;
+  reviewRemarks?: string | null;
+  reviewedByName?: string | null;
+  reversedByName?: string | null;
+  reversalReason?: string | null;
+  createdAt: string;
+  subject?: { id: string; code: string; name: string } | null;
+  faculty?: { id: string; facultyCode: string; name: string } | null;
+  history?: Array<{ id: string; action: string; fromStatus?: string | null; toStatus?: string | null; actorName: string; notes?: string | null; createdAt: string }>;
+}
+
+export interface RemunerationEligibilityApi {
+  examId: string;
+  facultyId: string;
+  dutyType: RemunerationDutyTypeApi;
+  dutyId: string;
+  eligible: boolean;
+  reason: string | null;
+  subjectId: string | null;
+  dutyRole: string | null;
+  dutyDate: string | null;
+  quantity: number | null;
+  sourceStatus: string | null;
+  configuredRatePaise: number | null;
+  suggestedAmountPaise: number | null;
+}
+
+export interface RemunerationSummaryApi {
+  examId: string;
+  totalClaims: number;
+  approvedTotalPaise: number;
+  byStatus: Record<string, { count: number; amountPaise: number }>;
+  byDutyType: Record<string, { count: number; amountPaise: number }>;
+}
+
+export const getRemunerationEligibilityApi = (examId: string, dutyType: RemunerationDutyTypeApi, dutyId: string, facultyId?: string) => {
+  const qs = new URLSearchParams({ dutyType, dutyId });
+  if (facultyId) qs.set('facultyId', facultyId);
+  return apiRequest<RemunerationEligibilityApi>(`/examinations/${examId}/remuneration/eligibility?${qs.toString()}`);
+};
+
+export const listRemunerationClaimsApi = (examId: string, params?: { status?: string; dutyType?: string; facultyId?: string; search?: string }) => {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set('status', params.status);
+  if (params?.dutyType) qs.set('dutyType', params.dutyType);
+  if (params?.facultyId) qs.set('facultyId', params.facultyId);
+  if (params?.search) qs.set('search', params.search);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiRequest<RemunerationClaimApi[]>(`/examinations/${examId}/remuneration-claims${suffix}`);
+};
+
+export const getRemunerationClaimApi = (examId: string, claimId: string) =>
+  apiRequest<RemunerationClaimApi>(`/examinations/${examId}/remuneration-claims/${claimId}`);
+
+export const createRemunerationClaimApi = (examId: string, payload: {
+  facultyId?: string; dutyType: RemunerationDutyTypeApi; dutyId: string;
+  amountPaise?: number; rateReference?: string; notes?: string;
+}) => apiRequest<RemunerationClaimApi>(`/examinations/${examId}/remuneration-claims`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const transitionRemunerationClaimApi = (examId: string, claimId: string, payload: {
+  toStatus: RemunerationClaimStatusApi; remarks?: string;
+}) => apiRequest<RemunerationClaimApi>(`/examinations/${examId}/remuneration-claims/${claimId}/transition`, {
+  method: 'POST', body: JSON.stringify(payload),
+});
+
+export const getRemunerationSummaryApi = (examId: string, facultyId?: string) => {
+  const suffix = facultyId ? `?facultyId=${encodeURIComponent(facultyId)}` : '';
+  return apiRequest<RemunerationSummaryApi>(`/examinations/${examId}/remuneration-summary${suffix}`);
+};
+
 export const approveExamTimetableSlotsApi = (examId: string) =>
   apiRequest<{ approved: number }>(`/examinations/${examId}/timetable/approve`, { method: 'POST', body: JSON.stringify({}) });
 
@@ -3158,6 +3875,7 @@ export const listExamMarksApi = (examId: string) =>
       status: string;
       originalMarks?: number | null;
       correctionReason?: string | null;
+      memoVersion?: number;
       student: { id: string; rollNumber: string; name: string };
       subject: { id: string; code: string; name: string };
     }>
@@ -3239,17 +3957,59 @@ export const createAdminUserApi = (payload: {
 export const createAcademicYearApi = (payload: { label: string; isCurrent?: boolean }) =>
   apiRequest('/academic-years', { method: 'POST', body: JSON.stringify(payload) });
 
+export const updateAcademicYearApi = (id: string, payload: { label?: string; isCurrent?: boolean }) =>
+  apiRequest(`/academic-years/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
 export const createCourseApi = (payload: { code: string; name: string; departmentId: string }) =>
   apiRequest('/courses', { method: 'POST', body: JSON.stringify(payload) });
+
+export const updateCourseApi = (id: string, payload: { code?: string; name?: string; departmentId?: string }) =>
+  apiRequest(`/courses/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
+export const deleteCourseApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/courses/${id}`, { method: 'DELETE' });
 
 export const createBranchApi = (payload: { code: string; name: string; courseId: string; departmentId: string }) =>
   apiRequest('/branches', { method: 'POST', body: JSON.stringify(payload) });
 
+export const updateBranchApi = (
+  id: string,
+  payload: { code?: string; name?: string; courseId?: string; departmentId?: string }
+) => apiRequest(`/branches/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
+export const deleteBranchApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/branches/${id}`, { method: 'DELETE' });
+
 export const createSemesterApi = (payload: { number: number; label: string }) =>
   apiRequest('/semesters', { method: 'POST', body: JSON.stringify(payload) });
 
-export const createBatchApi = (payload: { name: string; branchId: string; semesterId: string; academicYearId: string }) =>
-  apiRequest('/batches', { method: 'POST', body: JSON.stringify(payload) });
+export const updateSemesterApi = (id: string, payload: { label: string }) =>
+  apiRequest(`/semesters/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
+export const deleteSemesterApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/semesters/${id}`, { method: 'DELETE' });
+
+export const createBatchApi = (payload: {
+  name?: string;
+  names?: string[];
+  branchId: string;
+  semesterId: string;
+  academicYearId: string;
+}) => apiRequest('/batches', { method: 'POST', body: JSON.stringify(payload) });
+
+export const updateBatchApi = (
+  id: string,
+  payload: { name?: string; branchId?: string; semesterId?: string; academicYearId?: string }
+) => apiRequest(`/batches/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
+export const deleteBatchApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/batches/${id}`, { method: 'DELETE' });
+
+export const listRegulationsApi = () =>
+  apiRequest<Array<{ code: string; label: string; source: string }>>('/regulations');
+
+export const deleteRegulationApi = (code: string) =>
+  apiRequest<{ deleted: boolean; code: string }>(`/regulations/${encodeURIComponent(code)}`, { method: 'DELETE' });
 
 export const createTimetablePeriodApi = (payload: {
   periodNumber: number;
@@ -3264,8 +4024,17 @@ export const updateClassTimetableEntryApi = (
   payload: { subjectId?: string; facultyId?: string; roomLabel?: string; dayOfWeek?: string; periodNumbers?: number[]; startTime?: string; endTime?: string; classType?: string },
 ) => apiRequest(`/timetables/entries/${entryId}`, { method: 'PATCH', body: JSON.stringify(payload) });
 
-export const createExamCentreApi = (payload: { code: string; name: string; address: string; city?: string }) =>
+export const listExamCentresApi = () =>
+  apiRequest<Array<{ id: string; code: string; name: string; address: string; rooms?: Array<{ id: string }> }>>('/exam-centres');
+
+export const createExamCentreApi = (payload: { code: string; name: string; address: string }) =>
   apiRequest('/exam-centres', { method: 'POST', body: JSON.stringify(payload) });
+
+export const updateExamCentreApi = (id: string, payload: { code?: string; name?: string; address?: string }) =>
+  apiRequest(`/exam-centres/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
+export const deleteExamCentreApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/exam-centres/${id}`, { method: 'DELETE' });
 
 export const listDocumentRequestsAdminApi = () =>
   apiRequest<

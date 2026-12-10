@@ -28,3 +28,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - No application code yet; the first feature slice establishes `package.json`, the Prisma schema and the first route handlers (see `.agent/workflows/new-feature-slice.md`).
 - All institutional policy values (attendance thresholds, elective windows, scheduling constraints, marks scheme, payment gateway, notification channels) remain open items per PRD §8 and are implemented as configurable settings — none are hardcoded.
+
+### Added (P5-01 Question Paper Security and Moderation)
+
+- Question paper capture/moderation in Examinations module: allocated-faculty setter upload with versioning and checksums, EXAMINATION moderation, SUPER_ADMIN final approval/rejection, private-storage signed-URL access with audit logging. See docs/API.md Question Papers section.
+
+### Added (P5-04 Grace Marks Management)
+
+- Grace mark requests in Examinations module: eligibility derived only from existing passingMarks/marks data (no invented regulation, limits, windows or fees), grace capped at the exact shortfall and at maxMarks, SUPER_ADMIN approval/rejection/reversal, staff application on pre-finalized marks only with grade recomputation, original marks preserved, duplicate/concurrent protection, full history/audit. See docs/API.md Grace Marks section and docs/DATA_MODEL.md Grace Marks (P5-04).
+
+### Added (P5-05 Examiner Remuneration Management)
+
+- Examiner remuneration claims in Examinations module linked to verified completed duties (invigilation with hall attendance, completed evaluation batches counted by evaluated scripts, completed practical sessions): amounts from institution-configured `examinerRemuneration.*Paise` settings (no invented defaults) or manually entered approved amounts, examination-staff verification, accounts/administrator approval, administrator reversal, duplicate/concurrent protection, per-examination summaries, full history/audit. No money transfer is performed by the portal. See docs/API.md Examiner Remuneration section and docs/DATA_MODEL.md Examiner Remuneration (P5-05).
+

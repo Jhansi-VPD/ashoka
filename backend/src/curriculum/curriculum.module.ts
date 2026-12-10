@@ -3,6 +3,7 @@ import {
   Body,
   ConflictException,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   Module,
@@ -33,6 +34,7 @@ import {
   computeWeightedSessionTotals,
   DEFAULT_ATTENDANCE_WEIGHTS,
   defaultCurriculumSemesterType,
+  findBlockingLinksMessage,
   validateElectiveSelectionRules,
 } from '../common/domain.util';
 import { getElectiveAttendanceTransitionPolicy } from '../common/settings.util';
@@ -288,6 +290,7 @@ export class CurriculumController {
 
   // ---- CURRICULUM CONFIGURATION ----
 
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.FACULTY)
   @Get('curriculum/structures')
   listStructures(
     @Query('academicYearId') academicYearId?: string,
@@ -356,6 +359,42 @@ export class CurriculumController {
       details: `${created.name} (${created.regulationName}) with Sem 1-4 Regular, Sem 5-7 Elective, Sem 8 Project+Internship`,
     });
     return created;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Delete('curriculum/structures/:id')
+  async deleteStructure(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const structure = await this.prisma.curriculumStructure.findUnique({
+      where: { id },
+      include: {
+        semesters: {
+          include: {
+            _count: { select: { electiveGroups: true, subjects: true } },
+          },
+        },
+      },
+    });
+    if (!structure) throw new NotFoundException('Curriculum structure not found.');
+
+    const groupCount = structure.semesters.reduce((sum, s) => sum + s._count.electiveGroups, 0);
+    const subjectMapCount = structure.semesters.reduce((sum, s) => sum + s._count.subjects, 0);
+    const blocked = findBlockingLinksMessage('Curriculum Structure', `${structure.name} (${structure.regulationName})`, [
+      ['elective group(s)', groupCount],
+      ['mapped curriculum subject(s)', subjectMapCount],
+    ]);
+    if (blocked) throw new ConflictException(blocked);
+
+    await this.prisma.curriculumStructure.delete({ where: { id } });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'DELETE_CURRICULUM_STRUCTURE',
+      module: 'Curriculum',
+      entityId: id,
+      details: `Deleted unused curriculum structure ${structure.name} (${structure.regulationName})`,
+    });
+    return { deleted: true, id };
   }
 
   @Roles(UserRole.SUPER_ADMIN)
@@ -438,6 +477,36 @@ export class CurriculumController {
   }
 
   @Roles(UserRole.SUPER_ADMIN)
+  @Delete('electives/groups/:id')
+  async deleteElectiveGroup(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const group = await this.prisma.electiveGroup.findUnique({
+      where: { id },
+      include: {
+        _count: { select: { selections: true, changeRequests: true, curriculumSubjects: true } },
+      },
+    });
+    if (!group) throw new NotFoundException('Elective group not found.');
+    const blocked = findBlockingLinksMessage('Elective Group', group.name, [
+      ['student selection(s)', group._count.selections],
+      ['change request(s)', group._count.changeRequests],
+      ['curriculum subject mapping(s)', group._count.curriculumSubjects],
+    ]);
+    if (blocked) throw new ConflictException(blocked);
+
+    await this.prisma.electiveGroup.delete({ where: { id } });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'DELETE_ELECTIVE_GROUP',
+      module: 'Electives',
+      entityId: id,
+      details: `Deleted unused elective group ${group.name}`,
+    });
+    return { deleted: true, id };
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('electives/groups/:groupId/options')
   addElectiveOption(@Param('groupId') electiveGroupId: string, @Body() dto: CreateElectiveOptionDto) {
     return this.prisma.electiveOption.create({
@@ -450,6 +519,35 @@ export class CurriculumController {
       },
       include: { subject: true, faculty: true },
     });
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Delete('electives/options/:id')
+  async deleteElectiveOption(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const option = await this.prisma.electiveOption.findUnique({
+      where: { id },
+      include: {
+        subject: { select: { code: true, name: true } },
+        _count: { select: { selections: true } },
+      },
+    });
+    if (!option) throw new NotFoundException('Elective option not found.');
+    const blocked = findBlockingLinksMessage('Elective Option', `${option.subject.code} — ${option.subject.name}`, [
+      ['student selection(s)', option._count.selections],
+    ]);
+    if (blocked) throw new ConflictException(blocked);
+
+    await this.prisma.electiveOption.delete({ where: { id } });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'DELETE_ELECTIVE_OPTION',
+      module: 'Electives',
+      entityId: id,
+      details: `Removed unpicked elective option ${option.subject.code} — ${option.subject.name}`,
+    });
+    return { deleted: true, id };
   }
 
   @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)

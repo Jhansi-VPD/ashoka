@@ -54,6 +54,11 @@ export function FacultyExternalMarksPanel({ onToast }: { onToast: (msg: string) 
   const currentSubjectConfig =
     currentExam?.subjects.find((s) => s.subjectId === selectedSubjectId) ?? currentExam?.subjects[0];
   const activeSubjectId = currentSubjectConfig?.subjectId ?? '';
+  const extMaxMarks =
+    currentSubjectConfig?.externalMaxMarks ??
+    (currentSubjectConfig?.subject as { maxMarks?: number } | undefined)?.maxMarks ??
+    100;
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const candidates = (currentExam?.registrations ?? []).filter((r) =>
     r.subjectIds.includes(activeSubjectId),
@@ -74,11 +79,21 @@ export function FacultyExternalMarksPanel({ onToast }: { onToast: (msg: string) 
         })
         .filter((x): x is { studentId: string; externalMarks: number } => Boolean(x));
 
+      const invalid = rows.find((r) => Number.isNaN(r.externalMarks) || r.externalMarks < 0 || r.externalMarks > extMaxMarks);
+      if (invalid) {
+        const msg = `External marks must be between 0 and ${extMaxMarks}.`;
+        setActionError(msg);
+        onToast(msg);
+        setBusy(false);
+        return;
+      }
+
       if (rows.length === 0) {
         onToast('Enter external marks for at least one student first.');
         setBusy(false);
         return;
       }
+      setActionError(null);
       const res = await saveFacultyExternalMarksApi(currentExam.id, {
         subjectId: activeSubjectId,
         rows,
@@ -91,7 +106,9 @@ export function FacultyExternalMarksPanel({ onToast }: { onToast: (msg: string) 
       );
       await loadAll();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Unable to save external marks');
+      const msg = err instanceof Error ? err.message : 'Unable to save external marks';
+      setActionError(msg);
+      onToast(msg);
     } finally {
       setBusy(false);
     }
@@ -158,7 +175,7 @@ export function FacultyExternalMarksPanel({ onToast }: { onToast: (msg: string) 
                   <th className="px-3 py-2">Roll No</th>
                   <th className="px-3 py-2">Student Name</th>
                   <th className="px-3 py-2">Internal (Auto)</th>
-                  <th className="px-3 py-2">External (/{currentSubjectConfig?.externalMaxMarks ?? 60})</th>
+                  <th className="px-3 py-2">External (/{extMaxMarks})</th>
                   <th className="px-3 py-2">Combined Total</th>
                   <th className="px-3 py-2">Status</th>
                 </tr>
@@ -181,11 +198,11 @@ export function FacultyExternalMarksPanel({ onToast }: { onToast: (msg: string) 
                         <input
                           type="number"
                           min={0}
-                          max={currentSubjectConfig?.externalMaxMarks ?? 60}
+                          max={extMaxMarks}
                           disabled={Boolean(locked)}
                           value={extInputs[c.studentId] ?? (rec?.externalMarks != null ? String(rec.externalMarks) : '')}
                           onChange={(e) => setExtInputs((p) => ({ ...p, [c.studentId]: e.target.value }))}
-                          placeholder={`0-${currentSubjectConfig?.externalMaxMarks ?? 60}`}
+                          placeholder={`0-${extMaxMarks}`}
                           className="w-24 rounded border border-slate-300 px-2 py-1 text-xs disabled:bg-slate-100"
                         />
                       </td>
@@ -202,6 +219,12 @@ export function FacultyExternalMarksPanel({ onToast }: { onToast: (msg: string) 
                 })}
               </tbody>
             </TableWrap>
+
+            {actionError && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                {actionError}
+              </div>
+            )}
 
             <div className="flex flex-wrap gap-2">
               <button

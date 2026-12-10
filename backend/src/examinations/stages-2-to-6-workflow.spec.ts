@@ -443,6 +443,10 @@ function createStagesPrismaMock() {
         return n;
       },
     },
+    // P4-03: publish guard queries open malpractice cases (none in this harness)
+    malpracticeCase: {
+      findMany: async () => [] as any[],
+    },
     $transaction: async (fn: any) => fn(prisma),
   };
 
@@ -469,7 +473,7 @@ describe('Unified Examination Workflow (Stages 2 to 6)', () => {
     const examPlanning: any = {};
     const requests = new RequestsController(prisma, audit, storage, condonation, dispatcher);
     const examinations = new ExaminationsController(prisma, audit, storage, condonation, examPlanning, dispatcher);
-    const results = new ResultsController(prisma, audit, storage, dispatcher);
+    const results = new ResultsController(prisma, audit, storage, dispatcher, {} as any);
     return { db, requests, examinations, results, dispatcher };
   }
 

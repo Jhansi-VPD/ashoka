@@ -12,9 +12,12 @@ import {
   Calendar,
   CheckCircle2,
   ClipboardList,
+  Copy,
   Download,
   Edit3,
   FileSpreadsheet,
+  FileText,
+  FlaskConical,
   LayoutDashboard,
   RefreshCw,
   Settings,
@@ -22,12 +25,21 @@ import {
   Ticket,
   UserCheck,
   Users,
+  Wallet,
 } from 'lucide-react';
 import { ExamPlanningTimetablePanel } from '@/components/calendar/ExamPlanningTimetablePanel';
 import { ControllerStagesPanel } from '@/components/exam/ControllerStagesPanel';
 import { ExamAdminElectiveQueuePanel, ExamShiftAndDraftBatchPanel, PassedOutArchiveSearchPanel } from '@/components/exam/TechSpecV2Panels';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
 import { ExamFacultyBridge } from '@/components/admin/ExamFacultyBridge';
+import { ExamCompletionStatus } from '@/components/faculty/ExamCompletionStatus';
+import { MalpracticeCasePanel } from '@/components/faculty/MalpracticeCasePanel';
+import { SessionManagement } from '@/components/faculty/SessionManagement';
+import { QuestionPaperPanel } from '@/components/faculty/QuestionPaperPanel';
+import { PracticalPanel } from '@/components/faculty/PracticalPanel';
+import { PhotocopyPanel } from '@/components/faculty/PhotocopyPanel';
+import { GraceMarkPanel } from '@/components/faculty/GraceMarkPanel';
+import { RemunerationPanel } from '@/components/faculty/RemunerationPanel';
 import { HallTicketView, MarksMemoView } from '@/components/ui/PrintableDocs';
 import {
   ActionTile,
@@ -44,6 +56,8 @@ import {
 } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import {
+  ExamSettingsApi,
+  ExamShiftConfigApi,
   approveExamCondonationApi,
   approveExamSeatingApi,
   approveStudentRequestAdminApi,
@@ -58,6 +72,7 @@ import {
   generateExamSeatingApi,
   generateHallTicketsLegacyApi,
   generateOneClickScheduleApi,
+  getExamSettingsApi,
   getSubjectIaComponentsApi,
   getSubjectIaResultsApi,
   importIaAssignmentMarkApi,
@@ -70,6 +85,7 @@ import {
   listExamRegistrationsApi,
   listExamRoomsApi,
   listExamSeatingApi,
+  listExamShiftsApi,
   listExamTimetableSlotsApi,
   listRevaluationsAdminApi,
   listStudentRequestsAdminApi,
@@ -158,9 +174,78 @@ const EXAM_STATUS_LABEL: Record<string, string> = {
   CERTIFICATE: 'Certificate',
 };
 
+const MARKS_STATUS_LABEL: Record<string, MarksRecord['status']> = {
+  DRAFT: 'Draft',
+  Draft: 'Draft',
+  SUBMITTED: 'Submitted',
+  Submitted: 'Submitted',
+  REVIEWED: 'Reviewed',
+  Reviewed: 'Reviewed',
+  HOD_VERIFIED: 'Reviewed',
+  APPROVED: 'Approved',
+  Approved: 'Approved',
+  PUBLISHED: 'Published',
+  Published: 'Published',
+};
+
+const REG_STATUS_LABEL: Record<string, 'Pending Payment' | 'Confirmed' | 'Withdrawn' | 'Rejected' | 'Cancelled'> = {
+  PENDING_PAYMENT: 'Pending Payment',
+  'Pending Payment': 'Pending Payment',
+  CONFIRMED: 'Confirmed',
+  Confirmed: 'Confirmed',
+  VERIFIED: 'Confirmed',
+  Verified: 'Confirmed',
+  WITHDRAWN: 'Withdrawn',
+  Withdrawn: 'Withdrawn',
+  REJECTED: 'Rejected',
+  Rejected: 'Rejected',
+  CANCELLED: 'Cancelled',
+  Cancelled: 'Cancelled',
+};
+
+const HALL_TICKET_STATUS_LABEL: Record<string, HallTicket['status']> = {
+  GENERATED: 'Generated',
+  Generated: 'Generated',
+  VERIFIED: 'Verified',
+  Verified: 'Verified',
+  PUBLISHED: 'Published',
+  Published: 'Published',
+  BLOCKED: 'Blocked',
+  Blocked: 'Blocked',
+  REVOKED: 'Revoked',
+  Revoked: 'Revoked',
+};
+
+const ROOM_STATUS_LABEL: Record<string, 'Available' | 'Maintenance'> = {
+  AVAILABLE: 'Available',
+  Available: 'Available',
+  MAINTENANCE: 'Maintenance',
+  Maintenance: 'Maintenance',
+};
+
 const toExamUiStatus = (s?: string | null): string => {
   if (!s) return '';
   return EXAM_STATUS_LABEL[s] ?? s;
+};
+
+const toMarksUiStatus = (s?: string | null): MarksRecord['status'] => {
+  if (!s) return 'Draft';
+  return MARKS_STATUS_LABEL[s] ?? 'Draft';
+};
+
+const toRegistrationUiStatus = (s?: string | null): string => {
+  if (!s) return 'Confirmed';
+  return REG_STATUS_LABEL[s] ?? s;
+};
+
+const toHallTicketUiStatus = (s?: string | null): HallTicket['status'] => {
+  if (!s) return 'Generated';
+  return HALL_TICKET_STATUS_LABEL[s] ?? 'Generated';
+};
+
+const toRoomUiStatus = (s?: string | null): 'Available' | 'Maintenance' => {
+  if (!s) return 'Available';
+  return ROOM_STATUS_LABEL[s] ?? 'Available';
 };
 
 const toBackendExamStatus = (s: ExamStatus): string => {
@@ -310,6 +395,16 @@ export default function ExaminationDashboardPage() {
   // Individual marks form
   const [markStudentId, setMarkStudentId] = useState('');
   const [markSubjectId, setMarkSubjectId] = useState('');
+
+  const switchActiveExam = useCallback((nextExamId: string) => {
+    setGridViewSlotId('');
+    setGridViewRoomId('');
+    setExamDaySlotId('');
+    setExamDayRoomId('');
+    setExamDayDraft({});
+    setMarkSubjectId('');
+    setSelectedExamId(nextExamId);
+  }, []);
   const [markValue, setMarkValue] = useState('78');
   const [markResultCase, setMarkResultCase] = useState<ResultCase>('Present');
 
@@ -332,6 +427,8 @@ export default function ExaminationDashboardPage() {
 
   // Single-action draft schedule capacity report (PRD §3.3)
   const [draftShortfalls, setDraftShortfalls] = useState<Record<string, Array<{ subjectId: string; shortfall: number }>>>({});
+  const [examSettings, setExamSettings] = useState<ExamSettingsApi | null>(null);
+  const [examShifts, setExamShifts] = useState<ExamShiftConfigApi[]>([]);
 
   // Internal Assessment state
   const [iaSubId, setIaSubId] = useState('');
@@ -346,7 +443,7 @@ export default function ExaminationDashboardPage() {
 
   const loadExamPortalData = useCallback(async (overrideExamId?: string) => {
     try {
-      const [masterRes, batchesRes, studentsRes, examsRes, roomsRes, reqsRes, revalsRes, notifsRes, suppRes] =
+      const [masterRes, batchesRes, studentsRes, examsRes, roomsRes, reqsRes, revalsRes, notifsRes, suppRes, settingsRes, shiftsRes] =
         await Promise.allSettled([
           fetchMasterRefsApi(),
           listBatchesApi(),
@@ -357,7 +454,14 @@ export default function ExaminationDashboardPage() {
           listRevaluationsAdminApi(),
           fetchBackendNotificationsApi(),
           listSupplementaryExamsAdminApi(),
+          getExamSettingsApi(),
+          listExamShiftsApi(),
         ]);
+
+      const settingsRaw = settingsRes.status === 'fulfilled' ? settingsRes.value : null;
+      const shiftsRaw = shiftsRes.status === 'fulfilled' ? shiftsRes.value : [];
+      if (settingsRaw) setExamSettings(settingsRaw);
+      setExamShifts(shiftsRaw);
 
       const master = masterRes.status === 'fulfilled' ? masterRes.value : null;
       const batches = batchesRes.status === 'fulfilled' ? batchesRes.value : [];
@@ -384,7 +488,7 @@ export default function ExaminationDashboardPage() {
         (examsRaw.some((e) => e.id === selectedExamId) ? selectedExamId : examsRaw[0]?.id ?? '');
 
       if (activeId && activeId !== selectedExamId) {
-        setSelectedExamId(activeId);
+        switchActiveExam(activeId);
       }
 
       const [regsRes, eligRes, slotsRes, seatRes, examDayRes, ticketsRes, marksRes] = activeId
@@ -424,8 +528,26 @@ export default function ExaminationDashboardPage() {
         ...suppRaw.filter((se) => !examsRaw.some((e) => e.id === se.id)),
       ];
 
+      const activeShiftLabels =
+        shiftsRaw.filter((s) => s.isActive).length > 0
+          ? shiftsRaw.filter((s) => s.isActive).map((s) => `${s.label} (${s.startTime} - ${s.endTime})`)
+          : ['Morning (09:30 - 12:30)', 'Afternoon (14:00 - 17:00)'];
+
       setLiveState({
         ...EMPTY_EXAM_STATE,
+        settings: settingsRaw
+          ? {
+              ...EMPTY_EXAM_STATE.settings,
+              institutionName: settingsRaw.institutionName,
+              minAttendancePct: settingsRaw.minAttendancePct,
+              examFeeAmount: Math.round(settingsRaw.examFeePaise / 100),
+              condonationFeeAmount: Math.round(settingsRaw.condonationFeePaise / 100),
+              revaluationFeeAmount: Math.round(settingsRaw.revaluationFeePaise / 100),
+              revaluationWindowDays: settingsRaw.revaluationWindowDays,
+              notificationChannels: settingsRaw.notificationChannels,
+              gradeBands: settingsRaw.gradeBands,
+            }
+          : EMPTY_EXAM_STATE.settings,
         academicYears: master?.academicYears ?? [],
         courses: master?.courses ?? [],
         branches: master?.branches ?? [],
@@ -469,8 +591,8 @@ export default function ExaminationDashboardPage() {
           regEnd: e.regEnd,
           examStart: e.examStart,
           examEnd: e.examEnd,
-          shifts: ['Morning (09:30 - 12:30)', 'Afternoon (14:00 - 17:00)'],
-          minAttendancePct: e.minAttendancePct ?? 75,
+          shifts: activeShiftLabels,
+          minAttendancePct: e.minAttendancePct ?? (settingsRaw?.minAttendancePct ?? 75),
           condonationAllowed: e.condonationAllowed ?? true,
           condonationFeeAmount: Math.round((e.condonationFeePaise ?? 150000) / 100),
           examFeeAmount: Math.round((e.examFeePaise ?? 250000) / 100),
@@ -478,29 +600,29 @@ export default function ExaminationDashboardPage() {
         })),
         examRegistrations: [
           ...regsRaw
-            .filter((r) => toExamUiStatus(r.status) !== 'Withdrawn')
+            .filter((r) => toRegistrationUiStatus(r.status) !== 'Withdrawn')
             .map((r) => ({
               id: r.id,
               examId: activeId,
               studentId: r.studentId,
               applicationNo: r.applicationNo,
-              registeredAt: '',
-              subjectIds: (r as { subjectIds?: string[] }).subjectIds ?? [],
+              registeredAt: r.registeredAt ? String(r.registeredAt).slice(0, 10) : '',
+              subjectIds: Array.isArray(r.subjectIds) ? r.subjectIds : [],
               feePaid: r.feePaid,
-              status: (toExamUiStatus(r.status) === 'Pending Payment' ? 'Pending Payment' : 'Confirmed') as 'Pending Payment' | 'Confirmed',
+              status: (toRegistrationUiStatus(r.status) === 'Pending Payment' ? 'Pending Payment' : 'Confirmed') as 'Pending Payment' | 'Confirmed',
             })),
           ...suppRaw.flatMap((se) =>
             (se.registrations ?? [])
-              .filter((r) => !regsRaw.some((existing) => existing.id === r.id) && toExamUiStatus(r.status) !== 'Withdrawn')
+              .filter((r) => !regsRaw.some((existing) => existing.id === r.id) && toRegistrationUiStatus(r.status) !== 'Withdrawn')
               .map((r) => ({
                 id: r.id,
                 examId: se.id,
                 studentId: (r as { studentId?: string }).studentId ?? r.student.id,
                 applicationNo: r.applicationNo ?? `SUP-${r.id.slice(0, 6).toUpperCase()}`,
                 registeredAt: '',
-                subjectIds: r.subjectIds ?? [],
-                feePaid: r.feePaid ?? toExamUiStatus(r.status) === 'Confirmed',
-                status: (toExamUiStatus(r.status) === 'Pending Payment' ? 'Pending Payment' : 'Confirmed') as 'Pending Payment' | 'Confirmed',
+                subjectIds: Array.isArray(r.subjectIds) ? r.subjectIds : [],
+                feePaid: r.feePaid ?? toRegistrationUiStatus(r.status) === 'Confirmed',
+                status: (toRegistrationUiStatus(r.status) === 'Pending Payment' ? 'Pending Payment' : 'Confirmed') as 'Pending Payment' | 'Confirmed',
               })),
           ),
         ],
@@ -530,7 +652,7 @@ export default function ExaminationDashboardPage() {
           capacity: r.capacity,
           unavailableSeats: r.unavailableSeats ?? [],
           accessible: true,
-          status: r.status as 'Available' | 'Maintenance',
+          status: toRoomUiStatus(r.status),
         })),
         timetableSlots: slotsRaw.map((s) => ({
           id: s.id,
@@ -568,7 +690,7 @@ export default function ExaminationDashboardPage() {
           studentId: t.studentId,
           ticketNumber: t.ticketNumber,
           generatedAt: t.generatedAt.slice(0, 10),
-          status: t.status as HallTicket['status'],
+          status: toHallTicketUiStatus(t.status),
           verifiedBy: t.verifiedBy ?? undefined,
           revokeReason: t.revokeReason ?? undefined,
           version: t.version ?? 1,
@@ -584,9 +706,10 @@ export default function ExaminationDashboardPage() {
           maxMarks: m.maxMarks,
           grade: m.grade,
           resultCase: (toExamUiStatus(m.resultCase) as ResultCase) || 'Present',
-          status: (toExamUiStatus(m.status) as MarksRecord['status']) || 'Draft',
+          status: toMarksUiStatus(m.status),
           originalMarks: m.originalMarks ?? undefined,
           correctionReason: m.correctionReason ?? undefined,
+          memoVersion: m.memoVersion ?? 1,
           enteredBy: '',
           enteredAt: '',
         })),
@@ -600,7 +723,7 @@ export default function ExaminationDashboardPage() {
           originalMarks: r.originalMarks,
           revisedMarks: r.revisedMarks ?? undefined,
           revisedGrade: r.revisedGrade ?? undefined,
-          feeAmount: 1500,
+          feeAmount: Math.round((settingsRaw?.revaluationFeePaise ?? 150000) / 100),
           feePaid: r.feePaid,
           status: (toExamUiStatus(r.status) as 'Pending' | 'Paid' | 'Approved' | 'Rejected' | 'Completed') || 'Pending',
           reason: r.reason ?? '',
@@ -707,6 +830,14 @@ export default function ExaminationDashboardPage() {
     { id: 'internal', label: 'Internal Assessment', icon: <ClipboardList className="h-4 w-4" /> },
     { id: 'marks', label: 'Marks Management', icon: <FileSpreadsheet className="h-4 w-4" /> },
     { id: 'results', label: 'Results & Approval', icon: <Award className="h-4 w-4" /> },
+    { id: 'sessions', label: 'Sessions', icon: <Calendar className="h-4 w-4" /> },
+    { id: 'malpractice', label: 'Malpractice / UFM', icon: <AlertTriangle className="h-4 w-4" /> },
+    { id: 'question-papers', label: 'Question Papers', icon: <FileText className="h-4 w-4" /> },
+    { id: 'practicals', label: 'Practicals & Labs', icon: <FlaskConical className="h-4 w-4" /> },
+    { id: 'photocopies', label: 'Script Photocopies', icon: <Copy className="h-4 w-4" /> },
+    { id: 'grace-marks', label: 'Grace Marks', icon: <Award className="h-4 w-4" /> },
+    { id: 'remuneration', label: 'Examiner Remuneration', icon: <Wallet className="h-4 w-4" /> },
+    { id: 'completion', label: 'Completion', icon: <CheckCircle2 className="h-4 w-4" /> },
     { id: 'revaluation', label: 'Revaluation & Recount', icon: <RefreshCw className="h-4 w-4" />, badge: (state.revaluationRequests ?? []).filter((r) => r.status === 'Pending' || r.status === 'Paid' || r.status === 'Approved').length || undefined },
     { id: 'supplementary', label: 'Supplementary', icon: <RefreshCw className="h-4 w-4" /> },
     { id: 'archives', label: 'Passed-Out Archives', icon: <Archive className="h-4 w-4" /> },
@@ -766,7 +897,7 @@ export default function ExaminationDashboardPage() {
       );
       setNewExamName('');
       setNewExamFee('');
-      setSelectedExamId(created.id);
+      switchActiveExam(created.id);
       await loadExamPortalData(created.id);
       setToast(`Created & opened "${created.name}" in PostgreSQL and notified students & faculty.`);
     } catch (err) {
@@ -1123,7 +1254,7 @@ export default function ExaminationDashboardPage() {
     e.preventDefault();
     if (!exam || !markStudentId || !markSubjectId) return;
     const sub = state.subjects.find((s) => s.id === markSubjectId);
-    const max = sub?.maxMarks ?? 100;
+    const max = sub?.maxMarks ?? (exam as { defaultMaxMarks?: number })?.defaultMaxMarks ?? 100;
     const val = markResultCase === 'Present' ? Number(markValue) : 0;
     if (markResultCase === 'Present' && (Number.isNaN(val) || val < 0 || val > max)) {
       setToast(`Invalid marks: must be between 0 and ${max}.`);
@@ -1363,7 +1494,7 @@ export default function ExaminationDashboardPage() {
             <span className="font-semibold text-slate-600 uppercase tracking-wide">Active Examination:</span>
             <select
               value={selectedExamId}
-              onChange={(e) => setSelectedExamId(e.target.value)}
+              onChange={(e) => switchActiveExam(e.target.value)}
               className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm font-semibold text-slate-900"
             >
               {state.examinations.map((e) => (
@@ -1386,7 +1517,12 @@ export default function ExaminationDashboardPage() {
           mode="planning"
           onToast={setToast}
           onSwitchMode={(next) => setTab(next === 'timetable' ? 'timetable_versions' : 'planning')}
-          onExamChanged={(id) => loadExamPortalData(id)}
+          onExamChanged={(id) => {
+            setGridViewSlotId('');
+            setExamDaySlotId('');
+            setMarkSubjectId('');
+            loadExamPortalData(id);
+          }}
         />
       )}
       {tab === 'timetable_versions' && (
@@ -1394,7 +1530,12 @@ export default function ExaminationDashboardPage() {
           mode="timetable"
           onToast={setToast}
           onSwitchMode={(next) => setTab(next === 'timetable' ? 'timetable_versions' : 'planning')}
-          onExamChanged={(id) => loadExamPortalData(id)}
+          onExamChanged={(id) => {
+            setGridViewSlotId('');
+            setExamDaySlotId('');
+            setMarkSubjectId('');
+            loadExamPortalData(id);
+          }}
         />
       )}
 
@@ -1447,7 +1588,15 @@ export default function ExaminationDashboardPage() {
               tag="Results"
               label="Marks Records"
               value={examMarks.length}
-              subtext={exam?.status ?? (!examPortalLoaded ? 'Loading' : examLoadError ? 'Unavailable' : 'No Active Exam')}
+              subtext={
+                exam
+                  ? `${examMarks.filter((m) => m.status === 'Published').length} published · ${exam.status}`
+                  : !examPortalLoaded
+                    ? 'Loading'
+                    : examLoadError
+                      ? 'Unavailable'
+                      : 'No Active Exam'
+              }
               progress={
                 examMarks.length > 0
                   ? Math.round((examMarks.filter((m) => m.status === 'Published').length / examMarks.length) * 100)
@@ -1505,7 +1654,7 @@ export default function ExaminationDashboardPage() {
                 aria-label="Switch Active Exam"
                 value={selectedExamId}
                 disabled={state.examinations.length === 0}
-                onChange={(e) => setSelectedExamId(e.target.value)}
+                onChange={(e) => switchActiveExam(e.target.value)}
                 className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm font-semibold text-slate-900 disabled:text-slate-500"
               >
                 {state.examinations.length === 0 ? (
@@ -1614,6 +1763,38 @@ export default function ExaminationDashboardPage() {
         </div>
       )}
 
+      {tab === 'sessions' && (
+        <SessionManagement onToast={setToast} />
+      )}
+
+      {tab === 'malpractice' && (
+        <MalpracticeCasePanel onToast={setToast} />
+      )}
+
+      {tab === 'question-papers' && (
+        <QuestionPaperPanel onToast={setToast} />
+      )}
+
+      {tab === 'practicals' && (
+        <PracticalPanel onToast={setToast} />
+      )}
+
+      {tab === 'photocopies' && (
+        <PhotocopyPanel onToast={setToast} />
+      )}
+
+      {tab === 'grace-marks' && (
+        <GraceMarkPanel onToast={setToast} />
+      )}
+
+      {tab === 'remuneration' && (
+        <RemunerationPanel onToast={setToast} />
+      )}
+
+      {tab === 'completion' && (
+        <ExamCompletionStatus onToast={setToast} />
+      )}
+
       {/* CONFIGURATION */}
       {tab === 'config' && (
         <div className="space-y-6">
@@ -1697,6 +1878,44 @@ export default function ExaminationDashboardPage() {
               </div>
             </Card>
           </div>
+
+          <Card
+            title="Institution Policy & Fee Rules (Synchronized from Backend)"
+            topAccent="cyan"
+            subtitle="Live policy values returned by GET /examinations/settings (configured by College Admin)."
+          >
+            {(() => {
+              const live = examSettings;
+              return (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3 text-xs">
+                  <div className="rounded-lg border border-slate-200 p-3 space-y-1.5">
+                    <p className="font-semibold text-slate-900">Eligibility & Fees</p>
+                    <p className="text-slate-600">Min Attendance: <strong>{live?.minAttendancePct ?? state.settings.minAttendancePct}%</strong></p>
+                    <p className="text-slate-600">Default Exam Fee: <strong>{formatCurrency(live ? Math.round(live.examFeePaise / 100) : (state.settings.examFeeAmount ?? 2500))}</strong></p>
+                    <p className="text-slate-600">Condonation Fee: <strong>{formatCurrency(live ? Math.round(live.condonationFeePaise / 100) : (state.settings.condonationFeeAmount ?? 1500))}</strong></p>
+                    <p className="text-slate-600">Revaluation Fee: <strong>{formatCurrency(live ? Math.round(live.revaluationFeePaise / 100) : (state.settings.revaluationFeeAmount ?? 1500))}</strong></p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 p-3 space-y-1.5">
+                    <p className="font-semibold text-slate-900">Operational Rules</p>
+                    <p className="text-slate-600">Hall Ticket Shortage Policy: <strong>{live?.hallTicketShortagePolicy ?? 'BLOCK_ALL'}</strong></p>
+                    <p className="text-slate-600">Seating Adjacency Mode: <strong>{live?.seatingAdjacencyMode ?? 'HORIZONTAL'}</strong></p>
+                    <p className="text-slate-600">Elective Attendance Rule: <strong>{live?.electiveTransitionPolicy ?? 'SEPARATE_HISTORY'}</strong></p>
+                    <p className="text-slate-600">Reval Window / Diff Alert: <strong>{live?.revaluationWindowDays ?? state.settings.revaluationWindowDays ?? 7}d / ±{live?.revaluationDiffThreshold ?? 5} marks</strong></p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 p-3 space-y-1.5">
+                    <p className="font-semibold text-slate-900">Grading Scale & Channels</p>
+                    <div className="flex flex-wrap gap-1">
+                      {(live?.gradeBands ?? state.settings.gradeBands ?? DEFAULT_GRADE_BANDS).map((gb) => (
+                        <span key={gb.grade} className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">
+                          {gb.grade}: ≥{gb.minPct}%
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+          </Card>
         </div>
       )}
 
@@ -1790,7 +2009,10 @@ export default function ExaminationDashboardPage() {
                       <td className="px-4 py-2.5 font-mono font-semibold">{r.applicationNo}</td>
                       <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
                       <td className="px-4 py-2.5">
-                        {r.subjectIds.map((sid) => state.subjects.find((s) => s.id === sid)?.code).join(', ')}
+                        {r.subjectIds
+                          .map((sid) => state.subjects.find((s) => s.id === sid)?.code ?? sid)
+                          .filter(Boolean)
+                          .join(', ') || 'No subjects'}
                       </td>
                       <td className="px-4 py-2.5"><Badge tone={r.feePaid ? 'green' : 'red'}>{r.feePaid ? 'Verified Paid' : 'Pending Payment'}</Badge></td>
                       <td className="px-4 py-2.5"><Badge>{r.status}</Badge></td>
@@ -1806,7 +2028,16 @@ export default function ExaminationDashboardPage() {
       {/* ELIGIBILITY ENGINE */}
       {tab === 'eligibility' && (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {!exam ? (
+            <Card title="Dual-Condition Eligibility Engine" topAccent="amber">
+              <EmptyState
+                title="No active examination selected"
+                description="Select an examination from the bar above or create one under Examination Planning to evaluate attendance and fee eligibility."
+              />
+            </Card>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <StatCard tag="Evaluated" label="Total Subject Records" value={examElig.length} accent="blue" icon={<ShieldCheck className="h-5 w-5" />} />
             <StatCard tag="Cleared" label="Eligible / Override" value={examElig.filter((e) => isEligibilityPassingStatus(e.status)).length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
             <StatCard tag="Flagged" label="Attendance or Fee Block" value={blockedEligCount} accent="coral" icon={<Users className="h-5 w-5" />} />
@@ -1852,7 +2083,7 @@ export default function ExaminationDashboardPage() {
           <Card title={`Subject-wise & Fee Eligibility Evaluations (${examElig.length})`} topAccent="amber">
             {(() => {
               const condRequests = state.studentRequests.filter(
-                (r) => r.type === 'Condonation' && r.examId === exam.id && r.status === 'Pending'
+                (r) => r.type === 'Condonation' && r.examId === exam?.id && r.status === 'Pending'
               );
               if (condRequests.length === 0) return null;
               return (
@@ -1963,13 +2194,24 @@ export default function ExaminationDashboardPage() {
               </TableWrap>
             )}
           </Card>
+            </>
+          )}
         </div>
       )}
 
       {/* HALL TICKETS */}
       {tab === 'halltickets' && (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {!exam ? (
+            <Card title="Hall-Ticket Lifecycle & Revalidation" topAccent="blue">
+              <EmptyState
+                title="No active examination selected"
+                description="Select an examination from the bar above or create one under Examination Planning to manage or generate hall tickets."
+              />
+            </Card>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <StatCard tag="Confirmed" label="Registered Candidates" value={examRegs.filter((r) => r.status === 'Confirmed').length} accent="blue" icon={<Users className="h-5 w-5" />} />
             <StatCard tag="Generated" label="Issued Hall Tickets" value={examTickets.length} accent="amber" icon={<Ticket className="h-5 w-5" />} />
             <StatCard tag="Published" label="Visible to Students" value={examTickets.filter((t) => t.status === 'Published').length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
@@ -1981,7 +2223,7 @@ export default function ExaminationDashboardPage() {
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={handleGenerateHallTickets}
+                  onClick={() => handleGenerateHallTickets()}
                   className="rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]"
                 >
                   Revalidate & Generate Bulk Tickets
@@ -2000,7 +2242,7 @@ export default function ExaminationDashboardPage() {
           <Card
             title="Generate Hall Ticket for Single Student"
             topAccent="cyan"
-            subtitle={`Evaluates attendance (>= ${exam.minAttendancePct}%) and Accounts fee clearance before issuing or re-issuing a single student's hall ticket.`}
+            subtitle={`Evaluates attendance (>= ${exam?.minAttendancePct ?? state.settings.minAttendancePct ?? 75}%) and Accounts fee clearance before issuing or re-issuing a single student's hall ticket.`}
           >
             {examRegs.length === 0 && singleTicketEnrolledFallback.length === 0 ? (
               <EmptyState title="No eligible students found" description="No registered or enrolled active students match this examination's branch and semester." />
@@ -2075,8 +2317,8 @@ export default function ExaminationDashboardPage() {
                       {minAtt !== null && (
                         <span>
                           Min Subject Attendance:{' '}
-                          <Badge tone={minAtt >= exam.minAttendancePct ? 'green' : 'red'}>
-                            {minAtt}% (Req {exam.minAttendancePct}%)
+                          <Badge tone={minAtt >= (exam?.minAttendancePct ?? state.settings.minAttendancePct ?? 75) ? 'green' : 'red'}>
+                            {minAtt}% (Req {exam?.minAttendancePct ?? state.settings.minAttendancePct ?? 75}%)
                           </Badge>
                         </span>
                       )}
@@ -2174,6 +2416,8 @@ export default function ExaminationDashboardPage() {
               </TableWrap>
             )}
           </Card>
+            </>
+          )}
         </div>
       )}
 
@@ -2183,7 +2427,7 @@ export default function ExaminationDashboardPage() {
           <ExamShiftAndDraftBatchPanel examId={exam?.id} onToast={setToast} />
           <SectionHeader
             title="Timetable & Shift Management"
-            description="One action drafts the schedule: subjects packed into day/shift cells, candidate clashes detected during generation, and seating allocated — then approve & publish."
+            description="Generate draft slots using active institutional shifts or manage official timetables through Admin-reviewed versioning in Timetable Management."
             actions={
               <div className="flex flex-wrap gap-2">
                 <button type="button" onClick={handleGenerateDraftSchedule} className="rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
@@ -2191,6 +2435,13 @@ export default function ExaminationDashboardPage() {
                 </button>
                 <button type="button" onClick={() => setTab('exam-planning')} className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
                   Submit for Admin Approval & Publish (Exam Planning)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('timetable_versions')}
+                  className="rounded-lg border border-emerald-600 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                >
+                  Open Versioned Approval Workflow →
                 </button>
               </div>
             }
@@ -2257,8 +2508,20 @@ export default function ExaminationDashboardPage() {
                           }}
                           className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
                         >
-                          <option value="Morning (09:30 - 12:30)">Morning (09:30 - 12:30)</option>
-                          <option value="Afternoon (14:00 - 17:00)">Afternoon (14:00 - 17:00)</option>
+                          {(() => {
+                            const dynamicOptions =
+                              examShifts.filter((s) => s.isActive).length > 0
+                                ? examShifts.filter((s) => s.isActive).map((s) => `${s.label} (${s.startTime} - ${s.endTime})`)
+                                : ['Morning (09:30 - 12:30)', 'Afternoon (14:00 - 17:00)'];
+                            const allOpts = dynamicOptions.includes(slot.shift)
+                              ? dynamicOptions
+                              : [slot.shift, ...dynamicOptions];
+                            return allOpts.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ));
+                          })()}
                         </select>
                       </td>
                       <td className="px-4 py-2.5"><Badge tone={slot.approved ? 'green' : 'amber'}>{slot.approved ? 'Approved' : 'Draft'}</Badge></td>
@@ -2647,9 +2910,13 @@ export default function ExaminationDashboardPage() {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Marks (Max 100)</label>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Marks (Max {state.subjects.find((s) => s.id === markSubjectId)?.maxMarks ?? (exam as { defaultMaxMarks?: number } | undefined)?.defaultMaxMarks ?? 100})
+                    </label>
                     <input
                       type="number"
+                      min={0}
+                      max={state.subjects.find((s) => s.id === markSubjectId)?.maxMarks ?? (exam as { defaultMaxMarks?: number } | undefined)?.defaultMaxMarks ?? 100}
                       disabled={markResultCase !== 'Present'}
                       value={markResultCase === 'Present' ? markValue : '0'}
                       onChange={(e) => setMarkValue(e.target.value)}
@@ -2776,6 +3043,7 @@ export default function ExaminationDashboardPage() {
                 <Badge tone="slate">Draft: {examMarks.filter((m) => m.status === 'Draft').length}</Badge>
                 <Badge tone="blue">Submitted: {examMarks.filter((m) => m.status === 'Submitted').length}</Badge>
                 <Badge tone="amber">Reviewed: {examMarks.filter((m) => m.status === 'Reviewed').length}</Badge>
+                <Badge tone="cyan">Approved: {examMarks.filter((m) => m.status === 'Approved').length}</Badge>
                 <Badge tone="green">Published: {examMarks.filter((m) => m.status === 'Published').length}</Badge>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -2996,7 +3264,7 @@ export default function ExaminationDashboardPage() {
                       <button
                         type="button"
                         onClick={() => {
-                          setSelectedExamId(supp.id);
+                          switchActiveExam(supp.id);
                           setTab('marks');
                         }}
                         className="rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
