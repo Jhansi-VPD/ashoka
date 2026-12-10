@@ -176,7 +176,6 @@ import {
   Role,
   RollNumberConfig,
   Student,
-  StudentImportBatch,
   StudentLifecycleStatus,
   StudentStatusHistoryItem,
   TimetablePeriod,
@@ -450,7 +449,7 @@ export default function AdminDashboardPage() {
   const [cfgSeqLen, setCfgSeqLen] = useState(3);
   const [cfgNextSeq, setCfgNextSeq] = useState(5);
   const [cfgSuffix, setCfgSuffix] = useState('');
-  const [rollCfgError, setRollCfgError] = useState<string | null>(null);
+  const [_rollCfgError, setRollCfgError] = useState<string | null>(null);
 
   // Academic Enrolment & Progression form
   const [enrolStuId, setEnrolStuId] = useState('');
@@ -1706,11 +1705,12 @@ export default function AdminDashboardPage() {
   ]);
 
   useEffect(() => {
+    if (!currentUser || currentUser.role !== 'admin') return;
     const id = window.setTimeout(() => {
       void reloadAdminData();
     }, 0);
     return () => window.clearTimeout(id);
-  }, [reloadAdminData]);
+  }, [currentUser, reloadAdminData]);
 
   const handlePublishCircular = async (e: React.FormEvent) => {
     e.preventDefault();
