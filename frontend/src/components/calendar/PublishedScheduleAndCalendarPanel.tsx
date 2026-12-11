@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
-import { Calendar as CalendarIcon, Clock, History, Printer, RefreshCw } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Calendar as CalendarIcon, Clock, History, Printer } from 'lucide-react';
 import { PublishedCalendarDetailView } from '@/components/calendar/PublishedCalendarDetailView';
 import { Badge, Card, EmptyState, Modal, TableWrap } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
@@ -21,7 +21,7 @@ export function PublishedScheduleAndCalendarPanel({
   persona: 'faculty' | 'student' | 'accounts';
 }) {
   const { apiToken, focusedCalendarId, setFocusedCalendarId } = useCms();
-  const [loading, setLoading] = useState(false);
+  const retriedFocusIdRef = useRef<string | null>(null);
   const [schedules, setSchedules] = useState<PublishedScheduleCardApi[]>([]);
   const [publishedCalendars, setPublishedCalendars] = useState<AcademicCalendarApi[]>([]);
   const [calendarEvents, setCalendarEvents] = useState<AcademicCalendarEventApi[]>([]);
@@ -30,7 +30,6 @@ export function PublishedScheduleAndCalendarPanel({
 
   const load = useCallback(async () => {
     if (!apiToken) return;
-    setLoading(true);
     try {
       const [scheds, cals, calEvs] = await Promise.all([
         persona === 'faculty'
@@ -46,8 +45,6 @@ export function PublishedScheduleAndCalendarPanel({
       setCalendarEvents(calEvs);
     } catch {
       // Non-fatal if offline
-    } finally {
-      setLoading(false);
     }
   }, [apiToken, persona]);
 
@@ -62,13 +59,18 @@ export function PublishedScheduleAndCalendarPanel({
     if (!focusedCalendarId || publishedCalendars.length === 0) return;
     const hit = publishedCalendars.find((c) => c.id === focusedCalendarId);
     if (hit) {
+      retriedFocusIdRef.current = null;
       const id = window.setTimeout(() => {
         setSelectedCalendar(hit);
         setFocusedCalendarId(null);
       }, 0);
       return () => window.clearTimeout(id);
     }
-  }, [focusedCalendarId, publishedCalendars, setFocusedCalendarId]);
+    if (retriedFocusIdRef.current !== focusedCalendarId) {
+      retriedFocusIdRef.current = focusedCalendarId;
+      void load();
+    }
+  }, [focusedCalendarId, publishedCalendars, setFocusedCalendarId, load]);
 
   if (!apiToken) return null;
 
@@ -91,16 +93,6 @@ export function PublishedScheduleAndCalendarPanel({
             : 'Official published academic calendars scoped to your applicable course, branch, academic year, and semester.'
         }
         topAccent="cyan"
-        action={
-          <button
-            type="button"
-            onClick={() => void load()}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
-        }
       >
         {publishedCalendars.length === 0 ? (
           <EmptyState

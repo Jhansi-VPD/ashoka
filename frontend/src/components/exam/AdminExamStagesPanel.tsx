@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Award, CheckCircle2, Clock, RefreshCw, ShieldCheck, XCircle } from 'lucide-react';
+import { Award, CheckCircle2, Clock, ShieldCheck, XCircle } from 'lucide-react';
 import {
   adminApproveResultsApi,
   adminPublishResultsApi,
@@ -71,11 +71,6 @@ export function AdminFeeExtensionsPanel({ onToast }: { onToast: (msg: string) =>
       title={`Fee Payment Extension Requests (${requests.length})`}
       topAccent="amber"
       subtitle="Approving sets an extended payment deadline without bypassing Accounts clearance"
-      action={
-        <button type="button" onClick={refresh} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50">
-          <RefreshCw className="h-3.5 w-3.5" /> Refresh
-        </button>
-      }
     >
       {loading ? (
         <p className="text-xs text-slate-500">Loading fee extension queue...</p>

@@ -37,6 +37,7 @@ import {
   Badge,
   Card,
   EmptyState,
+  KeepAliveTab,
   Modal,
   NotificationTimeline,
   SectionHeader,
@@ -2515,11 +2516,9 @@ export default function AdminDashboardPage() {
       <Toast message={toast} onClear={() => setToast(null)} />
 
       {/* ACADEMIC CALENDAR & EXAM OVERSIGHT */}
-      {tab === 'calendar' && (
-        <div className="space-y-6">
-          <AdminCalendarOversightPanel onToast={setToast} />
-        </div>
-      )}
+      <KeepAliveTab active={tab === 'calendar'}>
+        <AdminCalendarOversightPanel onToast={setToast} />
+      </KeepAliveTab>
 
       {/* OVERVIEW */}
       {tab === 'overview' && (
@@ -4551,9 +4550,13 @@ export default function AdminDashboardPage() {
             );
           })()}
 
-          {stuView === 'archive' && <PassedOutArchiveSearchPanel onToast={setToast} />}
+          {stuView === 'archive' && null}
         </div>
       )}
+
+      <KeepAliveTab active={tab === 'students' && stuView === 'archive'}>
+        <PassedOutArchiveSearchPanel onToast={setToast} />
+      </KeepAliveTab>
 
       {/* FACULTY MANAGEMENT */}
       {tab === 'faculty' && (() => {
@@ -5557,7 +5560,7 @@ export default function AdminDashboardPage() {
       })()}
 
       {/* ACADEMIC CONFIGURATION (INCLUDES DEPARTMENTS, PROGRAMS/SECTIONS, SUBJECTS/SEM 5-8 & EXAM ROOMS) */}
-      {(tab === 'academic' || tab === 'departments') && (
+      <KeepAliveTab active={tab === 'academic' || tab === 'departments'}>
         <AcademicConfigPanel
           state={state}
           subTab={tab === 'departments' ? 'departments' : acadSubTab}
@@ -5583,7 +5586,7 @@ export default function AdminDashboardPage() {
             setTab('students');
           }}
         />
-      )}
+      </KeepAliveTab>
 
       {/* CLASS TIMETABLES */}
       {tab === 'timetables' && (() => {
@@ -6348,8 +6351,7 @@ export default function AdminDashboardPage() {
       )}
 
       {/* STUDENT REQUESTS, DOCUMENTS & ESCALATED QUERIES */}
-      {tab === 'requests' && (
-        <div className="space-y-6">
+      <KeepAliveTab active={tab === 'requests'}>
           <SectionHeader title="Student Requests, Documents & Escalations" description="Approve elective changes, fee extensions, condonation exceptions, student documents, and escalated queries." />
           <ExamAdminElectiveQueuePanel onToast={setToast} />
           <AdminFeeExtensionsPanel onToast={setToast} />
@@ -6532,8 +6534,7 @@ export default function AdminDashboardPage() {
               </div>
             )}
           </Card>
-        </div>
-      )}
+      </KeepAliveTab>
 
       {/* FEE ADMINISTRATION & RECONCILIATION */}
       {tab === 'fees' && (
@@ -6677,13 +6678,11 @@ export default function AdminDashboardPage() {
       )}
 
       {/* ADMIN RESULT VERIFICATION, APPROVAL, PUBLICATION & FACULTY BRIDGE */}
-      {tab === 'results' && (
-        <div className="space-y-6">
+      <KeepAliveTab active={tab === 'results'}>
           <AdminResultApprovalPanel onToast={setToast} />
           <AdminResultVerification onToast={setToast} />
           <ExamFacultyBridge onToast={setToast} />
-        </div>
-      )}
+      </KeepAliveTab>
 
       {/* REPORTS */}
       {tab === 'reports' && (
@@ -6999,8 +6998,7 @@ export default function AdminDashboardPage() {
       )}
 
       {/* SYSTEM SETTINGS */}
-      {tab === 'settings' && (
-        <div className="space-y-6">
+      <KeepAliveTab active={tab === 'settings'}>
           <SectionHeader
             title="System Settings & Audit Oversight"
             description="Configurable institutional policies (thresholds, rounding, correction rights) and audit logs."
@@ -7211,17 +7209,6 @@ export default function AdminDashboardPage() {
                   >
                     Export CSV
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void apiRequest<typeof backendAuditLogs>('/admin/audit-logs', { emailHint: currentUser?.email })
-                        .then((rows) => setBackendAuditLogs(rows))
-                        .catch(() => { });
-                    }}
-                    className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    Refresh DB Logs
-                  </button>
                 </div>
               }
             >
@@ -7260,8 +7247,7 @@ export default function AdminDashboardPage() {
               </div>
             </Card>
           </div>
-        </div>
-      )}
+      </KeepAliveTab>
 
       <Modal open={!!inspectStudentId} onClose={() => { if (!stuModalSubmitting) { setInspectStudentId(null); setEditStuError(null); setStuLifecycleConfirm(false); setStuResetPwdConfirm(false); } }} title="Student Permanent Profile & Lifecycle" maxWidth="max-w-2xl">
         {(() => {

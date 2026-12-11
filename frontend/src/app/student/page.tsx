@@ -32,6 +32,7 @@ import {
   Badge,
   Card,
   EmptyState,
+  KeepAliveTab,
   Modal,
   NotificationTimeline,
   SectionHeader,
@@ -1524,8 +1525,7 @@ export default function StudentDashboardPage() {
       )}
 
       {/* EXAMINATIONS & HALL TICKETS */}
-      {tab === 'exams' && (
-        <div className="space-y-6">
+      <KeepAliveTab active={tab === 'exams'}>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <StatCard tag="Open" label="Applicable Examinations" value={applicableExams.length} subtext="Regular & Supplementary" accent="blue" icon={<Calendar className="h-5 w-5" />} />
             <StatCard tag="Registered" label="My Exam Applications" value={registrations.length} subtext="Synced with Accounts fee status" accent="amber" icon={<ClipboardCheck className="h-5 w-5" />} />
@@ -1719,12 +1719,10 @@ export default function StudentDashboardPage() {
               })
             )}
           </div>
-        </div>
-      )}
+      </KeepAliveTab>
 
       {/* RESULTS & MARKS MEMOS */}
-      {tab === 'results' && (
-        <div className="space-y-6">
+      <KeepAliveTab active={tab === 'results'}>
           <SectionHeader title="Results, Official Marks Memos & Revaluation" description="Only verified, Admin-published marks and SGPA memos are visible." />
           <StudentSgpaMemosPanel refreshKey={examRefreshKey} />
 
@@ -1798,8 +1796,7 @@ export default function StudentDashboardPage() {
               </TableWrap>
             </Card>
           )}
-        </div>
-      )}
+      </KeepAliveTab>
 
       {/* FEES & PAYMENTS */}
       {tab === 'fees' && (
@@ -2031,17 +2028,17 @@ export default function StudentDashboardPage() {
         </div>
       )}
 
-      {tab === 'lab-records' && (
+      <KeepAliveTab active={tab === 'lab-records'}>
         <StudentLabRecords onToast={setToast} />
-      )}
+      </KeepAliveTab>
 
-      {tab === 'photocopy' && (
+      <KeepAliveTab active={tab === 'photocopy'}>
         <StudentPhotocopyRequests onToast={setToast} />
-      )}
+      </KeepAliveTab>
 
-      {tab === 'grace-marks' && (
+      <KeepAliveTab active={tab === 'grace-marks'}>
         <StudentGraceMarks onToast={setToast} />
-      )}
+      </KeepAliveTab>
 
       {/* DOCUMENT SUBMISSIONS */}
       {tab === 'documents' && (

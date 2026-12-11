@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Calendar as CalendarIcon,
@@ -11,7 +11,6 @@ import {
   History,
   Plus,
   Printer,
-  RefreshCw,
   Send,
   ShieldCheck,
   Trash2,
@@ -67,8 +66,8 @@ function statusTone(status: string): 'blue' | 'green' | 'amber' | 'red' | 'slate
 
 export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string) => void }) {
   const { apiToken, focusedCalendarId, setFocusedCalendarId } = useCms();
-  const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const retriedFocusIdRef = useRef<string | null>(null);
   const [refs, setRefs] = useState<MasterRefsPayload | null>(null);
   const [calendars, setCalendars] = useState<AcademicCalendarApi[]>([]);
   const [oversightExams, setOversightExams] = useState<PlannedExaminationApi[]>([]);
@@ -117,7 +116,6 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
 
   const loadAll = useCallback(async () => {
     if (!apiToken) return;
-    setLoading(true);
     setErrorMsg(null);
     try {
       const [master, cals, ov] = await Promise.all([
@@ -134,8 +132,6 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
       setSelectedCalId((prev) => (cals.some((c) => c.id === prev) ? prev : cals[0]?.id || ''));
     } catch (e) {
       setErrorMsg((e as Error).message || 'Failed to load backend Academic Calendar data');
-    } finally {
-      setLoading(false);
     }
   }, [apiToken]);
 
@@ -150,6 +146,7 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
     if (!focusedCalendarId || calendars.length === 0) return;
     const hit = calendars.find((c) => c.id === focusedCalendarId);
     if (hit) {
+      retriedFocusIdRef.current = null;
       const id = window.setTimeout(() => {
         setSubView('calendars');
         setSelectedCalId(hit.id);
@@ -158,7 +155,11 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
       }, 0);
       return () => window.clearTimeout(id);
     }
-  }, [focusedCalendarId, calendars, setFocusedCalendarId]);
+    if (retriedFocusIdRef.current !== focusedCalendarId) {
+      retriedFocusIdRef.current = focusedCalendarId;
+      void loadAll();
+    }
+  }, [focusedCalendarId, calendars, setFocusedCalendarId, loadAll]);
 
   const selectedCal = useMemo(
     () => calendars.find((c) => c.id === selectedCalId) ?? calendars[0] ?? null,
@@ -310,14 +311,6 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
               Create Academic Calendar
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => void loadAll()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Refresh Backend Data
-          </button>
         </div>
       </div>
 

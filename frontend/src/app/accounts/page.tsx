@@ -24,6 +24,7 @@ import {
   Badge,
   Card,
   EmptyState,
+  KeepAliveTab,
   Modal,
   NotificationTimeline,
   SectionHeader,
@@ -337,7 +338,9 @@ export default function AccountsDashboardPage() {
         </div>
       )}
 
-      {tab === 'calendar' && <PublishedScheduleAndCalendarPanel persona="accounts" />}
+      <KeepAliveTab active={tab === 'calendar'}>
+        <PublishedScheduleAndCalendarPanel persona="accounts" />
+      </KeepAliveTab>
 
       {/* OVERVIEW */}
       {tab === 'overview' && (

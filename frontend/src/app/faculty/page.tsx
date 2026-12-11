@@ -41,6 +41,7 @@ import {
   Badge,
   Card,
   EmptyState,
+  KeepAliveTab,
   Modal,
   NotificationTimeline,
   SectionHeader,
@@ -841,8 +842,12 @@ export default function FacultyDashboardPage() {
       <Toast message={toast} onClear={() => setToast(null)} />
 
       {/* PUBLISHED EXAMINATION SCHEDULE & ACADEMIC CALENDAR */}
-      {tab === 'exam_schedule' && <PublishedScheduleAndCalendarPanel persona="faculty" />}
-      {tab === 'external_marks' && <FacultyExternalMarksPanel onToast={setToast} />}
+      <KeepAliveTab active={tab === 'exam_schedule'}>
+        <PublishedScheduleAndCalendarPanel persona="faculty" />
+      </KeepAliveTab>
+      <KeepAliveTab active={tab === 'external_marks'}>
+        <FacultyExternalMarksPanel onToast={setToast} />
+      </KeepAliveTab>
 
       {/* OVERVIEW */}
       {tab === 'overview' && (
@@ -2566,8 +2571,7 @@ export default function FacultyDashboardPage() {
       )}
 
       {/* MARKS, EVALUATION & EXAMINER SUBMISSION */}
-      {tab === 'marks' && (
-        <div className="space-y-6">
+      <KeepAliveTab active={tab === 'marks'}>
           <SubTabs
             active={marksSub}
             onChange={(id) => setMarksSub(id as typeof marksSub)}
@@ -2578,18 +2582,21 @@ export default function FacultyDashboardPage() {
               { id: 'external', label: 'External Examiner Marks' },
             ]}
           />
-          {marksSub === 'entry' && (
+          <KeepAliveTab active={marksSub === 'entry'}>
             <MarksEntryGradebook initialAssessmentId={marksTargetAssessmentId} onToast={setToast} />
-          )}
-          {marksSub === 'evaluation' && <ExaminationEvaluation onToast={setToast} />}
-          {marksSub === 'revaluation' && <RevaluationRequests onToast={setToast} />}
-          {marksSub === 'external' && <FacultyExternalMarksPanel onToast={setToast} />}
-        </div>
-      )}
-
+          </KeepAliveTab>
+          <KeepAliveTab active={marksSub === 'evaluation'}>
+            <ExaminationEvaluation onToast={setToast} />
+          </KeepAliveTab>
+          <KeepAliveTab active={marksSub === 'revaluation'}>
+            <RevaluationRequests onToast={setToast} />
+          </KeepAliveTab>
+          <KeepAliveTab active={marksSub === 'external'}>
+            <FacultyExternalMarksPanel onToast={setToast} />
+          </KeepAliveTab>
+        </KeepAliveTab>
       {/* EXAM DUTIES & SEATING */}
-      {tab === 'duties' && (
-        <div className="space-y-6">
+      <KeepAliveTab active={tab === 'duties'}>
           <SubTabs
             active={dutiesSub}
             onChange={(id) => setDutiesSub(id as 'duties' | 'seating' | 'exam_schedule' | 'bulk-seating' | 'remuneration')}
@@ -2601,7 +2608,7 @@ export default function FacultyDashboardPage() {
               { id: 'remuneration', label: 'Examiner Remuneration' },
             ]}
           />
-          {dutiesSub === 'duties' && (
+          <KeepAliveTab active={dutiesSub === 'duties'}>
             <InvigilationDuties
               onToast={setToast}
               onOpenSeating={(dutyId) => {
@@ -2609,17 +2616,23 @@ export default function FacultyDashboardPage() {
                 setDutiesSub('seating');
               }}
             />
-          )}
-          {dutiesSub === 'seating' && <RoomSeatingDetails initialDutyId={seatingDutyId} onToast={setToast} />}
-          {dutiesSub === 'bulk-seating' && <BulkSeatingArrangement onToast={setToast} />}
-          {dutiesSub === 'exam_schedule' && <PublishedScheduleAndCalendarPanel persona="faculty" />}
-          {dutiesSub === 'remuneration' && <FacultyRemuneration onToast={setToast} />}
-        </div>
-      )}
+          </KeepAliveTab>
+          <KeepAliveTab active={dutiesSub === 'seating'}>
+            <RoomSeatingDetails initialDutyId={seatingDutyId} onToast={setToast} />
+          </KeepAliveTab>
+          <KeepAliveTab active={dutiesSub === 'bulk-seating'}>
+            <BulkSeatingArrangement onToast={setToast} />
+          </KeepAliveTab>
+          <KeepAliveTab active={dutiesSub === 'exam_schedule'}>
+            <PublishedScheduleAndCalendarPanel persona="faculty" />
+          </KeepAliveTab>
+          <KeepAliveTab active={dutiesSub === 'remuneration'}>
+            <FacultyRemuneration onToast={setToast} />
+          </KeepAliveTab>
+      </KeepAliveTab>
 
       {/* ANALYTICS & REPORTS */}
-      {tab === 'analytics' && (
-        <div className="space-y-6">
+      <KeepAliveTab active={tab === 'analytics'}>
           <SubTabs
             active={analyticsSub}
             onChange={(id) => setAnalyticsSub(id as typeof analyticsSub)}
@@ -2628,10 +2641,13 @@ export default function FacultyDashboardPage() {
               { id: 'reports', label: 'Reports & Downloads' },
             ]}
           />
-          {analyticsSub === 'analytics' && <AcademicAnalytics />}
-          {analyticsSub === 'reports' && <ReportsDownloads onToast={setToast} />}
-        </div>
-      )}
+          <KeepAliveTab active={analyticsSub === 'analytics'}>
+            <AcademicAnalytics />
+          </KeepAliveTab>
+          <KeepAliveTab active={analyticsSub === 'reports'}>
+            <ReportsDownloads onToast={setToast} />
+          </KeepAliveTab>
+      </KeepAliveTab>
 
       {/* NOTIFICATIONS & STUDENT QUERIES */}
       {tab === 'notifications' && (

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { RefreshCw, ShieldAlert, UserCheck } from 'lucide-react';
+import { ShieldAlert, UserCheck } from 'lucide-react';
 import { Badge, Card, EmptyState, SectionHeader, SubTabs, TableWrap, Select } from '@/components/ui/SharedUI';
 import { AdminResultVerification } from './AdminResultVerification';
 import { useCms } from '@/context/CmsContext';
@@ -315,15 +315,6 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
       <SectionHeader
         title="Faculty Evaluation, Invigilation & Review Integration"
         description="Live PostgreSQL sync with the Faculty Workspace (/faculty): assign script evaluators, invigilation duties, review swaps, authorize marks entry, and track HOD verification."
-        actions={
-          <button
-            type="button"
-            onClick={() => void loadAll()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <RefreshCw className="h-3.5 w-3.5" /> Refresh Live DB
-          </button>
-        }
       />
 
       <SubTabs

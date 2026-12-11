@@ -613,3 +613,21 @@ export function PaginationBar({
     </div>
   );
 }
+
+/** Lazily mounts a tab panel on first activation and preserves its state when switching away. */
+export function KeepAliveTab({
+  active,
+  children,
+  className = 'space-y-6',
+}: {
+  active: boolean;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  const [mounted, setMounted] = React.useState(active);
+  if (active && !mounted) {
+    setMounted(true);
+  }
+  if (!mounted) return null;
+  return <div className={active ? className : 'hidden print:hidden'}>{children}</div>;
+}

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Calendar as CalendarIcon,
@@ -11,7 +11,6 @@ import {
   History,
   Plus,
   Printer,
-  RefreshCw,
   Send,
   ShieldCheck,
   Trash2,
@@ -84,7 +83,7 @@ export function ExamPlanningTimetablePanel({
   onExamChanged?: (examId?: string) => void | Promise<void>;
 }) {
   const { apiToken, focusedCalendarId, setFocusedCalendarId } = useCms();
-  const [loading, setLoading] = useState(false);
+  const retriedFocusIdRef = useRef<string | null>(null);
   const [refs, setRefs] = useState<MasterRefsPayload | null>(null);
   const [publishedCalendars, setPublishedCalendars] = useState<AcademicCalendarApi[]>([]);
   const [viewingCalendar, setViewingCalendar] = useState<AcademicCalendarApi | null>(null);
@@ -141,7 +140,6 @@ export function ExamPlanningTimetablePanel({
 
   const loadData = useCallback(async () => {
     if (!apiToken) return;
-    setLoading(true);
     try {
       const [master, pubCals, planningEvs, calEvs, examList, shiftList] = await Promise.all([
         fetchMasterRefsApi(),
@@ -174,8 +172,6 @@ export function ExamPlanningTimetablePanel({
       setSelectedExamId((prev) => (examList.some((x) => x.id === prev) ? prev : examList[0]?.id || ''));
     } catch (err) {
       onToast((err as Error).message);
-    } finally {
-      setLoading(false);
     }
   }, [apiToken, filterAy, filterCourse, filterBranch, filterSem, filterType, filterDate, filterStatus, onToast]);
 
@@ -251,13 +247,18 @@ export function ExamPlanningTimetablePanel({
     if (!focusedCalendarId || publishedCalendars.length === 0) return;
     const hit = publishedCalendars.find((c) => c.id === focusedCalendarId);
     if (hit) {
+      retriedFocusIdRef.current = null;
       const id = window.setTimeout(() => {
         setViewingCalendar(hit);
         setFocusedCalendarId(null);
       }, 0);
       return () => window.clearTimeout(id);
     }
-  }, [focusedCalendarId, publishedCalendars, setFocusedCalendarId]);
+    if (retriedFocusIdRef.current !== focusedCalendarId) {
+      retriedFocusIdRef.current = focusedCalendarId;
+      void loadData();
+    }
+  }, [focusedCalendarId, publishedCalendars, setFocusedCalendarId, loadData]);
 
   useEffect(() => {
     if (!selectedExamId) return;
@@ -431,14 +432,6 @@ export function ExamPlanningTimetablePanel({
               : 'Configure subject-wise examination dates, reporting times, clash validation, Admin approval, and controlled revisions.'
           }
         />
-        <button
-          type="button"
-          onClick={() => void loadData()}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Sync with Backend
-        </button>
       </div>
 
       {mode === 'planning' && (

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Archive, CalendarClock, CheckCircle2, Clock, RefreshCw, Search, ShieldAlert, Sliders, XCircle } from 'lucide-react';
+import { Archive, CalendarClock, CheckCircle2, Clock, Search, ShieldAlert, Sliders, XCircle } from 'lucide-react';
 import {
   createExamShiftApi,
   EnrichedElectiveChangeRequestApi,
@@ -65,11 +65,6 @@ export function ExamAdminElectiveQueuePanel({ onToast }: { onToast: (msg: string
       title={`Examination Controller — Elective Change Review Queue (${rows.length})`}
       topAccent="blue"
       subtitle="Displays student details, current subject attendance %, open exam registration status, and full transition history"
-      action={
-        <button type="button" onClick={reload} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50">
-          <RefreshCw className="h-3.5 w-3.5" /> Refresh
-        </button>
-      }
     >
       {rows.length === 0 ? (
         <EmptyState

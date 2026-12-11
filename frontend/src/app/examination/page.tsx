@@ -47,6 +47,7 @@ import {
   Badge,
   Card,
   EmptyState,
+  KeepAliveTab,
   Modal,
   NotificationTimeline,
   SectionHeader,
@@ -1524,7 +1525,7 @@ export default function ExaminationDashboardPage() {
       )}
 
       {/* EXAMINATION PLANNING & TIMETABLE VERSIONING */}
-      {tab === 'planning' && (
+      <KeepAliveTab active={tab === 'planning'}>
         <ExamPlanningTimetablePanel
           mode="planning"
           onToast={setToast}
@@ -1536,8 +1537,8 @@ export default function ExaminationDashboardPage() {
             loadExamPortalData(id);
           }}
         />
-      )}
-      {tab === 'timetable_versions' && (
+      </KeepAliveTab>
+      <KeepAliveTab active={tab === 'timetable_versions'}>
         <ExamPlanningTimetablePanel
           mode="timetable"
           onToast={setToast}
@@ -1549,7 +1550,7 @@ export default function ExaminationDashboardPage() {
             loadExamPortalData(id);
           }}
         />
-      )}
+      </KeepAliveTab>
 
       {/* OVERVIEW */}
       {tab === 'overview' && (
@@ -1775,37 +1776,37 @@ export default function ExaminationDashboardPage() {
         </div>
       )}
 
-      {tab === 'sessions' && (
+      <KeepAliveTab active={tab === 'sessions'}>
         <SessionManagement onToast={setToast} />
-      )}
+      </KeepAliveTab>
 
-      {tab === 'malpractice' && (
+      <KeepAliveTab active={tab === 'malpractice'}>
         <MalpracticeCasePanel onToast={setToast} />
-      )}
+      </KeepAliveTab>
 
-      {tab === 'question-papers' && (
+      <KeepAliveTab active={tab === 'question-papers'}>
         <QuestionPaperPanel onToast={setToast} />
-      )}
+      </KeepAliveTab>
 
-      {tab === 'practicals' && (
+      <KeepAliveTab active={tab === 'practicals'}>
         <PracticalPanel onToast={setToast} />
-      )}
+      </KeepAliveTab>
 
-      {tab === 'photocopies' && (
+      <KeepAliveTab active={tab === 'photocopies'}>
         <PhotocopyPanel onToast={setToast} />
-      )}
+      </KeepAliveTab>
 
-      {tab === 'grace-marks' && (
+      <KeepAliveTab active={tab === 'grace-marks'}>
         <GraceMarkPanel onToast={setToast} />
-      )}
+      </KeepAliveTab>
 
-      {tab === 'remuneration' && (
+      <KeepAliveTab active={tab === 'remuneration'}>
         <RemunerationPanel onToast={setToast} />
-      )}
+      </KeepAliveTab>
 
-      {tab === 'completion' && (
+      <KeepAliveTab active={tab === 'completion'}>
         <ExamCompletionStatus onToast={setToast} />
-      )}
+      </KeepAliveTab>
 
       {/* CONFIGURATION */}
       {tab === 'config' && (
@@ -1993,8 +1994,7 @@ export default function ExaminationDashboardPage() {
       )}
 
       {/* REGISTRATIONS */}
-      {tab === 'registrations' && (
-        <div className="space-y-6">
+      <KeepAliveTab active={tab === 'registrations'}>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <StatCard tag="Total" label="Applications Submitted" value={examRegs.length} accent="blue" icon={<ClipboardList className="h-5 w-5" />} />
             <StatCard tag="Confirmed" label="Fee Verified" value={examRegs.filter((r) => r.feePaid).length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
@@ -2034,8 +2034,7 @@ export default function ExaminationDashboardPage() {
               </tbody>
             </TableWrap>
           </Card>
-        </div>
-      )}
+      </KeepAliveTab>
 
       {/* ELIGIBILITY ENGINE */}
       {tab === 'eligibility' && (
@@ -2212,8 +2211,7 @@ export default function ExaminationDashboardPage() {
       )}
 
       {/* HALL TICKETS */}
-      {tab === 'halltickets' && (
-        <div className="space-y-6">
+      <KeepAliveTab active={tab === 'halltickets'}>
           {!exam ? (
             <Card title="Hall-Ticket Lifecycle & Revalidation" topAccent="blue">
               <EmptyState
@@ -2430,12 +2428,10 @@ export default function ExaminationDashboardPage() {
           </Card>
             </>
           )}
-        </div>
-      )}
+      </KeepAliveTab>
 
       {/* TIMETABLE & SHIFTS */}
-      {tab === 'timetable' && (
-        <div className="space-y-6">
+      <KeepAliveTab active={tab === 'timetable'}>
           <ExamShiftAndDraftBatchPanel examId={exam?.id} onToast={setToast} />
           <SectionHeader
             title="Timetable & Shift Management"
@@ -2543,23 +2539,19 @@ export default function ExaminationDashboardPage() {
               </tbody>
             </TableWrap>
           </Card>
-        </div>
-      )}
+      </KeepAliveTab>
 
       {/* ELECTIVE CHANGES (EXAM DEPT ADMIN) */}
-      {tab === 'elective_changes' && (
-        <div className="space-y-6">
+      <KeepAliveTab active={tab === 'elective_changes'}>
           <SectionHeader
             title="Elective Subject Change Requests (Examination Dept Admin)"
             description="Review student elective changes alongside current subject attendance, exam registration status, and full transition trail."
           />
           <ExamAdminElectiveQueuePanel onToast={setToast} />
-        </div>
-      )}
+      </KeepAliveTab>
 
       {/* ROOM & SEATING */}
-      {tab === 'seating' && (
-        <div className="space-y-6">
+      <KeepAliveTab active={tab === 'seating'}>
           <ControllerStagesPanel examId={exam?.id} stage="seating" onToast={setToast} onUpdated={() => loadExamPortalData()} />
           <SectionHeader
             title="Room & Seating Allocation (Rows × Columns Grid)"
@@ -2744,8 +2736,7 @@ export default function ExaminationDashboardPage() {
               </TableWrap>
             )}
           </Card>
-        </div>
-      )}
+      </KeepAliveTab>
 
       {/* EXAM-DAY OPERATIONS */}
       {tab === 'examday' && (
@@ -3038,8 +3029,7 @@ export default function ExaminationDashboardPage() {
       )}
 
       {/* RESULTS & APPROVAL */}
-      {tab === 'results' && (
-        <div className="space-y-6">
+      <KeepAliveTab active={tab === 'results'}>
           <SectionHeader
             title="Results Review, Approval & Official Publication"
             description="Examination Controller verifies completeness and submits results; Admin holds final approval and publication authority."
@@ -3137,8 +3127,7 @@ export default function ExaminationDashboardPage() {
               </TableWrap>
             )}
           </Card>
-        </div>
-      )}
+      </KeepAliveTab>
 
       {/* REVALUATION & RECOUNT */}
       {tab === 'revaluation' && (
@@ -3318,15 +3307,13 @@ export default function ExaminationDashboardPage() {
       )}
 
       {/* PASSED-OUT ARCHIVES */}
-      {tab === 'archives' && (
-        <div className="space-y-6">
+      <KeepAliveTab active={tab === 'archives'}>
           <SectionHeader
             title="Passed-Out Student Archives"
             description="Verify graduated student transcripts, historical marks memos, certificates, and supplementary exam eligibility."
           />
           <PassedOutArchiveSearchPanel onToast={setToast} />
-        </div>
-      )}
+      </KeepAliveTab>
 
       {/* REPORTS */}
       {tab === 'reports' && (
@@ -3547,7 +3534,9 @@ export default function ExaminationDashboardPage() {
       })()}
 
       {/* EVALUATOR & INVIGILATION BRIDGE */}
-      {tab === 'facultyops' && <ExamFacultyBridge onToast={setToast} />}
+      <KeepAliveTab active={tab === 'facultyops'}>
+        <ExamFacultyBridge onToast={setToast} />
+      </KeepAliveTab>
 
       {/* PREVIEW MODALS */}
       <Modal open={!!ticketPreview} onClose={() => setTicketPreview(null)} title="Hall Ticket Preview" maxWidth="max-w-2xl">
