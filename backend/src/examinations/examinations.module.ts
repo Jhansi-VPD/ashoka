@@ -922,6 +922,14 @@ export class ExaminationsController {
   async runEligibility(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
     const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
     if (!exam) throw new NotFoundException('Examination not found');
+    const registeredCount = await this.prisma.examRegistration.count({
+      where: { examId, status: { not: ExamRegistrationStatus.WITHDRAWN } },
+    });
+    if (registeredCount === 0) {
+      throw new ConflictException(
+        'Eligibility cannot be evaluated: no student has registered for this examination yet'
+      );
+    }
     const evaluated = await this.evaluateExamInternal(examId);
     const earlyStatuses: ExamStatus[] = [
       ExamStatus.DRAFT,

@@ -57,6 +57,8 @@ function createProvisioningPrismaMock() {
       findFirst: async () => db.semesters[0] ?? null,
     },
     batch: {
+      findMany: async ({ where }: any) =>
+        db.batches.filter((b) => !where?.id?.in || where.id.in.includes(b.id)),
       findUnique: async ({ where }: any) => db.batches.find((b) => b.id === where.id) ?? null,
       findFirst: async ({ where }: any) =>
         (where
@@ -97,6 +99,7 @@ function createProvisioningPrismaMock() {
         Object.assign(u, data);
         return u;
       },
+      findMany: async () => db.users,
     },
     student: {
       count: async () => db.students.length,
@@ -331,6 +334,7 @@ describe('Admin Account Creation & Immediate Login Provisioning', () => {
       password: 'Neha@123',
       role: UserRole.STUDENT,
       rollNumber: '26CSE003',
+      mobile: '9876543213',
     });
     const stuLogin = await authService.login('neha.k@ashoka.edu', 'Neha@123');
     expect(stuLogin.user.role).toBe(UserRole.STUDENT);
@@ -380,6 +384,7 @@ describe('Admin Account Creation & Immediate Login Provisioning', () => {
         email: 'noroll@ashoka.edu',
         password: 'UserPass@1',
         role: UserRole.STUDENT,
+        mobile: '9876543214',
       })
     ).rejects.toThrow(BadRequestException);
 

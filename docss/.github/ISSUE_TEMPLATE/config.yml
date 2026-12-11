@@ -1,5 +1,0 @@
-blank_issues_enabled: false
-contact_links:
-  - name: Security vulnerability
-    url: ../SECURITY.md
-    about: Do NOT open a public issue — follow the responsible disclosure process in SECURITY.md

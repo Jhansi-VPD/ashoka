@@ -222,7 +222,7 @@ export function DashboardShell({
         />
       )}
 
-      {/* Dark Navy Sidebar with Curved Active Tab */}
+      {/* Dark Navy Sidebar */}
       <aside
         className={`fixed inset-y-0 left-0 z-40 w-64 shrink-0 flex flex-col bg-[#14233C] text-slate-300 transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:self-start lg:translate-x-0 no-print ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
@@ -278,7 +278,7 @@ export function DashboardShell({
                 <span className="flex items-center gap-2.5 min-w-0">
                   <span
                     className={`shrink-0 transition-colors duration-200 ${
-                      active ? 'text-[#0061F2]' : 'text-slate-400 group-hover:text-white'
+                      active ? 'text-white' : 'text-slate-400 group-hover:text-white'
                     }`}
                   >
                     {item.icon}
@@ -288,7 +288,7 @@ export function DashboardShell({
                 {item.badge !== undefined && Number(item.badge) > 0 && (
                   <span
                     className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold transition-colors duration-200 ${
-                      active ? 'bg-[#0061F2] text-white' : 'bg-[#FFA800] text-slate-950'
+                      active ? 'bg-white/20 text-white' : 'bg-[#FFA800] text-slate-950'
                     }`}
                   >
                     {item.badge}

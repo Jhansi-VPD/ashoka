@@ -5,6 +5,8 @@ import {
   FeeCategory,
   ExamType,
   ExamStatus,
+  ExamRegistrationStatus,
+  ExamTimetableVersionStatus,
   MarksWorkflowStatus,
   RevaluationType,
   NotificationType,
@@ -505,6 +507,29 @@ async function main() {
     });
   }
 
+  // Demo dates are relative to the seed run so the student journey is always testable.
+  const seedDate = (offsetDays: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + offsetDays);
+    return d.toISOString().slice(0, 10);
+  };
+  const examWindow = {
+    regStart: seedDate(-10),
+    regEnd: seedDate(10),
+    examStart: seedDate(20),
+    examEnd: seedDate(28),
+  };
+  const addDaysIso = (iso: string, days: number) => {
+    const d = new Date(`${iso}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+  };
+  // The semester break starts after the last exam and ends before the next term.
+  const semesterBreak = {
+    startDate: addDaysIso(examWindow.examEnd, 1),
+    endDate: addDaysIso(examWindow.examEnd, 17),
+  };
+
   let examSem3 = await prisma.examination.findFirst({
     where: { name: 'B.Tech CSE Semester 3 End-Sem Exam (Dec 2026)' },
   });
@@ -517,10 +542,7 @@ async function main() {
         semesterId: sem3.id,
         courseId: courseBtech.id,
         branchId: branchCse.id,
-        regStart: '2026-11-15',
-        regEnd: '2026-12-05',
-        examStart: '2026-12-14',
-        examEnd: '2026-12-22',
+        ...examWindow,
         shifts: ['Morning (09:30 - 12:30)', 'Afternoon (14:00 - 17:00)'],
         minAttendancePct: 75,
         condonationAllowed: true,
@@ -534,14 +556,32 @@ async function main() {
     });
   }
 
+  // Keep the demo examination usable. A stuck pre-exam status with no registrations
+  // (for example after a failed eligibility run) hides the whole student journey.
+  const examRegistrations = await prisma.examRegistration.count({
+    where: { examId: examSem3.id, status: { not: ExamRegistrationStatus.WITHDRAWN } },
+  });
+  const preExamStatuses: ExamStatus[] = [
+    ExamStatus.DRAFT,
+    ExamStatus.REGISTRATION_CLOSED,
+    ExamStatus.ELIGIBILITY_EVALUATED,
+  ];
+  if (examRegistrations === 0 && preExamStatuses.includes(examSem3.status)) {
+    examSem3 = await prisma.examination.update({
+      where: { id: examSem3.id },
+      data: { status: ExamStatus.REGISTRATION_OPEN, ...examWindow },
+    });
+    console.log('Repaired demo examination: registration window reopened');
+  }
+
   // 6b. Exam Timetable Slots, Seating Allocations, Faculty Marks Authorization
   const slotDbms = await prisma.examTimetableSlot.upsert({
     where: { examId_subjectId: { examId: examSem3.id, subjectId: subDbms.id } },
-    update: {},
+    update: { date: seedDate(20) },
     create: {
       examId: examSem3.id,
       subjectId: subDbms.id,
-      date: '2026-12-14',
+      date: seedDate(20),
       shift: 'Morning (09:30 - 12:30)',
       approved: true,
       published: true,
@@ -549,11 +589,11 @@ async function main() {
   });
   const slotOs = await prisma.examTimetableSlot.upsert({
     where: { examId_subjectId: { examId: examSem3.id, subjectId: subOs.id } },
-    update: {},
+    update: { date: seedDate(22) },
     create: {
       examId: examSem3.id,
       subjectId: subOs.id,
-      date: '2026-12-16',
+      date: seedDate(22),
       shift: 'Morning (09:30 - 12:30)',
       approved: true,
       published: true,
@@ -561,21 +601,94 @@ async function main() {
   });
   const slotAi = await prisma.examTimetableSlot.upsert({
     where: { examId_subjectId: { examId: examSem3.id, subjectId: subAi.id } },
-    update: {},
+    update: { date: seedDate(24) },
     create: {
       examId: examSem3.id,
       subjectId: subAi.id,
-      date: '2026-12-18',
+      date: seedDate(24),
       shift: 'Afternoon (14:00 - 17:00)',
       approved: true,
       published: true,
     },
   });
+  const slotCn = await prisma.examTimetableSlot.upsert({
+    where: { examId_subjectId: { examId: examSem3.id, subjectId: subCn.id } },
+    update: { date: seedDate(26) },
+    create: {
+      examId: examSem3.id,
+      subjectId: subCn.id,
+      date: seedDate(26),
+      shift: 'Morning (09:30 - 12:30)',
+      approved: true,
+      published: true,
+    },
+  });
 
-  // Seating in A-101 for slotDbms & slotOs
+  // 6c. Published examination timetable version (drives the student "published schedule" panel)
+  // Sessions mirror the slots above so dates and seat allocations always agree.
+  const publishedTimetableVersion =
+    (await prisma.examinationTimetableVersion.findFirst({
+      where: { examinationId: examSem3.id, status: ExamTimetableVersionStatus.PUBLISHED },
+    })) ??
+    (await prisma.examinationTimetableVersion.upsert({
+      where: { examinationId_versionNumber: { examinationId: examSem3.id, versionNumber: 1 } },
+      update: { status: ExamTimetableVersionStatus.PUBLISHED, publishedAt: new Date(), publishedByName: 'Exam Cell' },
+      create: {
+        examinationId: examSem3.id,
+        versionNumber: 1,
+        status: ExamTimetableVersionStatus.PUBLISHED,
+        publishedByName: 'Exam Cell',
+        publishedAt: new Date(),
+      },
+    }));
+
+  const examSubjectRows = await prisma.examinationSubject.findMany({
+    where: { examId: examSem3.id, subjectId: { in: [subDbms.id, subOs.id, subCn.id, subAi.id] } },
+  });
+  const examSubjectBySubject = new Map(examSubjectRows.map((es) => [es.subjectId, es]));
+  const timetableSessions = [
+    { subject: subDbms, slot: slotDbms, sessionName: 'Morning', startTime: '09:30', endTime: '12:30', reportingTime: '09:00' },
+    { subject: subOs, slot: slotOs, sessionName: 'Morning', startTime: '09:30', endTime: '12:30', reportingTime: '09:00' },
+    { subject: subAi, slot: slotAi, sessionName: 'Afternoon', startTime: '14:00', endTime: '17:00', reportingTime: '13:30' },
+    { subject: subCn, slot: slotCn, sessionName: 'Morning', startTime: '09:30', endTime: '12:30', reportingTime: '09:00' },
+  ].filter((s) => examSubjectBySubject.has(s.subject.id));
+
+  for (const s of timetableSessions) {
+    const examSubject = examSubjectBySubject.get(s.subject.id)!;
+    await prisma.examinationTimetableSession.upsert({
+      where: { timetableVersionId_subjectId: { timetableVersionId: publishedTimetableVersion.id, subjectId: s.subject.id } },
+      update: {
+        examinationDate: s.slot.date,
+        startTime: s.startTime,
+        endTime: s.endTime,
+        reportingTime: s.reportingTime,
+        sessionName: s.sessionName,
+      },
+      create: {
+        timetableVersionId: publishedTimetableVersion.id,
+        examinationId: examSem3.id,
+        examinationSubjectId: examSubject.id,
+        subjectId: s.subject.id,
+        examinationDate: s.slot.date,
+        startTime: s.startTime,
+        endTime: s.endTime,
+        reportingTime: s.reportingTime,
+        durationMinutes: 180,
+        sessionName: s.sessionName,
+      },
+    });
+  }
+
+  // Link the legacy slots to the published version so schedule and seating share one source.
+  await prisma.examTimetableSlot.updateMany({
+    where: { examId: examSem3.id, subjectId: { in: [subDbms.id, subOs.id, subCn.id, subAi.id] } },
+    data: { versionId: publishedTimetableVersion.id },
+  });
+
+  // Seating in A-101 for slotDbms, slotOs & slotCn
   const roomA101 = roomsByNum['A-101'];
   const roomA102 = roomsByNum['A-102'];
-  for (const slot of [slotDbms, slotOs]) {
+  for (const slot of [slotDbms, slotOs, slotCn]) {
     for (let i = 0; i < allBatchStudents.length; i++) {
       const stu = allBatchStudents[i];
       const seat = `A101-R1C${i + 1}`;
@@ -1080,40 +1193,54 @@ async function main() {
     });
   }
 
-  // Attendance sessions for Analytics & At-Risk / Eligibility insights
-  const existingAtt = await prisma.attendanceSession.count({ where: { facultyId: priya.id } });
-  if (existingAtt === 0) {
-    const sessConfigs = [
-      { sub: subDbms, date: '2026-11-10', period: 'Period 1 (09:00 - 10:00)', statuses: [AttendanceStatus.PRESENT, AttendanceStatus.PRESENT, AttendanceStatus.ABSENT, AttendanceStatus.PRESENT] },
-      { sub: subDbms, date: '2026-11-12', period: 'Period 1 (09:00 - 10:00)', statuses: [AttendanceStatus.PRESENT, AttendanceStatus.PRESENT, AttendanceStatus.ABSENT, AttendanceStatus.PRESENT] },
-      { sub: subDbms, date: '2026-11-18', period: 'Period 2 (10:00 - 11:00)', statuses: [AttendanceStatus.PRESENT, AttendanceStatus.ABSENT, AttendanceStatus.ABSENT, AttendanceStatus.PRESENT] },
-      { sub: subOs, date: '2026-11-19', period: 'Period 3 (11:15 - 12:15)', statuses: [AttendanceStatus.PRESENT, AttendanceStatus.PRESENT, AttendanceStatus.PRESENT, AttendanceStatus.PRESENT] },
-    ];
-    for (const sc of sessConfigs) {
-      const sess = await prisma.attendanceSession.create({
-        data: {
-          facultyId: priya.id,
+  // Attendance sessions for Analytics & At-Risk / Eligibility insights.
+  // Upserts keep the demo data complete on every seed run, so every subject offered
+  // in the examination has recorded attendance before registration is attempted.
+  const sessConfigs = [
+    { sub: subDbms, date: '2026-11-10', period: 'Period 1 (09:00 - 10:00)', statuses: [AttendanceStatus.PRESENT, AttendanceStatus.PRESENT, AttendanceStatus.ABSENT, AttendanceStatus.PRESENT] },
+    { sub: subDbms, date: '2026-11-12', period: 'Period 1 (09:00 - 10:00)', statuses: [AttendanceStatus.PRESENT, AttendanceStatus.PRESENT, AttendanceStatus.ABSENT, AttendanceStatus.PRESENT] },
+    { sub: subDbms, date: '2026-11-18', period: 'Period 2 (10:00 - 11:00)', statuses: [AttendanceStatus.PRESENT, AttendanceStatus.ABSENT, AttendanceStatus.ABSENT, AttendanceStatus.PRESENT] },
+    { sub: subOs, date: '2026-11-19', period: 'Period 3 (11:15 - 12:15)', statuses: [AttendanceStatus.PRESENT, AttendanceStatus.PRESENT, AttendanceStatus.PRESENT, AttendanceStatus.PRESENT] },
+    { sub: subCn, date: seedDate(-9), period: 'Period 1 (09:00 - 10:00)', statuses: [AttendanceStatus.PRESENT, AttendanceStatus.PRESENT, AttendanceStatus.PRESENT, AttendanceStatus.PRESENT] },
+    { sub: subCn, date: seedDate(-7), period: 'Period 2 (10:00 - 11:00)', statuses: [AttendanceStatus.PRESENT, AttendanceStatus.PRESENT, AttendanceStatus.LATE, AttendanceStatus.PRESENT] },
+    { sub: subAi, date: seedDate(-8), period: 'Period 1 (09:00 - 10:00)', statuses: [AttendanceStatus.PRESENT, AttendanceStatus.ABSENT, AttendanceStatus.PRESENT, AttendanceStatus.PRESENT] },
+    { sub: subAi, date: seedDate(-6), period: 'Period 3 (11:15 - 12:15)', statuses: [AttendanceStatus.PRESENT, AttendanceStatus.PRESENT, AttendanceStatus.PRESENT, AttendanceStatus.PRESENT] },
+  ];
+  for (const sc of sessConfigs) {
+    const sess = await prisma.attendanceSession.upsert({
+      where: {
+        subjectId_batchId_date_period: {
           subjectId: sc.sub.id,
-          academicYearId: ay26.id,
-          semesterId: sem3.id,
           batchId: batchA.id,
           date: sc.date,
           period: sc.period,
-          periodCount: 1,
-          status: SessionStatus.SUBMITTED,
-          submittedAt: new Date(),
+        },
+      },
+      update: {},
+      create: {
+        facultyId: priya.id,
+        subjectId: sc.sub.id,
+        academicYearId: ay26.id,
+        semesterId: sem3.id,
+        batchId: batchA.id,
+        date: sc.date,
+        period: sc.period,
+        periodCount: 1,
+        status: SessionStatus.SUBMITTED,
+        submittedAt: new Date(),
+      },
+    });
+    for (let i = 0; i < allBatchStudents.length; i++) {
+      await prisma.attendanceRecord.upsert({
+        where: { sessionId_studentId: { sessionId: sess.id, studentId: allBatchStudents[i].id } },
+        update: {},
+        create: {
+          sessionId: sess.id,
+          studentId: allBatchStudents[i].id,
+          status: sc.statuses[i],
+          markedBy: priya.name,
         },
       });
-      for (let i = 0; i < allBatchStudents.length; i++) {
-        await prisma.attendanceRecord.create({
-          data: {
-            sessionId: sess.id,
-            studentId: allBatchStudents[i].id,
-            status: sc.statuses[i],
-            markedBy: priya.name,
-          },
-        });
-      }
     }
   }
 
@@ -1259,7 +1386,7 @@ async function main() {
         courseId: courseBtech.id,
         branchId: branchCse.id,
         startDate: '2026-07-01',
-        endDate: '2027-01-05',
+        endDate: semesterBreak.endDate,
         description: 'Official institutional calendar covering Semesters 1 to 8 timelines, internal assessments, practicals, and end-semester exam windows.',
         status: 'PUBLISHED',
         createdBy: 'Vikram Desai',
@@ -1312,8 +1439,8 @@ async function main() {
               semesterId: sem5.id,
               yearNumber: 3,
               semesterInYear: 1,
-              startDate: '2026-12-10',
-              endDate: '2026-12-20',
+              startDate: examWindow.examStart,
+              endDate: examWindow.examEnd,
               description: 'Approved Semester-End Examination window for B.Tech CSE Semester 5.',
               instructions: 'Carry Hall Ticket and Institute ID card 30 minutes prior to shift start.',
               status: 'PUBLISHED',
@@ -1323,8 +1450,8 @@ async function main() {
               eventType: 'HOLIDAY',
               courseId: courseBtech.id,
               branchId: branchCse.id,
-              startDate: '2026-12-21',
-              endDate: '2027-01-05',
+              startDate: semesterBreak.startDate,
+              endDate: semesterBreak.endDate,
               description: 'Winter semester break.',
               status: 'PUBLISHED',
             },
@@ -1344,6 +1471,20 @@ async function main() {
     });
   }
 
+  // Keep the calendar exam windows on the same dates as the demo exam, also for older seed rows.
+  await prisma.academicCalendar.update({
+    where: { id: existingCal.id },
+    data: { endDate: semesterBreak.endDate },
+  });
+  await prisma.academicCalendarEvent.updateMany({
+    where: { academicCalendarId: existingCal.id, eventType: 'SEMESTER_END_EXAMINATION' },
+    data: { startDate: examWindow.examStart, endDate: examWindow.examEnd },
+  });
+  await prisma.academicCalendarEvent.updateMany({
+    where: { academicCalendarId: existingCal.id, title: 'Semester Break' },
+    data: { startDate: semesterBreak.startDate, endDate: semesterBreak.endDate },
+  });
+
   for (const sem of allSemesters) {
     if (sem.number === 5) continue;
     const yr = Math.ceil(sem.number / 2);
@@ -1362,8 +1503,8 @@ async function main() {
           semesterId: sem.id,
           yearNumber: yr,
           semesterInYear: semInYr,
-          startDate: '2026-12-10',
-          endDate: '2026-12-20',
+          startDate: examWindow.examStart,
+          endDate: examWindow.examEnd,
           description: `Approved Semester-End Examination window for B.Tech CSE Semester ${sem.number}.`,
           instructions: 'Carry Hall Ticket and Institute ID card 30 minutes prior to shift start.',
           status: 'PUBLISHED',

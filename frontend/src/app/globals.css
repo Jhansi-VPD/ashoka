@@ -110,7 +110,6 @@ select {
 
 .sidebar-tab-active {
   z-index: 1;
-  background-color: #f3f6fb;
-  color: #14233c;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+  background-color: #0061f2;
+  color: #ffffff;
 }

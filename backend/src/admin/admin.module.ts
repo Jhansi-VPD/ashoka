@@ -32,6 +32,7 @@ class CreateUserDto {
   @IsOptional() @IsString() semesterId?: string;
   @IsOptional() @IsString() batchId?: string;
   @IsOptional() @IsString() rollNumber?: string;
+  @IsOptional() @IsString() mobile?: string;
 }
 
 class UpdateUserDto {
@@ -194,6 +195,7 @@ export class AdminController {
         tx,
         {
           rollNumber,
+          mobile: dto.mobile?.trim() || undefined,
           name: account.name,
           institutionalEmail: account.email,
           departmentId,

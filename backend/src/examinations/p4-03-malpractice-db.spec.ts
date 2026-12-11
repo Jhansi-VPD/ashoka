@@ -188,6 +188,17 @@ function dbUrlFromEnvFile(): string {
     await prisma.examCandidateAttendance.deleteMany({ where: { examId: { in: examIds } } }).catch(() => {});
     await prisma.seatingAllocation.deleteMany({ where: { examId: { in: examIds } } }).catch(() => {});
     await prisma.examRegistration.deleteMany({ where: { examId: { in: examIds } } }).catch(() => {});
+    const slots = await prisma.examTimetableSlot
+      .findMany({ where: { examId: { in: examIds } }, select: { id: true } })
+      .catch(() => [] as Array<{ id: string }>);
+    const slotIds = slots.map((s) => s.id);
+    await prisma.hallAttendanceSubmission.deleteMany({ where: { slotId: { in: slotIds } } }).catch(() => {});
+    await prisma.invigilationDuty.deleteMany({ where: { slotId: { in: slotIds } } }).catch(() => {});
+    await prisma.evaluationBatch.deleteMany({ where: { examId: { in: examIds } } }).catch(() => {});
+    await prisma.photocopyRequest.deleteMany({ where: { examId: { in: examIds } } }).catch(() => {});
+    await prisma.graceMarkRequest.deleteMany({ where: { examId: { in: examIds } } }).catch(() => {});
+    await prisma.examinerRemunerationClaim.deleteMany({ where: { examId: { in: examIds } } }).catch(() => {});
+    await prisma.labRecordSubmission.deleteMany({ where: { examId: { in: examIds } } }).catch(() => {});
     await prisma.examTimetableSlot.deleteMany({ where: { examId: { in: examIds } } }).catch(() => {});
     await prisma.examinationSubject.deleteMany({ where: { examId: { in: examIds } } }).catch(() => {});
     await prisma.examination.deleteMany({ where: { id: { in: examIds } } }).catch(() => {});
