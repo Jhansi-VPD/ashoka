@@ -631,3 +631,18 @@ export function KeepAliveTab({
   if (!mounted) return null;
   return <div className={active ? className : 'hidden print:hidden'}>{children}</div>;
 }
+
+/** Lightweight skeleton shown once while a dynamically imported tab chunk finishes loading. */
+export function TabPanelFallback() {
+  return (
+    <div className="space-y-4 rounded-xl border border-slate-200/80 bg-white p-6 shadow-xs" aria-busy="true">
+      <div className="h-5 w-48 animate-pulse rounded bg-slate-200" />
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div className="h-20 animate-pulse rounded-lg bg-slate-100" />
+        <div className="h-20 animate-pulse rounded-lg bg-slate-100" />
+        <div className="h-20 animate-pulse rounded-lg bg-slate-100" />
+      </div>
+      <div className="h-36 animate-pulse rounded-lg bg-slate-100" />
+    </div>
+  );
+}

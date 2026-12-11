@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
@@ -28,22 +28,8 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
-import { ExamPlanningTimetablePanel } from '@/components/calendar/ExamPlanningTimetablePanel';
-import { ControllerStagesPanel } from '@/components/exam/ControllerStagesPanel';
-import { ExamAdminElectiveQueuePanel, ExamShiftAndDraftBatchPanel, PassedOutArchiveSearchPanel } from '@/components/exam/TechSpecV2Panels';
+import dynamic from 'next/dynamic';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
-import { ExamFacultyBridge } from '@/components/admin/ExamFacultyBridge';
-import { ExaminerWorkspacePanel } from '@/components/faculty/ExaminerWorkspacePanel';
-import { ExaminerReportsPanel } from '@/components/exam/ExaminerReportsPanel';
-import { ExamCompletionStatus } from '@/components/faculty/ExamCompletionStatus';
-import { MalpracticeCasePanel } from '@/components/faculty/MalpracticeCasePanel';
-import { SessionManagement } from '@/components/faculty/SessionManagement';
-import { QuestionPaperPanel } from '@/components/faculty/QuestionPaperPanel';
-import { PracticalPanel } from '@/components/faculty/PracticalPanel';
-import { PhotocopyPanel } from '@/components/faculty/PhotocopyPanel';
-import { GraceMarkPanel } from '@/components/faculty/GraceMarkPanel';
-import { RemunerationPanel } from '@/components/faculty/RemunerationPanel';
-import { HallTicketView, MarksMemoView } from '@/components/ui/PrintableDocs';
 import {
   ActionTile,
   Badge,
@@ -54,6 +40,7 @@ import {
   NotificationTimeline,
   SectionHeader,
   StatCard,
+  TabPanelFallback,
   TableWrap,
   Toast,
   WelcomeBanner,
@@ -72,6 +59,7 @@ import {
   createCircularApi,
   createIaComponentApi,
   createPlannedExamApi,
+  dedupePortalLoad,
   fetchBackendNotificationsApi,
   fetchMasterRefsApi,
   generateExamSeatingApi,
@@ -134,6 +122,77 @@ import {
   Student,
   StudentLifecycleStatus,
 } from '@/types/cms';
+
+const ExamPlanningTimetablePanel = dynamic(
+  () => import('@/components/calendar/ExamPlanningTimetablePanel').then((m) => m.ExamPlanningTimetablePanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const ControllerStagesPanel = dynamic(
+  () => import('@/components/exam/ControllerStagesPanel').then((m) => m.ControllerStagesPanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const ExamAdminElectiveQueuePanel = dynamic(
+  () => import('@/components/exam/TechSpecV2Panels').then((m) => m.ExamAdminElectiveQueuePanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const ExamShiftAndDraftBatchPanel = dynamic(
+  () => import('@/components/exam/TechSpecV2Panels').then((m) => m.ExamShiftAndDraftBatchPanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const PassedOutArchiveSearchPanel = dynamic(
+  () => import('@/components/exam/TechSpecV2Panels').then((m) => m.PassedOutArchiveSearchPanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const ExamFacultyBridge = dynamic(
+  () => import('@/components/admin/ExamFacultyBridge').then((m) => m.ExamFacultyBridge),
+  { loading: () => <TabPanelFallback /> },
+);
+const ExamCompletionStatus = dynamic(
+  () => import('@/components/faculty/ExamCompletionStatus').then((m) => m.ExamCompletionStatus),
+  { loading: () => <TabPanelFallback /> },
+);
+const MalpracticeCasePanel = dynamic(
+  () => import('@/components/faculty/MalpracticeCasePanel').then((m) => m.MalpracticeCasePanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const SessionManagement = dynamic(
+  () => import('@/components/faculty/SessionManagement').then((m) => m.SessionManagement),
+  { loading: () => <TabPanelFallback /> },
+);
+const QuestionPaperPanel = dynamic(
+  () => import('@/components/faculty/QuestionPaperPanel').then((m) => m.QuestionPaperPanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const PracticalPanel = dynamic(
+  () => import('@/components/faculty/PracticalPanel').then((m) => m.PracticalPanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const PhotocopyPanel = dynamic(
+  () => import('@/components/faculty/PhotocopyPanel').then((m) => m.PhotocopyPanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const GraceMarkPanel = dynamic(
+  () => import('@/components/faculty/GraceMarkPanel').then((m) => m.GraceMarkPanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const RemunerationPanel = dynamic(
+  () => import('@/components/faculty/RemunerationPanel').then((m) => m.RemunerationPanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const HallTicketView = dynamic(
+  () => import('@/components/ui/PrintableDocs').then((m) => m.HallTicketView),
+);
+const MarksMemoView = dynamic(
+  () => import('@/components/ui/PrintableDocs').then((m) => m.MarksMemoView),
+);
+const ExaminerWorkspacePanel = dynamic(
+  () => import('@/components/faculty/ExaminerWorkspacePanel').then((m) => m.ExaminerWorkspacePanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const ExaminerReportsPanel = dynamic(
+  () => import('@/components/exam/ExaminerReportsPanel').then((m) => m.ExaminerReportsPanel),
+  { loading: () => <TabPanelFallback /> },
+);
 
 const EXAM_STATUS_LABEL: Record<string, string> = {
   DRAFT: 'Draft',
@@ -402,6 +461,179 @@ export default function ExaminationDashboardPage() {
   const [markStudentId, setMarkStudentId] = useState('');
   const [markSubjectId, setMarkSubjectId] = useState('');
 
+  const lastExamLoadedUserRef = useRef<string | null>(null);
+  const lastExamSecondaryUserRef = useRef<string | null>(null);
+  const currentUserId = currentUser?.id ?? null;
+  const currentUserRole = currentUser?.role ?? null;
+
+  const fetchActiveExamSlices = useCallback(async (
+    activeId: string,
+    suppRaw: Awaited<ReturnType<typeof listSupplementaryExamsAdminApi>> = [],
+  ) => {
+    if (!activeId) return null;
+    const [regsRes, eligRes, slotsRes, seatRes, examDayRes, ticketsRes, marksRes] = await Promise.allSettled([
+      listExamRegistrationsApi(activeId),
+      listExamEligibilityApi(activeId),
+      listExamTimetableSlotsApi(activeId),
+      listExamSeatingApi(activeId),
+      listExamDayAttendanceApi(activeId),
+      listExamHallTicketsApi(activeId),
+      listExamMarksApi(activeId),
+    ]);
+    const regsRaw = regsRes.status === 'fulfilled' ? regsRes.value : [];
+    const eligRaw = eligRes.status === 'fulfilled' ? eligRes.value : [];
+    const slotsRaw = slotsRes.status === 'fulfilled' ? slotsRes.value : [];
+    const seatRaw = seatRes.status === 'fulfilled' ? seatRes.value : [];
+    const examDayRaw = examDayRes.status === 'fulfilled' ? examDayRes.value : [];
+    const ticketsRaw = ticketsRes.status === 'fulfilled' ? ticketsRes.value : [];
+    const marksRaw = marksRes.status === 'fulfilled' ? marksRes.value : [];
+
+    return {
+      examRegistrations: [
+        ...regsRaw
+          .filter((r) => toRegistrationUiStatus(r.status) !== 'Withdrawn')
+          .map((r) => ({
+            id: r.id,
+            examId: activeId,
+            studentId: r.studentId,
+            applicationNo: r.applicationNo,
+            registeredAt: r.registeredAt ? String(r.registeredAt).slice(0, 10) : '',
+            subjectIds: Array.isArray(r.subjectIds) ? r.subjectIds : [],
+            feePaid: r.feePaid,
+            status: (toRegistrationUiStatus(r.status) === 'Pending Payment' ? 'Pending Payment' : 'Confirmed') as 'Pending Payment' | 'Confirmed',
+          })),
+        ...suppRaw.flatMap((se) =>
+          (se.registrations ?? [])
+            .filter((r) => !regsRaw.some((existing) => existing.id === r.id) && toRegistrationUiStatus(r.status) !== 'Withdrawn')
+            .map((r) => ({
+              id: r.id,
+              examId: se.id,
+              studentId: (r as { studentId?: string }).studentId ?? r.student.id,
+              applicationNo: r.applicationNo ?? `SUP-${r.id.slice(0, 6).toUpperCase()}`,
+              registeredAt: '',
+              subjectIds: Array.isArray(r.subjectIds) ? r.subjectIds : [],
+              feePaid: r.feePaid ?? toRegistrationUiStatus(r.status) === 'Confirmed',
+              status: (toRegistrationUiStatus(r.status) === 'Pending Payment' ? 'Pending Payment' : 'Confirmed') as 'Pending Payment' | 'Confirmed',
+            })),
+        ),
+      ],
+      eligibilityRecords: eligRaw.map((el) => ({
+        id: el.id,
+        examId: activeId,
+        studentId: el.studentId,
+        subjectId: el.subjectId,
+        attendedClasses: el.attendedClasses ?? 0,
+        conductedClasses: el.conductedClasses ?? 0,
+        attendancePct: el.attendancePct,
+        requiredPct: el.requiredPct ?? 75,
+        feeCleared: el.feeCleared,
+        status: toExamUiStatus(el.status) as 'Eligible' | 'Attendance Shortage' | 'Fee Due' | 'Approved Override',
+        condonationStatus: (toExamUiStatus(el.condonationStatus) as 'None' | 'Requested' | 'Approved & Paid' | 'Rejected') || 'None',
+        outstandingFeeAmount: Math.round((el.outstandingFeePaise ?? 0) / 100),
+        reasonCode: el.reasonCode ?? '',
+        evaluatedAt: '',
+      })),
+      timetableSlots: slotsRaw.map((s) => ({
+        id: s.id,
+        examId: s.examId,
+        subjectId: s.subjectId,
+        date: s.date,
+        shift: s.shift as 'Morning (09:30 - 12:30)' | 'Afternoon (14:00 - 17:00)',
+        approved: s.approved,
+      })),
+      seatingAllocations: seatRaw.map((a) => ({
+        id: a.id,
+        examId: a.examId,
+        slotId: a.slotId,
+        roomId: a.roomId,
+        studentId: a.studentId,
+        seatNumber: a.seatNumber,
+        rowLabel: a.rowLabel ?? undefined,
+        colNumber: a.colNumber ?? undefined,
+        approved: a.approved,
+      })),
+      examDayAttendance: examDayRaw.map((d) => ({
+        id: d.id,
+        examId: d.examId,
+        slotId: d.slotId,
+        roomId: d.roomId,
+        studentId: d.studentId,
+        status: (toExamUiStatus(d.status) as 'Present' | 'Absent' | 'Malpractice') || 'Present',
+        incidentNote: d.incidentNote ?? undefined,
+        recordedBy: d.recordedBy,
+        recordedAt: d.recordedAt,
+      })),
+      hallTickets: ticketsRaw.map((t) => ({
+        id: t.id,
+        examId: t.examId,
+        studentId: t.studentId,
+        ticketNumber: t.ticketNumber,
+        generatedAt: t.generatedAt.slice(0, 10),
+        status: toHallTicketUiStatus(t.status),
+        verifiedBy: t.verifiedBy ?? undefined,
+        revokeReason: t.revokeReason ?? undefined,
+        version: t.version ?? 1,
+      })),
+      marksRecords: marksRaw.map((m) => ({
+        id: m.id,
+        examId: m.examId,
+        studentId: m.studentId,
+        subjectId: m.subjectId,
+        internalMarks: m.internalMarks ?? undefined,
+        externalMarks: m.externalMarks ?? undefined,
+        marksObtained: m.marksObtained,
+        maxMarks: m.maxMarks,
+        grade: m.grade,
+        resultCase: (toExamUiStatus(m.resultCase) as ResultCase) || 'Present',
+        status: toMarksUiStatus(m.status),
+        originalMarks: m.originalMarks ?? undefined,
+        correctionReason: m.correctionReason ?? undefined,
+        memoVersion: m.memoVersion ?? 1,
+        enteredBy: '',
+        enteredAt: '',
+      })),
+    };
+  }, []);
+
+  const refreshIaSlices = useCallback(async (subjectId: string, semesterId: string) => {
+    if (!subjectId) return;
+    const [iaCompsRes, iaResultsRes] = await Promise.allSettled([
+      getSubjectIaComponentsApi(subjectId, semesterId || undefined),
+      getSubjectIaResultsApi(subjectId, semesterId || undefined),
+    ]);
+    const iaCompsRaw = iaCompsRes.status === 'fulfilled' ? iaCompsRes.value : [];
+    const iaResultsRaw = iaResultsRes.status === 'fulfilled' ? iaResultsRes.value : [];
+    setLiveState((prev) => ({
+      ...prev,
+      internalAssessmentComponents: iaCompsRaw.map((c) => ({
+        id: c.id,
+        subjectId: c.subjectId ?? subjectId,
+        semesterId: c.semesterId ?? semesterId,
+        name: c.name,
+        componentType: c.componentType as 'ASSIGNMENT' | 'TEST' | 'PRACTICAL' | 'OTHER',
+        maxMarks: c.maxMarks,
+        weightagePct: c.weightagePct ?? 100,
+        createdBy: 'Exam Controller',
+      })),
+      internalAssessmentResults: iaResultsRaw.map((r) => ({
+        id: r.id,
+        studentId: r.studentId,
+        subjectId: r.subjectId,
+        semesterId: r.semesterId,
+        totalMarks: r.totalMarks,
+        maxMarks: r.maxMarks,
+        breakdown: (r.breakdown ?? []).map((b) => ({
+          componentId: b.componentId ?? b.name,
+          name: b.name,
+          componentType: b.componentType ?? 'TEST',
+          maxMarks: b.maxMarks,
+          marksAwarded: b.marksAwarded,
+        })),
+        calculatedAt: r.calculatedAt.slice(0, 16).replace('T', ' '),
+      })),
+    }));
+  }, []);
+
   const switchActiveExam = useCallback((nextExamId: string) => {
     setGridViewSlotId('');
     setGridViewRoomId('');
@@ -410,7 +642,20 @@ export default function ExaminationDashboardPage() {
     setExamDayDraft({});
     setMarkSubjectId('');
     setSelectedExamId(nextExamId);
-  }, []);
+    if (examPortalLoaded && nextExamId) {
+      void fetchActiveExamSlices(nextExamId).then((slices) => {
+        if (!slices) return;
+        setLiveState((prev) => ({
+          ...prev,
+          ...slices,
+          examRegistrations: [
+            ...slices.examRegistrations,
+            ...prev.examRegistrations.filter((r) => r.examId !== nextExamId),
+          ],
+        }));
+      });
+    }
+  }, [examPortalLoaded, fetchActiveExamSlices]);
   const [markValue, setMarkValue] = useState('78');
   const [markResultCase, setMarkResultCase] = useState<ResultCase>('Present');
 
@@ -447,105 +692,71 @@ export default function ExaminationDashboardPage() {
   const [iaEntryMarks, setIaEntryMarks] = useState('24');
   const [iaEntryRemarks, setIaEntryRemarks] = useState('Mid-Sem Internal Test');
 
-  const loadExamPortalData = useCallback(async (overrideExamId?: string) => {
-    // Examination endpoints are EXAMINATION/SUPER_ADMIN-only on the backend;
-    // don't fire them for other roles (would only 403 in the console).
-    if (!currentUser || (currentUser.role !== 'exam' && currentUser.role !== 'admin')) return;
-    try {
-      const [masterRes, batchesRes, studentsRes, examsRes, roomsRes, reqsRes, revalsRes, notifsRes, suppRes, settingsRes, shiftsRes] =
-        await Promise.allSettled([
-          fetchMasterRefsApi(),
-          listBatchesApi(),
-          listStudentsAdminApi(200),
-          listBackendExaminationsApi(),
-          listExamRoomsApi(),
-          listStudentRequestsAdminApi('CONDONATION'),
-          listRevaluationsAdminApi(),
-          fetchBackendNotificationsApi(),
-          listSupplementaryExamsAdminApi(),
-          getExamSettingsApi(),
-          listExamShiftsApi(),
-        ]);
+  const loadExamCore = useCallback(async (overrideExamId?: string) => {
+    if (!currentUserId || (currentUserRole !== 'exam' && currentUserRole !== 'admin')) return;
+    return dedupePortalLoad(`exam-core:${currentUserId}`, async () => {
+      try {
+        const [masterRes, examsRes, revalsRes, notifsRes, settingsRes, shiftsRes] =
+          await Promise.allSettled([
+            fetchMasterRefsApi(),
+            listBackendExaminationsApi(),
+            listRevaluationsAdminApi(),
+            fetchBackendNotificationsApi(),
+            getExamSettingsApi(),
+            listExamShiftsApi(),
+          ]);
 
-      const settingsRaw = settingsRes.status === 'fulfilled' ? settingsRes.value : null;
-      const shiftsRaw = shiftsRes.status === 'fulfilled' ? shiftsRes.value : [];
-      if (settingsRaw) setExamSettings(settingsRaw);
-      setExamShifts(shiftsRaw);
+        const settingsRaw = settingsRes.status === 'fulfilled' ? settingsRes.value : null;
+        const shiftsRaw = shiftsRes.status === 'fulfilled' ? shiftsRes.value : [];
+        if (settingsRaw) setExamSettings(settingsRaw);
+        setExamShifts(shiftsRaw);
 
-      const master = masterRes.status === 'fulfilled' ? masterRes.value : null;
-      const batches = batchesRes.status === 'fulfilled' ? batchesRes.value : [];
-      const studentsRaw = studentsRes.status === 'fulfilled' ? studentsRes.value.data : [];
-      const examsRaw = examsRes.status === 'fulfilled' ? examsRes.value : [];
-      if (examsRes.status === 'rejected') {
-        const msg =
-          examsRes.reason instanceof Error
-            ? examsRes.reason.message
-            : 'Unable to load examinations from backend.';
-        setExamLoadError(msg);
-        setToast(`Could not load examinations: ${msg}`);
-      } else {
-        setExamLoadError(null);
-      }
-      const roomsRaw = roomsRes.status === 'fulfilled' ? roomsRes.value : [];
-      const reqsRaw = reqsRes.status === 'fulfilled' ? reqsRes.value : [];
-      const revalsRaw = revalsRes.status === 'fulfilled' ? revalsRes.value : [];
-      const notifsRaw = notifsRes.status === 'fulfilled' ? notifsRes.value : [];
-      const suppRaw = suppRes.status === 'fulfilled' ? suppRes.value : [];
+        const master = masterRes.status === 'fulfilled' ? masterRes.value : null;
+        const examsRaw = examsRes.status === 'fulfilled' ? examsRes.value : [];
+        if (examsRes.status === 'rejected') {
+          const msg =
+            examsRes.reason instanceof Error
+              ? examsRes.reason.message
+              : 'Unable to load examinations from backend.';
+          setExamLoadError(msg);
+          setToast(`Could not load examinations: ${msg}`);
+        } else {
+          setExamLoadError(null);
+        }
+        const revalsRaw = revalsRes.status === 'fulfilled' ? revalsRes.value : [];
+        const notifsRaw = notifsRes.status === 'fulfilled' ? notifsRes.value : [];
 
-      const activeId =
-        overrideExamId ||
-        (examsRaw.some((e) => e.id === selectedExamId) ? selectedExamId : examsRaw[0]?.id ?? '');
+        const activeId =
+          overrideExamId ||
+          (examsRaw.some((e) => e.id === selectedExamId) ? selectedExamId : examsRaw[0]?.id ?? '');
 
-      if (activeId && activeId !== selectedExamId) {
-        switchActiveExam(activeId);
-      }
+        if (activeId && activeId !== selectedExamId) {
+          setSelectedExamId(activeId);
+        }
 
-      const [regsRes, eligRes, slotsRes, seatRes, examDayRes, ticketsRes, marksRes] = activeId
-        ? await Promise.allSettled([
+        const [regsRes, eligRes, ticketsRes, marksRes] = activeId
+          ? await Promise.allSettled([
             listExamRegistrationsApi(activeId),
             listExamEligibilityApi(activeId),
-            listExamTimetableSlotsApi(activeId),
-            listExamSeatingApi(activeId),
-            listExamDayAttendanceApi(activeId),
             listExamHallTicketsApi(activeId),
             listExamMarksApi(activeId),
           ])
-        : (Array(7).fill({ status: 'fulfilled', value: [] }) as Array<PromiseSettledResult<never[]>>);
+          : (Array(4).fill({ status: 'fulfilled', value: [] }) as Array<PromiseSettledResult<never[]>>);
 
-      const regsRaw = regsRes.status === 'fulfilled' ? regsRes.value : [];
-      const eligRaw = eligRes.status === 'fulfilled' ? eligRes.value : [];
-      const slotsRaw = slotsRes.status === 'fulfilled' ? slotsRes.value : [];
-      const seatRaw = seatRes.status === 'fulfilled' ? seatRes.value : [];
-      const examDayRaw = examDayRes.status === 'fulfilled' ? examDayRes.value : [];
-      const ticketsRaw = ticketsRes.status === 'fulfilled' ? ticketsRes.value : [];
-      const marksRaw = marksRes.status === 'fulfilled' ? marksRes.value : [];
+        const regsRaw = regsRes.status === 'fulfilled' ? regsRes.value : [];
+        const eligRaw = eligRes.status === 'fulfilled' ? eligRes.value : [];
+        const ticketsRaw = ticketsRes.status === 'fulfilled' ? ticketsRes.value : [];
+        const marksRaw = marksRes.status === 'fulfilled' ? marksRes.value : [];
 
-      const activeIaSub = iaSubId || master?.subjects[0]?.id || '';
-      const activeIaSem = iaSemId || master?.semesters[0]?.id || '';
-      const [iaCompsRes, iaResultsRes] = activeIaSub
-        ? await Promise.allSettled([
-            getSubjectIaComponentsApi(activeIaSub, activeIaSem || undefined),
-            getSubjectIaResultsApi(activeIaSub, activeIaSem || undefined),
-          ])
-        : (Array(2).fill({ status: 'fulfilled', value: [] }) as Array<PromiseSettledResult<never[]>>);
+        const activeShiftLabels =
+          shiftsRaw.filter((s) => s.isActive).length > 0
+            ? shiftsRaw.filter((s) => s.isActive).map((s) => `${s.label} (${s.startTime} - ${s.endTime})`)
+            : ['Morning (09:30 - 12:30)', 'Afternoon (14:00 - 17:00)'];
 
-      const iaCompsRaw = iaCompsRes.status === 'fulfilled' ? iaCompsRes.value : [];
-      const iaResultsRaw = iaResultsRes.status === 'fulfilled' ? iaResultsRes.value : [];
-
-      const allExamRows = [
-        ...examsRaw,
-        ...suppRaw.filter((se) => !examsRaw.some((e) => e.id === se.id)),
-      ];
-
-      const activeShiftLabels =
-        shiftsRaw.filter((s) => s.isActive).length > 0
-          ? shiftsRaw.filter((s) => s.isActive).map((s) => `${s.label} (${s.startTime} - ${s.endTime})`)
-          : ['Morning (09:30 - 12:30)', 'Afternoon (14:00 - 17:00)'];
-
-      setLiveState({
-        ...EMPTY_EXAM_STATE,
-        settings: settingsRaw
-          ? {
+        setLiveState((prev) => ({
+          ...prev,
+          settings: settingsRaw
+            ? {
               ...EMPTY_EXAM_STATE.settings,
               institutionName: settingsRaw.institutionName,
               minAttendancePct: settingsRaw.minAttendancePct,
@@ -556,59 +767,33 @@ export default function ExaminationDashboardPage() {
               notificationChannels: settingsRaw.notificationChannels,
               gradeBands: settingsRaw.gradeBands,
             }
-          : EMPTY_EXAM_STATE.settings,
-        academicYears: master?.academicYears ?? [],
-        courses: master?.courses ?? [],
-        branches: master?.branches ?? [],
-        semesters: master?.semesters ?? [],
-        batches,
-        subjects: master?.subjects ?? [],
-        students: studentsRaw.map((s) => ({
-          id: s.id,
-          rollNumber: s.rollNumber,
-          registrationNumber: s.registrationNumber,
-          admissionNumber: s.admissionNumber ?? undefined,
-          name: s.name,
-          institutionalEmail: s.institutionalEmail,
-          personalEmail: s.personalEmail ?? '',
-          mobile: s.mobile,
-          emergencyContactName: s.emergencyContactName,
-          emergencyContactRelation: s.emergencyContactRelation,
-          emergencyContactNumber: s.emergencyContactNumber,
-          address: s.address,
-          aadhaarMasked: s.aadhaarMasked,
-          departmentId: s.departmentId,
-          courseId: s.courseId,
-          branchId: s.branchId,
-          batchId: s.batchId,
-          academicYearId: s.academicYearId,
-          semesterId: s.semesterId,
-          status: toExamUiStatus(s.status) as StudentLifecycleStatus,
-          enrolledSubjectIds: (s.subjectEnrolments ?? []).filter((e) => e.active).map((e) => e.subjectId),
-          profileHistory: [],
-        })),
-        examinations: allExamRows.map((e) => ({
-          id: e.id,
-          name: e.name,
-          type: (e.type === 'SUPPLEMENTARY' ? 'Supplementary' : e.type === 'INTERNAL' ? 'Internal' : 'Regular') as Examination['type'],
-          academicYearId: e.academicYearId ?? '',
-          semesterId: e.semesterId,
-          courseId: e.courseId,
-          branchId: e.branchId,
-          subjectIds: (e.subjects ?? []).map((s) => s.subjectId),
-          regStart: e.regStart,
-          regEnd: e.regEnd,
-          examStart: e.examStart,
-          examEnd: e.examEnd,
-          shifts: activeShiftLabels,
-          minAttendancePct: e.minAttendancePct ?? (settingsRaw?.minAttendancePct ?? 75),
-          condonationAllowed: e.condonationAllowed ?? true,
-          condonationFeeAmount: Math.round((e.condonationFeePaise ?? 150000) / 100),
-          examFeeAmount: Math.round((e.examFeePaise ?? 250000) / 100),
-          status: toExamUiStatus(e.status) as ExamStatus,
-        })),
-        examRegistrations: [
-          ...regsRaw
+            : prev.settings,
+          academicYears: master?.academicYears ?? [],
+          courses: master?.courses ?? [],
+          branches: master?.branches ?? [],
+          semesters: master?.semesters ?? [],
+          subjects: master?.subjects ?? [],
+          examinations: examsRaw.map((e) => ({
+            id: e.id,
+            name: e.name,
+            type: (e.type === 'SUPPLEMENTARY' ? 'Supplementary' : e.type === 'INTERNAL' ? 'Internal' : 'Regular') as Examination['type'],
+            academicYearId: e.academicYearId ?? '',
+            semesterId: e.semesterId,
+            courseId: e.courseId,
+            branchId: e.branchId,
+            subjectIds: (e.subjects ?? []).map((s) => s.subjectId),
+            regStart: e.regStart,
+            regEnd: e.regEnd,
+            examStart: e.examStart,
+            examEnd: e.examEnd,
+            shifts: activeShiftLabels,
+            minAttendancePct: e.minAttendancePct ?? (settingsRaw?.minAttendancePct ?? 75),
+            condonationAllowed: e.condonationAllowed ?? true,
+            condonationFeeAmount: Math.round((e.condonationFeePaise ?? 150000) / 100),
+            examFeeAmount: Math.round((e.examFeePaise ?? 250000) / 100),
+            status: toExamUiStatus(e.status) as ExamStatus,
+          })),
+          examRegistrations: regsRaw
             .filter((r) => toRegistrationUiStatus(r.status) !== 'Withdrawn')
             .map((r) => ({
               id: r.id,
@@ -620,191 +805,353 @@ export default function ExaminationDashboardPage() {
               feePaid: r.feePaid,
               status: (toRegistrationUiStatus(r.status) === 'Pending Payment' ? 'Pending Payment' : 'Confirmed') as 'Pending Payment' | 'Confirmed',
             })),
-          ...suppRaw.flatMap((se) =>
-            (se.registrations ?? [])
-              .filter((r) => !regsRaw.some((existing) => existing.id === r.id) && toRegistrationUiStatus(r.status) !== 'Withdrawn')
-              .map((r) => ({
-                id: r.id,
-                examId: se.id,
-                studentId: (r as { studentId?: string }).studentId ?? r.student.id,
-                applicationNo: r.applicationNo ?? `SUP-${r.id.slice(0, 6).toUpperCase()}`,
-                registeredAt: '',
-                subjectIds: Array.isArray(r.subjectIds) ? r.subjectIds : [],
-                feePaid: r.feePaid ?? toRegistrationUiStatus(r.status) === 'Confirmed',
-                status: (toRegistrationUiStatus(r.status) === 'Pending Payment' ? 'Pending Payment' : 'Confirmed') as 'Pending Payment' | 'Confirmed',
-              })),
-          ),
-        ],
-        eligibilityRecords: eligRaw.map((el) => ({
-          id: el.id,
-          examId: activeId,
-          studentId: el.studentId,
-          subjectId: el.subjectId,
-          attendedClasses: el.attendedClasses ?? 0,
-          conductedClasses: el.conductedClasses ?? 0,
-          attendancePct: el.attendancePct,
-          requiredPct: el.requiredPct ?? 75,
-          feeCleared: el.feeCleared,
-          status: toExamUiStatus(el.status) as 'Eligible' | 'Attendance Shortage' | 'Fee Due' | 'Approved Override',
-          condonationStatus: (toExamUiStatus(el.condonationStatus) as 'None' | 'Requested' | 'Approved & Paid' | 'Rejected') || 'None',
-          outstandingFeeAmount: Math.round((el.outstandingFeePaise ?? 0) / 100),
-          reasonCode: el.reasonCode ?? '',
-          evaluatedAt: '',
-        })),
-        examRooms: roomsRaw.map((r) => ({
-          id: r.id,
-          roomNumber: r.roomNumber,
-          building: r.building,
-          floor: r.floor ?? 'Floor 1',
-          rowsCount: r.rowsCount,
-          columnsCount: r.columnsCount,
-          capacity: r.capacity,
-          unavailableSeats: r.unavailableSeats ?? [],
-          accessible: true,
-          status: toRoomUiStatus(r.status),
-        })),
-        timetableSlots: slotsRaw.map((s) => ({
-          id: s.id,
-          examId: s.examId,
-          subjectId: s.subjectId,
-          date: s.date,
-          shift: s.shift as 'Morning (09:30 - 12:30)' | 'Afternoon (14:00 - 17:00)',
-          approved: s.approved,
-        })),
-        seatingAllocations: seatRaw.map((a) => ({
-          id: a.id,
-          examId: a.examId,
-          slotId: a.slotId,
-          roomId: a.roomId,
-          studentId: a.studentId,
-          seatNumber: a.seatNumber,
-          rowLabel: a.rowLabel ?? undefined,
-          colNumber: a.colNumber ?? undefined,
-          approved: a.approved,
-        })),
-        examDayAttendance: examDayRaw.map((d) => ({
-          id: d.id,
-          examId: d.examId,
-          slotId: d.slotId,
-          roomId: d.roomId,
-          studentId: d.studentId,
-          status: (toExamUiStatus(d.status) as 'Present' | 'Absent' | 'Malpractice') || 'Present',
-          incidentNote: d.incidentNote ?? undefined,
-          recordedBy: d.recordedBy,
-          recordedAt: d.recordedAt,
-        })),
-        hallTickets: ticketsRaw.map((t) => ({
-          id: t.id,
-          examId: t.examId,
-          studentId: t.studentId,
-          ticketNumber: t.ticketNumber,
-          generatedAt: t.generatedAt.slice(0, 10),
-          status: toHallTicketUiStatus(t.status),
-          verifiedBy: t.verifiedBy ?? undefined,
-          revokeReason: t.revokeReason ?? undefined,
-          version: t.version ?? 1,
-        })),
-        marksRecords: marksRaw.map((m) => ({
-          id: m.id,
-          examId: m.examId,
-          studentId: m.studentId,
-          subjectId: m.subjectId,
-          internalMarks: m.internalMarks ?? undefined,
-          externalMarks: m.externalMarks ?? undefined,
-          marksObtained: m.marksObtained,
-          maxMarks: m.maxMarks,
-          grade: m.grade,
-          resultCase: (toExamUiStatus(m.resultCase) as ResultCase) || 'Present',
-          status: toMarksUiStatus(m.status),
-          originalMarks: m.originalMarks ?? undefined,
-          correctionReason: m.correctionReason ?? undefined,
-          memoVersion: m.memoVersion ?? 1,
-          enteredBy: '',
-          enteredAt: '',
-        })),
-        revaluationRequests: revalsRaw.map((r) => ({
-          id: r.id,
-          studentId: r.studentId,
-          examId: r.examId,
-          subjectId: r.subjectId,
-          marksRecordId: r.marksRecordId,
-          type: r.type,
-          originalMarks: r.originalMarks,
-          revisedMarks: r.revisedMarks ?? undefined,
-          revisedGrade: r.revisedGrade ?? undefined,
-          feeAmount: Math.round((settingsRaw?.revaluationFeePaise ?? 150000) / 100),
-          feePaid: r.feePaid,
-          status: (toExamUiStatus(r.status) as 'Pending' | 'Paid' | 'Approved' | 'Rejected' | 'Completed') || 'Pending',
-          reason: r.reason ?? '',
-          reviewRemarks: r.reviewRemarks ?? undefined,
-          requestedAt: r.requestedAt ? r.requestedAt.slice(0, 10) : '',
-        })),
-        studentRequests: reqsRaw.map((r) => ({
-          id: r.id,
-          studentId: r.studentId,
-          type: 'Condonation',
-          examId: r.examId ?? undefined,
-          reason: r.reason,
-          status: (toExamUiStatus(r.status) as 'Pending' | 'Approved' | 'Rejected') || 'Pending',
-          submittedAt: r.submittedAt.slice(0, 10),
-        })),
-        internalAssessmentComponents: iaCompsRaw.map((c) => ({
-          id: c.id,
-          subjectId: c.subjectId ?? activeIaSub,
-          semesterId: c.semesterId ?? activeIaSem,
-          name: c.name,
-          componentType: c.componentType as 'ASSIGNMENT' | 'TEST' | 'PRACTICAL' | 'OTHER',
-          maxMarks: c.maxMarks,
-          weightagePct: c.weightagePct ?? 100,
-          createdBy: 'Exam Controller',
-        })),
-        internalAssessmentResults: iaResultsRaw.map((r) => ({
-          id: r.id,
-          studentId: r.studentId,
-          subjectId: r.subjectId,
-          semesterId: r.semesterId,
-          totalMarks: r.totalMarks,
-          maxMarks: r.maxMarks,
-          breakdown: (r.breakdown ?? []).map((b) => ({
-            componentId: b.componentId ?? b.name,
-            name: b.name,
-            componentType: b.componentType ?? 'TEST',
-            maxMarks: b.maxMarks,
-            marksAwarded: b.marksAwarded,
+          eligibilityRecords: eligRaw.map((el) => ({
+            id: el.id,
+            examId: activeId,
+            studentId: el.studentId,
+            subjectId: el.subjectId,
+            attendedClasses: el.attendedClasses ?? 0,
+            conductedClasses: el.conductedClasses ?? 0,
+            attendancePct: el.attendancePct,
+            requiredPct: el.requiredPct ?? 75,
+            feeCleared: el.feeCleared,
+            status: toExamUiStatus(el.status) as 'Eligible' | 'Attendance Shortage' | 'Fee Due' | 'Approved Override',
+            condonationStatus: (toExamUiStatus(el.condonationStatus) as 'None' | 'Requested' | 'Approved & Paid' | 'Rejected') || 'None',
+            outstandingFeeAmount: Math.round((el.outstandingFeePaise ?? 0) / 100),
+            reasonCode: el.reasonCode ?? '',
+            evaluatedAt: '',
           })),
-          calculatedAt: r.calculatedAt.slice(0, 16).replace('T', ' '),
-        })),
-        notifications: notifsRaw.map((n): NotificationItem => ({
-          id: n.id,
-          title: n.title,
-          message: n.message,
-          type: (toExamUiStatus(n.type) as NotificationItem['type']) || 'Exam',
-          targetRoles: ['exam'],
-          targetExamId: n.targetExamId ?? undefined,
-          targetCourseId: n.targetCourseId ?? undefined,
-          targetBranchId: n.targetBranchId ?? undefined,
-          targetSemesterId: n.targetSemesterId ?? undefined,
-          createdBy: n.createdBy,
-          createdAt: n.createdAt.slice(0, 16).replace('T', ' '),
-          readBy: n.read && currentUser ? [currentUser.id] : [],
-        })),
-      });
-      setNewExamBranchId((p) => p || master?.branches[0]?.id || '');
-      const sem3 = (master?.semesters.find((s) => s.number === 3) ?? master?.semesters[0])?.id ?? '';
-      setNewExamSem((p) => p || sem3);
-      setMarkStudentId((p) => p || studentsRaw[0]?.id || '');
-      setMarkSubjectId((p) => p || master?.subjects[0]?.id || '');
-      setIaSubId((p) => p || master?.subjects[0]?.id || '');
-      setIaSemId((p) => p || sem3);
-      setIaStuId((p) => p || studentsRaw[0]?.id || '');
-      setExamPortalLoaded(true);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to load examination portal data.';
-      setExamLoadError(msg);
-      setExamPortalLoaded(true);
-      setToast(msg);
-    }
-  }, [selectedExamId, iaSubId, iaSemId, currentUser]);
+          hallTickets: ticketsRaw.map((t) => ({
+            id: t.id,
+            examId: t.examId,
+            studentId: t.studentId,
+            ticketNumber: t.ticketNumber,
+            generatedAt: t.generatedAt.slice(0, 10),
+            status: toHallTicketUiStatus(t.status),
+            verifiedBy: t.verifiedBy ?? undefined,
+            revokeReason: t.revokeReason ?? undefined,
+            version: t.version ?? 1,
+          })),
+          marksRecords: marksRaw.map((m) => ({
+            id: m.id,
+            examId: m.examId,
+            studentId: m.studentId,
+            subjectId: m.subjectId,
+            internalMarks: m.internalMarks ?? undefined,
+            externalMarks: m.externalMarks ?? undefined,
+            marksObtained: m.marksObtained,
+            maxMarks: m.maxMarks,
+            grade: m.grade,
+            resultCase: (toExamUiStatus(m.resultCase) as ResultCase) || 'Present',
+            status: toMarksUiStatus(m.status),
+            originalMarks: m.originalMarks ?? undefined,
+            correctionReason: m.correctionReason ?? undefined,
+            memoVersion: m.memoVersion ?? 1,
+            enteredBy: '',
+            enteredAt: '',
+          })),
+          revaluationRequests: revalsRaw.map((r) => ({
+            id: r.id,
+            studentId: r.studentId,
+            examId: r.examId,
+            subjectId: r.subjectId,
+            marksRecordId: r.marksRecordId,
+            type: r.type,
+            originalMarks: r.originalMarks,
+            revisedMarks: r.revisedMarks ?? undefined,
+            revisedGrade: r.revisedGrade ?? undefined,
+            feeAmount: Math.round((settingsRaw?.revaluationFeePaise ?? 150000) / 100),
+            feePaid: r.feePaid,
+            status: (toExamUiStatus(r.status) as 'Pending' | 'Paid' | 'Approved' | 'Rejected' | 'Completed') || 'Pending',
+            reason: r.reason ?? '',
+            reviewRemarks: r.reviewRemarks ?? undefined,
+            requestedAt: r.requestedAt ? r.requestedAt.slice(0, 10) : '',
+          })),
+          notifications: notifsRaw.map((n): NotificationItem => ({
+            id: n.id,
+            title: n.title,
+            message: n.message,
+            type: (toExamUiStatus(n.type) as NotificationItem['type']) || 'Exam',
+            targetRoles: ['exam'],
+            targetExamId: n.targetExamId ?? undefined,
+            targetCourseId: n.targetCourseId ?? undefined,
+            targetBranchId: n.targetBranchId ?? undefined,
+            targetSemesterId: n.targetSemesterId ?? undefined,
+            createdBy: n.createdBy,
+            createdAt: n.createdAt.slice(0, 16).replace('T', ' '),
+            readBy: n.read && currentUserId ? [currentUserId] : [],
+          })),
+        }));
+        setNewExamBranchId((p) => p || master?.branches[0]?.id || '');
+        const sem3 = (master?.semesters.find((s) => s.number === 3) ?? master?.semesters[0])?.id ?? '';
+        setNewExamSem((p) => p || sem3);
+        setMarkSubjectId((p) => p || master?.subjects[0]?.id || '');
+        setIaSubId((p) => p || master?.subjects[0]?.id || '');
+        setIaSemId((p) => p || sem3);
+        setExamPortalLoaded(true);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to load examination portal data.';
+        setExamLoadError(msg);
+        setExamPortalLoaded(true);
+        setToast(msg);
+      }
+    });
+  }, [currentUserId, currentUserRole, selectedExamId]);
+
+  const loadExamPortalData = useCallback(async (overrideExamId?: string) => {
+    // Examination endpoints are EXAMINATION/SUPER_ADMIN-only on the backend;
+    // don't fire them for other roles (would only 403 in the console).
+    if (!currentUserId || (currentUserRole !== 'exam' && currentUserRole !== 'admin')) return;
+    return dedupePortalLoad(`exam-workspace:${currentUserId}`, async () => {
+      try {
+        const [masterRes, batchesRes, studentsRes, examsRes, roomsRes, reqsRes, revalsRes, notifsRes, suppRes, settingsRes, shiftsRes] =
+          await Promise.allSettled([
+            fetchMasterRefsApi(),
+            listBatchesApi(),
+            listStudentsAdminApi(200),
+            listBackendExaminationsApi(),
+            listExamRoomsApi(),
+            listStudentRequestsAdminApi('CONDONATION'),
+            listRevaluationsAdminApi(),
+            fetchBackendNotificationsApi(),
+            listSupplementaryExamsAdminApi(),
+            getExamSettingsApi(),
+            listExamShiftsApi(),
+          ]);
+
+        const settingsRaw = settingsRes.status === 'fulfilled' ? settingsRes.value : null;
+        const shiftsRaw = shiftsRes.status === 'fulfilled' ? shiftsRes.value : [];
+        if (settingsRaw) setExamSettings(settingsRaw);
+        setExamShifts(shiftsRaw);
+
+        const master = masterRes.status === 'fulfilled' ? masterRes.value : null;
+        const batches = batchesRes.status === 'fulfilled' ? batchesRes.value : [];
+        const studentsRaw = studentsRes.status === 'fulfilled' ? studentsRes.value.data : [];
+        const examsRaw = examsRes.status === 'fulfilled' ? examsRes.value : [];
+        if (examsRes.status === 'rejected') {
+          const msg =
+            examsRes.reason instanceof Error
+              ? examsRes.reason.message
+              : 'Unable to load examinations from backend.';
+          setExamLoadError(msg);
+          setToast(`Could not load examinations: ${msg}`);
+        } else {
+          setExamLoadError(null);
+        }
+        const roomsRaw = roomsRes.status === 'fulfilled' ? roomsRes.value : [];
+        const reqsRaw = reqsRes.status === 'fulfilled' ? reqsRes.value : [];
+        const revalsRaw = revalsRes.status === 'fulfilled' ? revalsRes.value : [];
+        const notifsRaw = notifsRes.status === 'fulfilled' ? notifsRes.value : [];
+        const suppRaw = suppRes.status === 'fulfilled' ? suppRes.value : [];
+
+        const activeId =
+          overrideExamId ||
+          (examsRaw.some((e) => e.id === selectedExamId) ? selectedExamId : examsRaw[0]?.id ?? '');
+
+        if (activeId && activeId !== selectedExamId) {
+          setSelectedExamId(activeId);
+        }
+
+        const activeIaSub = iaSubId || master?.subjects[0]?.id || '';
+        const activeIaSem = iaSemId || master?.semesters[0]?.id || '';
+
+        const [examSlices, iaCompsRes, iaResultsRes] = await Promise.all([
+          fetchActiveExamSlices(activeId, suppRaw),
+          activeIaSub
+            ? getSubjectIaComponentsApi(activeIaSub, activeIaSem || undefined).then(
+              (v) => ({ status: 'fulfilled' as const, value: v }),
+              (r) => ({ status: 'rejected' as const, reason: r }),
+            )
+            : Promise.resolve({ status: 'fulfilled' as const, value: [] }),
+          activeIaSub
+            ? getSubjectIaResultsApi(activeIaSub, activeIaSem || undefined).then(
+              (v) => ({ status: 'fulfilled' as const, value: v }),
+              (r) => ({ status: 'rejected' as const, reason: r }),
+            )
+            : Promise.resolve({ status: 'fulfilled' as const, value: [] }),
+        ]);
+
+        const iaCompsRaw = iaCompsRes.status === 'fulfilled' ? iaCompsRes.value : [];
+        const iaResultsRaw = iaResultsRes.status === 'fulfilled' ? iaResultsRes.value : [];
+
+        const allExamRows = [
+          ...examsRaw,
+          ...suppRaw.filter((se) => !examsRaw.some((e) => e.id === se.id)),
+        ];
+
+        const activeShiftLabels =
+          shiftsRaw.filter((s) => s.isActive).length > 0
+            ? shiftsRaw.filter((s) => s.isActive).map((s) => `${s.label} (${s.startTime} - ${s.endTime})`)
+            : ['Morning (09:30 - 12:30)', 'Afternoon (14:00 - 17:00)'];
+
+        setLiveState({
+          ...EMPTY_EXAM_STATE,
+          settings: settingsRaw
+            ? {
+              ...EMPTY_EXAM_STATE.settings,
+              institutionName: settingsRaw.institutionName,
+              minAttendancePct: settingsRaw.minAttendancePct,
+              examFeeAmount: Math.round(settingsRaw.examFeePaise / 100),
+              condonationFeeAmount: Math.round(settingsRaw.condonationFeePaise / 100),
+              revaluationFeeAmount: Math.round(settingsRaw.revaluationFeePaise / 100),
+              revaluationWindowDays: settingsRaw.revaluationWindowDays,
+              notificationChannels: settingsRaw.notificationChannels,
+              gradeBands: settingsRaw.gradeBands,
+            }
+            : EMPTY_EXAM_STATE.settings,
+          academicYears: master?.academicYears ?? [],
+          courses: master?.courses ?? [],
+          branches: master?.branches ?? [],
+          semesters: master?.semesters ?? [],
+          batches,
+          subjects: master?.subjects ?? [],
+          students: studentsRaw.map((s) => ({
+            id: s.id,
+            rollNumber: s.rollNumber,
+            registrationNumber: s.registrationNumber,
+            admissionNumber: s.admissionNumber ?? undefined,
+            name: s.name,
+            institutionalEmail: s.institutionalEmail,
+            personalEmail: s.personalEmail ?? '',
+            mobile: s.mobile,
+            emergencyContactName: s.emergencyContactName,
+            emergencyContactRelation: s.emergencyContactRelation,
+            emergencyContactNumber: s.emergencyContactNumber,
+            address: s.address,
+            aadhaarMasked: s.aadhaarMasked,
+            departmentId: s.departmentId,
+            courseId: s.courseId,
+            branchId: s.branchId,
+            batchId: s.batchId,
+            academicYearId: s.academicYearId,
+            semesterId: s.semesterId,
+            status: toExamUiStatus(s.status) as StudentLifecycleStatus,
+            enrolledSubjectIds: (s.subjectEnrolments ?? []).filter((e) => e.active).map((e) => e.subjectId),
+            profileHistory: [],
+          })),
+          examinations: allExamRows.map((e) => ({
+            id: e.id,
+            name: e.name,
+            type: (e.type === 'SUPPLEMENTARY' ? 'Supplementary' : e.type === 'INTERNAL' ? 'Internal' : 'Regular') as Examination['type'],
+            academicYearId: e.academicYearId ?? '',
+            semesterId: e.semesterId,
+            courseId: e.courseId,
+            branchId: e.branchId,
+            subjectIds: (e.subjects ?? []).map((s) => s.subjectId),
+            regStart: e.regStart,
+            regEnd: e.regEnd,
+            examStart: e.examStart,
+            examEnd: e.examEnd,
+            shifts: activeShiftLabels,
+            minAttendancePct: e.minAttendancePct ?? (settingsRaw?.minAttendancePct ?? 75),
+            condonationAllowed: e.condonationAllowed ?? true,
+            condonationFeeAmount: Math.round((e.condonationFeePaise ?? 150000) / 100),
+            examFeeAmount: Math.round((e.examFeePaise ?? 250000) / 100),
+            status: toExamUiStatus(e.status) as ExamStatus,
+          })),
+          examRegistrations: examSlices?.examRegistrations ?? [],
+          eligibilityRecords: examSlices?.eligibilityRecords ?? [],
+          examRooms: roomsRaw.map((r) => ({
+            id: r.id,
+            roomNumber: r.roomNumber,
+            building: r.building,
+            floor: r.floor ?? 'Floor 1',
+            rowsCount: r.rowsCount,
+            columnsCount: r.columnsCount,
+            capacity: r.capacity,
+            unavailableSeats: r.unavailableSeats ?? [],
+            accessible: true,
+            status: toRoomUiStatus(r.status),
+          })),
+          timetableSlots: examSlices?.timetableSlots ?? [],
+          seatingAllocations: examSlices?.seatingAllocations ?? [],
+          examDayAttendance: examSlices?.examDayAttendance ?? [],
+          hallTickets: examSlices?.hallTickets ?? [],
+          marksRecords: examSlices?.marksRecords ?? [],
+          revaluationRequests: revalsRaw.map((r) => ({
+            id: r.id,
+            studentId: r.studentId,
+            examId: r.examId,
+            subjectId: r.subjectId,
+            marksRecordId: r.marksRecordId,
+            type: r.type,
+            originalMarks: r.originalMarks,
+            revisedMarks: r.revisedMarks ?? undefined,
+            revisedGrade: r.revisedGrade ?? undefined,
+            feeAmount: Math.round((settingsRaw?.revaluationFeePaise ?? 150000) / 100),
+            feePaid: r.feePaid,
+            status: (toExamUiStatus(r.status) as 'Pending' | 'Paid' | 'Approved' | 'Rejected' | 'Completed') || 'Pending',
+            reason: r.reason ?? '',
+            reviewRemarks: r.reviewRemarks ?? undefined,
+            requestedAt: r.requestedAt ? r.requestedAt.slice(0, 10) : '',
+          })),
+          studentRequests: reqsRaw.map((r) => ({
+            id: r.id,
+            studentId: r.studentId,
+            type: 'Condonation',
+            examId: r.examId ?? undefined,
+            reason: r.reason,
+            status: (toExamUiStatus(r.status) as 'Pending' | 'Approved' | 'Rejected') || 'Pending',
+            submittedAt: r.submittedAt.slice(0, 10),
+          })),
+          internalAssessmentComponents: iaCompsRaw.map((c) => ({
+            id: c.id,
+            subjectId: c.subjectId ?? activeIaSub,
+            semesterId: c.semesterId ?? activeIaSem,
+            name: c.name,
+            componentType: c.componentType as 'ASSIGNMENT' | 'TEST' | 'PRACTICAL' | 'OTHER',
+            maxMarks: c.maxMarks,
+            weightagePct: c.weightagePct ?? 100,
+            createdBy: 'Exam Controller',
+          })),
+          internalAssessmentResults: iaResultsRaw.map((r) => ({
+            id: r.id,
+            studentId: r.studentId,
+            subjectId: r.subjectId,
+            semesterId: r.semesterId,
+            totalMarks: r.totalMarks,
+            maxMarks: r.maxMarks,
+            breakdown: (r.breakdown ?? []).map((b) => ({
+              componentId: b.componentId ?? b.name,
+              name: b.name,
+              componentType: b.componentType ?? 'TEST',
+              maxMarks: b.maxMarks,
+              marksAwarded: b.marksAwarded,
+            })),
+            calculatedAt: r.calculatedAt.slice(0, 16).replace('T', ' '),
+          })),
+          notifications: notifsRaw.map((n): NotificationItem => ({
+            id: n.id,
+            title: n.title,
+            message: n.message,
+            type: (toExamUiStatus(n.type) as NotificationItem['type']) || 'Exam',
+            targetRoles: ['exam'],
+            targetExamId: n.targetExamId ?? undefined,
+            targetCourseId: n.targetCourseId ?? undefined,
+            targetBranchId: n.targetBranchId ?? undefined,
+            targetSemesterId: n.targetSemesterId ?? undefined,
+            createdBy: n.createdBy,
+            createdAt: n.createdAt.slice(0, 16).replace('T', ' '),
+            readBy: n.read && currentUserId ? [currentUserId] : [],
+          })),
+        });
+        setNewExamBranchId((p) => p || master?.branches[0]?.id || '');
+        const sem3 = (master?.semesters.find((s) => s.number === 3) ?? master?.semesters[0])?.id ?? '';
+        setNewExamSem((p) => p || sem3);
+        setMarkStudentId((p) => p || studentsRaw[0]?.id || '');
+        setMarkSubjectId((p) => p || master?.subjects[0]?.id || '');
+        setIaSubId((p) => p || master?.subjects[0]?.id || '');
+        setIaSemId((p) => p || sem3);
+        setIaStuId((p) => p || studentsRaw[0]?.id || '');
+        setExamPortalLoaded(true);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to load examination portal data.';
+        setExamLoadError(msg);
+        setExamPortalLoaded(true);
+        setToast(msg);
+      }
+    });
+  }, [currentUserId, currentUserRole, selectedExamId, iaSubId, iaSemId, fetchActiveExamSlices]);
 
   useEffect(() => {
     if (hydrated && currentUser && currentUser.role !== 'exam' && currentUser.role !== 'admin') {
@@ -813,11 +1160,26 @@ export default function ExaminationDashboardPage() {
   }, [hydrated, currentUser, router]);
 
   useEffect(() => {
+    if (!currentUserId || (currentUserRole !== 'exam' && currentUserRole !== 'admin')) return;
+    if (lastExamLoadedUserRef.current === currentUserId) return;
     const id = window.setTimeout(() => {
+      if (lastExamLoadedUserRef.current === currentUserId) return;
+      lastExamLoadedUserRef.current = currentUserId;
+      void loadExamCore();
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [currentUserId, currentUserRole, loadExamCore]);
+
+  useEffect(() => {
+    if (!currentUserId || (currentUserRole !== 'exam' && currentUserRole !== 'admin') || tab === 'overview') return;
+    if (lastExamSecondaryUserRef.current === currentUserId) return;
+    const id = window.setTimeout(() => {
+      if (lastExamSecondaryUserRef.current === currentUserId) return;
+      lastExamSecondaryUserRef.current = currentUserId;
       void loadExamPortalData();
     }, 0);
     return () => window.clearTimeout(id);
-  }, [loadExamPortalData]);
+  }, [currentUserId, currentUserRole, tab, loadExamPortalData]);
 
   const exam = state.examinations.find((e) => e.id === selectedExamId) ?? state.examinations[0];
   const examRegs = state.examRegistrations.filter((r) => r.examId === exam?.id);
@@ -1009,12 +1371,12 @@ export default function ExaminationDashboardPage() {
 
   const singleTicketEnrolledFallback = exam
     ? state.students.filter(
-        (s) =>
-          s.branchId === exam.branchId &&
-          s.semesterId === exam.semesterId &&
-          (exam.type === 'Supplementary' ? s.status === 'Active' || s.status === 'Passed Out' : s.status === 'Active') &&
-          !examRegs.some((r) => r.studentId === s.id),
-      )
+      (s) =>
+        s.branchId === exam.branchId &&
+        s.semesterId === exam.semesterId &&
+        (exam.type === 'Supplementary' ? s.status === 'Active' || s.status === 'Passed Out' : s.status === 'Active') &&
+        !examRegs.some((r) => r.studentId === s.id),
+    )
     : [];
 
   const handleGenerateSingleHallTicket = async (overrideStudentId?: string) => {
@@ -1155,8 +1517,8 @@ export default function ExaminationDashboardPage() {
     const sameSessionSlotIds = new Set(
       targetSlot
         ? state.timetableSlots
-            .filter((s) => s.examId === exam.id && s.date === targetSlot.date && s.shift === targetSlot.shift)
-            .map((s) => s.id)
+          .filter((s) => s.examId === exam.id && s.date === targetSlot.date && s.shift === targetSlot.shift)
+          .map((s) => s.id)
         : [target.slotId],
     );
     const occupiedInRoom = state.seatingAllocations.filter(
@@ -1233,8 +1595,8 @@ export default function ExaminationDashboardPage() {
       roomAllocations.length > 0
         ? roomAllocations.map((a) => ({ studentId: a.studentId, seatNumber: a.seatNumber }))
         : examRegs
-            .filter((r) => slotObj && r.subjectIds.includes(slotObj.subjectId))
-            .map((r, idx) => ({ studentId: r.studentId, seatNumber: `UNASSIGNED-${idx + 1}` }));
+          .filter((r) => slotObj && r.subjectIds.includes(slotObj.subjectId))
+          .map((r, idx) => ({ studentId: r.studentId, seatNumber: `UNASSIGNED-${idx + 1}` }));
 
     if (candidateRows.length === 0) {
       setToast('No candidates scheduled in this slot/room.');
@@ -1279,10 +1641,10 @@ export default function ExaminationDashboardPage() {
       markResultCase === 'Absent'
         ? 'ABSENT'
         : markResultCase === 'Withheld'
-        ? 'WITHHELD'
-        : markResultCase === 'Exempted'
-        ? 'EXEMPTED'
-        : 'PRESENT';
+          ? 'WITHHELD'
+          : markResultCase === 'Exempted'
+            ? 'EXEMPTED'
+            : 'PRESENT';
     try {
       await upsertExamMarkApi(exam.id, {
         studentId: markStudentId,
@@ -1712,9 +2074,8 @@ export default function ExaminationDashboardPage() {
                 return (
                   <div
                     key={step}
-                    className={`rounded-lg border p-2.5 text-xs ${
-                      done ? 'border-[#0061F2]/40 bg-blue-50 text-[#0052CC]' : 'border-slate-200 bg-slate-50 text-slate-400'
-                    }`}
+                    className={`rounded-lg border p-2.5 text-xs ${done ? 'border-[#0061F2]/40 bg-blue-50 text-[#0052CC]' : 'border-slate-200 bg-slate-50 text-slate-400'
+                      }`}
                   >
                     <p className="font-mono text-[10px] font-bold">STEP {idx + 1}</p>
                     <p className="mt-1 font-semibold leading-snug">{step}</p>
@@ -1883,9 +2244,8 @@ export default function ExaminationDashboardPage() {
                     key={st}
                     type="button"
                     onClick={() => handleSetExamStatus(st)}
-                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
-                      exam?.status === st ? 'border-[#0061F2] bg-[#0061F2] text-white' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${exam?.status === st ? 'border-[#0061F2] bg-[#0061F2] text-white' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
                   >
                     {st}
                   </button>
@@ -1997,45 +2357,45 @@ export default function ExaminationDashboardPage() {
 
       {/* REGISTRATIONS */}
       <KeepAliveTab active={tab === 'registrations'}>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <StatCard tag="Total" label="Applications Submitted" value={examRegs.length} accent="blue" icon={<ClipboardList className="h-5 w-5" />} />
-            <StatCard tag="Confirmed" label="Fee Verified" value={examRegs.filter((r) => r.feePaid).length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
-            <StatCard tag="Pending" label="Awaiting Fee Payment" value={examRegs.filter((r) => !r.feePaid).length} accent="amber" icon={<Users className="h-5 w-5" />} />
-          </div>
-          <SectionHeader title="Examination Registrations" description="Tracks student registrations and verified fee status from Accounts." />
-          <ControllerStagesPanel examId={exam?.id} stage="registrations" onToast={setToast} onUpdated={() => loadExamPortalData()} />
-          <Card title={`Applications (${examRegs.length})`} topAccent="blue">
-            <TableWrap>
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                <tr>
-                  <th className="px-4 py-2.5">Application No</th>
-                  <th className="px-4 py-2.5">Student</th>
-                  <th className="px-4 py-2.5">Selected Subjects</th>
-                  <th className="px-4 py-2.5">Accounts Fee Status</th>
-                  <th className="px-4 py-2.5">Registration Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {examRegs.map((r) => {
-                  const st = state.students.find((s) => s.id === r.studentId);
-                  return (
-                    <tr key={r.id}>
-                      <td className="px-4 py-2.5 font-mono font-semibold">{r.applicationNo}</td>
-                      <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
-                      <td className="px-4 py-2.5">
-                        {r.subjectIds
-                          .map((sid) => state.subjects.find((s) => s.id === sid)?.code ?? sid)
-                          .filter(Boolean)
-                          .join(', ') || 'No subjects'}
-                      </td>
-                      <td className="px-4 py-2.5"><Badge tone={r.feePaid ? 'green' : 'red'}>{r.feePaid ? 'Verified Paid' : 'Pending Payment'}</Badge></td>
-                      <td className="px-4 py-2.5"><Badge>{r.status}</Badge></td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </TableWrap>
-          </Card>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <StatCard tag="Total" label="Applications Submitted" value={examRegs.length} accent="blue" icon={<ClipboardList className="h-5 w-5" />} />
+          <StatCard tag="Confirmed" label="Fee Verified" value={examRegs.filter((r) => r.feePaid).length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
+          <StatCard tag="Pending" label="Awaiting Fee Payment" value={examRegs.filter((r) => !r.feePaid).length} accent="amber" icon={<Users className="h-5 w-5" />} />
+        </div>
+        <SectionHeader title="Examination Registrations" description="Tracks student registrations and verified fee status from Accounts." />
+        <ControllerStagesPanel examId={exam?.id} stage="registrations" onToast={setToast} onUpdated={() => loadExamPortalData()} />
+        <Card title={`Applications (${examRegs.length})`} topAccent="blue">
+          <TableWrap>
+            <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+              <tr>
+                <th className="px-4 py-2.5">Application No</th>
+                <th className="px-4 py-2.5">Student</th>
+                <th className="px-4 py-2.5">Selected Subjects</th>
+                <th className="px-4 py-2.5">Accounts Fee Status</th>
+                <th className="px-4 py-2.5">Registration Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-xs">
+              {examRegs.map((r) => {
+                const st = state.students.find((s) => s.id === r.studentId);
+                return (
+                  <tr key={r.id}>
+                    <td className="px-4 py-2.5 font-mono font-semibold">{r.applicationNo}</td>
+                    <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
+                    <td className="px-4 py-2.5">
+                      {r.subjectIds
+                        .map((sid) => state.subjects.find((s) => s.id === sid)?.code ?? sid)
+                        .filter(Boolean)
+                        .join(', ') || 'No subjects'}
+                    </td>
+                    <td className="px-4 py-2.5"><Badge tone={r.feePaid ? 'green' : 'red'}>{r.feePaid ? 'Verified Paid' : 'Pending Payment'}</Badge></td>
+                    <td className="px-4 py-2.5"><Badge>{r.status}</Badge></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </TableWrap>
+        </Card>
       </KeepAliveTab>
 
       {/* ELIGIBILITY ENGINE */}
@@ -2051,162 +2411,161 @@ export default function ExaminationDashboardPage() {
           ) : (
             <>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <StatCard tag="Evaluated" label="Total Subject Records" value={examElig.length} accent="blue" icon={<ShieldCheck className="h-5 w-5" />} />
-            <StatCard tag="Cleared" label="Eligible / Override" value={examElig.filter((e) => isEligibilityPassingStatus(e.status)).length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
-            <StatCard tag="Flagged" label="Attendance or Fee Block" value={blockedEligCount} accent="coral" icon={<Users className="h-5 w-5" />} />
-          </div>
-          <SectionHeader
-            title="Dual-Condition Eligibility Engine"
-            description="Validates BOTH subject-wise approved Attendance (>= threshold) AND Accounts Fee Clearance (₹0 due). Pending payments stay blocked until verified."
-            actions={
-              <div className="flex flex-wrap items-center gap-2">
-                {(['ALL', 'ELIGIBLE', 'BLOCKED'] as const).map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    onClick={() => setEligFilter(f)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold border ${
-                      eligFilter === f
-                        ? 'bg-[#14233C] text-white border-[#14233C]'
-                        : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
-                    }`}
-                  >
-                    {f === 'ALL' ? 'All Records' : f === 'ELIGIBLE' ? 'Cleared Only' : 'Blocked Only'}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (!exam) return;
-                    try {
-                      await runEligibilityCheckApi(exam.id);
-                      await loadExamPortalData();
-                      setToast('Dual-condition check evaluated from live Attendance & Accounts.');
-                    } catch (err) {
-                      setToast(err instanceof Error ? err.message : 'Eligibility check failed.');
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" /> Run Latest Eligibility Check
-                </button>
+                <StatCard tag="Evaluated" label="Total Subject Records" value={examElig.length} accent="blue" icon={<ShieldCheck className="h-5 w-5" />} />
+                <StatCard tag="Cleared" label="Eligible / Override" value={examElig.filter((e) => isEligibilityPassingStatus(e.status)).length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
+                <StatCard tag="Flagged" label="Attendance or Fee Block" value={blockedEligCount} accent="coral" icon={<Users className="h-5 w-5" />} />
               </div>
-            }
-          />
-          <Card title={`Subject-wise & Fee Eligibility Evaluations (${examElig.length})`} topAccent="amber">
-            {(() => {
-              const condRequests = state.studentRequests.filter(
-                (r) => r.type === 'Condonation' && r.examId === exam?.id && r.status === 'Pending'
-              );
-              if (condRequests.length === 0) return null;
-              return (
-                <div className="mb-4 space-y-3 rounded-xl border border-amber-200 bg-amber-50/60 p-4">
-                  <p className="text-xs font-semibold text-amber-900">
-                    Student Condonation Requests ({condRequests.length}) — PRD §3.1.7 queue
-                  </p>
-                  {condRequests.map((r) => {
-                    const st = state.students.find((s) => s.id === r.studentId);
-                    const shortageSubjects = examElig.filter(
-                      (e) =>
-                        e.studentId === r.studentId &&
-                        e.attendancePct < e.requiredPct &&
-                        e.condonationStatus !== 'Approved & Paid'
-                    );
-                    return (
-                      <div key={r.id} className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-amber-200 bg-white p-3 text-xs">
-                        <div className="space-y-1">
-                          <p className="font-semibold text-slate-900">{st?.rollNumber} — {st?.name}</p>
-                          <p className="text-slate-600">
-                            Flagged subjects:{' '}
-                            {shortageSubjects.map((e) => state.subjects.find((s) => s.id === e.subjectId)?.code ?? e.subjectId).join(', ') || 'None open'}
-                          </p>
-                          <p className="text-slate-500">Reason: {r.reason}</p>
-                          <p className="text-[11px] text-slate-400">Submitted: {r.submittedAt}</p>
-                        </div>
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleReviewCondonationRequest(r.id, 'Approved')}
-                            className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                          >
-                            Approve
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleReviewCondonationRequest(r.id, 'Rejected')}
-                            className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
-                          >
-                            Reject
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              );
-            })()}
-            {examElig.length === 0 ? (
-              <EmptyState title="No evaluations run yet" description="Click 'Run Latest Eligibility Check' to evaluate attendance and fee clearance." />
-            ) : (
-              <TableWrap>
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                  <tr>
-                    <th className="px-4 py-2.5">Student</th>
-                    <th className="px-4 py-2.5">Subject</th>
-                    <th className="px-4 py-2.5 text-right">Attendance</th>
-                    <th className="px-4 py-2.5">Accounts Fee Status</th>
-                    <th className="px-4 py-2.5">Eligibility Decision</th>
-                    <th className="px-4 py-2.5">Reason / Condonation</th>
-                    <th className="px-4 py-2.5 text-right">Exception Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {examElig
-                    .filter((e) =>
-                      eligFilter === 'ALL'
-                        ? true
-                        : eligFilter === 'ELIGIBLE'
-                        ? isEligibilityPassingStatus(e.status)
-                        : !isEligibilityPassingStatus(e.status)
-                    )
-                    .map((e) => {
-                      const st = state.students.find((s) => s.id === e.studentId);
-                      const sub = state.subjects.find((s) => s.id === e.subjectId);
-                      const liveFeeDue = e.outstandingFeeAmount ?? 0;
-                      const feeCleared = e.feeCleared ?? liveFeeDue <= 0;
-                      const attShort = e.attendancePct < e.requiredPct;
-                      return (
-                        <tr key={e.id}>
-                          <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
-                          <td className="px-4 py-2.5">{sub?.code} — {sub?.name}</td>
-                          <td className="px-4 py-2.5 text-right font-semibold">{e.attendancePct}% ({e.attendedClasses}/{e.conductedClasses})</td>
-                          <td className="px-4 py-2.5">
-                            <Badge tone={feeCleared ? 'green' : 'red'}>
-                              {feeCleared ? '₹0 Cleared' : `${formatCurrency(liveFeeDue)} Due`}
-                            </Badge>
-                          </td>
-                          <td className="px-4 py-2.5">
-                            <Badge tone={isEligibilityPassingStatus(e.status) ? 'green' : 'red'}>{e.status}</Badge>
-                          </td>
-                          <td className="px-4 py-2.5 text-slate-600">{e.reasonCode} · {e.condonationStatus}</td>
-                          <td className="px-4 py-2.5 text-right">
-                            {attShort && exam?.condonationAllowed && e.condonationStatus === 'None' && (
+              <SectionHeader
+                title="Dual-Condition Eligibility Engine"
+                description="Validates BOTH subject-wise approved Attendance (>= threshold) AND Accounts Fee Clearance (₹0 due). Pending payments stay blocked until verified."
+                actions={
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(['ALL', 'ELIGIBLE', 'BLOCKED'] as const).map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => setEligFilter(f)}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold border ${eligFilter === f
+                            ? 'bg-[#14233C] text-white border-[#14233C]'
+                            : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                          }`}
+                      >
+                        {f === 'ALL' ? 'All Records' : f === 'ELIGIBLE' ? 'Cleared Only' : 'Blocked Only'}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!exam) return;
+                        try {
+                          await runEligibilityCheckApi(exam.id);
+                          await loadExamPortalData();
+                          setToast('Dual-condition check evaluated from live Attendance & Accounts.');
+                        } catch (err) {
+                          setToast(err instanceof Error ? err.message : 'Eligibility check failed.');
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" /> Run Latest Eligibility Check
+                    </button>
+                  </div>
+                }
+              />
+              <Card title={`Subject-wise & Fee Eligibility Evaluations (${examElig.length})`} topAccent="amber">
+                {(() => {
+                  const condRequests = state.studentRequests.filter(
+                    (r) => r.type === 'Condonation' && r.examId === exam?.id && r.status === 'Pending'
+                  );
+                  if (condRequests.length === 0) return null;
+                  return (
+                    <div className="mb-4 space-y-3 rounded-xl border border-amber-200 bg-amber-50/60 p-4">
+                      <p className="text-xs font-semibold text-amber-900">
+                        Student Condonation Requests ({condRequests.length}) — PRD §3.1.7 queue
+                      </p>
+                      {condRequests.map((r) => {
+                        const st = state.students.find((s) => s.id === r.studentId);
+                        const shortageSubjects = examElig.filter(
+                          (e) =>
+                            e.studentId === r.studentId &&
+                            e.attendancePct < e.requiredPct &&
+                            e.condonationStatus !== 'Approved & Paid'
+                        );
+                        return (
+                          <div key={r.id} className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-amber-200 bg-white p-3 text-xs">
+                            <div className="space-y-1">
+                              <p className="font-semibold text-slate-900">{st?.rollNumber} — {st?.name}</p>
+                              <p className="text-slate-600">
+                                Flagged subjects:{' '}
+                                {shortageSubjects.map((e) => state.subjects.find((s) => s.id === e.subjectId)?.code ?? e.subjectId).join(', ') || 'None open'}
+                              </p>
+                              <p className="text-slate-500">Reason: {r.reason}</p>
+                              <p className="text-[11px] text-slate-400">Submitted: {r.submittedAt}</p>
+                            </div>
+                            <div className="flex gap-2">
                               <button
                                 type="button"
-                                onClick={() => handleApproveCondonation(e.id)}
-                                className="rounded-lg bg-amber-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-600"
+                                onClick={() => handleReviewCondonationRequest(r.id, 'Approved')}
+                                className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
                               >
-                                Approve Condonation
+                                Approve
                               </button>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                </tbody>
-              </TableWrap>
-            )}
-          </Card>
+                              <button
+                                type="button"
+                                onClick={() => handleReviewCondonationRequest(r.id, 'Rejected')}
+                                className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+                {examElig.length === 0 ? (
+                  <EmptyState title="No evaluations run yet" description="Click 'Run Latest Eligibility Check' to evaluate attendance and fee clearance." />
+                ) : (
+                  <TableWrap>
+                    <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                      <tr>
+                        <th className="px-4 py-2.5">Student</th>
+                        <th className="px-4 py-2.5">Subject</th>
+                        <th className="px-4 py-2.5 text-right">Attendance</th>
+                        <th className="px-4 py-2.5">Accounts Fee Status</th>
+                        <th className="px-4 py-2.5">Eligibility Decision</th>
+                        <th className="px-4 py-2.5">Reason / Condonation</th>
+                        <th className="px-4 py-2.5 text-right">Exception Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs">
+                      {examElig
+                        .filter((e) =>
+                          eligFilter === 'ALL'
+                            ? true
+                            : eligFilter === 'ELIGIBLE'
+                              ? isEligibilityPassingStatus(e.status)
+                              : !isEligibilityPassingStatus(e.status)
+                        )
+                        .map((e) => {
+                          const st = state.students.find((s) => s.id === e.studentId);
+                          const sub = state.subjects.find((s) => s.id === e.subjectId);
+                          const liveFeeDue = e.outstandingFeeAmount ?? 0;
+                          const feeCleared = e.feeCleared ?? liveFeeDue <= 0;
+                          const attShort = e.attendancePct < e.requiredPct;
+                          return (
+                            <tr key={e.id}>
+                              <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
+                              <td className="px-4 py-2.5">{sub?.code} — {sub?.name}</td>
+                              <td className="px-4 py-2.5 text-right font-semibold">{e.attendancePct}% ({e.attendedClasses}/{e.conductedClasses})</td>
+                              <td className="px-4 py-2.5">
+                                <Badge tone={feeCleared ? 'green' : 'red'}>
+                                  {feeCleared ? '₹0 Cleared' : `${formatCurrency(liveFeeDue)} Due`}
+                                </Badge>
+                              </td>
+                              <td className="px-4 py-2.5">
+                                <Badge tone={isEligibilityPassingStatus(e.status) ? 'green' : 'red'}>{e.status}</Badge>
+                              </td>
+                              <td className="px-4 py-2.5 text-slate-600">{e.reasonCode} · {e.condonationStatus}</td>
+                              <td className="px-4 py-2.5 text-right">
+                                {attShort && exam?.condonationAllowed && e.condonationStatus === 'None' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleApproveCondonation(e.id)}
+                                    className="rounded-lg bg-amber-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-600"
+                                  >
+                                    Approve Condonation
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    </tbody>
+                  </TableWrap>
+                )}
+              </Card>
             </>
           )}
         </div>
@@ -2214,530 +2573,529 @@ export default function ExaminationDashboardPage() {
 
       {/* HALL TICKETS */}
       <KeepAliveTab active={tab === 'halltickets'}>
-          {!exam ? (
-            <Card title="Hall-Ticket Lifecycle & Revalidation" topAccent="blue">
-              <EmptyState
-                title="No active examination selected"
-                description="Select an examination from the bar above or create one under Examination Planning to manage or generate hall tickets."
-              />
-            </Card>
-          ) : (
-            <>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <StatCard tag="Confirmed" label="Registered Candidates" value={examRegs.filter((r) => r.status === 'Confirmed').length} accent="blue" icon={<Users className="h-5 w-5" />} />
-            <StatCard tag="Generated" label="Issued Hall Tickets" value={examTickets.length} accent="amber" icon={<Ticket className="h-5 w-5" />} />
-            <StatCard tag="Published" label="Visible to Students" value={examTickets.filter((t) => t.status === 'Published').length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
-          </div>
-          <SectionHeader
-            title="Hall-Ticket Lifecycle & Revalidation"
-            description="Revalidates latest Attendance & Accounts Fee Clearance before issuance. Lifecycle: Generated → Verified → Published (or Revoked/Blocked)."
-            actions={
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleGenerateHallTickets()}
-                  className="rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]"
-                >
-                  Revalidate & Generate Bulk Tickets
-                </button>
-                <button
-                  type="button"
-                  onClick={handlePublishHallTickets}
-                  className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-                >
-                  Publish to Student Dashboard
-                </button>
-              </div>
-            }
-          />
-          <ControllerStagesPanel examId={exam?.id} stage="halltickets" onToast={setToast} onUpdated={() => loadExamPortalData()} />
-          <Card
-            title="Generate Hall Ticket for Single Student"
-            topAccent="cyan"
-            subtitle={`Evaluates attendance (>= ${exam?.minAttendancePct ?? state.settings.minAttendancePct ?? 75}%) and Accounts fee clearance before issuing or re-issuing a single student's hall ticket.`}
-          >
-            {examRegs.length === 0 && singleTicketEnrolledFallback.length === 0 ? (
-              <EmptyState title="No eligible students found" description="No registered or enrolled active students match this examination's branch and semester." />
-            ) : (
-              (() => {
-                const candidateIds = [
-                  ...examRegs.map((r) => r.studentId),
-                  ...singleTicketEnrolledFallback.map((s) => s.id),
-                ];
-                const activeTargetId =
-                  singleTicketStudentId && candidateIds.includes(singleTicketStudentId)
-                    ? singleTicketStudentId
-                    : examRegs.find((r) => r.status === 'Confirmed')?.studentId ?? candidateIds[0] ?? '';
-                const selectedReg = examRegs.find((r) => r.studentId === activeTargetId);
-                const stuEligs = examElig.filter((e) => e.studentId === activeTargetId);
-                const minAtt = stuEligs.length > 0 ? Math.min(...stuEligs.map((e) => e.attendancePct)) : null;
-                const allPassed = stuEligs.length > 0 && stuEligs.every((e) => isEligibilityPassingStatus(e.status));
-                const existingTicket = examTickets.find((t) => t.studentId === activeTargetId);
-                return (
-                  <div className="space-y-3">
-                    <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
-                      <div className="flex-1">
-                        <label className="block text-xs font-semibold text-slate-600 mb-1">Select Student</label>
-                        <Select
-                          aria-label="Select Student for Hall Ticket"
-                          value={activeTargetId}
-                          onChange={(e) => setSingleTicketStudentId(e.target.value)}
-                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800"
+        {!exam ? (
+          <Card title="Hall-Ticket Lifecycle & Revalidation" topAccent="blue">
+            <EmptyState
+              title="No active examination selected"
+              description="Select an examination from the bar above or create one under Examination Planning to manage or generate hall tickets."
+            />
+          </Card>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <StatCard tag="Confirmed" label="Registered Candidates" value={examRegs.filter((r) => r.status === 'Confirmed').length} accent="blue" icon={<Users className="h-5 w-5" />} />
+              <StatCard tag="Generated" label="Issued Hall Tickets" value={examTickets.length} accent="amber" icon={<Ticket className="h-5 w-5" />} />
+              <StatCard tag="Published" label="Visible to Students" value={examTickets.filter((t) => t.status === 'Published').length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
+            </div>
+            <SectionHeader
+              title="Hall-Ticket Lifecycle & Revalidation"
+              description="Revalidates latest Attendance & Accounts Fee Clearance before issuance. Lifecycle: Generated → Verified → Published (or Revoked/Blocked)."
+              actions={
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleGenerateHallTickets()}
+                    className="rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]"
+                  >
+                    Revalidate & Generate Bulk Tickets
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePublishHallTickets}
+                    className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                  >
+                    Publish to Student Dashboard
+                  </button>
+                </div>
+              }
+            />
+            <ControllerStagesPanel examId={exam?.id} stage="halltickets" onToast={setToast} onUpdated={() => loadExamPortalData()} />
+            <Card
+              title="Generate Hall Ticket for Single Student"
+              topAccent="cyan"
+              subtitle={`Evaluates attendance (>= ${exam?.minAttendancePct ?? state.settings.minAttendancePct ?? 75}%) and Accounts fee clearance before issuing or re-issuing a single student's hall ticket.`}
+            >
+              {examRegs.length === 0 && singleTicketEnrolledFallback.length === 0 ? (
+                <EmptyState title="No eligible students found" description="No registered or enrolled active students match this examination's branch and semester." />
+              ) : (
+                (() => {
+                  const candidateIds = [
+                    ...examRegs.map((r) => r.studentId),
+                    ...singleTicketEnrolledFallback.map((s) => s.id),
+                  ];
+                  const activeTargetId =
+                    singleTicketStudentId && candidateIds.includes(singleTicketStudentId)
+                      ? singleTicketStudentId
+                      : examRegs.find((r) => r.status === 'Confirmed')?.studentId ?? candidateIds[0] ?? '';
+                  const selectedReg = examRegs.find((r) => r.studentId === activeTargetId);
+                  const stuEligs = examElig.filter((e) => e.studentId === activeTargetId);
+                  const minAtt = stuEligs.length > 0 ? Math.min(...stuEligs.map((e) => e.attendancePct)) : null;
+                  const allPassed = stuEligs.length > 0 && stuEligs.every((e) => isEligibilityPassingStatus(e.status));
+                  const existingTicket = examTickets.find((t) => t.studentId === activeTargetId);
+                  return (
+                    <div className="space-y-3">
+                      <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
+                        <div className="flex-1">
+                          <label className="block text-xs font-semibold text-slate-600 mb-1">Select Student</label>
+                          <Select
+                            aria-label="Select Student for Hall Ticket"
+                            value={activeTargetId}
+                            onChange={(e) => setSingleTicketStudentId(e.target.value)}
+                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800"
+                          >
+                            {examRegs.map((r) => {
+                              const st = state.students.find((s) => s.id === r.studentId);
+                              const tk = examTickets.find((t) => t.studentId === r.studentId);
+                              return (
+                                <option key={r.id} value={r.studentId}>
+                                  {st?.rollNumber ?? r.studentId} — {st?.name ?? 'Student'} ({r.status}{tk ? ` · Ticket: ${tk.status}` : ''})
+                                </option>
+                              );
+                            })}
+                            {singleTicketEnrolledFallback.map((s) => {
+                              const tk = examTickets.find((t) => t.studentId === s.id);
+                              return (
+                                <option key={s.id} value={s.id}>
+                                  {s.rollNumber} — {s.name} (Enrolled · Not Registered Yet{tk ? ` · Ticket: ${tk.status}` : ''})
+                                </option>
+                              );
+                            })}
+                          </Select>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={singleTicketBusy || !activeTargetId}
+                          onClick={() => void handleGenerateSingleHallTicket(activeTargetId)}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50"
                         >
-                          {examRegs.map((r) => {
-                            const st = state.students.find((s) => s.id === r.studentId);
-                            const tk = examTickets.find((t) => t.studentId === r.studentId);
-                            return (
-                              <option key={r.id} value={r.studentId}>
-                                {st?.rollNumber ?? r.studentId} — {st?.name ?? 'Student'} ({r.status}{tk ? ` · Ticket: ${tk.status}` : ''})
-                              </option>
-                            );
-                          })}
-                          {singleTicketEnrolledFallback.map((s) => {
-                            const tk = examTickets.find((t) => t.studentId === s.id);
-                            return (
-                              <option key={s.id} value={s.id}>
-                                {s.rollNumber} — {s.name} (Enrolled · Not Registered Yet{tk ? ` · Ticket: ${tk.status}` : ''})
-                              </option>
-                            );
-                          })}
-                        </Select>
+                          <Ticket className="h-3.5 w-3.5" />
+                          {singleTicketBusy
+                            ? 'Generating...'
+                            : existingTicket && (existingTicket.status === 'Revoked' || existingTicket.status === 'Blocked')
+                              ? 'Revalidate & Re-issue Ticket'
+                              : !selectedReg
+                                ? 'Verify Eligibility & Generate Ticket'
+                                : 'Generate Ticket for Student'}
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        disabled={singleTicketBusy || !activeTargetId}
-                        onClick={() => void handleGenerateSingleHallTicket(activeTargetId)}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50"
-                      >
-                        <Ticket className="h-3.5 w-3.5" />
-                        {singleTicketBusy
-                          ? 'Generating...'
-                          : existingTicket && (existingTicket.status === 'Revoked' || existingTicket.status === 'Blocked')
-                          ? 'Revalidate & Re-issue Ticket'
-                          : !selectedReg
-                          ? 'Verify Eligibility & Generate Ticket'
-                          : 'Generate Ticket for Student'}
-                      </button>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                      <span>
-                        Registration:{' '}
-                        <Badge tone={selectedReg?.status === 'Confirmed' ? 'green' : 'amber'}>
-                          {selectedReg?.status ?? 'Will register on fee & attendance check'}
-                        </Badge>
-                      </span>
-                      {minAtt !== null && (
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
                         <span>
-                          Min Subject Attendance:{' '}
-                          <Badge tone={minAtt >= (exam?.minAttendancePct ?? state.settings.minAttendancePct ?? 75) ? 'green' : 'red'}>
-                            {minAtt}% (Req {exam?.minAttendancePct ?? state.settings.minAttendancePct ?? 75}%)
+                          Registration:{' '}
+                          <Badge tone={selectedReg?.status === 'Confirmed' ? 'green' : 'amber'}>
+                            {selectedReg?.status ?? 'Will register on fee & attendance check'}
                           </Badge>
                         </span>
-                      )}
-                      {stuEligs.length > 0 && (
-                        <span>
-                          Eligibility: <Badge tone={allPassed ? 'green' : 'red'}>{allPassed ? 'Cleared' : 'Blocked'}</Badge>
-                        </span>
-                      )}
-                      {existingTicket && (
-                        <span>
-                          Current Ticket: <Badge tone={existingTicket.status === 'Revoked' || existingTicket.status === 'Blocked' ? 'red' : 'blue'}>{existingTicket.ticketNumber} ({existingTicket.status})</Badge>
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })()
-            )}
-          </Card>
-          <Card title={`Hall Tickets (${examTickets.length})`} topAccent="blue">
-            {examTickets.length === 0 ? (
-              <EmptyState title="No hall tickets generated yet" description="Ensure students meet BOTH attendance and fee clearance, then click Revalidate & Generate Bulk Tickets." />
-            ) : (
-              <TableWrap>
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                  <tr>
-                    <th className="px-4 py-2.5">Ticket No</th>
-                    <th className="px-4 py-2.5">Student</th>
-                    <th className="px-4 py-2.5">Generated Date</th>
-                    <th className="px-4 py-2.5">Status / Version</th>
-                    <th className="px-4 py-2.5 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {examTickets.map((t) => {
-                    const st = state.students.find((s) => s.id === t.studentId);
-                    return (
-                      <tr key={t.id}>
-                        <td className="px-4 py-2.5 font-mono font-semibold">{t.ticketNumber}</td>
-                        <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
-                        <td className="px-4 py-2.5">{t.generatedAt}</td>
-                        <td className="px-4 py-2.5">
-                          <div className="flex items-center gap-1.5">
-                            <Badge tone={t.status === 'Published' || t.status === 'Verified' ? 'green' : t.status === 'Revoked' || t.status === 'Blocked' ? 'red' : 'amber'}>
-                              {t.status} (v{t.version ?? 1})
+                        {minAtt !== null && (
+                          <span>
+                            Min Subject Attendance:{' '}
+                            <Badge tone={minAtt >= (exam?.minAttendancePct ?? state.settings.minAttendancePct ?? 75) ? 'green' : 'red'}>
+                              {minAtt}% (Req {exam?.minAttendancePct ?? state.settings.minAttendancePct ?? 75}%)
                             </Badge>
-                            {t.revokeReason && <span className="text-[11px] text-rose-700">{t.revokeReason}</span>}
-                          </div>
-                        </td>
-                        <td className="px-4 py-2.5 text-right">
-                          <div className="inline-flex items-center gap-2">
-                            {t.status === 'Generated' && (
-                              <button
-                                type="button"
-                                onClick={() => handleVerifyHallTicket(t.id)}
-                                className="rounded bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200"
-                              >
-                                Verify
-                              </button>
-                            )}
-                            {(t.status === 'Revoked' || t.status === 'Blocked') && (
-                              <button
-                                type="button"
-                                disabled={singleTicketBusy}
-                                onClick={() => void handleGenerateSingleHallTicket(t.studentId)}
-                                className="rounded bg-blue-50 px-2 py-1 text-[11px] font-semibold text-[#0061F2] hover:bg-blue-100 disabled:opacity-50"
-                              >
-                                Re-issue
-                              </button>
-                            )}
-                            {t.status !== 'Revoked' && (
-                              <button
-                                type="button"
-                                onClick={() => setRevokeModal({ ticket: t, reason: '' })}
-                                className="inline-flex items-center gap-1 rounded bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
-                              >
-                                <Ban className="h-3 w-3" /> Revoke
-                              </button>
-                            )}
-                            {st && (
-                              <button
-                                type="button"
-                                onClick={() => setTicketPreview({ student: st, ticket: t })}
-                                className="text-[#0061F2] font-semibold hover:underline"
-                              >
-                                Preview / Print
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </TableWrap>
-            )}
-          </Card>
-            </>
-          )}
+                          </span>
+                        )}
+                        {stuEligs.length > 0 && (
+                          <span>
+                            Eligibility: <Badge tone={allPassed ? 'green' : 'red'}>{allPassed ? 'Cleared' : 'Blocked'}</Badge>
+                          </span>
+                        )}
+                        {existingTicket && (
+                          <span>
+                            Current Ticket: <Badge tone={existingTicket.status === 'Revoked' || existingTicket.status === 'Blocked' ? 'red' : 'blue'}>{existingTicket.ticketNumber} ({existingTicket.status})</Badge>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()
+              )}
+            </Card>
+            <Card title={`Hall Tickets (${examTickets.length})`} topAccent="blue">
+              {examTickets.length === 0 ? (
+                <EmptyState title="No hall tickets generated yet" description="Ensure students meet BOTH attendance and fee clearance, then click Revalidate & Generate Bulk Tickets." />
+              ) : (
+                <TableWrap>
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5">Ticket No</th>
+                      <th className="px-4 py-2.5">Student</th>
+                      <th className="px-4 py-2.5">Generated Date</th>
+                      <th className="px-4 py-2.5">Status / Version</th>
+                      <th className="px-4 py-2.5 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {examTickets.map((t) => {
+                      const st = state.students.find((s) => s.id === t.studentId);
+                      return (
+                        <tr key={t.id}>
+                          <td className="px-4 py-2.5 font-mono font-semibold">{t.ticketNumber}</td>
+                          <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
+                          <td className="px-4 py-2.5">{t.generatedAt}</td>
+                          <td className="px-4 py-2.5">
+                            <div className="flex items-center gap-1.5">
+                              <Badge tone={t.status === 'Published' || t.status === 'Verified' ? 'green' : t.status === 'Revoked' || t.status === 'Blocked' ? 'red' : 'amber'}>
+                                {t.status} (v{t.version ?? 1})
+                              </Badge>
+                              {t.revokeReason && <span className="text-[11px] text-rose-700">{t.revokeReason}</span>}
+                            </div>
+                          </td>
+                          <td className="px-4 py-2.5 text-right">
+                            <div className="inline-flex items-center gap-2">
+                              {t.status === 'Generated' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleVerifyHallTicket(t.id)}
+                                  className="rounded bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200"
+                                >
+                                  Verify
+                                </button>
+                              )}
+                              {(t.status === 'Revoked' || t.status === 'Blocked') && (
+                                <button
+                                  type="button"
+                                  disabled={singleTicketBusy}
+                                  onClick={() => void handleGenerateSingleHallTicket(t.studentId)}
+                                  className="rounded bg-blue-50 px-2 py-1 text-[11px] font-semibold text-[#0061F2] hover:bg-blue-100 disabled:opacity-50"
+                                >
+                                  Re-issue
+                                </button>
+                              )}
+                              {t.status !== 'Revoked' && (
+                                <button
+                                  type="button"
+                                  onClick={() => setRevokeModal({ ticket: t, reason: '' })}
+                                  className="inline-flex items-center gap-1 rounded bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                                >
+                                  <Ban className="h-3 w-3" /> Revoke
+                                </button>
+                              )}
+                              {st && (
+                                <button
+                                  type="button"
+                                  onClick={() => setTicketPreview({ student: st, ticket: t })}
+                                  className="text-[#0061F2] font-semibold hover:underline"
+                                >
+                                  Preview / Print
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </TableWrap>
+              )}
+            </Card>
+          </>
+        )}
       </KeepAliveTab>
 
       {/* TIMETABLE & SHIFTS */}
       <KeepAliveTab active={tab === 'timetable'}>
-          <ExamShiftAndDraftBatchPanel examId={exam?.id} onToast={setToast} />
-          <SectionHeader
-            title="Timetable & Shift Management"
-            description="Generate draft slots using active institutional shifts or manage official timetables through Admin-reviewed versioning in Timetable Management."
-            actions={
-              <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={handleGenerateDraftSchedule} className="rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
-                  Generate Draft Schedule (Timetable + Shifts + Seating)
-                </button>
-                <button type="button" onClick={() => setTab('exam-planning')} className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
-                  Submit for Admin Approval & Publish (Exam Planning)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTab('timetable_versions')}
-                  className="rounded-lg border border-emerald-600 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
-                >
-                  Open Versioned Approval Workflow →
-                </button>
-              </div>
-            }
-          />
-          {clashes.length > 0 && (
-            <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
-              {clashes.join(' ')}
+        <ExamShiftAndDraftBatchPanel examId={exam?.id} onToast={setToast} />
+        <SectionHeader
+          title="Timetable & Shift Management"
+          description="Generate draft slots using active institutional shifts or manage official timetables through Admin-reviewed versioning in Timetable Management."
+          actions={
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={handleGenerateDraftSchedule} className="rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
+                Generate Draft Schedule (Timetable + Shifts + Seating)
+              </button>
+              <button type="button" onClick={() => setTab('exam-planning')} className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
+                Submit for Admin Approval & Publish (Exam Planning)
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('timetable_versions')}
+                className="rounded-lg border border-emerald-600 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+              >
+                Open Versioned Approval Workflow →
+              </button>
             </div>
-          )}
-          {exam && (draftShortfalls[exam.id] ?? []).length > 0 && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
-              <p className="font-semibold">Capacity shortfall(s) — these slots were generated without seating:</p>
-              <p>
-                {(draftShortfalls[exam.id] ?? [])
-                  .map((f) => `${state.subjects.find((s) => s.id === f.subjectId)?.code ?? f.subjectId} (+${f.shortfall} over capacity)`)
-                  .join(' · ')}
-                . Add examination rooms or switch the seating policy in Room & Seating, then regenerate the draft.
+          }
+        />
+        {clashes.length > 0 && (
+          <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
+            {clashes.join(' ')}
+          </div>
+        )}
+        {exam && (draftShortfalls[exam.id] ?? []).length > 0 && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+            <p className="font-semibold">Capacity shortfall(s) — these slots were generated without seating:</p>
+            <p>
+              {(draftShortfalls[exam.id] ?? [])
+                .map((f) => `${state.subjects.find((s) => s.id === f.subjectId)?.code ?? f.subjectId} (+${f.shortfall} over capacity)`)
+                .join(' · ')}
+              . Add examination rooms or switch the seating policy in Room & Seating, then regenerate the draft.
+            </p>
+          </div>
+        )}
+        <Card title="Examination Schedule Slots" topAccent="blue">
+          <TableWrap>
+            <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+              <tr>
+                <th className="px-4 py-2.5">Subject</th>
+                <th className="px-4 py-2.5">Exam Date</th>
+                <th className="px-4 py-2.5">Shift</th>
+                <th className="px-4 py-2.5">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-xs">
+              {examSlots.map((slot) => {
+                const sub = state.subjects.find((s) => s.id === slot.subjectId);
+                return (
+                  <tr key={slot.id}>
+                    <td className="px-4 py-2.5 font-medium">{sub?.code} — {sub?.name}</td>
+                    <td className="px-4 py-2.5">
+                      <input
+                        type="date"
+                        value={slot.date}
+                        onChange={async (e) => {
+                          if (!exam) return;
+                          try {
+                            await updateExamTimetableSlotApi(exam.id, slot.id, { date: e.target.value });
+                            await loadExamPortalData();
+                          } catch (err) {
+                            setToast(err instanceof Error ? err.message : 'Failed to update slot date.');
+                          }
+                        }}
+                        className="rounded border border-slate-300 px-2 py-1 text-xs"
+                      />
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <Select
+                        value={slot.shift}
+                        onChange={async (e) => {
+                          if (!exam) return;
+                          try {
+                            await updateExamTimetableSlotApi(exam.id, slot.id, { shift: e.target.value });
+                            await loadExamPortalData();
+                          } catch (err) {
+                            setToast(err instanceof Error ? err.message : 'Failed to update slot shift.');
+                          }
+                        }}
+                        className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                      >
+                        {(() => {
+                          const dynamicOptions =
+                            examShifts.filter((s) => s.isActive).length > 0
+                              ? examShifts.filter((s) => s.isActive).map((s) => `${s.label} (${s.startTime} - ${s.endTime})`)
+                              : ['Morning (09:30 - 12:30)', 'Afternoon (14:00 - 17:00)'];
+                          const allOpts = dynamicOptions.includes(slot.shift)
+                            ? dynamicOptions
+                            : [slot.shift, ...dynamicOptions];
+                          return allOpts.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ));
+                        })()}
+                      </Select>
+                    </td>
+                    <td className="px-4 py-2.5"><Badge tone={slot.approved ? 'green' : 'amber'}>{slot.approved ? 'Approved' : 'Draft'}</Badge></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </TableWrap>
+        </Card>
+      </KeepAliveTab>
+
+      {/* ELECTIVE CHANGES (EXAM DEPT ADMIN) */}
+      <KeepAliveTab active={tab === 'elective_changes'}>
+        <SectionHeader
+          title="Elective Subject Change Requests (Examination Dept Admin)"
+          description="Review student elective changes alongside current subject attendance, exam registration status, and full transition trail."
+        />
+        <ExamAdminElectiveQueuePanel onToast={setToast} />
+      </KeepAliveTab>
+
+      {/* ROOM & SEATING */}
+      <KeepAliveTab active={tab === 'seating'}>
+        <ControllerStagesPanel examId={exam?.id} stage="seating" onToast={setToast} onUpdated={() => loadExamPortalData()} />
+        <SectionHeader
+          title="Room & Seating Allocation (Rows × Columns Grid)"
+          description="Admin maintains rooms; Examination allocates eligible candidates per session or full exam batch with visual grid and manual adjustments."
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              <Select
+                value={seatingSlotScope}
+                onChange={(e) => setSeatingSlotScope(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700"
+              >
+                <option value="ALL">Scope: All Exam Slots (Batch)</option>
+                {examSlots.map((slot) => {
+                  const sub = state.subjects.find((s) => s.id === slot.subjectId);
+                  return <option key={slot.id} value={slot.id}>Slot: {sub?.code} ({slot.date})</option>;
+                })}
+              </Select>
+              <Select
+                value={seatingPolicy}
+                onChange={(e) => setSeatingPolicy(e.target.value as SeatingPolicy)}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700"
+              >
+                <option value="CONSECUTIVE">Sequential Roll Order</option>
+                <option value="RANDOM">Random Distribution</option>
+                <option value="ALTERNATE">Alternate Bench (1-Gap)</option>
+                <option value="INTERLEAVED">Mixed / Interleaved Branch</option>
+              </Select>
+              <button type="button" onClick={handleGenerateSeating} className="rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
+                Run Seating Engine
+              </button>
+              <button type="button" onClick={handleApproveSeating} className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
+                Approve & Publish Seating
+              </button>
+            </div>
+          }
+        />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {state.examRooms.map((r) => (
+            <Card key={r.id} title={`Room ${r.roomNumber}`} topAccent="cyan" subtitle={`${r.building} · ${r.floor ?? 'Floor 1'}`} action={<Badge tone={r.status === 'Available' ? 'green' : 'red'}>{r.status}</Badge>}>
+              <p className="text-xs text-slate-600">
+                Grid: <strong>{r.rowsCount ?? 5}×{r.columnsCount ?? 6}</strong> ({r.capacity} seats) · Accessible: {r.accessible ? 'Yes' : 'No'}
+                {(r.unavailableSeats ?? []).length > 0 ? ` · Blocked: ${(r.unavailableSeats ?? []).length}` : ''}
               </p>
-            </div>
-          )}
-          <Card title="Examination Schedule Slots" topAccent="blue">
+            </Card>
+          ))}
+        </div>
+
+        {examSeating.length > 0 && examSlots.length > 0 && (
+          <Card title="Visual Room Seating Chart (Rows × Columns)" topAccent="blue">
+            {(() => {
+              const activeSlot = examSlots.find((s) => s.id === gridViewSlotId) ?? examSlots[0];
+              const activeRoom = state.examRooms.find((r) => r.id === gridViewRoomId) ?? state.examRooms[0];
+              if (!activeSlot || !activeRoom) return null;
+              const cols = activeRoom.columnsCount ?? 6;
+              const rows = activeRoom.rowsCount ?? 5;
+              const unavailableSet = new Set((activeRoom.unavailableSeats ?? []).map((s) => s.toUpperCase()));
+              const roomAllocs = examSeating.filter((a) => a.slotId === activeSlot.id && a.roomId === activeRoom.id);
+              const bySeat = new Map(roomAllocs.map((a) => [a.seatNumber, a]));
+              return (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap gap-2 text-xs">
+                    <Select value={activeSlot.id} onChange={(e) => setGridViewSlotId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold">
+                      {examSlots.map((slot) => {
+                        const sub = state.subjects.find((s) => s.id === slot.subjectId);
+                        return <option key={slot.id} value={slot.id}>{sub?.code} — {slot.date}</option>;
+                      })}
+                    </Select>
+                    <Select value={activeRoom.id} onChange={(e) => setGridViewRoomId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold">
+                      {state.examRooms.map((r) => <option key={r.id} value={r.id}>{r.roomNumber} ({r.building})</option>)}
+                    </Select>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <div className="grid gap-1.5 min-w-[480px]" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+                      {Array.from({ length: rows * cols }).map((_, i) => {
+                        const seatNum = i + 1;
+                        const grid = computeRoomGridSeat(seatNum, cols);
+                        const fullCode = `${activeRoom.roomNumber}-${grid.seatCode}`;
+                        const isBlocked =
+                          unavailableSet.has(fullCode.toUpperCase()) ||
+                          unavailableSet.has(grid.seatCode.toUpperCase());
+                        const alloc = bySeat.get(fullCode);
+                        const st = alloc ? state.students.find((x) => x.id === alloc.studentId) : undefined;
+                        return (
+                          <div
+                            key={fullCode}
+                            className={`rounded border p-1.5 text-center text-[11px] ${isBlocked
+                                ? 'border-rose-200 bg-rose-50 text-rose-500'
+                                : alloc
+                                  ? 'border-blue-300 bg-blue-50 text-slate-900 font-semibold'
+                                  : 'border-slate-200 bg-slate-50 text-slate-400'
+                              }`}
+                          >
+                            <div className="font-mono text-[10px]">{grid.seatCode}</div>
+                            <div className="truncate">{isBlocked ? 'Blocked' : st ? st.rollNumber : 'Empty'}</div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+          </Card>
+        )}
+
+        <Card title={`Seating Allocations (${examSeating.length})`} topAccent="amber">
+          {examSeating.length === 0 ? (
+            <EmptyState title="No seats allocated yet" description="Choose scope & allocation method above and click 'Run Seating Engine' to assign rooms and unique grid seats." />
+          ) : (
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
+                  <th className="px-4 py-2.5">Student</th>
                   <th className="px-4 py-2.5">Subject</th>
-                  <th className="px-4 py-2.5">Exam Date</th>
-                  <th className="px-4 py-2.5">Shift</th>
+                  <th className="px-4 py-2.5">Room</th>
+                  <th className="px-4 py-2.5">Seat Grid</th>
+                  <th className="px-4 py-2.5">Plan / Policy</th>
                   <th className="px-4 py-2.5">Status</th>
+                  <th className="px-4 py-2.5 text-right">Manual Room / Seat Reassign</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {examSlots.map((slot) => {
-                  const sub = state.subjects.find((s) => s.id === slot.subjectId);
+                {examSeating.map((a) => {
+                  const st = state.students.find((s) => s.id === a.studentId);
+                  const slot = state.timetableSlots.find((t) => t.id === a.slotId);
+                  const sub = slot ? state.subjects.find((s) => s.id === slot.subjectId) : undefined;
+                  const room = state.examRooms.find((r) => r.id === a.roomId);
+                  const roomCols = room?.columnsCount ?? 6;
+                  const roomRows = room?.rowsCount ?? 5;
+                  const roomUnavailable = new Set((room?.unavailableSeats ?? []).map((s) => s.toUpperCase()));
+                  const occupiedSeatsInRoom = new Set(
+                    examSeating
+                      .filter((x) => x.slotId === a.slotId && x.roomId === a.roomId && x.id !== a.id)
+                      .map((x) => x.seatNumber),
+                  );
+                  const seatOptions = room
+                    ? Array.from({ length: Math.max(room.capacity, roomRows * roomCols) })
+                      .map((_, idx) => `${room.roomNumber}-${computeRoomGridSeat(idx + 1, roomCols).seatCode}`)
+                      .filter(
+                        (code) =>
+                          code === a.seatNumber ||
+                          (!occupiedSeatsInRoom.has(code) &&
+                            !roomUnavailable.has(code.toUpperCase()) &&
+                            !roomUnavailable.has(code.split('-').slice(1).join('-').toUpperCase())),
+                      )
+                    : [a.seatNumber];
                   return (
-                    <tr key={slot.id}>
-                      <td className="px-4 py-2.5 font-medium">{sub?.code} — {sub?.name}</td>
-                      <td className="px-4 py-2.5">
-                        <input
-                          type="date"
-                          value={slot.date}
-                          onChange={async (e) => {
-                            if (!exam) return;
-                            try {
-                              await updateExamTimetableSlotApi(exam.id, slot.id, { date: e.target.value });
-                              await loadExamPortalData();
-                            } catch (err) {
-                              setToast(err instanceof Error ? err.message : 'Failed to update slot date.');
-                            }
-                          }}
-                          className="rounded border border-slate-300 px-2 py-1 text-xs"
-                        />
+                    <tr key={a.id}>
+                      <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
+                      <td className="px-4 py-2.5">{sub?.code}</td>
+                      <td className="px-4 py-2.5">{room?.roomNumber} ({room?.building})</td>
+                      <td className="px-4 py-2.5 font-mono font-semibold">{a.seatNumber}</td>
+                      <td className="px-4 py-2.5 text-slate-600">v{a.planVersion ?? 1} · {a.policy ?? 'CONSECUTIVE'}</td>
+                      <td className="px-4 py-2.5"><Badge tone={a.approved ? 'green' : 'amber'}>{a.approved ? 'Approved' : 'Draft'}</Badge></td>
+                      <td className="px-4 py-2.5 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <Select
+                            value={a.roomId}
+                            onChange={(e) => void handleManualReassignSeat(a.id, e.target.value)}
+                            className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px]"
+                          >
+                            {state.examRooms.filter((rm) => rm.status === 'Available').map((rm) => (
+                              <option key={rm.id} value={rm.id}>Room {rm.roomNumber}</option>
+                            ))}
+                          </Select>
+                          <Select
+                            value={a.seatNumber}
+                            onChange={(e) => void handleManualReassignSeat(a.id, a.roomId, e.target.value)}
+                            className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-mono"
+                          >
+                            {seatOptions.map((code) => (
+                              <option key={code} value={code}>{code}</option>
+                            ))}
+                          </Select>
+                        </div>
                       </td>
-                      <td className="px-4 py-2.5">
-                        <Select
-                          value={slot.shift}
-                          onChange={async (e) => {
-                            if (!exam) return;
-                            try {
-                              await updateExamTimetableSlotApi(exam.id, slot.id, { shift: e.target.value });
-                              await loadExamPortalData();
-                            } catch (err) {
-                              setToast(err instanceof Error ? err.message : 'Failed to update slot shift.');
-                            }
-                          }}
-                          className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                        >
-                          {(() => {
-                            const dynamicOptions =
-                              examShifts.filter((s) => s.isActive).length > 0
-                                ? examShifts.filter((s) => s.isActive).map((s) => `${s.label} (${s.startTime} - ${s.endTime})`)
-                                : ['Morning (09:30 - 12:30)', 'Afternoon (14:00 - 17:00)'];
-                            const allOpts = dynamicOptions.includes(slot.shift)
-                              ? dynamicOptions
-                              : [slot.shift, ...dynamicOptions];
-                            return allOpts.map((opt) => (
-                              <option key={opt} value={opt}>
-                                {opt}
-                              </option>
-                            ));
-                          })()}
-                        </Select>
-                      </td>
-                      <td className="px-4 py-2.5"><Badge tone={slot.approved ? 'green' : 'amber'}>{slot.approved ? 'Approved' : 'Draft'}</Badge></td>
                     </tr>
                   );
                 })}
               </tbody>
             </TableWrap>
-          </Card>
-      </KeepAliveTab>
-
-      {/* ELECTIVE CHANGES (EXAM DEPT ADMIN) */}
-      <KeepAliveTab active={tab === 'elective_changes'}>
-          <SectionHeader
-            title="Elective Subject Change Requests (Examination Dept Admin)"
-            description="Review student elective changes alongside current subject attendance, exam registration status, and full transition trail."
-          />
-          <ExamAdminElectiveQueuePanel onToast={setToast} />
-      </KeepAliveTab>
-
-      {/* ROOM & SEATING */}
-      <KeepAliveTab active={tab === 'seating'}>
-          <ControllerStagesPanel examId={exam?.id} stage="seating" onToast={setToast} onUpdated={() => loadExamPortalData()} />
-          <SectionHeader
-            title="Room & Seating Allocation (Rows × Columns Grid)"
-            description="Admin maintains rooms; Examination allocates eligible candidates per session or full exam batch with visual grid and manual adjustments."
-            actions={
-              <div className="flex flex-wrap items-center gap-2">
-                <Select
-                  value={seatingSlotScope}
-                  onChange={(e) => setSeatingSlotScope(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700"
-                >
-                  <option value="ALL">Scope: All Exam Slots (Batch)</option>
-                  {examSlots.map((slot) => {
-                    const sub = state.subjects.find((s) => s.id === slot.subjectId);
-                    return <option key={slot.id} value={slot.id}>Slot: {sub?.code} ({slot.date})</option>;
-                  })}
-                </Select>
-                <Select
-                  value={seatingPolicy}
-                  onChange={(e) => setSeatingPolicy(e.target.value as SeatingPolicy)}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700"
-                >
-                  <option value="CONSECUTIVE">Sequential Roll Order</option>
-                  <option value="RANDOM">Random Distribution</option>
-                  <option value="ALTERNATE">Alternate Bench (1-Gap)</option>
-                  <option value="INTERLEAVED">Mixed / Interleaved Branch</option>
-                </Select>
-                <button type="button" onClick={handleGenerateSeating} className="rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
-                  Run Seating Engine
-                </button>
-                <button type="button" onClick={handleApproveSeating} className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
-                  Approve & Publish Seating
-                </button>
-              </div>
-            }
-          />
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            {state.examRooms.map((r) => (
-              <Card key={r.id} title={`Room ${r.roomNumber}`} topAccent="cyan" subtitle={`${r.building} · ${r.floor ?? 'Floor 1'}`} action={<Badge tone={r.status === 'Available' ? 'green' : 'red'}>{r.status}</Badge>}>
-                <p className="text-xs text-slate-600">
-                  Grid: <strong>{r.rowsCount ?? 5}×{r.columnsCount ?? 6}</strong> ({r.capacity} seats) · Accessible: {r.accessible ? 'Yes' : 'No'}
-                  {(r.unavailableSeats ?? []).length > 0 ? ` · Blocked: ${(r.unavailableSeats ?? []).length}` : ''}
-                </p>
-              </Card>
-            ))}
-          </div>
-
-          {examSeating.length > 0 && examSlots.length > 0 && (
-            <Card title="Visual Room Seating Chart (Rows × Columns)" topAccent="blue">
-              {(() => {
-                const activeSlot = examSlots.find((s) => s.id === gridViewSlotId) ?? examSlots[0];
-                const activeRoom = state.examRooms.find((r) => r.id === gridViewRoomId) ?? state.examRooms[0];
-                if (!activeSlot || !activeRoom) return null;
-                const cols = activeRoom.columnsCount ?? 6;
-                const rows = activeRoom.rowsCount ?? 5;
-                const unavailableSet = new Set((activeRoom.unavailableSeats ?? []).map((s) => s.toUpperCase()));
-                const roomAllocs = examSeating.filter((a) => a.slotId === activeSlot.id && a.roomId === activeRoom.id);
-                const bySeat = new Map(roomAllocs.map((a) => [a.seatNumber, a]));
-                return (
-                  <div className="space-y-3">
-                    <div className="flex flex-wrap gap-2 text-xs">
-                      <Select value={activeSlot.id} onChange={(e) => setGridViewSlotId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold">
-                        {examSlots.map((slot) => {
-                          const sub = state.subjects.find((s) => s.id === slot.subjectId);
-                          return <option key={slot.id} value={slot.id}>{sub?.code} — {slot.date}</option>;
-                        })}
-                      </Select>
-                      <Select value={activeRoom.id} onChange={(e) => setGridViewRoomId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold">
-                        {state.examRooms.map((r) => <option key={r.id} value={r.id}>{r.roomNumber} ({r.building})</option>)}
-                      </Select>
-                    </div>
-                    <div className="overflow-x-auto">
-                      <div className="grid gap-1.5 min-w-[480px]" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
-                        {Array.from({ length: rows * cols }).map((_, i) => {
-                          const seatNum = i + 1;
-                          const grid = computeRoomGridSeat(seatNum, cols);
-                          const fullCode = `${activeRoom.roomNumber}-${grid.seatCode}`;
-                          const isBlocked =
-                            unavailableSet.has(fullCode.toUpperCase()) ||
-                            unavailableSet.has(grid.seatCode.toUpperCase());
-                          const alloc = bySeat.get(fullCode);
-                          const st = alloc ? state.students.find((x) => x.id === alloc.studentId) : undefined;
-                          return (
-                            <div
-                              key={fullCode}
-                              className={`rounded border p-1.5 text-center text-[11px] ${
-                                isBlocked
-                                  ? 'border-rose-200 bg-rose-50 text-rose-500'
-                                  : alloc
-                                  ? 'border-blue-300 bg-blue-50 text-slate-900 font-semibold'
-                                  : 'border-slate-200 bg-slate-50 text-slate-400'
-                              }`}
-                            >
-                              <div className="font-mono text-[10px]">{grid.seatCode}</div>
-                              <div className="truncate">{isBlocked ? 'Blocked' : st ? st.rollNumber : 'Empty'}</div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
-            </Card>
           )}
-
-          <Card title={`Seating Allocations (${examSeating.length})`} topAccent="amber">
-            {examSeating.length === 0 ? (
-              <EmptyState title="No seats allocated yet" description="Choose scope & allocation method above and click 'Run Seating Engine' to assign rooms and unique grid seats." />
-            ) : (
-              <TableWrap>
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                  <tr>
-                    <th className="px-4 py-2.5">Student</th>
-                    <th className="px-4 py-2.5">Subject</th>
-                    <th className="px-4 py-2.5">Room</th>
-                    <th className="px-4 py-2.5">Seat Grid</th>
-                    <th className="px-4 py-2.5">Plan / Policy</th>
-                    <th className="px-4 py-2.5">Status</th>
-                    <th className="px-4 py-2.5 text-right">Manual Room / Seat Reassign</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {examSeating.map((a) => {
-                    const st = state.students.find((s) => s.id === a.studentId);
-                    const slot = state.timetableSlots.find((t) => t.id === a.slotId);
-                    const sub = slot ? state.subjects.find((s) => s.id === slot.subjectId) : undefined;
-                    const room = state.examRooms.find((r) => r.id === a.roomId);
-                    const roomCols = room?.columnsCount ?? 6;
-                    const roomRows = room?.rowsCount ?? 5;
-                    const roomUnavailable = new Set((room?.unavailableSeats ?? []).map((s) => s.toUpperCase()));
-                    const occupiedSeatsInRoom = new Set(
-                      examSeating
-                        .filter((x) => x.slotId === a.slotId && x.roomId === a.roomId && x.id !== a.id)
-                        .map((x) => x.seatNumber),
-                    );
-                    const seatOptions = room
-                      ? Array.from({ length: Math.max(room.capacity, roomRows * roomCols) })
-                          .map((_, idx) => `${room.roomNumber}-${computeRoomGridSeat(idx + 1, roomCols).seatCode}`)
-                          .filter(
-                            (code) =>
-                              code === a.seatNumber ||
-                              (!occupiedSeatsInRoom.has(code) &&
-                                !roomUnavailable.has(code.toUpperCase()) &&
-                                !roomUnavailable.has(code.split('-').slice(1).join('-').toUpperCase())),
-                          )
-                      : [a.seatNumber];
-                    return (
-                      <tr key={a.id}>
-                        <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
-                        <td className="px-4 py-2.5">{sub?.code}</td>
-                        <td className="px-4 py-2.5">{room?.roomNumber} ({room?.building})</td>
-                        <td className="px-4 py-2.5 font-mono font-semibold">{a.seatNumber}</td>
-                        <td className="px-4 py-2.5 text-slate-600">v{a.planVersion ?? 1} · {a.policy ?? 'CONSECUTIVE'}</td>
-                        <td className="px-4 py-2.5"><Badge tone={a.approved ? 'green' : 'amber'}>{a.approved ? 'Approved' : 'Draft'}</Badge></td>
-                        <td className="px-4 py-2.5 text-right">
-                          <div className="inline-flex items-center gap-1.5">
-                            <Select
-                              value={a.roomId}
-                              onChange={(e) => void handleManualReassignSeat(a.id, e.target.value)}
-                              className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px]"
-                            >
-                              {state.examRooms.filter((rm) => rm.status === 'Available').map((rm) => (
-                                <option key={rm.id} value={rm.id}>Room {rm.roomNumber}</option>
-                              ))}
-                            </Select>
-                            <Select
-                              value={a.seatNumber}
-                              onChange={(e) => void handleManualReassignSeat(a.id, a.roomId, e.target.value)}
-                              className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-mono"
-                            >
-                              {seatOptions.map((code) => (
-                                <option key={code} value={code}>{code}</option>
-                              ))}
-                            </Select>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </TableWrap>
-            )}
-          </Card>
+        </Card>
       </KeepAliveTab>
 
       {/* EXAM-DAY OPERATIONS */}
@@ -2809,8 +3167,8 @@ export default function ExaminationDashboardPage() {
                     roomAlloc.length > 0
                       ? roomAlloc.map((a) => ({ studentId: a.studentId, seat: a.seatNumber }))
                       : examRegs
-                          .filter((r) => slotObj && r.subjectIds.includes(slotObj.subjectId))
-                          .map((r) => ({ studentId: r.studentId, seat: 'Unassigned Seat' }));
+                        .filter((r) => slotObj && r.subjectIds.includes(slotObj.subjectId))
+                        .map((r) => ({ studentId: r.studentId, seat: 'Unassigned Seat' }));
                   return rows.length === 0 ? (
                     <EmptyState title="No candidates in this room/slot" description="Run Seating Engine or select a slot with registered candidates." />
                   ) : (
@@ -3032,103 +3390,103 @@ export default function ExaminationDashboardPage() {
 
       {/* RESULTS & APPROVAL */}
       <KeepAliveTab active={tab === 'results'}>
-          <SectionHeader
-            title="Results Review, Approval & Official Publication"
-            description="Examination Controller verifies completeness and submits results; Admin holds final approval and publication authority."
-          />
-          <ControllerStagesPanel examId={exam?.id} stage="results" onToast={setToast} onUpdated={() => loadExamPortalData()} />
-          <Card
-            title="Controller Verification Controls (Separation of Duties)"
-            topAccent="amber"
-            subtitle="Draft → Submitted → Reviewed (Controller) → Verify & Submit → Approved & Published (College Admin)"
-          >
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <Badge tone="slate">Draft: {examMarks.filter((m) => m.status === 'Draft').length}</Badge>
-                <Badge tone="blue">Submitted: {examMarks.filter((m) => m.status === 'Submitted').length}</Badge>
-                <Badge tone="amber">Reviewed: {examMarks.filter((m) => m.status === 'Reviewed').length}</Badge>
-                <Badge tone="cyan">Approved: {examMarks.filter((m) => m.status === 'Approved').length}</Badge>
-                <Badge tone="green">Published: {examMarks.filter((m) => m.status === 'Published').length}</Badge>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={() => handleMarksWorkflow('Submitted')} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                  Submit Draft Marks
-                </button>
-                <button type="button" onClick={() => handleMarksWorkflow('Reviewed')} className="rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
-                  Mark Reviewed & Verified
-                </button>
-              </div>
-              <p className="text-[11px] text-slate-500">
-                Per institutional separation of duties (Tech Spec §13): (1) Click <strong>Mark Reviewed &amp; Verified</strong> then <strong>Verify Completeness &amp; Submit to Admin</strong> above, and (2) Sign in to the <strong>Admin</strong> portal (<strong>Exam Oversight</strong>) to click <strong>Admin Approve Results</strong> followed by <strong>Official Publish Results &amp; SGPA Memos</strong>.
-              </p>
+        <SectionHeader
+          title="Results Review, Approval & Official Publication"
+          description="Examination Controller verifies completeness and submits results; Admin holds final approval and publication authority."
+        />
+        <ControllerStagesPanel examId={exam?.id} stage="results" onToast={setToast} onUpdated={() => loadExamPortalData()} />
+        <Card
+          title="Controller Verification Controls (Separation of Duties)"
+          topAccent="amber"
+          subtitle="Draft → Submitted → Reviewed (Controller) → Verify & Submit → Approved & Published (College Admin)"
+        >
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <Badge tone="slate">Draft: {examMarks.filter((m) => m.status === 'Draft').length}</Badge>
+              <Badge tone="blue">Submitted: {examMarks.filter((m) => m.status === 'Submitted').length}</Badge>
+              <Badge tone="amber">Reviewed: {examMarks.filter((m) => m.status === 'Reviewed').length}</Badge>
+              <Badge tone="cyan">Approved: {examMarks.filter((m) => m.status === 'Approved').length}</Badge>
+              <Badge tone="green">Published: {examMarks.filter((m) => m.status === 'Published').length}</Badge>
             </div>
-          </Card>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => handleMarksWorkflow('Submitted')} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                Submit Draft Marks
+              </button>
+              <button type="button" onClick={() => handleMarksWorkflow('Reviewed')} className="rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
+                Mark Reviewed & Verified
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-500">
+              Per institutional separation of duties (Tech Spec §13): (1) Click <strong>Mark Reviewed &amp; Verified</strong> then <strong>Verify Completeness &amp; Submit to Admin</strong> above, and (2) Sign in to the <strong>Admin</strong> portal (<strong>Exam Oversight</strong>) to click <strong>Admin Approve Results</strong> followed by <strong>Official Publish Results &amp; SGPA Memos</strong>.
+            </p>
+          </div>
+        </Card>
 
-          <Card title="Student Result Summary (with SGPA & Credits)" topAccent="green">
-            {examMarks.length === 0 ? (
-              <EmptyState title="No marks records for this exam" description="Enter or import marks in Marks Management first." />
-            ) : (
-              <TableWrap>
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                  <tr>
-                    <th className="px-4 py-2.5">Student</th>
-                    <th className="px-4 py-2.5 text-right">Subjects</th>
-                    <th className="px-4 py-2.5 text-right">Total Marks</th>
-                    <th className="px-4 py-2.5 text-right">Credits</th>
-                    <th className="px-4 py-2.5 text-right">SGPA</th>
-                    <th className="px-4 py-2.5 text-center">Outcome</th>
-                    <th className="px-4 py-2.5">Status</th>
-                    <th className="px-4 py-2.5 text-right">Marks Memo</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {Array.from(new Set(examMarks.map((m) => m.studentId))).map((sid) => {
-                    const st = state.students.find((s) => s.id === sid);
-                    const rows = examMarks.filter((m) => m.studentId === sid);
-                    const total = rows.reduce((a, b) => a + b.marksObtained, 0);
-                    const max = rows.reduce((a, b) => a + b.maxMarks, 0);
-                    const status = rows[0]?.status ?? 'Draft';
-                    const sgpaSummary = computeWeightedSgpa(
-                      rows.map((m) => {
-                        const sub = state.subjects.find((s) => s.id === m.subjectId);
-                        const rc = m.resultCase ?? 'Present';
-                        return {
-                          credits: sub?.credits ?? 3,
-                          grade: m.grade,
-                          gradePoints: computeGradePoint(m.grade),
-                          passed: rc === 'Exempted' || (rc === 'Present' && m.grade !== 'F'),
-                        };
-                      }),
-                    );
-                    return (
-                      <tr key={sid}>
-                        <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
-                        <td className="px-4 py-2.5 text-right">{rows.length}</td>
-                        <td className="px-4 py-2.5 text-right font-semibold">{total} / {max}</td>
-                        <td className="px-4 py-2.5 text-right">{sgpaSummary.earnedCredits} / {sgpaSummary.totalCredits}</td>
-                        <td className="px-4 py-2.5 text-right font-bold text-[#0052CC]">{sgpaSummary.sgpa.toFixed(2)}</td>
-                        <td className="px-4 py-2.5 text-center">
-                          <Badge tone={sgpaSummary.overallPass ? 'green' : 'red'}>
-                            {sgpaSummary.overallPass ? 'PASS' : `BACKLOG (${sgpaSummary.backlogCount})`}
-                          </Badge>
-                        </td>
-                        <td className="px-4 py-2.5"><Badge>{status}</Badge></td>
-                        <td className="px-4 py-2.5 text-right">
-                          {status === 'Published' && st ? (
-                            <button type="button" onClick={() => setMemoPreviewStudent(st)} className="text-[#0061F2] font-semibold hover:underline">
-                              View Memo
-                            </button>
-                          ) : (
-                            <span className="text-slate-400">Hidden until published</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </TableWrap>
-            )}
-          </Card>
+        <Card title="Student Result Summary (with SGPA & Credits)" topAccent="green">
+          {examMarks.length === 0 ? (
+            <EmptyState title="No marks records for this exam" description="Enter or import marks in Marks Management first." />
+          ) : (
+            <TableWrap>
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Student</th>
+                  <th className="px-4 py-2.5 text-right">Subjects</th>
+                  <th className="px-4 py-2.5 text-right">Total Marks</th>
+                  <th className="px-4 py-2.5 text-right">Credits</th>
+                  <th className="px-4 py-2.5 text-right">SGPA</th>
+                  <th className="px-4 py-2.5 text-center">Outcome</th>
+                  <th className="px-4 py-2.5">Status</th>
+                  <th className="px-4 py-2.5 text-right">Marks Memo</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {Array.from(new Set(examMarks.map((m) => m.studentId))).map((sid) => {
+                  const st = state.students.find((s) => s.id === sid);
+                  const rows = examMarks.filter((m) => m.studentId === sid);
+                  const total = rows.reduce((a, b) => a + b.marksObtained, 0);
+                  const max = rows.reduce((a, b) => a + b.maxMarks, 0);
+                  const status = rows[0]?.status ?? 'Draft';
+                  const sgpaSummary = computeWeightedSgpa(
+                    rows.map((m) => {
+                      const sub = state.subjects.find((s) => s.id === m.subjectId);
+                      const rc = m.resultCase ?? 'Present';
+                      return {
+                        credits: sub?.credits ?? 3,
+                        grade: m.grade,
+                        gradePoints: computeGradePoint(m.grade),
+                        passed: rc === 'Exempted' || (rc === 'Present' && m.grade !== 'F'),
+                      };
+                    }),
+                  );
+                  return (
+                    <tr key={sid}>
+                      <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
+                      <td className="px-4 py-2.5 text-right">{rows.length}</td>
+                      <td className="px-4 py-2.5 text-right font-semibold">{total} / {max}</td>
+                      <td className="px-4 py-2.5 text-right">{sgpaSummary.earnedCredits} / {sgpaSummary.totalCredits}</td>
+                      <td className="px-4 py-2.5 text-right font-bold text-[#0052CC]">{sgpaSummary.sgpa.toFixed(2)}</td>
+                      <td className="px-4 py-2.5 text-center">
+                        <Badge tone={sgpaSummary.overallPass ? 'green' : 'red'}>
+                          {sgpaSummary.overallPass ? 'PASS' : `BACKLOG (${sgpaSummary.backlogCount})`}
+                        </Badge>
+                      </td>
+                      <td className="px-4 py-2.5"><Badge>{status}</Badge></td>
+                      <td className="px-4 py-2.5 text-right">
+                        {status === 'Published' && st ? (
+                          <button type="button" onClick={() => setMemoPreviewStudent(st)} className="text-[#0061F2] font-semibold hover:underline">
+                            View Memo
+                          </button>
+                        ) : (
+                          <span className="text-slate-400">Hidden until published</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </TableWrap>
+          )}
+        </Card>
       </KeepAliveTab>
 
       {/* REVALUATION & RECOUNT */}
@@ -3310,11 +3668,11 @@ export default function ExaminationDashboardPage() {
 
       {/* PASSED-OUT ARCHIVES */}
       <KeepAliveTab active={tab === 'archives'}>
-          <SectionHeader
-            title="Passed-Out Student Archives"
-            description="Verify graduated student transcripts, historical marks memos, certificates, and supplementary exam eligibility."
-          />
-          <PassedOutArchiveSearchPanel onToast={setToast} />
+        <SectionHeader
+          title="Passed-Out Student Archives"
+          description="Verify graduated student transcripts, historical marks memos, certificates, and supplementary exam eligibility."
+        />
+        <PassedOutArchiveSearchPanel onToast={setToast} />
       </KeepAliveTab>
 
       {/* REPORTS */}
@@ -3417,10 +3775,28 @@ export default function ExaminationDashboardPage() {
                   className="space-y-3 text-xs"
                 >
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <Select aria-label="IA Subject" value={iaSubId} onChange={(e) => setIaSubId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <Select
+                      aria-label="IA Subject"
+                      value={iaSubId}
+                      onChange={(e) => {
+                        const nextSub = e.target.value;
+                        setIaSubId(nextSub);
+                        void refreshIaSlices(nextSub, iaSemId);
+                      }}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                    >
                       {state.subjects.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
                     </Select>
-                    <Select aria-label="IA Semester" value={iaSemId} onChange={(e) => setIaSemId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <Select
+                      aria-label="IA Semester"
+                      value={iaSemId}
+                      onChange={(e) => {
+                        const nextSem = e.target.value;
+                        setIaSemId(nextSem);
+                        void refreshIaSlices(iaSubId, nextSem);
+                      }}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                    >
                       {state.semesters.map((sm) => <option key={sm.id} value={sm.id}>{sm.label}</option>)}
                     </Select>
                   </div>
@@ -3537,20 +3913,12 @@ export default function ExaminationDashboardPage() {
       })()}
 
       {/* EVALUATOR & INVIGILATION BRIDGE */}
-<<<<<<< Updated upstream
-      <KeepAliveTab active={tab === 'facultyops'}>
+      <KeepAliveTab active={tab === 'facultyops'} className="space-y-4">
+        <ExaminerWorkspacePanel onToast={setToast} />
         <ExamFacultyBridge onToast={setToast} />
       </KeepAliveTab>
-=======
-      {tab === 'facultyops' && (
-        <div className="space-y-4">
-          <ExaminerWorkspacePanel onToast={setToast} />
-          <ExamFacultyBridge onToast={setToast} />
-        </div>
-      )}
->>>>>>> Stashed changes
 
-      {/* PREVIEW MODALS */}
+  {/* PREVIEW MODALS */ }
       <Modal open={!!ticketPreview} onClose={() => setTicketPreview(null)} title="Hall Ticket Preview" maxWidth="max-w-2xl">
         {ticketPreview && exam && <HallTicketView state={state} student={ticketPreview.student} exam={exam} ticket={ticketPreview.ticket} />}
       </Modal>
@@ -3686,6 +4054,6 @@ export default function ExaminationDashboardPage() {
           );
         })()}
       </Modal>
-    </DashboardShell>
+    </DashboardShell >
   );
 }

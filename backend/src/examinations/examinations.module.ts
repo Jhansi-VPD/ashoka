@@ -39,6 +39,7 @@ import { IsArray, IsBoolean, IsEnum, IsInt, IsOptional, IsString, Max, Min } fro
 import type { Response } from 'express';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
+import { getOrLoadSharedCache } from '../common/ttl-cache';
 import {
   allocateNonAdjacentSeating,
   computeEffectiveSeatingCapacity,
@@ -435,6 +436,7 @@ export class ExaminationsController {
     const skip = (pageNum - 1) * takeNum;
     return this.prisma.examination.findMany({
       where,
+      relationLoadStrategy: 'join',
       include: {
         subjects: { include: { subject: true } },
         semester: true,
@@ -1071,7 +1073,9 @@ export class ExaminationsController {
   @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('examination-shifts')
   listShifts() {
-    return this.prisma.examinationShiftConfiguration.findMany({ orderBy: { shiftCode: 'asc' } });
+    return getOrLoadSharedCache('exams:shifts', 180_000, () =>
+      this.prisma.examinationShiftConfiguration.findMany({ orderBy: { shiftCode: 'asc' } }),
+    );
   }
 
   @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
@@ -3064,6 +3068,7 @@ export class ExaminationsController {
   @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('examinations/settings')
   async getExamSettings() {
+    return getOrLoadSharedCache('exams:settings', 180_000, async () => {
     const [
       minAttendancePct,
       examFeePaise,
@@ -3103,6 +3108,7 @@ export class ExaminationsController {
       notificationChannels,
       gradeBands,
     };
+    });
   }
 
   @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.SUPER_ADMIN)

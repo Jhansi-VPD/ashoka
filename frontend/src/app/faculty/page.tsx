@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   BarChart3,
@@ -20,22 +20,7 @@ import {
   User,
   Users,
 } from 'lucide-react';
-import { AcademicAnalytics } from '@/components/faculty/AcademicAnalytics';
-import { AssessmentManagement } from '@/components/faculty/AssessmentManagement';
-import { BulkSeatingArrangement } from '@/components/faculty/BulkSeatingArrangement';
-import { ExaminationEvaluation } from '@/components/faculty/ExaminationEvaluation';
-import { FacultySettings } from '@/components/faculty/FacultySettings';
-import { InvigilationDuties } from '@/components/faculty/InvigilationDuties';
-import { FacultyRemuneration } from '@/components/faculty/FacultyRemuneration';
-import { ExaminerWorkspacePanel } from '@/components/faculty/ExaminerWorkspacePanel';
-import { MarksEntryGradebook } from '@/components/faculty/MarksEntryGradebook';
-import { ReportsDownloads } from '@/components/faculty/ReportsDownloads';
-import { RevaluationRequests } from '@/components/faculty/RevaluationRequests';
-import { RoomSeatingDetails } from '@/components/faculty/RoomSeatingDetails';
-import { StudentQueries } from '@/components/faculty/StudentQueries';
-import { SubjectSyllabusTab } from '@/components/faculty/SubjectSyllabusTab';
-import { PublishedScheduleAndCalendarPanel } from '@/components/calendar/PublishedScheduleAndCalendarPanel';
-import { FacultyExternalMarksPanel } from '@/components/exam/FacultyExternalMarksPanel';
+import dynamic from 'next/dynamic';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
 import {
   ActionTile,
@@ -48,6 +33,7 @@ import {
   SectionHeader,
   StatCard,
   SubTabs,
+  TabPanelFallback,
   TableWrap,
   Toast,
   WelcomeBanner,
@@ -63,6 +49,7 @@ import {
   createAttendanceSessionApi,
   createDocumentRequestApi,
   createTimetableChangeRequestApi,
+  dedupePortalLoad,
   editAttendanceRecordBeforeLockApi,
   evaluateAssignmentApi,
   evaluateInternshipApi,
@@ -102,6 +89,71 @@ import {
   parseAttendanceSpreadsheetFile,
 } from '@/lib/cmsUtils';
 import type { AttendanceRecordStatus } from '@/types/cms';
+
+const AcademicAnalytics = dynamic(
+  () => import('@/components/faculty/AcademicAnalytics').then((m) => m.AcademicAnalytics),
+  { loading: () => <TabPanelFallback /> },
+);
+const AssessmentManagement = dynamic(
+  () => import('@/components/faculty/AssessmentManagement').then((m) => m.AssessmentManagement),
+  { loading: () => <TabPanelFallback /> },
+);
+const BulkSeatingArrangement = dynamic(
+  () => import('@/components/faculty/BulkSeatingArrangement').then((m) => m.BulkSeatingArrangement),
+  { loading: () => <TabPanelFallback /> },
+);
+const ExaminationEvaluation = dynamic(
+  () => import('@/components/faculty/ExaminationEvaluation').then((m) => m.ExaminationEvaluation),
+  { loading: () => <TabPanelFallback /> },
+);
+const FacultySettings = dynamic(
+  () => import('@/components/faculty/FacultySettings').then((m) => m.FacultySettings),
+  { loading: () => <TabPanelFallback /> },
+);
+const InvigilationDuties = dynamic(
+  () => import('@/components/faculty/InvigilationDuties').then((m) => m.InvigilationDuties),
+  { loading: () => <TabPanelFallback /> },
+);
+const FacultyRemuneration = dynamic(
+  () => import('@/components/faculty/FacultyRemuneration').then((m) => m.FacultyRemuneration),
+  { loading: () => <TabPanelFallback /> },
+);
+const MarksEntryGradebook = dynamic(
+  () => import('@/components/faculty/MarksEntryGradebook').then((m) => m.MarksEntryGradebook),
+  { loading: () => <TabPanelFallback /> },
+);
+const ReportsDownloads = dynamic(
+  () => import('@/components/faculty/ReportsDownloads').then((m) => m.ReportsDownloads),
+  { loading: () => <TabPanelFallback /> },
+);
+const RevaluationRequests = dynamic(
+  () => import('@/components/faculty/RevaluationRequests').then((m) => m.RevaluationRequests),
+  { loading: () => <TabPanelFallback /> },
+);
+const RoomSeatingDetails = dynamic(
+  () => import('@/components/faculty/RoomSeatingDetails').then((m) => m.RoomSeatingDetails),
+  { loading: () => <TabPanelFallback /> },
+);
+const StudentQueries = dynamic(
+  () => import('@/components/faculty/StudentQueries').then((m) => m.StudentQueries),
+  { loading: () => <TabPanelFallback /> },
+);
+const SubjectSyllabusTab = dynamic(
+  () => import('@/components/faculty/SubjectSyllabusTab').then((m) => m.SubjectSyllabusTab),
+  { loading: () => <TabPanelFallback /> },
+);
+const PublishedScheduleAndCalendarPanel = dynamic(
+  () => import('@/components/calendar/PublishedScheduleAndCalendarPanel').then((m) => m.PublishedScheduleAndCalendarPanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const FacultyExternalMarksPanel = dynamic(
+  () => import('@/components/exam/FacultyExternalMarksPanel').then((m) => m.FacultyExternalMarksPanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const ExaminerWorkspacePanel = dynamic(
+  () => import('@/components/faculty/ExaminerWorkspacePanel').then((m) => m.ExaminerWorkspacePanel),
+  { loading: () => <TabPanelFallback /> },
+);
 
 const PERIODS = [
   'Period 1 (09:00 - 10:00)',
@@ -346,25 +398,25 @@ export default function FacultyDashboardPage() {
   const [extReason, setExtReason] = useState('');
   const [gradeInputs, setGradeInputs] = useState<Record<string, { marks: string; feedback: string }>>({});
 
-  const loadFacultyWorkspace = useCallback(async () => {
-    if (!currentUser?.email || currentUser.role !== 'faculty' || !getStoredApiToken()) {
+  const lastFacultyLoadedUserIdRef = useRef<string | null>(null);
+  const lastFacultySecondaryUserIdRef = useRef<string | null>(null);
+  const currentUserId = currentUser?.id ?? null;
+  const currentUserEmail = currentUser?.email ?? null;
+  const currentUserRole = currentUser?.role ?? null;
+
+  const loadFacultyCore = useCallback(async () => {
+    if (!currentUserEmail || currentUserRole !== 'faculty' || !getStoredApiToken()) {
       setProfileLoading(false);
       return;
     }
+    return dedupePortalLoad(`faculty-core:${currentUserId ?? currentUserEmail}`, async () => {
     try {
       const [
         profile,
         allocs,
         sessions,
         corrections,
-        rule,
-        timetable,
-        ttReqs,
-        facAssignments,
-        dReqs,
         dSubs,
-        projects,
-        internships,
         notifs,
         summary,
       ] = await Promise.all([
@@ -372,16 +424,9 @@ export default function FacultyDashboardPage() {
         getMyFacultyAllocationsApi().catch(() => [] as FacultyAllocationApi[]),
         listAttendanceSessionsApi().catch(() => [] as AttendanceSessionApi[]),
         listAttendanceCorrectionsApi().catch(() => [] as AttendanceCorrectionApi[]),
-        getAttendanceRuleApi().catch(() => null),
-        getMyFacultyTimetableApi().catch(() => [] as TimetableEntryApi[]),
-        listTimetableChangeRequestsApi().catch(() => [] as TimetableChangeReqApi[]),
-        listFacultyAssignmentsApi().catch(() => [] as FacultyAssignmentApi[]),
-        listDocumentRequestsApi().catch(() => [] as DocRequestApi[]),
         listDocumentSubmissionsApi().catch(() => [] as DocSubmissionApi[]),
-        listMajorProjectsAdminApi().catch(() => [] as Sem8ProjectApi[]),
-        listInternshipsAdminApi().catch(() => [] as Sem8InternshipApi[]),
         fetchBackendNotificationsApi().catch(() => [] as BackendNotifApi[]),
-        apiRequest<OverviewSummary>('/faculty/overview-summary', { emailHint: currentUser.email }).catch(() => null),
+        apiRequest<OverviewSummary>('/faculty/overview-summary', { emailHint: currentUserEmail }).catch(() => null),
       ]);
 
       setFaculty(profile);
@@ -389,14 +434,7 @@ export default function FacultyDashboardPage() {
       setMyAllocations(allocs);
       setAttendanceSessions(sessions);
       setAttendanceCorrections(corrections);
-      if (rule?.correctionWindowHours) setEditWindowHours(rule.correctionWindowHours);
-      setTimetableEntries(Array.isArray(timetable) ? timetable : []);
-      setTimetableChangeReqs(ttReqs);
-      setAssignments(facAssignments);
-      setDocRequests(dReqs);
       setDocSubmissions(dSubs);
-      setSem8Projects(projects);
-      setSem8Internships(internships);
       setBackendNotifs(notifs);
       if (summary) setOverviewSummary(summary);
 
@@ -407,11 +445,50 @@ export default function FacultyDashboardPage() {
         setAsgnBatchId((p) => p || allocs[0].batchId);
         setDocSubjectId((p) => p || allocs[0].subjectId);
       }
-      if (facAssignments[0]) {
-        setActiveAsgnId((p) => (p && facAssignments.some((a) => a.id === p) ? p : facAssignments[0].id));
-      }
       if (sessions.find((s) => toUiSessionStatus(s.status) === 'Submitted')) {
         setCorrSessionId((p) => p || sessions.find((s) => toUiSessionStatus(s.status) === 'Submitted')!.id);
+      }
+    } catch {
+      setFaculty(null);
+    } finally {
+      setProfileLoading(false);
+    }
+    });
+  }, [currentUserId, currentUserEmail, currentUserRole]);
+
+  const loadFacultySecondary = useCallback(async () => {
+    if (!currentUserEmail || currentUserRole !== 'faculty' || !getStoredApiToken()) return;
+    return dedupePortalLoad(`faculty-secondary:${currentUserId ?? currentUserEmail}`, async () => {
+    try {
+      const [
+        allocs,
+        rule,
+        timetable,
+        ttReqs,
+        facAssignments,
+        dReqs,
+        projects,
+        internships,
+      ] = await Promise.all([
+        getMyFacultyAllocationsApi().catch(() => [] as FacultyAllocationApi[]),
+        getAttendanceRuleApi().catch(() => null),
+        getMyFacultyTimetableApi().catch(() => [] as TimetableEntryApi[]),
+        listTimetableChangeRequestsApi().catch(() => [] as TimetableChangeReqApi[]),
+        listFacultyAssignmentsApi().catch(() => [] as FacultyAssignmentApi[]),
+        listDocumentRequestsApi().catch(() => [] as DocRequestApi[]),
+        listMajorProjectsAdminApi().catch(() => [] as Sem8ProjectApi[]),
+        listInternshipsAdminApi().catch(() => [] as Sem8InternshipApi[]),
+      ]);
+
+      if (rule?.correctionWindowHours) setEditWindowHours(rule.correctionWindowHours);
+      setTimetableEntries(Array.isArray(timetable) ? timetable : []);
+      setTimetableChangeReqs(ttReqs);
+      setAssignments(facAssignments);
+      setDocRequests(dReqs);
+      setSem8Projects(projects);
+      setSem8Internships(internships);
+      if (facAssignments[0]) {
+        setActiveAsgnId((p) => (p && facAssignments.some((a) => a.id === p) ? p : facAssignments[0].id));
       }
 
       const rosterPairs = await Promise.all(
@@ -426,13 +503,16 @@ export default function FacultyDashboardPage() {
       );
       setStudentsByAllocKey(Object.fromEntries(rosterPairs));
     } catch {
-      setFaculty(null);
-    } finally {
-      setProfileLoading(false);
+      // Non-fatal secondary hydration
     }
-  }, [currentUser]);
+    });
+  }, [currentUserId, currentUserEmail, currentUserRole]);
 
-  const loadOverviewSummary = loadFacultyWorkspace;
+  const loadFacultyWorkspace = useCallback(async () => {
+    await Promise.all([loadFacultyCore(), loadFacultySecondary()]);
+  }, [loadFacultyCore, loadFacultySecondary]);
+
+  const loadOverviewSummary = loadFacultyCore;
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -448,17 +528,40 @@ export default function FacultyDashboardPage() {
   }, []);
 
   useEffect(() => {
-    if (!currentUser || currentUser.role !== 'faculty') return;
+    if (!currentUserId || currentUserRole !== 'faculty') return;
+    if (lastFacultyLoadedUserIdRef.current !== currentUserId) {
+      const id = window.setTimeout(() => {
+        if (lastFacultyLoadedUserIdRef.current === currentUserId) return;
+        lastFacultyLoadedUserIdRef.current = currentUserId;
+        void loadFacultyCore();
+      }, 0);
+      return () => window.clearTimeout(id);
+    }
+  }, [currentUserId, currentUserRole, loadFacultyCore]);
+
+  useEffect(() => {
+    if (!currentUserId || currentUserRole !== 'faculty' || tab === 'overview') return;
+    if (lastFacultySecondaryUserIdRef.current === currentUserId) return;
     const id = window.setTimeout(() => {
-      void loadFacultyWorkspace();
+      if (lastFacultySecondaryUserIdRef.current === currentUserId) return;
+      lastFacultySecondaryUserIdRef.current = currentUserId;
+      void loadFacultySecondary();
     }, 0);
-    const onAuthReady = () => void loadFacultyWorkspace();
+    return () => window.clearTimeout(id);
+  }, [currentUserId, currentUserRole, tab, loadFacultySecondary]);
+
+  useEffect(() => {
+    const onAuthReady = () => {
+      if (currentUserId && currentUserRole === 'faculty' && lastFacultyLoadedUserIdRef.current !== currentUserId) {
+        lastFacultyLoadedUserIdRef.current = currentUserId;
+        void loadFacultyCore();
+      }
+    };
     window.addEventListener('ashoka-auth-ready', onAuthReady);
     return () => {
-      window.clearTimeout(id);
       window.removeEventListener('ashoka-auth-ready', onAuthReady);
     };
-  }, [currentUser, loadFacultyWorkspace]);
+  }, [currentUserId, currentUserRole, loadFacultyCore]);
 
   const effectiveAsgnSubjectId = asgnSubjectId || myAllocations[0]?.subjectId || '';
   useEffect(() => {
@@ -2584,12 +2687,10 @@ export default function FacultyDashboardPage() {
               { id: 'external', label: 'External Examiner Marks' },
             ]}
           />
-<<<<<<< Updated upstream
+          <KeepAliveTab active={marksSub === 'workspace'}>
+            <ExaminerWorkspacePanel onToast={setToast} onNavigate={setTab} />
+          </KeepAliveTab>
           <KeepAliveTab active={marksSub === 'entry'}>
-=======
-          {marksSub === 'workspace' && <ExaminerWorkspacePanel onToast={setToast} onNavigate={setTab} />}
-          {marksSub === 'entry' && (
->>>>>>> Stashed changes
             <MarksEntryGradebook initialAssessmentId={marksTargetAssessmentId} onToast={setToast} />
           </KeepAliveTab>
           <KeepAliveTab active={marksSub === 'evaluation'}>

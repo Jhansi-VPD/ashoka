@@ -4,7 +4,9 @@ import { Prisma, UserRole } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { IsArray, IsBoolean, IsEmail, IsEnum, IsOptional, IsString, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
+import { invalidateJwtUserCache } from '../auth/jwt.strategy';
 import { AuditService } from '../common/audit.module';
+import { getOrLoadSharedCache } from '../common/ttl-cache';
 import { DEFAULT_INITIAL_PASSWORD } from '../common/domain.util';
 import { provisionFacultyInTx } from '../faculty/faculty.module';
 import { PrismaService } from '../prisma/prisma.service';
@@ -273,6 +275,7 @@ export class AdminController {
       }
       return account;
     });
+    invalidateJwtUserCache(id);
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
@@ -288,7 +291,9 @@ export class AdminController {
   @Roles(UserRole.SUPER_ADMIN)
   @Get('settings')
   getSettings() {
-    return this.prisma.institutionSetting.findMany({ orderBy: { key: 'asc' } });
+    return getOrLoadSharedCache('admin:settings', 180_000, () =>
+      this.prisma.institutionSetting.findMany({ orderBy: { key: 'asc' } }),
+    );
   }
 
   @Roles(UserRole.SUPER_ADMIN)

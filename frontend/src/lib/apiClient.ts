@@ -87,6 +87,7 @@ export function getStoredJwt(): string | null {
 }
 
 export function setStoredApiToken(token: string | null) {
+  invalidateMasterRefsCache();
   if (typeof window === 'undefined') return;
   try {
     if (token) {
@@ -123,6 +124,7 @@ export function getStoredBackendUser(): BackendAuthUser | null {
 }
 
 export function clearStoredSession() {
+  invalidateMasterRefsCache();
   if (typeof window === 'undefined') return;
   try {
     setStoredApiToken(null);
@@ -159,6 +161,38 @@ export async function logoutBackend(): Promise<void> {
   }
 }
 
+const inFlightGets = new Map<string, Promise<unknown>>();
+const inFlightPortalLoads = new Map<string, Promise<unknown>>();
+const MASTER_REFS_TTL_MS = 60_000;
+let masterRefsCache: { token: string | null; value: MasterRefsPayload; expiresAt: number } | null = null;
+let inFlightMasterRefs: Promise<MasterRefsPayload> | null = null;
+
+/** Deduplicates concurrent async workspace loaders sharing the same key. */
+export function dedupePortalLoad<T>(key: string, loader: () => Promise<T>): Promise<T> {
+  const existing = inFlightPortalLoads.get(key) as Promise<T> | undefined;
+  if (existing) return existing;
+  const pending = loader().finally(() => {
+    inFlightPortalLoads.delete(key);
+  });
+  inFlightPortalLoads.set(key, pending);
+  return pending;
+}
+
+/** Clears cached master reference lists so subsequent reads fetch fresh metadata. */
+export function invalidateMasterRefsCache(): void {
+  masterRefsCache = null;
+  inFlightMasterRefs = null;
+}
+
+function clonePayload<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value;
+  try {
+    return structuredClone(value);
+  } catch {
+    return value;
+  }
+}
+
 export async function apiRequest<T>(
   path: string,
   options: RequestInit & { token?: string | null; emailHint?: string; _retried?: boolean } = {},
@@ -168,72 +202,98 @@ export async function apiRequest<T>(
     await ensureBackendSession(emailHint);
   }
   const token = explicitToken !== undefined ? explicitToken : getStoredJwt();
-  const headers = new Headers(fetchOpts.headers);
-  if (!headers.has('Content-Type') && !(fetchOpts.body instanceof FormData)) {
-    headers.set('Content-Type', 'application/json');
-  }
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
-  }
+  const method = (fetchOpts.method || 'GET').toUpperCase();
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const res = await fetch(`${API_BASE_URL}${normalizedPath}`, {
-    ...fetchOpts,
-    headers,
-    credentials: 'include',
-  });
-  if (
-    res.status === 401 &&
-    !_retried &&
-    options.token !== null &&
-    path !== '/auth/login' &&
-    path !== '/auth/refresh'
-  ) {
-    try {
-      if (!inFlightRefresh) {
-        inFlightRefresh = authRefreshApi().finally(() => {
-          inFlightRefresh = null;
-        });
-      }
-      const refreshed = await inFlightRefresh;
-      setStoredApiToken(refreshed.accessToken);
-      return apiRequest<T>(path, { ...options, token: refreshed.accessToken, _retried: true });
-    } catch {
-      setStoredApiToken(null);
+  const canDedupeGet = method === 'GET' && fetchOpts.body === undefined && !_retried && !fetchOpts.signal;
+  const dedupeKey = canDedupeGet ? `${token ?? 'anon'}:${normalizedPath}` : '';
+
+  if (canDedupeGet) {
+    const existing = inFlightGets.get(dedupeKey);
+    if (existing) {
+      return clonePayload((await existing) as T);
     }
   }
-  const text = await res.text();
-  let body: unknown = null;
-  try {
-    body = text ? JSON.parse(text) : null;
-  } catch {
-    body = text;
+
+  const execute = async (): Promise<T> => {
+    const headers = new Headers(fetchOpts.headers);
+    if (!headers.has('Content-Type') && !(fetchOpts.body instanceof FormData)) {
+      headers.set('Content-Type', 'application/json');
+    }
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+    const res = await fetch(`${API_BASE_URL}${normalizedPath}`, {
+      ...fetchOpts,
+      headers,
+      credentials: 'include',
+    });
+    if (
+      res.status === 401 &&
+      !_retried &&
+      options.token !== null &&
+      path !== '/auth/login' &&
+      path !== '/auth/refresh'
+    ) {
+      try {
+        if (!inFlightRefresh) {
+          inFlightRefresh = authRefreshApi().finally(() => {
+            inFlightRefresh = null;
+          });
+        }
+        const refreshed = await inFlightRefresh;
+        setStoredApiToken(refreshed.accessToken);
+        return apiRequest<T>(path, { ...options, token: refreshed.accessToken, _retried: true });
+      } catch {
+        setStoredApiToken(null);
+      }
+    }
+    const text = await res.text();
+    let body: unknown = null;
+    try {
+      body = text ? JSON.parse(text) : null;
+    } catch {
+      body = text;
+    }
+    if (!res.ok) {
+      const errObj = body as {
+        message?: string | string[] | { message?: string };
+        error?: string | { code?: string; message?: string; details?: string[] | unknown };
+      } | null;
+      const nestedErrMsg =
+        typeof errObj?.error === 'object' && errObj.error !== null
+          ? Array.isArray(errObj.error.details) && errObj.error.details.length > 0
+            ? `${errObj.error.message || 'Validation failed'}: ${errObj.error.details.join('; ')}`
+            : errObj.error.message
+          : undefined;
+      const rawMsg =
+        nestedErrMsg ||
+        (typeof errObj?.message === 'object' && !Array.isArray(errObj.message)
+          ? errObj.message?.message
+          : Array.isArray(errObj?.message)
+            ? errObj.message.join('; ')
+            : errObj?.message) ||
+        (typeof errObj?.error === 'string' ? errObj.error : undefined) ||
+        `HTTP ${res.status}`;
+      const err = new Error(String(rawMsg)) as Error & { status?: number; payload?: unknown };
+      err.status = res.status;
+      err.payload = body;
+      throw err;
+    }
+    if (method !== 'GET') {
+      invalidateMasterRefsCache();
+    }
+    return body as T;
+  };
+
+  if (!canDedupeGet) {
+    return execute();
   }
-  if (!res.ok) {
-    const errObj = body as {
-      message?: string | string[] | { message?: string };
-      error?: string | { code?: string; message?: string; details?: string[] | unknown };
-    } | null;
-    const nestedErrMsg =
-      typeof errObj?.error === 'object' && errObj.error !== null
-        ? Array.isArray(errObj.error.details) && errObj.error.details.length > 0
-          ? `${errObj.error.message || 'Validation failed'}: ${errObj.error.details.join('; ')}`
-          : errObj.error.message
-        : undefined;
-    const rawMsg =
-      nestedErrMsg ||
-      (typeof errObj?.message === 'object' && !Array.isArray(errObj.message)
-        ? errObj.message?.message
-        : Array.isArray(errObj?.message)
-          ? errObj.message.join('; ')
-          : errObj?.message) ||
-      (typeof errObj?.error === 'string' ? errObj.error : undefined) ||
-      `HTTP ${res.status}`;
-    const err = new Error(String(rawMsg)) as Error & { status?: number; payload?: unknown };
-    err.status = res.status;
-    err.payload = body;
-    throw err;
-  }
-  return body as T;
+
+  const pending = execute().finally(() => {
+    inFlightGets.delete(dedupeKey);
+  });
+  inFlightGets.set(dedupeKey, pending);
+  return clonePayload(await pending);
 }
 
 export async function downloadBackendFile(path: string, filename: string, emailHint?: string) {
@@ -308,16 +368,23 @@ export interface MasterRefsPayload {
 }
 
 export async function fetchMasterRefsApi(): Promise<MasterRefsPayload> {
-  const [academicYears, courses, branches, semesters, subjects, regulations, holidayTypes] = await Promise.all([
-    apiRequest<MasterRefsPayload['academicYears']>('/academic-years'),
-    apiRequest<MasterRefsPayload['courses']>('/courses'),
-    apiRequest<MasterRefsPayload['branches']>('/branches'),
-    apiRequest<MasterRefsPayload['semesters']>('/semesters'),
-    apiRequest<MasterRefsPayload['subjects']>('/subjects'),
-    apiRequest<MasterRefsPayload['regulations']>('/regulations').catch(() => []),
-    apiRequest<string[]>('/holiday-types').catch(() => ['National', 'State', 'Festival', 'Institutional']),
-  ]);
-  return { academicYears, courses, branches, semesters, subjects, regulations, holidayTypes };
+  const token = getStoredJwt();
+  if (masterRefsCache && masterRefsCache.token === token && masterRefsCache.expiresAt > Date.now()) {
+    return clonePayload(masterRefsCache.value);
+  }
+  if (inFlightMasterRefs) {
+    return clonePayload(await inFlightMasterRefs);
+  }
+
+  inFlightMasterRefs = (async () => {
+    const payload = await apiRequest<MasterRefsPayload>('/master-refs');
+    masterRefsCache = { token, value: payload, expiresAt: Date.now() + MASTER_REFS_TTL_MS };
+    return payload;
+  })().finally(() => {
+    inFlightMasterRefs = null;
+  });
+
+  return clonePayload(await inFlightMasterRefs);
 }
 
 export const addRegulationApi = (code: string) =>

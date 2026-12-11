@@ -20,12 +20,7 @@ import {
   Upload,
   User,
 } from 'lucide-react';
-import { PublishedScheduleAndCalendarPanel } from '@/components/calendar/PublishedScheduleAndCalendarPanel';
-import { CertificatePreviewCard } from '@/components/certificates/CertificatePreviewCard';
-import { StudentExamGateAndSeatingPanel, StudentSgpaMemosPanel } from '@/components/exam/StudentExamLifecyclePanel';
-import { StudentLabRecords } from '@/components/faculty/StudentLabRecords';
-import { StudentPhotocopyRequests } from '@/components/faculty/StudentPhotocopyRequests';
-import { StudentGraceMarks } from '@/components/faculty/StudentGraceMarks';
+import dynamic from 'next/dynamic';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
 import {
   ActionTile,
@@ -37,6 +32,7 @@ import {
   NotificationTimeline,
   SectionHeader,
   StatCard,
+  TabPanelFallback,
   TableWrap,
   Toast,
   WelcomeBanner,
@@ -49,6 +45,7 @@ import {
   CertificateApi,
   createCondonationRequestApi,
   createRazorpayOrderApi,
+  dedupePortalLoad,
   DocumentRequestApi,
   DocumentSubmissionApi,
   fetchBackendNotificationsApi,
@@ -115,6 +112,35 @@ import {
   validateAssignmentFile,
 } from '@/lib/cmsUtils';
 import { NotificationItem, RevaluationType } from '@/types/cms';
+
+const PublishedScheduleAndCalendarPanel = dynamic(
+  () => import('@/components/calendar/PublishedScheduleAndCalendarPanel').then((m) => m.PublishedScheduleAndCalendarPanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const CertificatePreviewCard = dynamic(
+  () => import('@/components/certificates/CertificatePreviewCard').then((m) => m.CertificatePreviewCard),
+  { loading: () => <TabPanelFallback /> },
+);
+const StudentExamGateAndSeatingPanel = dynamic(
+  () => import('@/components/exam/StudentExamLifecyclePanel').then((m) => m.StudentExamGateAndSeatingPanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const StudentSgpaMemosPanel = dynamic(
+  () => import('@/components/exam/StudentExamLifecyclePanel').then((m) => m.StudentSgpaMemosPanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const StudentLabRecords = dynamic(
+  () => import('@/components/faculty/StudentLabRecords').then((m) => m.StudentLabRecords),
+  { loading: () => <TabPanelFallback /> },
+);
+const StudentPhotocopyRequests = dynamic(
+  () => import('@/components/faculty/StudentPhotocopyRequests').then((m) => m.StudentPhotocopyRequests),
+  { loading: () => <TabPanelFallback /> },
+);
+const StudentGraceMarks = dynamic(
+  () => import('@/components/faculty/StudentGraceMarks').then((m) => m.StudentGraceMarks),
+  { loading: () => <TabPanelFallback /> },
+);
 
 declare global {
   interface Window {
@@ -245,11 +271,15 @@ export default function StudentDashboardPage() {
   const [certModal, setCertModal] = useState<CertificateApi | null>(null);
   const [ticketModal, setTicketModal] = useState<Awaited<ReturnType<typeof getMyHallTicketsApi>>[number] | null>(null);
 
-  const loadAllStudentData = useCallback(async () => {
+  const lastStudentTokenRef = useRef<string | null>(null);
+  const lastStudentSecondaryTokenRef = useRef<string | null>(null);
+
+  const loadStudentCore = useCallback(async () => {
     if (!apiToken) {
       setLoading(false);
       return;
     }
+    return dedupePortalLoad(`student-core:${apiToken}`, async () => {
     setLoading(true);
     setLoadError(null);
     try {
@@ -264,12 +294,50 @@ export default function StudentDashboardPage() {
 
       const settled = await Promise.allSettled([
         getMyAttendanceApi(),
+        getMyAssignmentsApi(),
+        listBackendExaminationsApi(),
+        getMyFeesApi(),
+        listDocumentRequestsApi(),
+        listDocumentSubmissionsApi(),
+        listMyCertificatesApi(),
+        fetchBackendNotificationsApi(),
+      ]);
+
+      const pick = <T,>(idx: number, fallback: T): T =>
+        settled[idx].status === 'fulfilled' ? (settled[idx] as PromiseFulfilledResult<T>).value : fallback;
+
+      setAttendance(pick(0, null));
+      setAssignments(pick(1, []));
+      setExams(pick(2, []));
+      const feeBundle = pick(3, { dues: [], transactions: [], receipts: [], orders: [] });
+      setDues(feeBundle.dues ?? []);
+      setTransactions(feeBundle.transactions ?? []);
+      setFeeOrders(feeBundle.orders ?? []);
+      setReceipts(feeBundle.receipts ?? []);
+      setDocRequests(pick(4, []));
+      setDocSubmissions(pick(5, []));
+      setCertificates(pick(6, []));
+      setBeNotifications(pick(7, []));
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Failed to load student records from backend.');
+    } finally {
+      setLoading(false);
+    }
+    });
+  }, [apiToken]);
+
+  const profileId = profile?.id ?? null;
+
+  const loadStudentSecondary = useCallback(async () => {
+    if (!apiToken) return;
+    return dedupePortalLoad(`student-secondary:${apiToken}`, async () => {
+    try {
+      const meId = profileId;
+      const settled = await Promise.allSettled([
         getMyClassTimetableApi(),
         getAvailableElectivesApi(),
         getMySem8StatusApi(),
-        getMyAssignmentsApi(),
         getMyInternalAssessmentApi(),
-        listBackendExaminationsApi(),
         getStudentExamScheduleApi(),
         getMyExamRegistrationsApi(),
         getMyEligibilityRecordsApi(),
@@ -277,63 +345,67 @@ export default function StudentDashboardPage() {
         getMyExamSlotsAndSeatingApi(),
         getMySupplementaryExamsApi(),
         listMyStudentRequestsApi(),
-        getMyFeesApi(),
         getMyReceiptsApi(),
         getMyResultsApi(),
         getMyMarksMemosApi(),
         listMyRevaluationsApi(),
-        listDocumentRequestsApi(),
-        listDocumentSubmissionsApi(),
-        listMyCertificatesApi(),
         listCircularsApi(),
-        fetchBackendNotificationsApi(),
-        getStudentArchiveApi(me.id),
+        meId ? getStudentArchiveApi(meId) : Promise.resolve(null),
       ]);
 
       const pick = <T,>(idx: number, fallback: T): T =>
         settled[idx].status === 'fulfilled' ? (settled[idx] as PromiseFulfilledResult<T>).value : fallback;
 
-      setAttendance(pick(0, null));
-      setTimetable(pick(1, null));
-      setElectives(pick(2, null));
-      setSem8(pick(3, null));
-      setAssignments(pick(4, []));
-      setIaData(pick(5, null));
-      setExams(pick(6, []));
-      setScheduleCards(pick(7, []));
-      setRegistrations(pick(8, []));
-      setEligibility(pick(9, []));
-      setHallTickets(pick(10, []));
-      setSeatingSlots(pick(11, []));
-      setSupplExams(pick(12, []));
-      setStudentRequests(pick(13, []));
-      const feeBundle = pick(14, { dues: [], transactions: [], receipts: [], orders: [] });
-      setDues(feeBundle.dues ?? []);
-      setTransactions(feeBundle.transactions ?? []);
-      setFeeOrders(feeBundle.orders ?? []);
-      setReceipts(pick(15, feeBundle.receipts ?? []));
-      setResults(pick(16, []));
-      setMemos(pick(17, []));
-      setRevaluations(pick(18, []));
-      setDocRequests(pick(19, []));
-      setDocSubmissions(pick(20, []));
-      setCertificates(pick(21, []));
-      setCirculars(pick(22, []));
-      setBeNotifications(pick(23, []));
-      setArchiveData(pick(24, null));
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Failed to load student records from backend.');
-    } finally {
-      setLoading(false);
+      setTimetable(pick(0, null));
+      setElectives(pick(1, null));
+      setSem8(pick(2, null));
+      setIaData(pick(3, null));
+      setScheduleCards(pick(4, []));
+      setRegistrations(pick(5, []));
+      setEligibility(pick(6, []));
+      setHallTickets(pick(7, []));
+      setSeatingSlots(pick(8, []));
+      setSupplExams(pick(9, []));
+      setStudentRequests(pick(10, []));
+      const receiptsVal = pick(11, null as ReceiptApi[] | null);
+      if (receiptsVal) setReceipts(receiptsVal);
+      setResults(pick(12, []));
+      setMemos(pick(13, []));
+      setRevaluations(pick(14, []));
+      setCirculars(pick(15, []));
+      setArchiveData(pick(16, null));
+    } catch {
+      // Non-fatal secondary hydration
     }
-  }, [apiToken]);
+    });
+  }, [apiToken, profileId]);
+
+  const loadAllStudentData = useCallback(async () => {
+    await Promise.all([loadStudentCore(), loadStudentSecondary()]);
+  }, [loadStudentCore, loadStudentSecondary]);
 
   useEffect(() => {
+    if (apiToken && lastStudentTokenRef.current === apiToken) return;
     const id = window.setTimeout(() => {
-      void loadAllStudentData();
+      if (apiToken) {
+        if (lastStudentTokenRef.current === apiToken) return;
+        lastStudentTokenRef.current = apiToken;
+      }
+      void loadStudentCore();
     }, 0);
     return () => window.clearTimeout(id);
-  }, [loadAllStudentData]);
+  }, [apiToken, loadStudentCore]);
+
+  useEffect(() => {
+    if (!apiToken || !profile?.id || tab === 'overview') return;
+    if (lastStudentSecondaryTokenRef.current === apiToken) return;
+    const id = window.setTimeout(() => {
+      if (lastStudentSecondaryTokenRef.current === apiToken) return;
+      lastStudentSecondaryTokenRef.current = apiToken;
+      void loadStudentSecondary();
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [apiToken, profile?.id, tab, loadStudentSecondary]);
 
   // Helper to sync profile editor fields cleanly if student clicks reset/reload
   const enrolledEnrolments = profile?.subjectEnrolments?.filter((e) => e.active) ?? [];

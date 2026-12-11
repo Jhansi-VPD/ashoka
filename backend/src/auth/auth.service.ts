@@ -9,6 +9,7 @@ import { JwtService } from '@nestjs/jwt';
 import { createHash, randomBytes } from 'crypto';
 import * as bcrypt from 'bcryptjs';
 import { REFRESH_TOKEN_MAX_AGE_MS } from './auth.constants';
+import { invalidateJwtUserCache } from './jwt.strategy';
 import { AuditService } from '../common/audit.module';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -61,6 +62,7 @@ export class AuthService {
 
     const user = await this.prisma.user.findUnique({
       where: { email: key },
+      relationLoadStrategy: 'join',
       include: {
         student: { select: { id: true, rollNumber: true } },
         faculty: { select: { id: true, facultyCode: true, isDepartmentHead: true, departmentId: true } },
@@ -83,23 +85,25 @@ export class AuthService {
       throw new UnauthorizedException('Invalid password');
     }
     this.loginAttempts.delete(key);
+    invalidateJwtUserCache(user.id);
 
     const accessToken = await this.jwtService.signAsync({
       sub: user.id,
       role: user.role,
     });
-    const refreshToken = await this.issueRefreshToken(user.id, meta);
-
-    await this.audit.log({
-      actorId: user.id,
-      actorName: user.name,
-      role: user.role,
-      action: 'LOGIN',
-      module: 'Auth',
-      entityId: user.id,
-      details: `Authenticated ${user.email}`,
-      ipAddress: meta?.ipAddress,
-    });
+    const [refreshToken] = await Promise.all([
+      this.issueRefreshToken(user.id, meta),
+      this.audit.log({
+        actorId: user.id,
+        actorName: user.name,
+        role: user.role,
+        action: 'LOGIN',
+        module: 'Auth',
+        entityId: user.id,
+        details: `Authenticated ${user.email}`,
+        ipAddress: meta?.ipAddress,
+      }),
+    ]);
 
     return {
       accessToken,
@@ -140,6 +144,7 @@ export class AuthService {
       where: { id: stored.id },
       data: { revokedAt: new Date() },
     });
+    invalidateJwtUserCache(stored.user.id);
     const nextRefreshToken = await this.issueRefreshToken(stored.user.id);
     const accessToken = await this.jwtService.signAsync({
       sub: stored.user.id,
@@ -192,6 +197,7 @@ export class AuthService {
       where: { id: userId },
       data: { passwordHash, mustResetPassword: false },
     });
+    invalidateJwtUserCache(userId);
     // Password changed: invalidate every active refresh session on all devices.
     await this.prisma.refreshToken.updateMany({
       where: { userId, revokedAt: null },

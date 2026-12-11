@@ -421,6 +421,7 @@ export class StudentsController {
     if (!user.studentId) throw new NotFoundException('Student profile not linked');
     const student = await this.prisma.student.findUnique({
       where: { id: user.studentId },
+      relationLoadStrategy: 'join',
       include: {
         course: true,
         branch: true,
@@ -581,6 +582,7 @@ export class StudentsController {
         where,
         skip,
         take,
+        relationLoadStrategy: 'join',
         include: { course: true, branch: true, semester: true, batch: true },
         orderBy: { rollNumber: 'asc' },
       }),

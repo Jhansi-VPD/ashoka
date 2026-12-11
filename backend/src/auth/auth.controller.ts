@@ -5,6 +5,7 @@ import type { Request, Response } from 'express';
 import { ACCESS_TOKEN_MAX_AGE_MS, REFRESH_TOKEN_MAX_AGE_MS } from './auth.constants';
 import { AuthService } from './auth.service';
 import { AuthUser, CurrentUser, Public } from './decorators';
+import { invalidateJwtUserCache } from './jwt.strategy';
 
 class LoginDto {
   @IsEmail()
@@ -60,7 +61,8 @@ export class AuthController {
 
   @ApiBearerAuth()
   @Post('logout')
-  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+  async logout(@CurrentUser() user: AuthUser, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    invalidateJwtUserCache(user?.id);
     await this.authService.revokeRefreshToken(req?.cookies?.refresh_token);
     res.clearCookie('access_token');
     res.clearCookie('refresh_token');
