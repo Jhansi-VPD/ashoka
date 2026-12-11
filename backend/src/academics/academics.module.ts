@@ -17,6 +17,7 @@ import { StudentStatus, UserRole } from '@prisma/client';
 import { IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
+import { getOrLoadSharedCache } from '../common/ttl-cache';
 import {
   findBlockingLinksMessage,
   validateAcademicCodeAndName,
@@ -151,7 +152,9 @@ export class AcademicsController {
 
   @Get('departments')
   listDepartments() {
-    return this.prisma.department.findMany({ orderBy: { code: 'asc' } });
+    return getOrLoadSharedCache('academics:departments', 180_000, () =>
+      this.prisma.department.findMany({ orderBy: { code: 'asc' } }),
+    );
   }
 
   @Roles(UserRole.SUPER_ADMIN)
@@ -359,7 +362,11 @@ export class AcademicsController {
 
   @Get('courses')
   listCourses() {
-    return this.prisma.course.findMany({ include: { department: true }, orderBy: { code: 'asc' } });
+    return this.prisma.course.findMany({
+      relationLoadStrategy: 'join',
+      include: { department: true },
+      orderBy: { code: 'asc' },
+    });
   }
 
   @Roles(UserRole.SUPER_ADMIN)
@@ -488,7 +495,11 @@ export class AcademicsController {
 
   @Get('branches')
   listBranches() {
-    return this.prisma.branch.findMany({ include: { course: true, department: true }, orderBy: { code: 'asc' } });
+    return this.prisma.branch.findMany({
+      relationLoadStrategy: 'join',
+      include: { course: true, department: true },
+      orderBy: { code: 'asc' },
+    });
   }
 
   @Roles(UserRole.SUPER_ADMIN)
@@ -759,10 +770,13 @@ export class AcademicsController {
 
   @Get('batches')
   listBatches() {
-    return this.prisma.batch.findMany({
-      include: { branch: true, semester: true, academicYear: true },
-      orderBy: { name: 'asc' },
-    });
+    return getOrLoadSharedCache('academics:batches', 180_000, () =>
+      this.prisma.batch.findMany({
+        relationLoadStrategy: 'join',
+        include: { branch: true, semester: true, academicYear: true },
+        orderBy: { name: 'asc' },
+      }),
+    );
   }
 
   @Roles(UserRole.SUPER_ADMIN)
@@ -1256,6 +1270,22 @@ export class AcademicsController {
       ? (setting.value as unknown[]).map((v) => String(v).trim()).filter(Boolean)
       : [];
     return Array.from(new Set([...defaults, ...configured]));
+  }
+
+  @Get('master-refs')
+  async getMasterRefs() {
+    return getOrLoadSharedCache('academics:master-refs', 180_000, async () => {
+      const [academicYears, courses, branches, semesters, subjects, regulations, holidayTypes] = await Promise.all([
+        this.listYears(),
+        this.listCourses(),
+        this.listBranches(),
+        this.listSemesters(),
+        this.listSubjects(),
+        this.listRegulations(),
+        this.listHolidayTypes(),
+      ]);
+      return { academicYears, courses, branches, semesters, subjects, regulations, holidayTypes };
+    });
   }
 }
 

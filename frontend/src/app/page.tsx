@@ -56,14 +56,6 @@ export default function LoginPage() {
     }
   };
 
-  if (!hydrated) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-sm text-slate-500">
-        Loading portal...
-      </div>
-    );
-  }
-
   return (
     <div className="min-h-screen flex flex-col justify-center bg-[#F3F6FB] px-4 py-10">
       <div className="mx-auto w-full max-w-md">
@@ -72,7 +64,7 @@ export default function LoginPage() {
             <GraduationCap className="h-6 w-6 text-blue-300" />
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-[#14233C]">
-            {state.settings.institutionName}
+            {hydrated ? state.settings.institutionName : 'Ashoka Institute of Engineering'}
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             College Management System · Role-Based Sign In

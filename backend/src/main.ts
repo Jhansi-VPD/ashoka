@@ -3,11 +3,13 @@ import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { type NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import * as compression from 'compression';
 import * as cookieParser from 'cookie-parser';
-import type { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { AppModule } from './app.module';
+import { invalidateSharedCache } from './common/ttl-cache';
 
 function resolvePublicDir(): string | undefined {
   return [
@@ -23,10 +25,28 @@ function resolvePublicDir(): string | undefined {
 async function bootstrap() {
   // rawBody is required for Razorpay webhook HMAC verification over the exact bytes sent by the gateway
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
+  app.use(compression({ threshold: 1024 }));
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+      const url = req.originalUrl || req.url || '';
+      const skipSharedInvalidation =
+        url.includes('/auth/') ||
+        url.includes('/notifications/') ||
+        url.includes('/portal/state');
+      if (!skipSharedInvalidation) {
+        res.on('finish', () => {
+          if (res.statusCode < 400) {
+            invalidateSharedCache();
+          }
+        });
+      }
+    }
+    next();
+  });
   app.useBodyParser('json', { limit: '10mb' });
   const publicDir = resolvePublicDir();
   if (publicDir) {
-    app.useStaticAssets(publicDir);
+    app.useStaticAssets(publicDir, { maxAge: '1d' });
     const expressApp = app.getHttpAdapter().getInstance();
     expressApp.get('/api/v1', (_req: Request, res: Response) => {
       res.sendFile(join(publicDir, 'index.html'));

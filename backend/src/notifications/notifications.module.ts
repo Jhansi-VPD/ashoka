@@ -4,6 +4,7 @@ import { NotificationType, Prisma, UserRole } from '@prisma/client';
 import { IsArray, IsEnum, IsOptional, IsString, IsUUID } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { getNotificationChannels } from '../common/settings.util';
+import { getOrLoadSharedCache } from '../common/ttl-cache';
 import { PrismaService } from '../prisma/prisma.service';
 
 class CreateCircularDto {
@@ -326,14 +327,32 @@ export class NotificationsController {
   async myNotifications(@CurrentUser() user: AuthUser) {
     // Scope targeting narrows STUDENT recipients by course/branch/semester/batch.
     // Staff roles keep visibility so exam-cell/admin can manage scoped circulars.
-    let scopeWhere: Prisma.NotificationWhereInput = {};
-    const stuProfile =
+    const [stuProfile, facProfile, branches] = await Promise.all([
       user.role === UserRole.STUDENT && user.studentId
-        ? await this.prisma.student.findUnique({
+        ? this.prisma.student.findUnique({
             where: { id: user.studentId },
             select: { courseId: true, branchId: true, semesterId: true, batchId: true },
           })
-        : null;
+        : Promise.resolve(null),
+      user.role === UserRole.FACULTY && user.facultyId
+        ? this.prisma.faculty.findUnique({
+            where: { id: user.facultyId },
+            relationLoadStrategy: 'join',
+            select: {
+              id: true,
+              departmentId: true,
+              allocations: { where: { status: 'Active' }, select: { semesterId: true, branchId: true } },
+            },
+          })
+        : Promise.resolve(null),
+      user.role === UserRole.FACULTY || user.role === UserRole.STUDENT
+        ? getOrLoadSharedCache('notifications:branches', 180_000, () =>
+            this.prisma.branch.findMany({ select: { id: true, courseId: true, departmentId: true } }),
+          )
+        : Promise.resolve([]),
+    ]);
+
+    let scopeWhere: Prisma.NotificationWhereInput = {};
     if (stuProfile) {
       scopeWhere = {
         AND: [
@@ -344,21 +363,7 @@ export class NotificationsController {
         ],
       };
     }
-    const facProfile =
-      user.role === UserRole.FACULTY && user.facultyId
-        ? await this.prisma.faculty.findUnique({
-            where: { id: user.facultyId },
-            select: {
-              id: true,
-              departmentId: true,
-              allocations: { where: { status: 'Active' }, select: { semesterId: true, branchId: true } },
-            },
-          })
-        : null;
-    const branches =
-      facProfile || stuProfile
-        ? await this.prisma.branch.findMany({ select: { id: true, courseId: true, departmentId: true } })
-        : [];
+
     const items = await this.prisma.notification.findMany({
       where: {
         targetRoles: { has: user.role },
@@ -367,8 +372,10 @@ export class NotificationsController {
           : {}),
         ...scopeWhere,
       },
+      relationLoadStrategy: 'join',
       include: { readStates: { where: { userId: user.id } } },
       orderBy: { createdAt: 'desc' },
+      take: 100,
     });
     const calendarIds = Array.from(new Set(items.map((n) => n.targetCalendarId).filter(Boolean) as string[]));
     const calAppsMap = new Map<string, Set<string>>();

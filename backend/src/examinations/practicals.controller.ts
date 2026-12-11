@@ -7,16 +7,19 @@ import {
   Get,
   Injectable,
   NotFoundException,
+  Optional,
   Param,
+  Patch,
   Post,
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { ExamRegistrationStatus, ExamStatus, LabRecordStatus, PracticalSessionStatus, Prisma, UserRole } from '@prisma/client';
+import { ExamRegistrationStatus, ExamStatus, LabRecordStatus, NotificationType, PracticalSessionStatus, Prisma, UserRole } from '@prisma/client';
 import { createHash } from 'crypto';
 import { IsArray, IsEnum, IsInt, IsOptional, IsString, Matches, Min } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
+import { NotificationDispatchService } from '../notifications/notifications.module';
 import { StorageService } from '../common/storage.module';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -56,8 +59,15 @@ class CreatePracticalSessionDto {
   @IsOptional() @IsString() startTime?: string;
   @IsOptional() @IsString() endTime?: string;
   @IsOptional() @IsString() examinerFacultyId?: string;
+  @IsOptional() @IsString() externalExaminerFacultyId?: string;
   @IsOptional() @IsString() submissionDeadline?: string;
   @IsOptional() @IsString() notes?: string;
+}
+
+// Empty string clears the corresponding examiner assignment.
+class AssignSessionExaminerDto {
+  @IsOptional() @IsString() examinerFacultyId?: string;
+  @IsOptional() @IsString() externalExaminerFacultyId?: string;
 }
 
 class SubmitLabRecordDto {
@@ -94,7 +104,8 @@ const SESSION_INCLUDE = {
   batch: { select: { id: true, name: true, maxStudents: true } },
   subject: { select: { id: true, code: true, name: true } },
   room: { select: { id: true, roomNumber: true, building: true, capacity: true } },
-  examinerFaculty: { select: { id: true, name: true, facultyCode: true } },
+  examinerFaculty: { select: { id: true, name: true, facultyCode: true, isExternalExaminer: true } },
+  externalExaminerFaculty: { select: { id: true, name: true, facultyCode: true, isExternalExaminer: true, externalInstitution: true } },
 } satisfies Prisma.PracticalSessionInclude;
 
 // storageUri deliberately excluded from every client-facing select.
@@ -121,7 +132,20 @@ export class PracticalsController {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly storage: StorageService,
+    @Optional() private readonly dispatcher?: NotificationDispatchService,
   ) {}
+
+  private async notifyExaminerQuietly(facultyId: string | null | undefined, title: string, message: string, examId: string, createdBy: string): Promise<void> {
+    if (!facultyId || !this.dispatcher) return;
+    try {
+      await this.dispatcher.createAndDispatch({
+        title, message, type: NotificationType.EXAM,
+        targetRoles: [UserRole.FACULTY], targetFacultyIds: [facultyId], targetExamId: examId, createdBy,
+      });
+    } catch {
+      // Notification delivery never fails the primary operation.
+    }
+  }
 
   private isStaff(user: AuthUser): boolean {
     return user.role === UserRole.EXAMINATION || user.role === UserRole.SUPER_ADMIN;
@@ -482,10 +506,34 @@ export class PracticalsController {
           if (examinerDutyClash) throw new ConflictException('Examiner already has an invigilation duty on this date and shift');
         }
 
+        if (dto.externalExaminerFacultyId) {
+          if (dto.externalExaminerFacultyId === dto.examinerFacultyId) {
+            throw new BadRequestException('Internal and external examiners for a session must be different people');
+          }
+          const external = await tx.faculty.findUnique({ where: { id: dto.externalExaminerFacultyId }, select: { id: true } });
+          if (!external) throw new NotFoundException('External examiner faculty not found');
+          const extClash = await tx.practicalSession.findFirst({
+            where: {
+              OR: [
+                { externalExaminerFacultyId: dto.externalExaminerFacultyId, date: dto.date, shift: dto.shift, status: PracticalSessionStatus.SCHEDULED },
+                { examinerFacultyId: dto.externalExaminerFacultyId, date: dto.date, shift: dto.shift, status: PracticalSessionStatus.SCHEDULED },
+              ],
+            },
+            select: { id: true },
+          });
+          if (extClash) throw new ConflictException('External examiner is already assigned to a practical session on this date and shift');
+          const extDutyClash = await tx.invigilationDuty.findFirst({
+            where: { facultyId: dto.externalExaminerFacultyId, date: dto.date, shift: dto.shift, status: { notIn: ['DECLINED', 'CANCELLED'] } },
+            select: { id: true },
+          });
+          if (extDutyClash) throw new ConflictException('External examiner already has an invigilation duty on this date and shift');
+        }
+
         return tx.practicalSession.create({
           data: {
             batchId: batch.id, examId, subjectId: batch.subjectId, roomId: dto.roomId,
             examinerFacultyId: dto.examinerFacultyId ?? null,
+            externalExaminerFacultyId: dto.externalExaminerFacultyId ?? null,
             date: dto.date, shift: dto.shift,
             startTime: dto.startTime ?? null, endTime: dto.endTime ?? null,
             submissionDeadline: dto.submissionDeadline ?? null,
@@ -501,6 +549,12 @@ export class PracticalsController {
         action: 'CREATE_PRACTICAL_SESSION', module: 'Examinations', entityId: created.id,
         details: `Practical session scheduled ${dto.date} ${dto.shift} in room ${dto.roomId}, examination ${examId}`,
       });
+      const createdSubjectCode = created.subject?.code ?? 'practical';
+      const sessionMsg = `Practical session for ${createdSubjectCode} scheduled on ${created.date} (${created.shift}) in room ${created.room?.roomNumber ?? dto.roomId}.`;
+      await this.notifyExaminerQuietly(created.examinerFacultyId, `Practical Session Assigned: ${createdSubjectCode}`, sessionMsg, examId, user.name);
+      if (created.externalExaminerFacultyId && created.externalExaminerFacultyId !== created.examinerFacultyId) {
+        await this.notifyExaminerQuietly(created.externalExaminerFacultyId, `Practical Session Assigned (External Examiner): ${createdSubjectCode}`, sessionMsg, examId, user.name);
+      }
       return created;
     } catch (err) {
       this.mapUnique(err, 'Practical session conflicts with an existing booking (concurrent scheduling)');
@@ -521,7 +575,12 @@ export class PracticalsController {
     const and: Prisma.PracticalSessionWhereInput[] = [{ examId }];
     if (user.role === UserRole.FACULTY) {
       const subjectIds = await this.facultySubjectIds(this.prisma as Prisma.TransactionClient, user, exam.branchId);
-      and.push({ subjectId: { in: subjectIds } });
+      and.push({
+        OR: [
+          { subjectId: { in: subjectIds } },
+          ...(user.facultyId ? [{ examinerFacultyId: user.facultyId }, { externalExaminerFacultyId: user.facultyId }] : []),
+        ],
+      });
     }
     if (batchId) and.push({ batchId });
     if (date) and.push({ date });
@@ -554,6 +613,79 @@ export class PracticalsController {
       action, module: 'Examinations', entityId: sessionId,
       details: `Practical session ${sessionId} moved to ${to}`,
     });
+    const statusSubjectCode = updated.subject?.code ?? 'practical';
+    const statusMsg = `Practical session for ${statusSubjectCode} on ${updated.date} (${updated.shift}) was marked ${to}.`;
+    await this.notifyExaminerQuietly(updated.examinerFacultyId, `Practical Session ${to}: ${statusSubjectCode}`, statusMsg, examId, user.name);
+    if (updated.externalExaminerFacultyId && updated.externalExaminerFacultyId !== updated.examinerFacultyId) {
+      await this.notifyExaminerQuietly(updated.externalExaminerFacultyId, `Practical Session ${to}: ${statusSubjectCode}`, statusMsg, examId, user.name);
+    }
+    return updated;
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Patch('examinations/:examId/practical-sessions/:sessionId/examiner')
+  async assignSessionExaminers(
+    @CurrentUser() user: AuthUser,
+    @Param('examId') examId: string,
+    @Param('sessionId') sessionId: string,
+    @Body() dto: AssignSessionExaminerDto,
+  ) {
+    const session = await this.prisma.practicalSession.findUnique({ where: { id: sessionId } });
+    if (!session || session.examId !== examId) throw new NotFoundException('Practical session not found in this examination');
+    if (session.status !== PracticalSessionStatus.SCHEDULED) {
+      throw new ConflictException(`Examiners can only be assigned to SCHEDULED sessions (current: ${session.status})`);
+    }
+    const normalize = (v: string | undefined) => (v === undefined ? undefined : v.trim() === '' ? null : v.trim());
+    const nextInternal = normalize(dto.examinerFacultyId);
+    const nextExternal = normalize(dto.externalExaminerFacultyId);
+    const finalInternal = nextInternal === undefined ? session.examinerFacultyId : nextInternal;
+    const finalExternal = nextExternal === undefined ? session.externalExaminerFacultyId : nextExternal;
+    if (finalInternal && finalExternal && finalInternal === finalExternal) {
+      throw new BadRequestException('Internal and external examiners for a session must be different people');
+    }
+
+    const checkAvailable = async (facultyId: string, label: string) => {
+      const faculty = await this.prisma.faculty.findUnique({ where: { id: facultyId }, select: { id: true } });
+      if (!faculty) throw new NotFoundException(`${label} faculty not found`);
+      const clash = await this.prisma.practicalSession.findFirst({
+        where: {
+          id: { not: sessionId },
+          date: session.date, shift: session.shift, status: PracticalSessionStatus.SCHEDULED,
+          OR: [{ examinerFacultyId: facultyId }, { externalExaminerFacultyId: facultyId }],
+        },
+        select: { id: true },
+      });
+      if (clash) throw new ConflictException(`${label} is already assigned to a practical session on this date and shift`);
+      const dutyClash = await this.prisma.invigilationDuty.findFirst({
+        where: { facultyId, date: session.date, shift: session.shift, status: { notIn: ['DECLINED', 'CANCELLED'] } },
+        select: { id: true },
+      });
+      if (dutyClash) throw new ConflictException(`${label} already has an invigilation duty on this date and shift`);
+    };
+    if (nextInternal) await checkAvailable(nextInternal, 'Internal examiner');
+    if (nextExternal) await checkAvailable(nextExternal, 'External examiner');
+
+    const updated = await this.prisma.practicalSession.update({
+      where: { id: sessionId },
+      data: {
+        ...(nextInternal !== undefined ? { examinerFacultyId: nextInternal } : {}),
+        ...(nextExternal !== undefined ? { externalExaminerFacultyId: nextExternal } : {}),
+      },
+      include: SESSION_INCLUDE,
+    });
+    await this.audit.log({
+      actorId: user.id, actorName: user.name, role: user.role,
+      action: 'ASSIGN_PRACTICAL_EXAMINERS', module: 'Examinations', entityId: sessionId,
+      details: `Practical session examiners updated (internal=${updated.examinerFacultyId ?? 'none'}, external=${updated.externalExaminerFacultyId ?? 'none'}) for examination ${examId}`,
+    });
+    const assignSubjectCode = updated.subject?.code ?? 'practical';
+    const msg = `Practical session for ${assignSubjectCode} on ${updated.date} (${updated.shift}) in room ${updated.room?.roomNumber ?? session.roomId}: you are assigned as an examiner.`;
+    if (nextInternal && nextInternal !== session.examinerFacultyId) {
+      await this.notifyExaminerQuietly(nextInternal, `Practical Session Assigned: ${assignSubjectCode}`, msg, examId, user.name);
+    }
+    if (nextExternal && nextExternal !== session.externalExaminerFacultyId) {
+      await this.notifyExaminerQuietly(nextExternal, `Practical Session Assigned (External Examiner): ${assignSubjectCode}`, msg, examId, user.name);
+    }
     return updated;
   }
 

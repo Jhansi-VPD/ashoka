@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -17,7 +17,7 @@ import {
   ShieldAlert,
   Users,
 } from 'lucide-react';
-import { PublishedScheduleAndCalendarPanel } from '@/components/calendar/PublishedScheduleAndCalendarPanel';
+import dynamic from 'next/dynamic';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
 import {
   ActionTile,
@@ -29,6 +29,7 @@ import {
   NotificationTimeline,
   SectionHeader,
   StatCard,
+  TabPanelFallback,
   TableWrap,
   Toast,
   WelcomeBanner,
@@ -40,6 +41,7 @@ import {
   assignStudentFeesApi,
   BackendNotificationApi,
   createFeeStructureApi,
+  dedupePortalLoad,
   fetchBackendNotificationsApi,
   fetchMasterRefsApi,
   getFeeCollectionReportApi,
@@ -62,6 +64,11 @@ import {
 } from '@/lib/apiClient';
 import { downloadCsv, formatPaiseInr } from '@/lib/cmsUtils';
 import { NotificationItem } from '@/types/cms';
+
+const PublishedScheduleAndCalendarPanel = dynamic(
+  () => import('@/components/calendar/PublishedScheduleAndCalendarPanel').then((m) => m.PublishedScheduleAndCalendarPanel),
+  { loading: () => <TabPanelFallback /> },
+);
 
 type BackendFeeStructure = Awaited<ReturnType<typeof listFeeStructuresApi>>[number];
 type BackendStudentFee = StudentFeeDueApi & { studentId: string; student?: { rollNumber: string; name: string } };
@@ -110,36 +117,65 @@ export default function AccountsDashboardPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [reconNotes, setReconNotes] = useState<Record<string, string>>({});
 
-  const loadAllAccounts = useCallback(async () => {
+  const lastAccountsTokenRef = useRef<string | null>(null);
+  const lastAccountsSecondaryTokenRef = useRef<string | null>(null);
+
+  const loadAccountsCore = useCallback(async () => {
     if (!apiToken) {
       setLoading(false);
       return;
     }
+    return dedupePortalLoad(`accounts-core:${apiToken}`, async () => {
     setLoading(true);
     setLoadError(null);
     try {
       const [
-        masterRefs,
         structuresRes,
         feesRes,
-        studentsRes,
         txRes,
-        ordersRes,
         receiptsRes,
         reportRes,
-        auditRes,
         notifsRes,
       ] = await Promise.allSettled([
-        fetchMasterRefsApi(),
         listFeeStructuresApi(),
         listStudentFeesAdminApi(),
-        listStudentsAdminApi(100),
         listFeeTransactionsAdminApi(),
-        listRazorpayOrdersAdminApi(),
         listAllReceiptsAdminApi(),
         getFeeCollectionReportApi(),
-        listAuditLogsApi('Accounts'),
         fetchBackendNotificationsApi(),
+      ]);
+
+      if (structuresRes.status === 'fulfilled') {
+        setFeeStructures(structuresRes.value);
+        setAssignFsId((prev) => prev || (structuresRes.value[0]?.id ?? ''));
+      }
+      if (feesRes.status === 'fulfilled') setStudentFees(feesRes.value);
+      if (txRes.status === 'fulfilled') setTransactions(txRes.value);
+      if (receiptsRes.status === 'fulfilled') setReceipts(receiptsRes.value);
+      if (reportRes.status === 'fulfilled') setReportSummary(reportRes.value);
+      if (notifsRes.status === 'fulfilled') setBeNotifications(notifsRes.value);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Unable to load Accounts data from backend.');
+    } finally {
+      setLoading(false);
+    }
+    });
+  }, [apiToken]);
+
+  const loadAccountsSecondary = useCallback(async () => {
+    if (!apiToken) return;
+    return dedupePortalLoad(`accounts-secondary:${apiToken}`, async () => {
+    try {
+      const [
+        masterRefs,
+        studentsRes,
+        ordersRes,
+        auditRes,
+      ] = await Promise.allSettled([
+        fetchMasterRefsApi(),
+        listStudentsAdminApi(100),
+        listRazorpayOrdersAdminApi(),
+        listAuditLogsApi('Accounts'),
       ]);
 
       if (masterRefs.status === 'fulfilled') {
@@ -150,34 +186,44 @@ export default function AccountsDashboardPage() {
         setFeeBranchId((prev) => prev || (mr.branches[0]?.id ?? ''));
         setFeeSemesterId((prev) => prev || (mr.semesters[0]?.id ?? ''));
       }
-      if (structuresRes.status === 'fulfilled') {
-        setFeeStructures(structuresRes.value);
-        setAssignFsId((prev) => prev || (structuresRes.value[0]?.id ?? ''));
-      }
-      if (feesRes.status === 'fulfilled') setStudentFees(feesRes.value);
       if (studentsRes.status === 'fulfilled') {
         setStudents(studentsRes.value.data);
         setAssignStudentId((prev) => prev || (studentsRes.value.data[0]?.id ?? ''));
       }
-      if (txRes.status === 'fulfilled') setTransactions(txRes.value);
       if (ordersRes.status === 'fulfilled') setOrders(ordersRes.value);
-      if (receiptsRes.status === 'fulfilled') setReceipts(receiptsRes.value);
-      if (reportRes.status === 'fulfilled') setReportSummary(reportRes.value);
       if (auditRes.status === 'fulfilled') setAuditLogs(auditRes.value);
-      if (notifsRes.status === 'fulfilled') setBeNotifications(notifsRes.value);
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Unable to load Accounts data from backend.');
-    } finally {
-      setLoading(false);
+    } catch {
+      // Non-fatal secondary hydration
     }
+    });
   }, [apiToken]);
 
+  const loadAllAccounts = useCallback(async () => {
+    await Promise.all([loadAccountsCore(), loadAccountsSecondary()]);
+  }, [loadAccountsCore, loadAccountsSecondary]);
+
   useEffect(() => {
+    if (apiToken && lastAccountsTokenRef.current === apiToken) return;
     const id = window.setTimeout(() => {
-      void loadAllAccounts();
+      if (apiToken) {
+        if (lastAccountsTokenRef.current === apiToken) return;
+        lastAccountsTokenRef.current = apiToken;
+      }
+      void loadAccountsCore();
     }, 0);
     return () => window.clearTimeout(id);
-  }, [loadAllAccounts]);
+  }, [apiToken, loadAccountsCore]);
+
+  useEffect(() => {
+    if (!apiToken || tab === 'overview') return;
+    if (lastAccountsSecondaryTokenRef.current === apiToken) return;
+    const id = window.setTimeout(() => {
+      if (lastAccountsSecondaryTokenRef.current === apiToken) return;
+      lastAccountsSecondaryTokenRef.current = apiToken;
+      void loadAccountsSecondary();
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [apiToken, tab, loadAccountsSecondary]);
 
   const totalAssignedPaise = reportSummary?.totalAssignedPaise ?? studentFees.reduce((a, f) => a + f.assignedPaise, 0);
   const totalCollectedPaise = reportSummary?.totalPaidPaise ?? studentFees.reduce((a, f) => a + f.paidPaise, 0);

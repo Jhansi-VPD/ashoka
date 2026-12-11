@@ -84,6 +84,7 @@ export function DashboardShell({
   const navSearchRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
+  const lastNotifFetchRef = useRef<{ userId: string; at: number } | null>(null);
 
   useEffect(() => {
     if (!notifOpen && !profileOpen && !navSearch) return;
@@ -126,9 +127,17 @@ export function DashboardShell({
     }
   }, [hydrated, currentUser, role, router]);
 
+  const currentUserId = currentUser?.id ?? null;
+
   useEffect(() => {
-    if (!hydrated || !apiToken || !currentUser) return;
+    if (!hydrated || !apiToken || !currentUserId) return;
+    const prev = lastNotifFetchRef.current;
+    const sameUser = prev?.userId === currentUserId;
+    const recentlyFetched = Boolean(sameUser && prev && Date.now() - prev.at < 15_000);
+    if (sameUser && (!notifOpen || recentlyFetched)) return;
+
     let cancelled = false;
+    lastNotifFetchRef.current = { userId: currentUserId, at: Date.now() };
     fetchBackendNotificationsApi()
       .then((items) => {
         if (!cancelled) setBackendNotifs(items);
@@ -139,7 +148,7 @@ export function DashboardShell({
     return () => {
       cancelled = true;
     };
-  }, [hydrated, apiToken, currentUser, activeTab, notifOpen]);
+  }, [hydrated, apiToken, currentUserId, notifOpen]);
 
   if (!hydrated || !currentUser || currentUser.role !== role) {
     return (

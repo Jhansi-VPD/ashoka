@@ -38,6 +38,7 @@ import {
 } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
+import { getOrLoadSharedCache } from '../common/ttl-cache';
 import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -331,31 +332,45 @@ export class AcademicCalendarService {
         ? [AcademicCalendarStatus.PUBLISHED, AcademicCalendarStatus.REVISION_REQUIRED]
         : [AcademicCalendarStatus.PUBLISHED];
 
-    const scope = await this.resolveViewerCourseScope(user);
+    const needsScopeCheck = !(isAdmin || isController || user.role === UserRole.ACCOUNTS);
+    const usePublishedCache =
+      !isAdmin &&
+      filters.status === AcademicCalendarStatus.PUBLISHED &&
+      !filters.academicYearId &&
+      !filters.courseId &&
+      !filters.branchId &&
+      !filters.semesterId;
 
-    const rows = await this.prisma.academicCalendar.findMany({
-      where: {
-        ...(filters.academicYearId ? { academicYearId: filters.academicYearId } : {}),
-        ...(filters.courseId
-          ? {
-              OR: [
-                { courseId: null },
-                { courseId: filters.courseId },
-                ...(this.hasApplicabilityModel()
-                  ? [{ applicabilities: { some: { courseId: filters.courseId } } }]
-                  : []),
-              ],
-            }
-          : {}),
-        ...(filters.branchId ? { OR: [{ branchId: null }, { branchId: filters.branchId }] } : {}),
-        ...(filters.semesterId ? { OR: [{ semesterId: null }, { semesterId: filters.semesterId }] } : {}),
-        ...(allowedStatuses ? { status: { in: allowedStatuses } } : {}),
-      },
-      include: this.buildCalendarInclude(isAdmin),
-      orderBy: [{ createdAt: 'desc' }],
-    });
+    const loadRows = () =>
+      this.prisma.academicCalendar.findMany({
+        where: {
+          ...(filters.academicYearId ? { academicYearId: filters.academicYearId } : {}),
+          ...(filters.courseId
+            ? {
+                OR: [
+                  { courseId: null },
+                  { courseId: filters.courseId },
+                  ...(this.hasApplicabilityModel()
+                    ? [{ applicabilities: { some: { courseId: filters.courseId } } }]
+                    : []),
+                ],
+              }
+            : {}),
+          ...(filters.branchId ? { OR: [{ branchId: null }, { branchId: filters.branchId }] } : {}),
+          ...(filters.semesterId ? { OR: [{ semesterId: null }, { semesterId: filters.semesterId }] } : {}),
+          ...(allowedStatuses ? { status: { in: allowedStatuses } } : {}),
+        },
+        relationLoadStrategy: 'join',
+        include: this.buildCalendarInclude(isAdmin),
+        orderBy: [{ createdAt: 'desc' }],
+      });
 
-    if (isAdmin || isController || user.role === UserRole.ACCOUNTS) {
+    const [scope, rows] = await Promise.all([
+      needsScopeCheck ? this.resolveViewerCourseScope(user) : Promise.resolve({ courseIds: null }),
+      usePublishedCache ? getOrLoadSharedCache('calendars:published', 180_000, loadRows) : loadRows(),
+    ]);
+
+    if (!needsScopeCheck) {
       return rows;
     }
     return rows.filter((cal) => this.calendarMatchesViewerScope(cal as never, scope));

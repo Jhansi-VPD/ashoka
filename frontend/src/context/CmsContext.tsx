@@ -292,33 +292,64 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
   const syncTimerRef = useRef<number | null>(null);
   const pendingStateRef = useRef<CmsState | null>(null);
   const latestStateRef = useRef<CmsState>(INITIAL_CMS_STATE);
+  const hydrateInFlightRef = useRef<Promise<CmsState | null> | null>(null);
+  const lastHydratedAtRef = useRef<number>(0);
+
+  const isSameUserAccount = (a: UserAccount | null, b: UserAccount): boolean => {
+    if (!a) return false;
+    const permsA = a.permissions ?? [];
+    const permsB = b.permissions ?? [];
+    return (
+      a.id === b.id &&
+      a.email === b.email &&
+      a.name === b.name &&
+      a.role === b.role &&
+      a.refId === b.refId &&
+      Boolean(a.mustResetPassword) === Boolean(b.mustResetPassword) &&
+      a.active === b.active &&
+      permsA.length === permsB.length &&
+      permsA.every((p, idx) => p === permsB[idx])
+    );
+  };
 
   const hydrateFromBackend = useCallback(async (tokenOverride?: string | null, bootstrapIfEmpty = false, fallbackState?: CmsState) => {
     const token = tokenOverride ?? getStoredApiToken();
     if (!token) return null;
-    try {
-      const res = await getPortalStateApi(token);
-      if (res.initialized && res.state) {
-        if (res.version >= portalVersionRef.current) {
-          portalVersionRef.current = res.version;
-          const merged = mergeParsedCmsState(res.state as Partial<CmsState>);
-          latestStateRef.current = merged;
-          setState(merged);
-          try {
-            localStorage.setItem(STATE_KEY, JSON.stringify(merged));
-          } catch {
-            // Ignore quota errors
-          }
-          return merged;
-        }
-      } else if (bootstrapIfEmpty && fallbackState) {
-        const initRes = await syncPortalStateApi(fallbackState, 0, token);
-        portalVersionRef.current = initRes.version;
-      }
-    } catch {
-      // Backend optional in offline fallback
+    if (hydrateInFlightRef.current) {
+      return hydrateInFlightRef.current;
     }
-    return null;
+
+    const job = (async () => {
+      try {
+        const res = await getPortalStateApi(token);
+        lastHydratedAtRef.current = Date.now();
+        if (res.initialized && res.state) {
+          if (res.version >= portalVersionRef.current) {
+            portalVersionRef.current = res.version;
+            const merged = mergeParsedCmsState(res.state as Partial<CmsState>);
+            latestStateRef.current = merged;
+            setState(merged);
+            try {
+              localStorage.setItem(STATE_KEY, JSON.stringify(merged));
+            } catch {
+              // Ignore quota errors
+            }
+            return merged;
+          }
+        } else if (bootstrapIfEmpty && fallbackState) {
+          const initRes = await syncPortalStateApi(fallbackState, 0, token);
+          portalVersionRef.current = initRes.version;
+        }
+      } catch {
+        // Backend optional in offline fallback
+      }
+      return null;
+    })().finally(() => {
+      hydrateInFlightRef.current = null;
+    });
+
+    hydrateInFlightRef.current = job;
+    return job;
   }, []);
 
   const setTheme = (next: 'light' | 'dark') => {
@@ -369,7 +400,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
             try {
               const me = await authMeApi(storedToken);
               const refreshedToken = getStoredApiToken() ?? storedToken;
-              setApiToken(refreshedToken);
+              setApiToken((prev) => (prev === refreshedToken ? prev : refreshedToken));
               const role = mapBackendRoleToFrontend(me.role);
               const validatedUser: UserAccount = {
                 id: me.id,
@@ -387,7 +418,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
                 active: true,
                 permissions: me.permissions,
               };
-              setCurrentUser(validatedUser);
+              setCurrentUser((prev) => (isSameUserAccount(prev, validatedUser) ? prev : validatedUser));
               try {
                 sessionStorage.setItem(USER_KEY, JSON.stringify(validatedUser));
               } catch {
@@ -452,15 +483,26 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       }
     };
     const handleFocus = () => {
-      if (getStoredApiToken() && !pendingStateRef.current) {
+      if (
+        getStoredApiToken() &&
+        !pendingStateRef.current &&
+        !hydrateInFlightRef.current &&
+        Date.now() - lastHydratedAtRef.current >= 30_000
+      ) {
         void hydrateFromBackend();
       }
     };
     const pollId = window.setInterval(() => {
-      if (getStoredApiToken() && !pendingStateRef.current && document.visibilityState === 'visible') {
+      if (
+        getStoredApiToken() &&
+        !pendingStateRef.current &&
+        !hydrateInFlightRef.current &&
+        document.visibilityState === 'visible' &&
+        Date.now() - lastHydratedAtRef.current >= 55_000
+      ) {
         void hydrateFromBackend();
       }
-    }, 12000);
+    }, 60_000);
     window.addEventListener('storage', handleStorage);
     window.addEventListener('focus', handleFocus);
     return () => {

@@ -5,7 +5,14 @@ import { ShieldAlert, UserCheck } from 'lucide-react';
 import { Badge, Card, EmptyState, SectionHeader, SubTabs, TableWrap, Select } from '@/components/ui/SharedUI';
 import { AdminResultVerification } from './AdminResultVerification';
 import { useCms } from '@/context/CmsContext';
-import { apiRequest } from '@/lib/apiClient';
+import {
+  ScriptPacketApi,
+  apiRequest,
+  createScriptPacketApi,
+  listScriptPacketsApi,
+  reassignEvaluationBatchApi,
+  transitionScriptPacketApi,
+} from '@/lib/apiClient';
 
 interface BackendExam {
   id: string;
@@ -152,6 +159,16 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
   const [authFacId, setAuthFacId] = useState('');
   const [revalAssignFac, setRevalAssignFac] = useState<Record<string, string>>({});
 
+  // Script packet custody + batch reassignment
+  const [packetBatchId, setPacketBatchId] = useState('');
+  const [packets, setPackets] = useState<ScriptPacketApi[]>([]);
+  const [packetRef, setPacketRef] = useState('');
+  const [packetCount, setPacketCount] = useState(1);
+  const [packetBusy, setPacketBusy] = useState('');
+  const [flagReasons, setFlagReasons] = useState<Record<string, string>>({});
+  const [reassignFacId, setReassignFacId] = useState('');
+  const [reassignReason, setReassignReason] = useState('');
+
   const emailHint = currentUser?.email;
 
   const loadAll = useCallback(async () => {
@@ -226,6 +243,72 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
       void loadAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Assignment failed');
+    }
+  };
+
+  const loadPackets = useCallback(async (batchId: string) => {
+    if (!batchId) {
+      setPackets([]);
+      return;
+    }
+    try {
+      setPackets(await listScriptPacketsApi(batchId));
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to load script packets');
+    }
+  }, [onToast]);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => { void loadPackets(packetBatchId); }, 0);
+    return () => window.clearTimeout(id);
+  }, [loadPackets, packetBatchId]);
+
+  const handleCreatePacket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!packetBatchId || !packetRef.trim()) return;
+    setPacketBusy('create');
+    try {
+      await createScriptPacketApi(packetBatchId, { packetReference: packetRef.trim(), scriptCount: Number(packetCount) });
+      onToast('Script packet created.');
+      setPacketRef('');
+      void loadPackets(packetBatchId);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Packet creation failed');
+    } finally {
+      setPacketBusy('');
+    }
+  };
+
+  const handlePacketTransition = async (packetId: string, toStatus: string) => {
+    setPacketBusy(packetId);
+    try {
+      await transitionScriptPacketApi(packetId, {
+        toStatus,
+        flagReason: toStatus === 'FLAGGED' ? (flagReasons[packetId] ?? '') : undefined,
+      });
+      onToast(`Packet ${toStatus.toLowerCase()}.`);
+      void loadPackets(packetBatchId);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Packet transition failed');
+    } finally {
+      setPacketBusy('');
+    }
+  };
+
+  const handleReassignBatch = async () => {
+    if (!packetBatchId || !reassignFacId) return;
+    setPacketBusy('reassign');
+    try {
+      await reassignEvaluationBatchApi(packetBatchId, {
+        facultyId: reassignFacId,
+        reason: reassignReason.trim() || undefined,
+      });
+      onToast('Evaluation batch reassigned; new examiner notified.');
+      void loadAll();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Batch reassignment failed');
+    } finally {
+      setPacketBusy('');
     }
   };
 
@@ -332,6 +415,7 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
       {error && <div className="rounded-xl bg-rose-50 p-4 text-xs text-rose-700 border border-rose-200">{error}</div>}
 
       {!loading && subTab === 'evaluators' && (
+        <>
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <Card title="Assign Script Evaluation Batch" topAccent="blue">
             <form onSubmit={handleAssignEvaluator} className="space-y-3 text-xs">
@@ -416,6 +500,120 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
             )}
           </Card>
         </div>
+
+        <Card title="Answer Script Packet Custody & Batch Reassignment" topAccent="cyan">
+          <div className="mb-3 grid gap-3 text-xs md:grid-cols-2">
+            <div>
+              <label className="block font-semibold text-slate-600 mb-1">Evaluation batch</label>
+              <Select value={packetBatchId} onChange={(e) => setPacketBatchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                <option value="">Select a batch…</option>
+                {batches.map((b) => (
+                  <option key={b.id} value={b.id}>{b.subject.code} — {b.faculty.name} ({b.evaluatedCount}/{b.totalScripts} evaluated)</option>
+                ))}
+              </Select>
+            </div>
+            <div className="flex items-end gap-2">
+              <div className="flex-1">
+                <label className="block font-semibold text-slate-600 mb-1">Reassign batch to faculty</label>
+                <Select value={reassignFacId} onChange={(e) => setReassignFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  <option value="">Select faculty…</option>
+                  {facultyList.map((f) => <option key={f.id} value={f.id}>{f.name} ({f.facultyCode})</option>)}
+                </Select>
+                <input value={reassignReason} onChange={(e) => setReassignReason(e.target.value)} placeholder="Reason (optional)" className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2" />
+              </div>
+              <button
+                type="button"
+                disabled={!packetBatchId || !reassignFacId || packetBusy === 'reassign'}
+                onClick={() => void handleReassignBatch()}
+                className="rounded-lg bg-[#14233C] px-3 py-2 font-semibold text-white hover:bg-[#0061F2] disabled:opacity-40"
+              >
+                Reassign
+              </button>
+            </div>
+          </div>
+          <p className="mb-3 text-[11px] text-slate-500">
+            Reassignment is blocked once any script in the batch has been evaluated. Packet counts are reconciled against the batch total; references carry no student information.
+          </p>
+
+          <form onSubmit={handleCreatePacket} className="mb-3 flex flex-wrap items-end gap-2 text-xs">
+            <div>
+              <label className="block font-semibold text-slate-600 mb-1">Packet reference</label>
+              <input value={packetRef} onChange={(e) => setPacketRef(e.target.value)} placeholder="e.g. PKT-2026-001" className="w-48 rounded-lg border border-slate-300 px-2.5 py-2" required />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-600 mb-1">Scripts in packet</label>
+              <input type="number" min={1} value={packetCount} onChange={(e) => setPacketCount(Number(e.target.value))} className="w-28 rounded-lg border border-slate-300 px-2.5 py-2" />
+            </div>
+            <button type="submit" disabled={!packetBatchId || packetBusy === 'create'} className="rounded-lg bg-[#14233C] px-3 py-2 font-semibold text-white hover:bg-[#0061F2] disabled:opacity-40">
+              Create Packet
+            </button>
+            {packetBatchId ? (
+              <span className="text-slate-500">
+                Packed: {packets.reduce((sum, p) => sum + p.scriptCount, 0)} of {batches.find((b) => b.id === packetBatchId)?.scriptCount ?? '—'} scripts
+              </span>
+            ) : null}
+          </form>
+
+          {!packetBatchId ? (
+            <EmptyState title="Select a batch" description="Choose an evaluation batch to manage its script packets." />
+          ) : packets.length === 0 ? (
+            <EmptyState title="No packets yet" description="Create a packet for this batch, then dispatch it to the examiner." />
+          ) : (
+            <TableWrap>
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Packet</th>
+                  <th className="px-4 py-2.5">Scripts</th>
+                  <th className="px-4 py-2.5">Status</th>
+                  <th className="px-4 py-2.5">Custody timestamps</th>
+                  <th className="px-4 py-2.5">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {packets.map((p) => (
+                  <tr key={p.id}>
+                    <td className="px-4 py-2.5 font-semibold">{p.packetReference}</td>
+                    <td className="px-4 py-2.5">{p.scriptCount}</td>
+                    <td className="px-4 py-2.5">
+                      <Badge tone={p.status === 'FLAGGED' ? 'red' : p.status === 'RECEIVED' ? 'green' : p.status === 'RETURNED' ? 'slate' : 'blue'}>{p.status}</Badge>
+                      {p.flagReason ? <span className="ml-1 text-red-600">{p.flagReason}</span> : null}
+                    </td>
+                    <td className="px-4 py-2.5 text-slate-500">
+                      {p.dispatchedAt ? `Out ${new Date(p.dispatchedAt).toLocaleString()}` : '—'}
+                      {p.receivedAt ? ` · In ${new Date(p.receivedAt).toLocaleString()} (${p.receivedByName ?? ''})` : ''}
+                      {p.returnedAt ? ` · Returned ${new Date(p.returnedAt).toLocaleString()}` : ''}
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <div className="flex flex-wrap items-center gap-1">
+                        {p.status === 'CREATED' || p.status === 'FLAGGED' ? (
+                          <button type="button" disabled={packetBusy === p.id} onClick={() => void handlePacketTransition(p.id, 'DISPATCHED')} className="rounded border border-slate-300 px-2 py-1 font-semibold hover:bg-slate-50 disabled:opacity-40">Dispatch</button>
+                        ) : null}
+                        {p.status === 'DISPATCHED' ? (
+                          <button type="button" disabled={packetBusy === p.id} onClick={() => void handlePacketTransition(p.id, 'RECEIVED')} className="rounded border border-slate-300 px-2 py-1 font-semibold hover:bg-slate-50 disabled:opacity-40">Record receipt</button>
+                        ) : null}
+                        {p.status === 'RECEIVED' ? (
+                          <button type="button" disabled={packetBusy === p.id} onClick={() => void handlePacketTransition(p.id, 'RETURNED')} className="rounded border border-slate-300 px-2 py-1 font-semibold hover:bg-slate-50 disabled:opacity-40">Record return</button>
+                        ) : null}
+                        {p.status !== 'RETURNED' ? (
+                          <>
+                            <input
+                              value={flagReasons[p.id] ?? ''}
+                              onChange={(e) => setFlagReasons((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                              placeholder="Missing/damaged reason"
+                              className="w-36 rounded border border-slate-300 px-2 py-1"
+                            />
+                            <button type="button" disabled={packetBusy === p.id || !(flagReasons[p.id] ?? '').trim()} onClick={() => void handlePacketTransition(p.id, 'FLAGGED')} className="rounded border border-red-300 px-2 py-1 font-semibold text-red-700 hover:bg-red-50 disabled:opacity-40">Flag</button>
+                          </>
+                        ) : null}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </TableWrap>
+          )}
+        </Card>
+        </>
       )}
 
       {!loading && subTab === 'invigilation' && (

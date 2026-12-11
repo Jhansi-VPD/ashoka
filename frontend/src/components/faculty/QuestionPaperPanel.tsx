@@ -7,10 +7,12 @@ import {
   QuestionPaperApi,
   QuestionPaperStatusApi,
   apiRequest,
+  assignQuestionSetterApi,
   createQuestionPaperApi,
   getQuestionPaperAccessUrlApi,
   getQuestionPaperApi,
   listExamTimetableSlotsApi,
+  listFacultyAdminApi,
   listQuestionPapersApi,
   transitionQuestionPaperApi,
   uploadQuestionPaperVersionApi,
@@ -45,7 +47,10 @@ interface SlotOption { id: string; subjectId: string; date: string; shift: strin
 
 export function QuestionPaperPanel({ onToast }: { onToast: (msg: string) => void }) {
   const { currentUser } = useCms();
-  const role = (currentUser as { role?: string } | null)?.role ?? '';
+  const rawRole = (currentUser as { role?: string } | null)?.role ?? '';
+  // Frontend roles are lowercase ('exam'|'admin'|'faculty'|...); backend roles
+  // are uppercase. Map once so the comparisons below match real users.
+  const role = rawRole === 'exam' ? 'EXAMINATION' : rawRole === 'admin' ? 'SUPER_ADMIN' : rawRole === 'faculty' ? 'FACULTY' : rawRole === 'accounts' ? 'ACCOUNTS' : rawRole.toUpperCase();
   const isStaff = role === 'EXAMINATION' || role === 'SUPER_ADMIN';
   const canDecide = role === 'SUPER_ADMIN';
   const isFaculty = role === 'FACULTY';
@@ -68,6 +73,9 @@ export function QuestionPaperPanel({ onToast }: { onToast: (msg: string) => void
   const [uploading, setUploading] = useState(false);
   const [remarks, setRemarks] = useState('');
   const [acting, setActing] = useState(false);
+  const [facultyList, setFacultyList] = useState<Array<{ id: string; name: string; facultyCode?: string }>>([]);
+  const [setterDraft, setSetterDraft] = useState('');
+  const [blueprintText, setBlueprintText] = useState('');
 
   const subjectOptions = useMemo(() => {
     const exam = exams.find((e) => e.id === examId);
@@ -111,6 +119,10 @@ export function QuestionPaperPanel({ onToast }: { onToast: (msg: string) => void
         setExams(list);
         if (list.length > 0) setExamId((prev) => prev || list[0].id);
       } catch { /* surfaced on use */ }
+      try {
+        const faculty = await listFacultyAdminApi();
+        if (!cancelled) setFacultyList((Array.isArray(faculty) ? faculty : []) as Array<{ id: string; name: string; facultyCode?: string }>);
+      } catch { /* setter assignment options are best-effort */ }
     })();
     return () => { cancelled = true; };
   }, []);
@@ -170,6 +182,18 @@ export function QuestionPaperPanel({ onToast }: { onToast: (msg: string) => void
 
   const handleUpload = async (file: File | null) => {
     if (!detail || !file) return;
+    let blueprint: Array<{ questionNo: string | number; marks: number; coCode?: string; bloomLevel?: string }> | undefined;
+    const rawBlueprint = blueprintText.trim();
+    if (rawBlueprint) {
+      try {
+        const parsed: unknown = JSON.parse(rawBlueprint);
+        if (!Array.isArray(parsed)) throw new Error('Blueprint must be a JSON array');
+        blueprint = parsed as typeof blueprint;
+      } catch (err) {
+        onToast(err instanceof Error ? `Invalid blueprint JSON: ${err.message}` : 'Invalid blueprint JSON');
+        return;
+      }
+    }
     setUploading(true);
     const reader = new FileReader();
     reader.onload = async () => {
@@ -177,8 +201,9 @@ export function QuestionPaperPanel({ onToast }: { onToast: (msg: string) => void
         const result = String(reader.result ?? '');
         const base64 = result.includes(',') ? result.split(',').slice(1).join(',') : result;
         await uploadQuestionPaperVersionApi(examId, detail.id, {
-          fileName: file.name, contentBase64: base64, mimeType: file.type || undefined,
+          fileName: file.name, contentBase64: base64, mimeType: file.type || undefined, blueprint,
         });
+        setBlueprintText('');
         onToast(`Version uploaded ("${file.name}")`);
         await refreshDetailAndList();
       } catch (err) {
@@ -218,7 +243,22 @@ export function QuestionPaperPanel({ onToast }: { onToast: (msg: string) => void
     }
   };
 
-  const canUploadAny = Boolean(detail && (!currentVersion || currentVersion.status === 'REVISION_REQUIRED'));
+  const handleAssignSetter = async () => {
+    if (!detail || !setterDraft) return;
+    setActing(true);
+    try {
+      await assignQuestionSetterApi(examId, detail.id, setterDraft);
+      onToast('Question setter assigned and notified.');
+      setSetterDraft('');
+      await refreshDetailAndList();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Setter assignment failed');
+    } finally {
+      setActing(false);
+    }
+  };
+
+  const canUploadAny = Boolean(detail && (!currentVersion || currentVersion.status === 'REVISION_REQUIRED' || currentVersion.status === 'REJECTED'));
 
   return (
     <div className="space-y-6">
@@ -337,6 +377,21 @@ export function QuestionPaperPanel({ onToast }: { onToast: (msg: string) => void
                 </span>
               </div>
 
+              {isStaff && (
+                <div className="flex flex-wrap items-end gap-2">
+                  <div className="min-w-[220px] flex-1">
+                    <label className={labelCls}>Assign / reassign question setter</label>
+                    <Select value={setterDraft} onChange={(e) => setSetterDraft(e.target.value)} className={inputCls}>
+                      <option value="">Select faculty allocated to this subject…</option>
+                      {facultyList.map((f) => <option key={f.id} value={f.id}>{f.name} ({f.facultyCode ?? f.id})</option>)}
+                    </Select>
+                  </div>
+                  <button type="button" disabled={acting || !setterDraft} onClick={() => void handleAssignSetter()} className="rounded-lg bg-[#6B46C1] px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                    Assign Setter
+                  </button>
+                </div>
+              )}
+
               <div>
                 <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Versions</h4>
                 {(detail.versions ?? []).length === 0 ? (
@@ -350,6 +405,12 @@ export function QuestionPaperPanel({ onToast }: { onToast: (msg: string) => void
                           <span className="text-slate-400"> · {v.status}{v.byteLength ? ` · ${v.byteLength} bytes` : ''} · sha256 {v.checksumSha256.slice(0, 12)}…</span>
                           {v.remarks && <span className="block text-slate-500">Moderation: {v.remarks}</span>}
                           {v.rejectedReason && <span className="block text-red-600">Rejected: {v.rejectedReason}</span>}
+                          {v.blueprint && v.blueprint.length > 0 && (
+                            <span className="block text-slate-500">
+                              Blueprint ({v.blueprint.reduce((sum, item) => sum + (item.marks ?? 0), 0)} marks):{' '}
+                              {v.blueprint.map((item) => `${item.questionNo} · ${item.marks}${item.coCode ? ` · ${item.coCode}` : ''}${item.bloomLevel ? ` · ${item.bloomLevel}` : ''}`).join(' | ')}
+                            </span>
+                          )}
                         </span>
                         <span className="flex gap-2">
                           <button type="button" onClick={() => void openVersion(v.id, 'view')} className="font-semibold text-[#0052CC] hover:underline">View</button>
@@ -360,14 +421,26 @@ export function QuestionPaperPanel({ onToast }: { onToast: (msg: string) => void
                   </ul>
                 )}
                 {canUploadAny && (
-                  <div className="mt-2">
-                    <label className={labelCls}>Upload paper file (PDF/DOC/DOCX/TXT/RTF, max 10 MB)</label>
-                    <input type="file" disabled={uploading} onChange={(e) => void handleUpload(e.target.files?.[0] ?? null)} className="text-xs" />
-                    {uploading && <span className="ml-2 text-xs text-slate-500">Uploading…</span>}
+                  <div className="mt-2 space-y-2">
+                    <div>
+                      <label className={labelCls}>Upload paper file (PDF/DOC/DOCX/TXT/RTF, max 10 MB)</label>
+                      <input type="file" disabled={uploading} onChange={(e) => void handleUpload(e.target.files?.[0] ?? null)} className="text-xs" />
+                      {uploading && <span className="ml-2 text-xs text-slate-500">Uploading…</span>}
+                    </div>
+                    <div>
+                      <label className={labelCls}>Blueprint JSON (optional — question-wise marks distribution)</label>
+                      <input
+                        value={blueprintText}
+                        onChange={(e) => setBlueprintText(e.target.value)}
+                        placeholder='[{"questionNo":"Q1","marks":20,"coCode":"CO1","bloomLevel":"Remember"}]'
+                        className={inputCls}
+                      />
+                      <p className="mt-1 text-[11px] text-slate-400">Course-outcome and Bloom tags are setter-declared labels stored with this version; no institutional attainment rule is applied.</p>
+                    </div>
                   </div>
                 )}
-                {detail && currentVersion && currentVersion.status !== 'REVISION_REQUIRED' && (detail.versions ?? []).length > 0 && (
-                  <p className="mt-2 text-[11px] text-slate-500">A new version can be uploaded only for the initial draft or after a revision is requested.</p>
+                {detail && currentVersion && currentVersion.status !== 'REVISION_REQUIRED' && currentVersion.status !== 'REJECTED' && (detail.versions ?? []).length > 0 && (
+                  <p className="mt-2 text-[11px] text-slate-500">A new version can be uploaded for the initial draft, after a revision is requested, or as a resubmission after rejection (which restarts review from Draft).</p>
                 )}
               </div>
 

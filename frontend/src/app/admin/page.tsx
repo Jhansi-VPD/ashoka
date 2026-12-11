@@ -24,14 +24,9 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
-import { CertificatePreviewCard } from '@/components/certificates/CertificatePreviewCard';
-import { AdminCalendarOversightPanel } from '@/components/calendar/AdminCalendarOversightPanel';
-import { AdminFeeExtensionsPanel, AdminResultApprovalPanel } from '@/components/exam/AdminExamStagesPanel';
-import { ExamAdminElectiveQueuePanel, PassedOutArchiveSearchPanel, PendingPolicyConfigPanel } from '@/components/exam/TechSpecV2Panels';
+import dynamic from 'next/dynamic';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
-import { AcademicConfigPanel, type AcademicSubTab } from '@/components/admin/AcademicConfigPanel';
-import { AdminResultVerification } from '@/components/admin/AdminResultVerification';
-import { ExamFacultyBridge } from '@/components/admin/ExamFacultyBridge';
+import type { AcademicSubTab } from '@/components/admin/AcademicConfigPanel';
 import {
   ActionTile,
   Badge,
@@ -42,6 +37,7 @@ import {
   NotificationTimeline,
   SectionHeader,
   StatCard,
+  TabPanelFallback,
   TableWrap,
   Toast,
   WelcomeBanner,
@@ -63,6 +59,7 @@ import {
   createCircularApi,
   createDocumentRequestApi,
   createFacultyAdminApi,
+  dedupePortalLoad,
   createFacultyAllocationAdminApi,
   createStudentAdminApi,
   createTimetablePeriodApi,
@@ -181,6 +178,47 @@ import {
   StudentStatusHistoryItem,
   TimetablePeriod,
 } from '@/types/cms';
+
+const CertificatePreviewCard = dynamic(
+  () => import('@/components/certificates/CertificatePreviewCard').then((m) => m.CertificatePreviewCard),
+  { loading: () => <TabPanelFallback /> },
+);
+const AdminCalendarOversightPanel = dynamic(
+  () => import('@/components/calendar/AdminCalendarOversightPanel').then((m) => m.AdminCalendarOversightPanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const AdminFeeExtensionsPanel = dynamic(
+  () => import('@/components/exam/AdminExamStagesPanel').then((m) => m.AdminFeeExtensionsPanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const AdminResultApprovalPanel = dynamic(
+  () => import('@/components/exam/AdminExamStagesPanel').then((m) => m.AdminResultApprovalPanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const ExamAdminElectiveQueuePanel = dynamic(
+  () => import('@/components/exam/TechSpecV2Panels').then((m) => m.ExamAdminElectiveQueuePanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const PassedOutArchiveSearchPanel = dynamic(
+  () => import('@/components/exam/TechSpecV2Panels').then((m) => m.PassedOutArchiveSearchPanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const PendingPolicyConfigPanel = dynamic(
+  () => import('@/components/exam/TechSpecV2Panels').then((m) => m.PendingPolicyConfigPanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const AcademicConfigPanel = dynamic(
+  () => import('@/components/admin/AcademicConfigPanel').then((m) => m.AcademicConfigPanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const AdminResultVerification = dynamic(
+  () => import('@/components/admin/AdminResultVerification').then((m) => m.AdminResultVerification),
+  { loading: () => <TabPanelFallback /> },
+);
+const ExamFacultyBridge = dynamic(
+  () => import('@/components/admin/ExamFacultyBridge').then((m) => m.ExamFacultyBridge),
+  { loading: () => <TabPanelFallback /> },
+);
 
 const STATUS_LABEL_MAP: Record<string, string> = {
   ACTIVE: 'Active',
@@ -345,6 +383,9 @@ export default function AdminDashboardPage() {
   // Student management sub-navigation & forms
   const [stuView, setStuView] = useState<'directory' | 'register' | 'bulk' | 'enrolments' | 'certificates' | 'archive'>('directory');
   const [stuPage, setStuPage] = useState(1);
+  const lastAdminLoadedKeyRef = useRef<string | null>(null);
+  const lastAdminSecondaryKeyRef = useRef<string | null>(null);
+  const currentUserId = currentUser?.id ?? null;
   const [stuTotal, setStuTotal] = useState(0);
   const [stuQuery, setStuQuery] = useState('');
   const [stuDeptFilter, setStuDeptFilter] = useState('');
@@ -926,7 +967,8 @@ export default function AdminDashboardPage() {
   const [circSemesterId, setCircSemesterId] = useState('all');
   const [circBatchId, setCircBatchId] = useState('all');
 
-  const reloadAdminData = useCallback(async () => {
+  const loadAdminCore = useCallback(async () => {
+    return dedupePortalLoad(`admin-core:${stuPage}`, async () => {
     try {
       const [
         masterRes,
@@ -935,30 +977,15 @@ export default function AdminDashboardPage() {
         studentsRes,
         facultyRes,
         allocsRes,
-        currRes,
         electivesRes,
-        projectsRes,
-        internshipsRes,
-        roomsRes,
-        ttPeriodsRes,
-        ttVersionsRes,
         ttChangesRes,
-        attSessionsRes,
         attShortagesRes,
         attCorrectionsRes,
         requestsRes,
-        certsRes,
-        rollCfgRes,
         feesRes,
-        usersRes,
         settingsRes,
         notifsRes,
-        auditsRes,
         asgnOverviewRes,
-        examsRes,
-        feeStructsRes,
-        feeTxsRes,
-        docReqsRes,
         docSubsRes,
         feeExtRes,
         queriesRes,
@@ -969,30 +996,15 @@ export default function AdminDashboardPage() {
         listStudentsAdminApi(200, stuPage),
         listFacultyAdminApi(),
         listFacultyAllocationsAdminApi(),
-        listCurriculumStructuresApi(),
         listElectiveOverviewApi(),
-        listMajorProjectsAdminApi(),
-        listInternshipsAdminApi(),
-        listExamRoomsApi(),
-        listTimetablePeriodsApi(),
-        listClassTimetableVersionsApi(),
         listTimetableChangeRequestsApi(),
-        listAttendanceSessionsApi(),
         listAttendanceShortagesAdminApi(),
         listAttendanceCorrectionsApi(),
         listStudentRequestsAdminApi(),
-        listAllCertificatesAdminApi(),
-        listRollConfigsApi(),
         listStudentFeesAdminApi(),
-        listAdminUsersApi(),
         getInstitutionSettingsApi(),
         fetchBackendNotificationsApi(),
-        listAuditLogsApi(),
         getAdminAssignmentsOverviewApi(),
-        listBackendExaminationsApi(),
-        listFeeStructuresApi(),
-        listFeeTransactionsAdminApi(),
-        listDocumentRequestsAdminApi(),
         listStudentDocumentsAdminApi(),
         listFeeExtensionRequestsApi('PENDING'),
         listAdminQueriesApi(),
@@ -1005,63 +1017,26 @@ export default function AdminDashboardPage() {
       const totalStudentsCount = studentsRes.status === 'fulfilled' ? studentsRes.value.total : studentsRaw.length;
       const facultyRaw = facultyRes.status === 'fulfilled' ? facultyRes.value : [];
       const allocsRaw = allocsRes.status === 'fulfilled' ? allocsRes.value : [];
-      const currRaw = currRes.status === 'fulfilled' ? currRes.value : [];
       const electivesRaw = electivesRes.status === 'fulfilled' ? electivesRes.value : null;
-      const projectsRaw = projectsRes.status === 'fulfilled' ? projectsRes.value : [];
-      const internshipsRaw = internshipsRes.status === 'fulfilled' ? internshipsRes.value : [];
-      const roomsRaw = roomsRes.status === 'fulfilled' ? roomsRes.value : [];
-      const ttPeriodsRaw = ttPeriodsRes.status === 'fulfilled' ? ttPeriodsRes.value : [];
-      const ttVersionsRaw = ttVersionsRes.status === 'fulfilled' ? ttVersionsRes.value : [];
       const ttChangesRaw = ttChangesRes.status === 'fulfilled' ? ttChangesRes.value : [];
-      const attSessionsRaw = attSessionsRes.status === 'fulfilled' ? attSessionsRes.value : [];
       const attShortagesRaw = attShortagesRes.status === 'fulfilled' ? attShortagesRes.value : [];
       const attCorrectionsRaw = attCorrectionsRes.status === 'fulfilled' ? attCorrectionsRes.value : [];
       const requestsRaw = requestsRes.status === 'fulfilled' ? requestsRes.value : [];
-      const certsRaw = certsRes.status === 'fulfilled' ? certsRes.value : [];
-      const rollCfgRaw = rollCfgRes.status === 'fulfilled' ? rollCfgRes.value : [];
       const feesRaw = feesRes.status === 'fulfilled' ? feesRes.value : [];
-      const usersRaw = usersRes.status === 'fulfilled' ? usersRes.value : [];
       const settingsRaw = settingsRes.status === 'fulfilled' ? settingsRes.value : [];
       const notifsRaw = notifsRes.status === 'fulfilled' ? notifsRes.value : [];
-      const auditsRaw = auditsRes.status === 'fulfilled' ? auditsRes.value : [];
       const asgnOverview = asgnOverviewRes.status === 'fulfilled' ? asgnOverviewRes.value : [];
-      const examsRaw = examsRes.status === 'fulfilled' ? examsRes.value : [];
-      const feeStructsRaw = feeStructsRes.status === 'fulfilled' ? feeStructsRes.value : [];
-      const feeTxsRaw = feeTxsRes.status === 'fulfilled' ? feeTxsRes.value : [];
-      const docReqsRaw = docReqsRes.status === 'fulfilled' ? docReqsRes.value : [];
       const docSubsRaw = docSubsRes.status === 'fulfilled' ? docSubsRes.value : [];
       const feeExtPending = feeExtRes.status === 'fulfilled' ? feeExtRes.value.length : 0;
       const queriesRaw = queriesRes.status === 'fulfilled' ? queriesRes.value : [];
 
       setStuTotal(totalStudentsCount);
       setPendingFeeExtCount(feeExtPending);
-      setReconTxs(feeTxsRaw);
       setAdminQueries(queriesRaw);
-      setBackendAuditLogs(auditsRaw);
 
-      // Hydrate cross-dashboard examination datasets (registrations, eligibility, timetable slots, seating) + notification deliveries
-      const examIds = examsRaw.map((e) => e.id);
-      const [examDetailSettled, deliverySettled] = await Promise.all([
-        Promise.allSettled(
-          examIds.slice(0, 5).map(async (eid) => {
-            const [regs, eligs, slots, seatings] = await Promise.allSettled([
-              listExamRegistrationsApi(eid),
-              listExamEligibilityApi(eid),
-              listExamTimetableSlotsApi(eid),
-              listExamSeatingApi(eid),
-            ]);
-            return {
-              examId: eid,
-              regs: regs.status === 'fulfilled' ? regs.value : [],
-              eligs: eligs.status === 'fulfilled' ? eligs.value : [],
-              slots: slots.status === 'fulfilled' ? slots.value : [],
-              seatings: seatings.status === 'fulfilled' ? seatings.value : [],
-            };
-          }),
-        ),
-        Promise.allSettled(notifsRaw.slice(0, 8).map((n) => listNotificationDeliveriesApi(n.id))),
-      ]);
-      const hydratedExams = examDetailSettled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+      const deliverySettled = await Promise.allSettled(
+        notifsRaw.slice(0, 8).map((n) => listNotificationDeliveriesApi(n.id)),
+      );
       const hydratedDeliveries: NotificationDelivery[] = deliverySettled.flatMap((r) =>
         r.status === 'fulfilled'
           ? r.value.deliveries.map((d) => ({
@@ -1133,6 +1108,338 @@ export default function AdminDashboardPage() {
         statusHistory: [],
       }));
 
+      const normElectiveGroups: ElectiveGroup[] = (electivesRaw?.groups ?? []).map((g) => ({
+        id: g.id,
+        curriculumSemesterId: '',
+        academicYearId: '',
+        courseId: '',
+        branchId: '',
+        semesterId: g.semesterId ?? '',
+        name: g.name,
+        minSelections: g.minSelections,
+        maxSelections: g.maxSelections,
+        isActive: true,
+      }));
+      const normElectiveOptions: ElectiveOption[] = (electivesRaw?.groups ?? []).flatMap((g) =>
+        g.options.map((o) => ({
+          id: o.id,
+          electiveGroupId: g.id,
+          subjectId: o.subjectId,
+          facultyId: o.faculty?.id,
+          maxCapacity: o.maxCapacity ?? undefined,
+          prerequisiteSubjectIds: [],
+          isActive: true,
+        }))
+      );
+      const normElectiveChanges: ElectiveChangeRequest[] = (electivesRaw?.changeRequests ?? []).map((r) => ({
+        id: r.id,
+        studentId: r.student?.id ?? '',
+        semesterId: '',
+        currentSubjectId: r.currentSubjectId,
+        requestedSubjectId: r.requestedSubjectId,
+        reason: r.reason,
+        status: toUiStatus(r.status) as 'Pending' | 'Approved' | 'Rejected',
+        submittedAt: r.submittedAt,
+      }));
+
+      setAssignmentOverview(asgnOverview);
+      setShortageRows(
+        attShortagesRaw.map((row) => {
+          const matchedStu = normStudents.find((s) => s.id === row.studentId);
+          return {
+            student: {
+              id: row.studentId,
+              rollNumber: row.rollNumber,
+              name: row.studentName,
+              batchId: matchedStu?.batchId ?? '',
+            },
+            subject: { id: row.subjectId, code: row.subjectCode, name: row.subjectName },
+            attended: row.attended,
+            conducted: row.conducted,
+            pct: row.percentage,
+          };
+        })
+      );
+
+      setLiveState((prev) => ({
+        ...prev,
+        departments: depts.map((d) => ({
+          ...d,
+          status: d.status === 'Inactive' ? ('Inactive' as const) : ('Active' as const),
+        })),
+        academicYears: master?.academicYears ?? [],
+        courses: master?.courses ?? [],
+        branches: master?.branches ?? [],
+        semesters: master?.semesters ?? [],
+        batches,
+        subjects: master?.subjects ?? [],
+        students: normStudents,
+        faculty: facultyRaw.map((f) => ({ ...f, status: toUiStatus(f.status) as 'Active' | 'Inactive' })),
+        facultyAllocations: allocsRaw.map((a) => ({
+          id: a.id,
+          facultyId: a.facultyId,
+          subjectId: a.subjectId,
+          courseId: '',
+          branchId: a.branchId,
+          academicYearId: '',
+          semesterId: a.semesterId,
+          batchId: a.batchId,
+          className: a.className,
+          status: 'Active',
+          effectiveFrom: '2026-07-01',
+        })),
+        electiveGroups: normElectiveGroups,
+        electiveOptions: normElectiveOptions,
+        studentElectiveSelections: (electivesRaw?.groups ?? []).flatMap((g) =>
+          g.options.flatMap((o) =>
+            (o.selections ?? []).map((sel) => ({
+              id: sel.id,
+              studentId: sel.studentId,
+              semesterId: g.semesterId ?? '',
+              electiveGroupId: g.id,
+              electiveOptionId: o.id,
+              subjectId: o.subjectId,
+              status: (toUiStatus(sel.status) as 'Draft' | 'Submitted' | 'Confirmed' | 'Changed') || 'Confirmed',
+              selectedAt: '',
+            })),
+          ),
+        ),
+        electiveChangeRequests: normElectiveChanges,
+        timetableChangeRequests: ttChangesRaw.map((r) => ({
+          id: r.id,
+          entryId: r.entryId,
+          requestedBy:
+            (r.entry as { faculty?: { name?: string }; subject?: { code?: string } } | undefined)?.faculty?.name ??
+            (r.entry?.subject?.code ? `${r.entry.subject.code} Faculty` : 'Faculty'),
+          proposedDay: r.proposedDay as ClassTimetableEntry['dayOfWeek'],
+          proposedPeriods: r.proposedPeriods,
+          proposedRoom: r.proposedRoom,
+          reason: r.reason,
+          status: toUiStatus(r.status) as 'Pending' | 'Approved' | 'Rejected',
+        })),
+        attendanceCorrections: attCorrectionsRaw.map((c) => ({
+          id: c.id,
+          sessionId: c.sessionId,
+          studentId: c.studentId,
+          subjectId: c.subjectId ?? c.subject?.id ?? '',
+          originalStatus: toUiStatus(c.originalStatus) as 'Present' | 'Absent',
+          correctedStatus: toUiStatus(c.correctedStatus) as 'Present' | 'Absent',
+          reason: c.reason,
+          requestedBy: c.requestedBy ?? 'Faculty',
+          requestedAt: c.requestedAt ?? c.session?.date ?? '',
+          status: toUiStatus(c.status) as 'Pending' | 'Approved' | 'Rejected',
+        })),
+        documentSubmissions: docSubsRaw.map((ds) => ({
+          id: ds.id,
+          requestId: ds.documentRequestId,
+          studentId: ds.studentId,
+          fileName: ds.fileName,
+          fileSizeKb: ds.fileSizeKb ?? 0,
+          submittedAt: ds.submittedAt,
+          status: (toUiStatus(ds.status) as 'Submitted' | 'Approved' | 'Rejected') || 'Submitted',
+          remarks: ds.remarks ?? undefined,
+          allowResubmit: false,
+        })),
+        studentRequests: requestsRaw.map((r) => {
+          const rExtra = r as { currentSubjectId?: string | null };
+          return {
+            id: r.id,
+            studentId: r.studentId,
+            type: r.type === 'CONDONATION' ? 'Condonation' : 'Elective Change',
+            examId: r.examId ?? undefined,
+            currentSubjectId: rExtra.currentSubjectId ?? undefined,
+            requestedSubjectId: r.subjectId ?? undefined,
+            reason: r.reason,
+            status: toUiStatus(r.status) as 'Pending' | 'Approved' | 'Rejected',
+            submittedAt: r.submittedAt.slice(0, 10),
+          };
+        }),
+        studentFeeRecords: feesRaw.map((f) => ({
+          id: f.id,
+          studentId: f.studentId,
+          feeStructureId: f.feeStructureId,
+          feeName: f.feeName,
+          category: (toUiStatus(f.category) as 'Semester Fee') ?? 'Semester Fee',
+          academicYearId: '',
+          semesterId: '',
+          assignedAmount: Math.round(f.assignedPaise / 100),
+          paidAmount: Math.round(f.paidPaise / 100),
+          outstandingAmount: Math.round(f.outstandingPaise / 100),
+          dueDate: f.dueDate,
+          status: toUiStatus(f.status) as 'Paid' | 'Unpaid' | 'Partial',
+          createdAt: '',
+        })),
+        settings: nextSettings,
+        notifications: notifsRaw.map((n): NotificationItem => ({
+          id: n.id,
+          title: n.title,
+          message: n.message,
+          type: (toUiStatus(n.type) as NotificationItem['type']) || 'General',
+          targetRoles: ['admin'],
+          createdBy: n.createdBy,
+          createdAt: n.createdAt.slice(0, 16).replace('T', ' '),
+          readBy: n.read && currentUserId ? [currentUserId] : [],
+        })),
+        notificationDeliveries: hydratedDeliveries,
+      }));
+
+      setInstName(nextSettings.institutionName);
+      setMinAtt(nextSettings.minAttendancePct);
+      setCondPct(nextSettings.condonationThresholdPct);
+      setRounding(nextSettings.roundingMethod);
+      setDirectCorr(nextSettings.facultyDirectCorrection);
+      setEditWinHours(nextSettings.editWindowHours ?? 48);
+      setOverallCalc(nextSettings.overallCalculationMethod ?? 'WEIGHTED');
+      setPracticalMode(nextSettings.practicalCountingMode ?? 'PERIOD_WISE');
+      setAutoLockOn(nextSettings.autoLockEnabled ?? false);
+      setAutoLockHrs(nextSettings.autoLockAfterHours ?? 72);
+      setStatusConfigs(nextSettings.attendanceStatusConfigs ?? DEFAULT_ATTENDANCE_STATUS_CONFIGS);
+      setExamFeeAmt(nextSettings.examFeeAmount ?? 2500);
+      setCondFeeAmt(nextSettings.condonationFeeAmount ?? 1500);
+      setRevalFeeAmt(nextSettings.revaluationFeeAmount ?? 1500);
+      setRevalWindowDays(nextSettings.revaluationWindowDays ?? 7);
+      setRevalDiffThreshold(nextSettings.revaluationDiffThreshold ?? 5);
+      setChannelCfg(nextSettings.notificationChannels ?? { IN_APP: true, EMAIL: false, SMS: false, PUSH: false });
+      setBandsText(JSON.stringify(nextSettings.gradeBands ?? DEFAULT_GRADE_BANDS, null, 2));
+
+      const defaultStu = normStudents[0]?.id ?? '';
+      const defaultSem = master?.semesters[0]?.id ?? '';
+      const defaultBatch = batches[0]?.id ?? '';
+      const defaultSub = master?.subjects[0]?.id ?? '';
+      const defaultFac = facultyRaw[0]?.id ?? '';
+      const firstStuObj = normStudents[0];
+      const defaultEnrolSemId = firstStuObj?.semesterId || defaultSem;
+      const defaultEnrolBatchId =
+        batches.find((b) => b.branchId === firstStuObj?.branchId && b.semesterId === defaultEnrolSemId)?.id ?? '';
+      setEnrolStuId((p) => p || defaultStu);
+      setEnrolSemId((p) => p || defaultEnrolSemId);
+      setEnrolBatchId((p) => p || defaultEnrolBatchId);
+      setCertStudentId((p) => p || defaultStu);
+      setAllocFacId((p) => p || defaultFac);
+      setAllocSubId((p) => p || defaultSub);
+      setAllocBatchId((p) => p || defaultBatch);
+      setTtBatchId((p) => p || defaultBatch);
+      setTtSubId((p) => p || defaultSub);
+      setTtFacId((p) => p || defaultFac);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Unable to load admin workspace from backend.');
+    }
+    });
+  }, [
+    currentUserId,
+    stuPage,
+    setAdminQueries,
+    setAllocBatchId,
+    setAllocFacId,
+    setAllocSubId,
+    setAssignmentOverview,
+    setAutoLockHrs,
+    setAutoLockOn,
+    setBandsText,
+    setCertStudentId,
+    setChannelCfg,
+    setCondFeeAmt,
+    setCondPct,
+    setDirectCorr,
+    setEditWinHours,
+    setEnrolBatchId,
+    setEnrolSemId,
+    setEnrolStuId,
+    setExamFeeAmt,
+    setInstName,
+    setLiveState,
+    setMinAtt,
+    setOverallCalc,
+    setPendingFeeExtCount,
+    setPracticalMode,
+    setRevalDiffThreshold,
+    setRevalFeeAmt,
+    setRevalWindowDays,
+    setRounding,
+    setShortageRows,
+    setStatusConfigs,
+    setStuTotal,
+    setToast,
+    setTtBatchId,
+    setTtFacId,
+    setTtSubId,
+  ]);
+
+  const loadAdminSecondary = useCallback(async () => {
+    return dedupePortalLoad('admin-secondary', async () => {
+    try {
+      const [
+        currRes,
+        projectsRes,
+        internshipsRes,
+        roomsRes,
+        ttPeriodsRes,
+        ttVersionsRes,
+        attSessionsRes,
+        certsRes,
+        rollCfgRes,
+        usersRes,
+        auditsRes,
+        examsRes,
+        feeStructsRes,
+        feeTxsRes,
+        docReqsRes,
+      ] = await Promise.allSettled([
+        listCurriculumStructuresApi(),
+        listMajorProjectsAdminApi(),
+        listInternshipsAdminApi(),
+        listExamRoomsApi(),
+        listTimetablePeriodsApi(),
+        listClassTimetableVersionsApi(),
+        listAttendanceSessionsApi(),
+        listAllCertificatesAdminApi(),
+        listRollConfigsApi(),
+        listAdminUsersApi(),
+        listAuditLogsApi(),
+        listBackendExaminationsApi(),
+        listFeeStructuresApi(),
+        listFeeTransactionsAdminApi(),
+        listDocumentRequestsAdminApi(),
+      ]);
+
+      const currRaw = currRes.status === 'fulfilled' ? currRes.value : [];
+      const projectsRaw = projectsRes.status === 'fulfilled' ? projectsRes.value : [];
+      const internshipsRaw = internshipsRes.status === 'fulfilled' ? internshipsRes.value : [];
+      const roomsRaw = roomsRes.status === 'fulfilled' ? roomsRes.value : [];
+      const ttPeriodsRaw = ttPeriodsRes.status === 'fulfilled' ? ttPeriodsRes.value : [];
+      const ttVersionsRaw = ttVersionsRes.status === 'fulfilled' ? ttVersionsRes.value : [];
+      const attSessionsRaw = attSessionsRes.status === 'fulfilled' ? attSessionsRes.value : [];
+      const certsRaw = certsRes.status === 'fulfilled' ? certsRes.value : [];
+      const rollCfgRaw = rollCfgRes.status === 'fulfilled' ? rollCfgRes.value : [];
+      const usersRaw = usersRes.status === 'fulfilled' ? usersRes.value : [];
+      const auditsRaw = auditsRes.status === 'fulfilled' ? auditsRes.value : [];
+      const examsRaw = examsRes.status === 'fulfilled' ? examsRes.value : [];
+      const feeStructsRaw = feeStructsRes.status === 'fulfilled' ? feeStructsRes.value : [];
+      const feeTxsRaw = feeTxsRes.status === 'fulfilled' ? feeTxsRes.value : [];
+      const docReqsRaw = docReqsRes.status === 'fulfilled' ? docReqsRes.value : [];
+
+      setReconTxs(feeTxsRaw);
+      setBackendAuditLogs(auditsRaw);
+
+      const examDetailSettled = await Promise.allSettled(
+        examsRaw.slice(0, 5).map(async (ex) => {
+          const [regs, eligs, slots, seatings] = await Promise.allSettled([
+            listExamRegistrationsApi(ex.id),
+            listExamEligibilityApi(ex.id),
+            listExamTimetableSlotsApi(ex.id),
+            listExamSeatingApi(ex.id),
+          ]);
+          return {
+            examId: ex.id,
+            regs: regs.status === 'fulfilled' ? regs.value : [],
+            eligs: eligs.status === 'fulfilled' ? eligs.value : [],
+            slots: slots.status === 'fulfilled' ? slots.value : [],
+            seatings: seatings.status === 'fulfilled' ? seatings.value : [],
+          };
+        }),
+      );
+      const hydratedExams = examDetailSettled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+
       const normVersions: ClassTimetableVersion[] = ttVersionsRaw.map((v) => ({
         id: v.id,
         academicYearId: v.academicYearId,
@@ -1198,73 +1505,8 @@ export default function AdminDashboardPage() {
         }))
       );
 
-      const normElectiveGroups: ElectiveGroup[] = (electivesRaw?.groups ?? []).map((g) => ({
-        id: g.id,
-        curriculumSemesterId: '',
-        academicYearId: '',
-        courseId: '',
-        branchId: '',
-        semesterId: g.semesterId ?? '',
-        name: g.name,
-        minSelections: g.minSelections,
-        maxSelections: g.maxSelections,
-        isActive: true,
-      }));
-      const normElectiveOptions: ElectiveOption[] = (electivesRaw?.groups ?? []).flatMap((g) =>
-        g.options.map((o) => ({
-          id: o.id,
-          electiveGroupId: g.id,
-          subjectId: o.subjectId,
-          facultyId: o.faculty?.id,
-          maxCapacity: o.maxCapacity ?? undefined,
-          prerequisiteSubjectIds: [],
-          isActive: true,
-        }))
-      );
-      const normElectiveChanges: ElectiveChangeRequest[] = (electivesRaw?.changeRequests ?? []).map((r) => ({
-        id: r.id,
-        studentId: r.student?.id ?? '',
-        semesterId: '',
-        currentSubjectId: r.currentSubjectId,
-        requestedSubjectId: r.requestedSubjectId,
-        reason: r.reason,
-        status: toUiStatus(r.status) as 'Pending' | 'Approved' | 'Rejected',
-        submittedAt: r.submittedAt,
-      }));
-
-      setAssignmentOverview(asgnOverview);
-      setShortageRows(
-        attShortagesRaw.map((row) => {
-          const matchedStu = normStudents.find((s) => s.id === row.studentId);
-          return {
-            student: {
-              id: row.studentId,
-              rollNumber: row.rollNumber,
-              name: row.studentName,
-              batchId: matchedStu?.batchId ?? '',
-            },
-            subject: { id: row.subjectId, code: row.subjectCode, name: row.subjectName },
-            attended: row.attended,
-            conducted: row.conducted,
-            pct: row.percentage,
-          };
-        })
-      );
-
-      setLiveState({
-        ...EMPTY_ADMIN_STATE,
-        departments: depts.map((d) => ({
-          ...d,
-          status: d.status === 'Inactive' ? ('Inactive' as const) : ('Active' as const),
-        })),
-        academicYears: master?.academicYears ?? [],
-        courses: master?.courses ?? [],
-        branches: master?.branches ?? [],
-        semesters: master?.semesters ?? [],
-        batches,
-        subjects: master?.subjects ?? [],
-        students: normStudents,
-        studentImportBatches: [],
+      setLiveState((prev) => ({
+        ...prev,
         rollNumberConfigs: rollCfgRaw.map((c): RollNumberConfig => ({
           id: c.id,
           academicYearId: c.academicYearId,
@@ -1278,20 +1520,6 @@ export default function AdminDashboardPage() {
           suffix: c.suffix ?? undefined,
           active: true,
         })),
-        faculty: facultyRaw.map((f) => ({ ...f, status: toUiStatus(f.status) as 'Active' | 'Inactive' })),
-        facultyAllocations: allocsRaw.map((a) => ({
-          id: a.id,
-          facultyId: a.facultyId,
-          subjectId: a.subjectId,
-          courseId: '',
-          branchId: a.branchId,
-          academicYearId: '',
-          semesterId: a.semesterId,
-          batchId: a.batchId,
-          className: a.className,
-          status: 'Active',
-          effectiveFrom: '2026-07-01',
-        })),
         curriculumStructures: currRaw.map((c) => ({
           id: c.id,
           academicYearId: c.academicYearId,
@@ -1302,23 +1530,6 @@ export default function AdminDashboardPage() {
           isActive: true,
         })),
         curriculumSemesters: normCurrSemesters,
-        electiveGroups: normElectiveGroups,
-        electiveOptions: normElectiveOptions,
-        studentElectiveSelections: (electivesRaw?.groups ?? []).flatMap((g) =>
-          g.options.flatMap((o) =>
-            (o.selections ?? []).map((sel) => ({
-              id: sel.id,
-              studentId: sel.studentId,
-              semesterId: g.semesterId ?? '',
-              electiveGroupId: g.id,
-              electiveOptionId: o.id,
-              subjectId: o.subjectId,
-              status: (toUiStatus(sel.status) as 'Draft' | 'Submitted' | 'Confirmed' | 'Changed') || 'Confirmed',
-              selectedAt: '',
-            })),
-          ),
-        ),
-        electiveChangeRequests: normElectiveChanges,
         majorProjects: projectsRaw.map((p) => ({
           id: p.id,
           studentId: p.student.id,
@@ -1387,31 +1598,7 @@ export default function AdminDashboardPage() {
         })),
         classTimetableVersions: normVersions,
         classTimetableEntries: normEntries,
-        timetableChangeRequests: ttChangesRaw.map((r) => ({
-          id: r.id,
-          entryId: r.entryId,
-          requestedBy:
-            (r.entry as { faculty?: { name?: string }; subject?: { code?: string } } | undefined)?.faculty?.name ??
-            (r.entry?.subject?.code ? `${r.entry.subject.code} Faculty` : 'Faculty'),
-          proposedDay: r.proposedDay as ClassTimetableEntry['dayOfWeek'],
-          proposedPeriods: r.proposedPeriods,
-          proposedRoom: r.proposedRoom,
-          reason: r.reason,
-          status: toUiStatus(r.status) as 'Pending' | 'Approved' | 'Rejected',
-        })),
         attendanceSessions: normSessions,
-        attendanceCorrections: attCorrectionsRaw.map((c) => ({
-          id: c.id,
-          sessionId: c.sessionId,
-          studentId: c.studentId,
-          subjectId: c.subjectId ?? c.subject?.id ?? '',
-          originalStatus: toUiStatus(c.originalStatus) as 'Present' | 'Absent',
-          correctedStatus: toUiStatus(c.correctedStatus) as 'Present' | 'Absent',
-          reason: c.reason,
-          requestedBy: c.requestedBy ?? 'Faculty',
-          requestedAt: c.requestedAt ?? c.session?.date ?? '',
-          status: toUiStatus(c.status) as 'Pending' | 'Approved' | 'Rejected',
-        })),
         documentRequests: docReqsRaw.map((dr) => ({
           id: dr.id,
           title: dr.title,
@@ -1425,31 +1612,6 @@ export default function AdminDashboardPage() {
           createdBy: dr.createdBy,
           createdAt: dr.createdAt,
         })),
-        documentSubmissions: docSubsRaw.map((ds) => ({
-          id: ds.id,
-          requestId: ds.documentRequestId,
-          studentId: ds.studentId,
-          fileName: ds.fileName,
-          fileSizeKb: ds.fileSizeKb ?? 0,
-          submittedAt: ds.submittedAt,
-          status: (toUiStatus(ds.status) as 'Submitted' | 'Approved' | 'Rejected') || 'Submitted',
-          remarks: ds.remarks ?? undefined,
-          allowResubmit: false,
-        })),
-        studentRequests: requestsRaw.map((r) => {
-          const rExtra = r as { currentSubjectId?: string | null };
-          return {
-            id: r.id,
-            studentId: r.studentId,
-            type: r.type === 'CONDONATION' ? 'Condonation' : 'Elective Change',
-            examId: r.examId ?? undefined,
-            currentSubjectId: rExtra.currentSubjectId ?? undefined,
-            requestedSubjectId: r.subjectId ?? undefined,
-            reason: r.reason,
-            status: toUiStatus(r.status) as 'Pending' | 'Approved' | 'Rejected',
-            submittedAt: r.submittedAt.slice(0, 10),
-          };
-        }),
         certificates: certsRaw.map((c) => ({
           id: c.id,
           studentId: c.studentId,
@@ -1475,21 +1637,6 @@ export default function AdminDashboardPage() {
           version: fs.version ?? '1.0',
           status: 'Active',
         })),
-        studentFeeRecords: feesRaw.map((f) => ({
-          id: f.id,
-          studentId: f.studentId,
-          feeStructureId: f.feeStructureId,
-          feeName: f.feeName,
-          category: (toUiStatus(f.category) as 'Semester Fee') ?? 'Semester Fee',
-          academicYearId: '',
-          semesterId: '',
-          assignedAmount: Math.round(f.assignedPaise / 100),
-          paidAmount: Math.round(f.paidPaise / 100),
-          outstandingAmount: Math.round(f.outstandingPaise / 100),
-          dueDate: f.dueDate,
-          status: toUiStatus(f.status) as 'Paid' | 'Unpaid' | 'Partial',
-          createdAt: '',
-        })),
         users: usersRaw.map((u) => ({
           id: u.id,
           email: u.email,
@@ -1508,18 +1655,6 @@ export default function AdminDashboardPage() {
           active: u.active,
           permissions: u.permissions ?? [],
         })),
-        settings: nextSettings,
-        notifications: notifsRaw.map((n): NotificationItem => ({
-          id: n.id,
-          title: n.title,
-          message: n.message,
-          type: (toUiStatus(n.type) as NotificationItem['type']) || 'General',
-          targetRoles: ['admin'],
-          createdBy: n.createdBy,
-          createdAt: n.createdAt.slice(0, 16).replace('T', ' '),
-          readBy: n.read && currentUser ? [currentUser.id] : [],
-        })),
-        notificationDeliveries: hydratedDeliveries,
         examRegistrations: hydratedExams.flatMap((h) =>
           h.regs.map((r) => ({
             id: r.id,
@@ -1600,26 +1735,7 @@ export default function AdminDashboardPage() {
           examFeeAmount: Math.round((e.examFeePaise ?? 0) / 100),
           status: toUiStatus(e.status) as 'Draft' | 'Registration Open' | 'Completed',
         })),
-      });
-
-      setInstName(nextSettings.institutionName);
-      setMinAtt(nextSettings.minAttendancePct);
-      setCondPct(nextSettings.condonationThresholdPct);
-      setRounding(nextSettings.roundingMethod);
-      setDirectCorr(nextSettings.facultyDirectCorrection);
-      setEditWinHours(nextSettings.editWindowHours ?? 48);
-      setOverallCalc(nextSettings.overallCalculationMethod ?? 'WEIGHTED');
-      setPracticalMode(nextSettings.practicalCountingMode ?? 'PERIOD_WISE');
-      setAutoLockOn(nextSettings.autoLockEnabled ?? false);
-      setAutoLockHrs(nextSettings.autoLockAfterHours ?? 72);
-      setStatusConfigs(nextSettings.attendanceStatusConfigs ?? DEFAULT_ATTENDANCE_STATUS_CONFIGS);
-      setExamFeeAmt(nextSettings.examFeeAmount ?? 2500);
-      setCondFeeAmt(nextSettings.condonationFeeAmount ?? 1500);
-      setRevalFeeAmt(nextSettings.revaluationFeeAmount ?? 1500);
-      setRevalWindowDays(nextSettings.revaluationWindowDays ?? 7);
-      setRevalDiffThreshold(nextSettings.revaluationDiffThreshold ?? 5);
-      setChannelCfg(nextSettings.notificationChannels ?? { IN_APP: true, EMAIL: false, SMS: false, PUSH: false });
-      setBandsText(JSON.stringify(nextSettings.gradeBands ?? DEFAULT_GRADE_BANDS, null, 2));
+      }));
 
       if (rollCfgRaw[0]) {
         setCfgPrefix(rollCfgRaw[0].prefix);
@@ -1629,89 +1745,50 @@ export default function AdminDashboardPage() {
         setCfgNextSeq(rollCfgRaw[0].nextSequence);
         setCfgSuffix(rollCfgRaw[0].suffix ?? '');
       }
-
-      const defaultStu = normStudents[0]?.id ?? '';
-      const defaultSem = master?.semesters[0]?.id ?? '';
-      const defaultBatch = batches[0]?.id ?? '';
-      const defaultSub = master?.subjects[0]?.id ?? '';
-      const defaultFac = facultyRaw[0]?.id ?? '';
-      const defaultVer = normVersions[0]?.id ?? '';
-
-      const firstStuObj = normStudents[0];
-      const defaultEnrolSemId = firstStuObj?.semesterId || defaultSem;
-      const defaultEnrolBatchId =
-        batches.find((b) => b.branchId === firstStuObj?.branchId && b.semesterId === defaultEnrolSemId)?.id ?? '';
-      setEnrolStuId((p) => p || defaultStu);
-      setEnrolSemId((p) => p || defaultEnrolSemId);
-      setEnrolBatchId((p) => p || defaultEnrolBatchId);
-      setCertStudentId((p) => p || defaultStu);
-      setAllocFacId((p) => p || defaultFac);
-      setAllocSubId((p) => p || defaultSub);
-      setAllocBatchId((p) => p || defaultBatch);
-      setTtVersionId((p) => p || defaultVer);
-      setTtBatchId((p) => p || defaultBatch);
-      setTtSubId((p) => p || defaultSub);
-      setTtFacId((p) => p || defaultFac);
-    } catch (err) {
-      setToast(err instanceof Error ? err.message : 'Unable to load admin workspace from backend.');
+      setTtVersionId((p) => p || normVersions[0]?.id || '');
+    } catch {
+      // Non-fatal secondary hydration
     }
+    });
   }, [
-    currentUser,
-    stuPage,
-    setAdminQueries,
-    setAllocBatchId,
-    setAllocFacId,
-    setAllocSubId,
-    setAssignmentOverview,
-    setAutoLockHrs,
-    setAutoLockOn,
     setBackendAuditLogs,
-    setBandsText,
-    setCertStudentId,
     setCfgBranch,
     setCfgNextSeq,
     setCfgPrefix,
     setCfgSeqLen,
     setCfgSuffix,
     setCfgYear,
-    setChannelCfg,
-    setCondFeeAmt,
-    setCondPct,
-    setDirectCorr,
-    setEditWinHours,
-    setEnrolBatchId,
-    setEnrolSemId,
-    setEnrolStuId,
-    setExamFeeAmt,
-    setInstName,
     setLiveState,
-    setMinAtt,
-    setNewStuBranchId,
-    setOverallCalc,
-    setPendingFeeExtCount,
-    setPracticalMode,
     setReconTxs,
-    setRevalDiffThreshold,
-    setRevalFeeAmt,
-    setRevalWindowDays,
-    setRounding,
-    setShortageRows,
-    setStatusConfigs,
-    setStuTotal,
-    setToast,
-    setTtBatchId,
-    setTtFacId,
-    setTtSubId,
     setTtVersionId,
   ]);
 
+  const reloadAdminData = useCallback(async () => {
+    await Promise.all([loadAdminCore(), loadAdminSecondary()]);
+  }, [loadAdminCore, loadAdminSecondary]);
+
   useEffect(() => {
-    if (!currentUser || currentUser.role !== 'admin') return;
+    if (!currentUserId || currentUser?.role !== 'admin') return;
+    const loadKey = `${currentUserId}:${stuPage}`;
+    if (lastAdminLoadedKeyRef.current === loadKey) return;
     const id = window.setTimeout(() => {
-      void reloadAdminData();
+      if (lastAdminLoadedKeyRef.current === loadKey) return;
+      lastAdminLoadedKeyRef.current = loadKey;
+      void loadAdminCore();
     }, 0);
     return () => window.clearTimeout(id);
-  }, [currentUser, reloadAdminData]);
+  }, [currentUserId, currentUser?.role, stuPage, loadAdminCore]);
+
+  useEffect(() => {
+    if (!currentUserId || currentUser?.role !== 'admin' || tab === 'overview') return;
+    if (lastAdminSecondaryKeyRef.current === currentUserId) return;
+    const id = window.setTimeout(() => {
+      if (lastAdminSecondaryKeyRef.current === currentUserId) return;
+      lastAdminSecondaryKeyRef.current = currentUserId;
+      void loadAdminSecondary();
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [currentUserId, currentUser?.role, tab, loadAdminSecondary]);
 
   const handlePublishCircular = async (e: React.FormEvent) => {
     e.preventDefault();

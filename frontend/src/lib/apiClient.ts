@@ -87,6 +87,7 @@ export function getStoredJwt(): string | null {
 }
 
 export function setStoredApiToken(token: string | null) {
+  invalidateMasterRefsCache();
   if (typeof window === 'undefined') return;
   try {
     if (token) {
@@ -123,6 +124,7 @@ export function getStoredBackendUser(): BackendAuthUser | null {
 }
 
 export function clearStoredSession() {
+  invalidateMasterRefsCache();
   if (typeof window === 'undefined') return;
   try {
     setStoredApiToken(null);
@@ -159,6 +161,38 @@ export async function logoutBackend(): Promise<void> {
   }
 }
 
+const inFlightGets = new Map<string, Promise<unknown>>();
+const inFlightPortalLoads = new Map<string, Promise<unknown>>();
+const MASTER_REFS_TTL_MS = 60_000;
+let masterRefsCache: { token: string | null; value: MasterRefsPayload; expiresAt: number } | null = null;
+let inFlightMasterRefs: Promise<MasterRefsPayload> | null = null;
+
+/** Deduplicates concurrent async workspace loaders sharing the same key. */
+export function dedupePortalLoad<T>(key: string, loader: () => Promise<T>): Promise<T> {
+  const existing = inFlightPortalLoads.get(key) as Promise<T> | undefined;
+  if (existing) return existing;
+  const pending = loader().finally(() => {
+    inFlightPortalLoads.delete(key);
+  });
+  inFlightPortalLoads.set(key, pending);
+  return pending;
+}
+
+/** Clears cached master reference lists so subsequent reads fetch fresh metadata. */
+export function invalidateMasterRefsCache(): void {
+  masterRefsCache = null;
+  inFlightMasterRefs = null;
+}
+
+function clonePayload<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value;
+  try {
+    return structuredClone(value);
+  } catch {
+    return value;
+  }
+}
+
 export async function apiRequest<T>(
   path: string,
   options: RequestInit & { token?: string | null; emailHint?: string; _retried?: boolean } = {},
@@ -168,72 +202,98 @@ export async function apiRequest<T>(
     await ensureBackendSession(emailHint);
   }
   const token = explicitToken !== undefined ? explicitToken : getStoredJwt();
-  const headers = new Headers(fetchOpts.headers);
-  if (!headers.has('Content-Type') && !(fetchOpts.body instanceof FormData)) {
-    headers.set('Content-Type', 'application/json');
-  }
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
-  }
+  const method = (fetchOpts.method || 'GET').toUpperCase();
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const res = await fetch(`${API_BASE_URL}${normalizedPath}`, {
-    ...fetchOpts,
-    headers,
-    credentials: 'include',
-  });
-  if (
-    res.status === 401 &&
-    !_retried &&
-    options.token !== null &&
-    path !== '/auth/login' &&
-    path !== '/auth/refresh'
-  ) {
-    try {
-      if (!inFlightRefresh) {
-        inFlightRefresh = authRefreshApi().finally(() => {
-          inFlightRefresh = null;
-        });
-      }
-      const refreshed = await inFlightRefresh;
-      setStoredApiToken(refreshed.accessToken);
-      return apiRequest<T>(path, { ...options, token: refreshed.accessToken, _retried: true });
-    } catch {
-      setStoredApiToken(null);
+  const canDedupeGet = method === 'GET' && fetchOpts.body === undefined && !_retried && !fetchOpts.signal;
+  const dedupeKey = canDedupeGet ? `${token ?? 'anon'}:${normalizedPath}` : '';
+
+  if (canDedupeGet) {
+    const existing = inFlightGets.get(dedupeKey);
+    if (existing) {
+      return clonePayload((await existing) as T);
     }
   }
-  const text = await res.text();
-  let body: unknown = null;
-  try {
-    body = text ? JSON.parse(text) : null;
-  } catch {
-    body = text;
+
+  const execute = async (): Promise<T> => {
+    const headers = new Headers(fetchOpts.headers);
+    if (!headers.has('Content-Type') && !(fetchOpts.body instanceof FormData)) {
+      headers.set('Content-Type', 'application/json');
+    }
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+    const res = await fetch(`${API_BASE_URL}${normalizedPath}`, {
+      ...fetchOpts,
+      headers,
+      credentials: 'include',
+    });
+    if (
+      res.status === 401 &&
+      !_retried &&
+      options.token !== null &&
+      path !== '/auth/login' &&
+      path !== '/auth/refresh'
+    ) {
+      try {
+        if (!inFlightRefresh) {
+          inFlightRefresh = authRefreshApi().finally(() => {
+            inFlightRefresh = null;
+          });
+        }
+        const refreshed = await inFlightRefresh;
+        setStoredApiToken(refreshed.accessToken);
+        return apiRequest<T>(path, { ...options, token: refreshed.accessToken, _retried: true });
+      } catch {
+        setStoredApiToken(null);
+      }
+    }
+    const text = await res.text();
+    let body: unknown = null;
+    try {
+      body = text ? JSON.parse(text) : null;
+    } catch {
+      body = text;
+    }
+    if (!res.ok) {
+      const errObj = body as {
+        message?: string | string[] | { message?: string };
+        error?: string | { code?: string; message?: string; details?: string[] | unknown };
+      } | null;
+      const nestedErrMsg =
+        typeof errObj?.error === 'object' && errObj.error !== null
+          ? Array.isArray(errObj.error.details) && errObj.error.details.length > 0
+            ? `${errObj.error.message || 'Validation failed'}: ${errObj.error.details.join('; ')}`
+            : errObj.error.message
+          : undefined;
+      const rawMsg =
+        nestedErrMsg ||
+        (typeof errObj?.message === 'object' && !Array.isArray(errObj.message)
+          ? errObj.message?.message
+          : Array.isArray(errObj?.message)
+            ? errObj.message.join('; ')
+            : errObj?.message) ||
+        (typeof errObj?.error === 'string' ? errObj.error : undefined) ||
+        `HTTP ${res.status}`;
+      const err = new Error(String(rawMsg)) as Error & { status?: number; payload?: unknown };
+      err.status = res.status;
+      err.payload = body;
+      throw err;
+    }
+    if (method !== 'GET') {
+      invalidateMasterRefsCache();
+    }
+    return body as T;
+  };
+
+  if (!canDedupeGet) {
+    return execute();
   }
-  if (!res.ok) {
-    const errObj = body as {
-      message?: string | string[] | { message?: string };
-      error?: string | { code?: string; message?: string; details?: string[] | unknown };
-    } | null;
-    const nestedErrMsg =
-      typeof errObj?.error === 'object' && errObj.error !== null
-        ? Array.isArray(errObj.error.details) && errObj.error.details.length > 0
-          ? `${errObj.error.message || 'Validation failed'}: ${errObj.error.details.join('; ')}`
-          : errObj.error.message
-        : undefined;
-    const rawMsg =
-      nestedErrMsg ||
-      (typeof errObj?.message === 'object' && !Array.isArray(errObj.message)
-        ? errObj.message?.message
-        : Array.isArray(errObj?.message)
-          ? errObj.message.join('; ')
-          : errObj?.message) ||
-      (typeof errObj?.error === 'string' ? errObj.error : undefined) ||
-      `HTTP ${res.status}`;
-    const err = new Error(String(rawMsg)) as Error & { status?: number; payload?: unknown };
-    err.status = res.status;
-    err.payload = body;
-    throw err;
-  }
-  return body as T;
+
+  const pending = execute().finally(() => {
+    inFlightGets.delete(dedupeKey);
+  });
+  inFlightGets.set(dedupeKey, pending);
+  return clonePayload(await pending);
 }
 
 export async function downloadBackendFile(path: string, filename: string, emailHint?: string) {
@@ -308,16 +368,23 @@ export interface MasterRefsPayload {
 }
 
 export async function fetchMasterRefsApi(): Promise<MasterRefsPayload> {
-  const [academicYears, courses, branches, semesters, subjects, regulations, holidayTypes] = await Promise.all([
-    apiRequest<MasterRefsPayload['academicYears']>('/academic-years'),
-    apiRequest<MasterRefsPayload['courses']>('/courses'),
-    apiRequest<MasterRefsPayload['branches']>('/branches'),
-    apiRequest<MasterRefsPayload['semesters']>('/semesters'),
-    apiRequest<MasterRefsPayload['subjects']>('/subjects'),
-    apiRequest<MasterRefsPayload['regulations']>('/regulations').catch(() => []),
-    apiRequest<string[]>('/holiday-types').catch(() => ['National', 'State', 'Festival', 'Institutional']),
-  ]);
-  return { academicYears, courses, branches, semesters, subjects, regulations, holidayTypes };
+  const token = getStoredJwt();
+  if (masterRefsCache && masterRefsCache.token === token && masterRefsCache.expiresAt > Date.now()) {
+    return clonePayload(masterRefsCache.value);
+  }
+  if (inFlightMasterRefs) {
+    return clonePayload(await inFlightMasterRefs);
+  }
+
+  inFlightMasterRefs = (async () => {
+    const payload = await apiRequest<MasterRefsPayload>('/master-refs');
+    masterRefsCache = { token, value: payload, expiresAt: Date.now() + MASTER_REFS_TTL_MS };
+    return payload;
+  })().finally(() => {
+    inFlightMasterRefs = null;
+  });
+
+  return clonePayload(await inFlightMasterRefs);
 }
 
 export const addRegulationApi = (code: string) =>
@@ -3352,6 +3419,7 @@ export interface QuestionPaperVersionApi {
   approvedByName?: string | null;
   approvedAt?: string | null;
   rejectedReason?: string | null;
+  blueprint?: Array<{ questionNo: string; marks: number; coCode?: string; bloomLevel?: string; unit?: string }> | null;
   createdByName: string;
   createdAt: string;
 }
@@ -3392,7 +3460,7 @@ export const getQuestionPaperApi = (examId: string, paperId: string) =>
 export const createQuestionPaperApi = (examId: string, payload: { subjectId: string; slotId?: string; title?: string }) =>
   apiRequest<QuestionPaperApi>(`/examinations/${examId}/question-papers`, { method: 'POST', body: JSON.stringify(payload) });
 
-export const uploadQuestionPaperVersionApi = (examId: string, paperId: string, payload: { fileName: string; contentBase64: string; mimeType?: string }) =>
+export const uploadQuestionPaperVersionApi = (examId: string, paperId: string, payload: { fileName: string; contentBase64: string; mimeType?: string; blueprint?: Array<{ questionNo: string | number; marks: number; coCode?: string; bloomLevel?: string; unit?: string }> }) =>
   apiRequest<QuestionPaperVersionApi>(`/examinations/${examId}/question-papers/${paperId}/versions`, {
     method: 'POST', body: JSON.stringify(payload),
   });
@@ -3431,6 +3499,7 @@ export interface PracticalSessionApi {
   subjectId: string;
   roomId: string;
   examinerFacultyId?: string | null;
+  externalExaminerFacultyId?: string | null;
   date: string;
   shift: string;
   startTime?: string | null;
@@ -3440,7 +3509,8 @@ export interface PracticalSessionApi {
   batch?: { id: string; name: string; maxStudents: number } | null;
   subject?: { id: string; code: string; name: string } | null;
   room?: { id: string; roomNumber: string; building: string; capacity: number } | null;
-  examinerFaculty?: { id: string; name: string; facultyCode: string } | null;
+  examinerFaculty?: { id: string; name: string; facultyCode: string; isExternalExaminer?: boolean } | null;
+  externalExaminerFaculty?: { id: string; name: string; facultyCode: string; isExternalExaminer?: boolean; externalInstitution?: string | null } | null;
 }
 
 export interface LabRecordApi {
@@ -3508,7 +3578,7 @@ export const listPracticalSessionsApi = (examId: string, params?: { batchId?: st
 
 export const createPracticalSessionApi = (examId: string, payload: {
   batchId: string; roomId: string; date: string; shift: string;
-  startTime?: string; endTime?: string; examinerFacultyId?: string; submissionDeadline?: string; notes?: string;
+  startTime?: string; endTime?: string; examinerFacultyId?: string; externalExaminerFacultyId?: string; submissionDeadline?: string; notes?: string;
 }) => apiRequest<PracticalSessionApi>(`/examinations/${examId}/practical-sessions`, { method: 'POST', body: JSON.stringify(payload) });
 
 export const completePracticalSessionApi = (examId: string, sessionId: string) =>
@@ -4117,3 +4187,158 @@ export async function downloadAdminReportCsvApi(reportPath: string, fileName: st
   a.click();
   URL.revokeObjectURL(url);
 }
+
+// ---- Examiner Workflow Enhancement (Workspace, Packets, Practical Marks) ----
+
+export interface ExaminerWorkspaceApi {
+  mode: 'EXAMINER' | 'ALL_EXAMINERS';
+  generatedAt: string;
+  faculty?: {
+    id: string; name: string; facultyCode: string; designation?: string;
+    isExternalExaminer?: boolean; externalInstitution?: string | null; status?: string;
+  } | null;
+  examiners?: Array<{
+    faculty: { id: string; name: string; facultyCode: string; designation?: string; isExternalExaminer?: boolean; externalInstitution?: string | null };
+    facultyId: string; pendingScripts: number; overdueBatches: number;
+    upcomingDuties: number; practicalSessions: number; questionPapers: number;
+    remunerationClaimsByStatus: Record<string, number>;
+  }>;
+  totals?: { examinersWithAssignments: number; pendingScripts: number; overdueBatches: number; upcomingDuties: number };
+  kpis?: Record<string, number>;
+  assignedExaminations?: Array<{ id: string; name: string; examinationCode?: string | null; status?: string; roles: string[] }>;
+  assignedSubjects?: Array<{ id: string; code: string; name: string; roles: string[] }>;
+  pendingTasks?: Array<{ kind: string; title: string; detail: string; deadline?: string | null; examId?: string | null; refId?: string | null; overdue?: boolean }>;
+  upcomingSchedule?: Array<{ kind: string; date: string; shift: string; title: string; examId?: string | null; refId?: string | null }>;
+  deadlines?: Array<{ kind: string; label: string; date: string; refId?: string | null }>;
+  workload?: Record<string, unknown>;
+  evaluationBatches?: Array<Record<string, unknown>>;
+  invigilationDuties?: Array<Record<string, unknown>>;
+  practicalSessions?: Array<Record<string, unknown>>;
+  questionPapers?: Array<Record<string, unknown>>;
+  examAuthorizations?: Array<Record<string, unknown>>;
+  revaluations?: Array<Record<string, unknown>>;
+  labReviewQueue?: Array<Record<string, unknown>>;
+  remunerationClaims?: Array<Record<string, unknown>>;
+  expertise?: Array<Record<string, unknown>>;
+  availability?: Array<Record<string, unknown>>;
+  notifications?: Array<{ id: string; title: string; message: string; type?: string; targetExamId?: string | null; createdAt: string }>;
+}
+
+export const getExaminerWorkspaceApi = (facultyId?: string) =>
+  apiRequest<ExaminerWorkspaceApi>(`/faculty/examiner-workspace${facultyId ? `?facultyId=${encodeURIComponent(facultyId)}` : ''}`);
+
+export interface ExaminerReportsApi {
+  exam: { id: string; name: string; examinationCode?: string | null; status?: string };
+  generatedAt: string;
+  note: string;
+  examinerWorkload: Record<string, unknown>;
+  subjectWiseAllocation: Array<Record<string, unknown>>;
+  pendingMarksSubmissions: Array<{ facultyId: string | null; draft: number; submitted: number }>;
+  scriptPackets: { byStatus: Record<string, number>; totalScriptsInPackets: number; packets: Array<Record<string, unknown>> };
+  remunerationClaims: { byStatus: Record<string, { count: number; amountPaise: number }>; claims: Array<Record<string, unknown>> };
+}
+
+export const getExaminerReportsApi = (examId: string) =>
+  apiRequest<ExaminerReportsApi>(`/examinations/${examId}/examiner-reports`);
+
+export interface ScriptPacketApi {
+  id: string;
+  examId: string;
+  batchId: string;
+  packetReference: string;
+  scriptCount: number;
+  status: string;
+  notes?: string | null;
+  flagReason?: string | null;
+  dispatchedByName?: string | null;
+  dispatchedAt?: string | null;
+  receivedByName?: string | null;
+  receivedAt?: string | null;
+  returnedByName?: string | null;
+  returnedAt?: string | null;
+  batch?: { id: string; facultyId: string; subjectId: string; subject?: { id: string; code: string; name: string } | null; faculty?: { id: string; name: string; facultyCode: string } | null } | null;
+  history?: Array<{ id: string; action: string; fromStatus?: string | null; toStatus?: string | null; actorName: string; notes?: string | null; createdAt: string }>;
+}
+
+export const listScriptPacketsApi = (batchId: string) =>
+  apiRequest<ScriptPacketApi[]>(`/evaluation/batches/${batchId}/packets`);
+
+export const createScriptPacketApi = (batchId: string, payload: { packetReference: string; scriptCount: number; notes?: string }) =>
+  apiRequest<ScriptPacketApi>(`/evaluation/batches/${batchId}/packets`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const transitionScriptPacketApi = (packetId: string, payload: { toStatus: string; notes?: string; flagReason?: string }) =>
+  apiRequest<ScriptPacketApi>(`/evaluation/packets/${packetId}/transition`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const reassignEvaluationBatchApi = (batchId: string, payload: { facultyId: string; reason?: string }) =>
+  apiRequest<Record<string, unknown>>(`/evaluation/batches/${batchId}/reassign`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const assignQuestionSetterApi = (examId: string, paperId: string, facultyId: string) =>
+  apiRequest<QuestionPaperApi>(`/examinations/${examId}/question-papers/${paperId}/assign-setter`, {
+    method: 'POST', body: JSON.stringify({ facultyId }),
+  });
+
+export const assignPracticalExaminersApi = (examId: string, sessionId: string, payload: { examinerFacultyId?: string; externalExaminerFacultyId?: string }) =>
+  apiRequest<PracticalSessionApi>(`/examinations/${examId}/practical-sessions/${sessionId}/examiner`, {
+    method: 'PATCH', body: JSON.stringify(payload),
+  });
+
+export interface PracticalEvaluationRecordApi {
+  id: string;
+  examId: string;
+  subjectId: string;
+  studentId: string;
+  practicalSessionId?: string | null;
+  examinerFacultyId?: string | null;
+  attendanceStatus: string;
+  practicalMaxMarks?: number | null;
+  practicalMarks?: number | null;
+  vivaMaxMarks?: number | null;
+  vivaMarks?: number | null;
+  remarks?: string | null;
+  status: string;
+  returnRemarks?: string | null;
+  student?: { id: string; rollNumber: string; name: string } | null;
+  examinerFaculty?: { id: string; name: string; facultyCode: string; isExternalExaminer?: boolean } | null;
+  subject?: { id: string; code: string; name: string } | null;
+}
+
+export interface PracticalEvaluationsApi {
+  session: Record<string, unknown>;
+  roster: Array<{ id: string; rollNumber: string; name: string }>;
+  records: PracticalEvaluationRecordApi[];
+  summaryByStatus: Record<string, number>;
+}
+
+export const listPracticalEvaluationsApi = (examId: string, sessionId: string) =>
+  apiRequest<PracticalEvaluationsApi>(`/examinations/${examId}/practical-sessions/${sessionId}/evaluations`);
+
+export const upsertPracticalEvaluationApi = (examId: string, sessionId: string, studentId: string, payload: {
+  attendanceStatus?: string; practicalMaxMarks?: number; practicalMarks?: number; vivaMaxMarks?: number; vivaMarks?: number; remarks?: string;
+}) => apiRequest<PracticalEvaluationRecordApi>(
+  `/examinations/${examId}/practical-sessions/${sessionId}/evaluations/${studentId}`,
+  { method: 'PUT', body: JSON.stringify(payload) },
+);
+
+export const submitPracticalEvaluationApi = (examId: string, sessionId: string, studentId: string) =>
+  apiRequest<PracticalEvaluationRecordApi>(
+    `/examinations/${examId}/practical-sessions/${sessionId}/evaluations/${studentId}/submit`,
+    { method: 'POST', body: JSON.stringify({}) },
+  );
+
+export const verifyPracticalEvaluationApi = (examId: string, sessionId: string, studentId: string, payload: { toStatus: 'VERIFIED' | 'RETURNED'; remarks?: string }) =>
+  apiRequest<PracticalEvaluationRecordApi>(
+    `/examinations/${examId}/practical-sessions/${sessionId}/evaluations/${studentId}/verify`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+
+export const getMyExpertiseApi = (facultyId?: string) =>
+  apiRequest<Array<Record<string, unknown>>>(`/faculty/me/expertise${facultyId ? `?facultyId=${encodeURIComponent(facultyId)}` : ''}`);
+
+export const upsertExpertiseApi = (examId: string, payload: { facultyId: string; subjectId: string; level?: string; areas?: string[]; isPreferred?: boolean }) =>
+  apiRequest<Record<string, unknown>>(`/examinations/${examId}/faculty-expertise`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const upsertMyAvailabilityApi = (payload: { examId: string; date: string; shift: string; available?: boolean; notes?: string }) =>
+  apiRequest<Record<string, unknown>>(`/faculty/me/availability`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const listExaminerAvailabilityApi = (examId: string, facultyId?: string) =>
+  apiRequest<Array<Record<string, unknown>>>(`/examinations/${examId}/examiner-availability${facultyId ? `?facultyId=${encodeURIComponent(facultyId)}` : ''}`);

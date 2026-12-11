@@ -127,6 +127,9 @@ describe('P1-05: Atomic Transactions, Invigilation Conflict Guards & Attendance 
             }),
           },
           notification: { create: jest.fn(async ({ data }: any) => ({ id: 'n-1', ...data })) },
+          // Examiner Workflow Enhancement: duty assignment also verifies no
+          // practical/viva examiner clash; mock reports no clash.
+          practicalSession: { findFirst: jest.fn(async () => null) },
         };
         return fn(tx);
       }),

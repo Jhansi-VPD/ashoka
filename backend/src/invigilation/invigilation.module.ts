@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, Body, Controller, ForbiddenException, Get, Module, NotFoundException, Post, Res, Req, Param } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Body, Controller, ForbiddenException, Get, Module, NotFoundException, Optional, Post, Res, Req, Param } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ExamDayStatus, MarksWorkflowStatus, NotificationType, UserRole } from '@prisma/client';
 import { Type } from 'class-transformer';
@@ -6,6 +6,7 @@ import { IsArray, IsEnum, IsIn, IsOptional, IsString, ValidateNested } from 'cla
 import type { Request, Response } from 'express';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
+import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
 import { MarksProcessingService } from '../results/marks-processing.service';
 import { ResultsModule } from '../results/results.module';
 import { buildPdfDocument } from '../common/pdf.util';
@@ -110,8 +111,18 @@ export class InvigilationService {
    constructor(
      private readonly prisma: PrismaService,
      private readonly audit: AuditService,
-     private readonly marksProcessing: MarksProcessingService
+     private readonly marksProcessing: MarksProcessingService,
+     @Optional() private readonly dispatcher?: NotificationDispatchService
    ) {}
+
+   private async dispatchQuietly(notificationId: string | undefined | null): Promise<void> {
+     if (!notificationId || !this.dispatcher) return;
+     try {
+       await this.dispatcher.dispatch(notificationId);
+     } catch {
+       // Notification delivery never fails the primary operation.
+     }
+   }
 
    @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
    @Get('duties')
@@ -194,6 +205,7 @@ export class InvigilationService {
      if (!exam || !room || !faculty) throw new NotFoundException('Exam, room, or faculty not found');
 
      // P1-05: Atomically verify no overlapping duty and create duty + notification
+     let assignNotificationId: string | null = null;
      const duty = await this.prisma.$transaction(async (tx) => {
        const existingOverlap = await tx.invigilationDuty.findFirst({
          where: {
@@ -205,6 +217,19 @@ export class InvigilationService {
        });
        if (existingOverlap) {
          throw new ConflictException(`Faculty already has an invigilation duty on ${dto.date} (${dto.shift}) - cannot double-book`);
+       }
+
+       const practicalClash = await tx.practicalSession.findFirst({
+         where: {
+           date: dto.date,
+           shift: dto.shift,
+           status: 'SCHEDULED',
+           OR: [{ examinerFacultyId: dto.facultyId }, { externalExaminerFacultyId: dto.facultyId }],
+         },
+         select: { id: true },
+       });
+       if (practicalClash) {
+         throw new ConflictException(`Faculty is already assigned as a practical/viva examiner on ${dto.date} (${dto.shift}) - cannot double-book`);
        }
 
        const created = await tx.invigilationDuty.create({
@@ -224,7 +249,7 @@ export class InvigilationService {
          include: { exam: true, room: true, subject: true, centre: true },
        });
 
-       await tx.notification.create({
+       const assignNotif = await tx.notification.create({
          data: {
            title: `Invigilation Duty Assigned (Room ${room.roomNumber})`,
            message: `Assigned ${dto.role} for ${exam.name} on ${dto.date} (${dto.shift}) in Room ${room.roomNumber}.`,
@@ -234,6 +259,7 @@ export class InvigilationService {
            createdBy: user.name,
          },
        });
+       assignNotificationId = assignNotif.id;
 
        return created;
      });
@@ -250,6 +276,7 @@ export class InvigilationService {
        ipAddress: req.ip || '127.0.0.1',
      });
 
+     await this.dispatchQuietly(assignNotificationId);
      return duty;
    }
 
@@ -280,6 +307,7 @@ export class InvigilationService {
        throw new BadRequestException('Reason is mandatory when declining an invigilation duty');
      }
 
+     let respondNotificationId: string | null = null;
      const updated = await this.prisma.$transaction(async (tx) => {
        const res = await tx.invigilationDuty.update({
          where: { id },
@@ -290,7 +318,7 @@ export class InvigilationService {
          },
        });
 
-       await tx.notification.create({
+       const respondNotif = await tx.notification.create({
          data: {
            title: `Invigilation Duty ${dto.decision} (${duty.room.roomNumber})`,
            message: `${user.name} ${dto.decision.toLowerCase()} duty for ${duty.exam.name} on ${duty.date}.${dto.declineReason ? ` Reason: ${dto.declineReason}` : ''}`,
@@ -299,6 +327,7 @@ export class InvigilationService {
            createdBy: user.name,
          },
        });
+       respondNotificationId = respondNotif.id;
 
        return res;
      });
@@ -316,6 +345,7 @@ export class InvigilationService {
        ipAddress: req.ip || '127.0.0.1',
      });
 
+     await this.dispatchQuietly(respondNotificationId);
      return updated;
    }
 
@@ -352,7 +382,7 @@ export class InvigilationService {
        }),
      ]);
 
-     await this.prisma.notification.create({
+     const swapNotif = await this.prisma.notification.create({
        data: {
          title: `Invigilation Swap Requested (Room ${duty.room.roomNumber})`,
          message: `${user.name} requested a duty swap for ${duty.date} (${duty.shift}). Reason: ${dto.reason}`,
@@ -375,6 +405,7 @@ export class InvigilationService {
        ipAddress: getClientIp(req),
      });
 
+     await this.dispatchQuietly(swapNotif.id);
      return swap;
    }
 
@@ -420,7 +451,7 @@ export class InvigilationService {
      });
 
      const targetList = [swap.fromFacultyId, ...(targetFacultyId ? [targetFacultyId] : [])];
-     await this.prisma.notification.create({
+     const reviewNotif = await this.prisma.notification.create({
        data: {
          title: `Duty Swap ${dto.decision === 'APPROVED' ? 'Approved' : 'Rejected'}`,
          message: `Swap request for Room ${swap.duty.room.roomNumber} (${swap.duty.date}) was ${dto.decision.toLowerCase()} by ${user.name}.`,
@@ -444,6 +475,7 @@ export class InvigilationService {
        ipAddress: getClientIp(req),
      });
 
+     await this.dispatchQuietly(reviewNotif.id);
      return { ok: true };
    }
 
@@ -695,7 +727,7 @@ export class InvigilationService {
  }
 
  @Module({
-   imports: [ResultsModule],
+   imports: [ResultsModule, NotificationsModule],
    controllers: [InvigilationController],
    providers: [InvigilationService],
    exports: [InvigilationService],

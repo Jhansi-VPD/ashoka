@@ -15,7 +15,7 @@ function buildSafeDatasourceUrl(): string | undefined {
       parsed.searchParams.set('pgbouncer', 'true');
     }
     if (!parsed.searchParams.has('connection_limit')) {
-      parsed.searchParams.set('connection_limit', '5');
+      parsed.searchParams.set('connection_limit', isSupabasePooler ? '10' : '5');
     }
     if (!parsed.searchParams.has('pool_timeout')) {
       parsed.searchParams.set('pool_timeout', '20');

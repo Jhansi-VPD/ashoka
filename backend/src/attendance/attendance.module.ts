@@ -18,6 +18,7 @@ import { ApprovalStatus, AttendanceStatus, Prisma, SessionStatus, UserRole } fro
 import { IsArray, IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, IsString, Max, Min, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
+import { getOrLoadSharedCache } from '../common/ttl-cache';
 import { AuditService } from '../common/audit.module';
 import {
   computeWeightedOverallAttendance,
@@ -117,6 +118,7 @@ export class AttendanceController {
   ) {}
 
   private async getAttendanceConfig() {
+    return getOrLoadSharedCache('attendance:config', 180_000, async () => {
     const [rule, statusTypes, legacyRows] = await Promise.all([
       this.prisma.attendanceRule.findFirst({ where: { isActive: true }, orderBy: { updatedAt: 'desc' } }),
       this.prisma.attendanceStatusType.findMany({ where: { isActive: true } }),
@@ -144,6 +146,7 @@ export class AttendanceController {
       facultyDirectCorrection: Boolean(legacy.facultyDirectCorrection ?? false),
       weights,
     };
+    });
   }
 
   private async logAttendanceAudit(user: AuthUser, action: string, details: string, sessionId?: string) {
@@ -162,16 +165,20 @@ export class AttendanceController {
   }
 
   private async buildStudentSummary(studentId: string) {
-    const cfg = await this.getAttendanceConfig();
-    const enrolments = await this.prisma.studentSubjectEnrolment.findMany({
-      where: { studentId, active: true },
-      include: { subject: true },
-    });
-    const records = await this.prisma.attendanceRecord.findMany({
-      where: { studentId, session: { status: { in: [SessionStatus.SUBMITTED, SessionStatus.LOCKED] } } },
-      include: { session: { include: { subject: true } } },
-      orderBy: { session: { date: 'desc' } },
-    });
+    const [cfg, enrolments, records] = await Promise.all([
+      this.getAttendanceConfig(),
+      this.prisma.studentSubjectEnrolment.findMany({
+        where: { studentId, active: true },
+        relationLoadStrategy: 'join',
+        include: { subject: true },
+      }),
+      this.prisma.attendanceRecord.findMany({
+        where: { studentId, session: { status: { in: [SessionStatus.SUBMITTED, SessionStatus.LOCKED] } } },
+        relationLoadStrategy: 'join',
+        include: { session: { include: { subject: true } } },
+        orderBy: { session: { date: 'desc' } },
+      }),
+    ]);
     const subjects = enrolments.map((e) => {
       const subRecs = records.filter((r) => r.session.subjectId === e.subjectId);
       const totals = computeWeightedSessionTotals(
@@ -694,8 +701,10 @@ export class AttendanceController {
         ...(batchId ? { batchId } : {}),
         ...(status ? { status } : {}),
       },
+      relationLoadStrategy: 'join',
       include: { subject: true, batch: true, records: { include: { student: { select: { id: true, rollNumber: true, name: true } } } } },
       orderBy: { date: 'desc' },
+      take: 200,
     });
   }
 
@@ -730,34 +739,55 @@ export class AttendanceController {
   }
 
   private async computeAttendanceSummaryRows(batchId?: string, subjectId?: string, facultyId?: string) {
-    const cfg = await this.getAttendanceConfig();
+    const [cfg, allocs] = await Promise.all([
+      this.getAttendanceConfig(),
+      facultyId
+        ? this.prisma.facultyAllocation.findMany({
+            where: { facultyId, status: 'Active' },
+            select: { batchId: true, subjectId: true },
+          })
+        : Promise.resolve(null),
+    ]);
     let allowedPairs: Set<string> | null = null;
     let allowedBatchIds: string[] | null = null;
-    if (facultyId) {
-      const allocs = await this.prisma.facultyAllocation.findMany({
-        where: { facultyId, status: 'Active' },
-        select: { batchId: true, subjectId: true },
-      });
+    if (allocs) {
       allowedPairs = new Set(allocs.map((a) => `${a.batchId}:${a.subjectId}`));
       allowedBatchIds = [...new Set(allocs.map((a) => a.batchId))];
       if (allowedBatchIds.length === 0) return [];
     }
-    const students = await this.prisma.student.findMany({
-      where: {
-        status: 'ACTIVE',
-        ...(batchId ? { batchId } : allowedBatchIds ? { batchId: { in: allowedBatchIds } } : {}),
-      },
-      include: { batch: true, subjectEnrolments: { where: { active: true, ...(subjectId ? { subjectId } : {}) }, include: { subject: true } } },
-    });
-    const records = await this.prisma.attendanceRecord.findMany({
-      where: { session: { status: { in: [SessionStatus.SUBMITTED, SessionStatus.LOCKED] } } },
-      include: { session: true },
-    });
+    const [students, records] = await Promise.all([
+      this.prisma.student.findMany({
+        where: {
+          status: 'ACTIVE',
+          ...(batchId ? { batchId } : allowedBatchIds ? { batchId: { in: allowedBatchIds } } : {}),
+        },
+        relationLoadStrategy: 'join',
+        include: { batch: true, subjectEnrolments: { where: { active: true, ...(subjectId ? { subjectId } : {}) }, include: { subject: true } } },
+      }),
+      this.prisma.attendanceRecord.findMany({
+        where: {
+          session: {
+            status: { in: [SessionStatus.SUBMITTED, SessionStatus.LOCKED] },
+            ...(subjectId ? { subjectId } : {}),
+            ...(batchId ? { batchId } : allowedBatchIds ? { batchId: { in: allowedBatchIds } } : {}),
+          },
+        },
+        relationLoadStrategy: 'join',
+        include: { session: { select: { subjectId: true, periodCount: true } } },
+      }),
+    ]);
+    const recordsByKey = new Map<string, typeof records>();
+    for (const r of records) {
+      const key = `${r.studentId}:${r.session.subjectId}`;
+      const bucket = recordsByKey.get(key);
+      if (bucket) bucket.push(r);
+      else recordsByKey.set(key, [r]);
+    }
     return students.flatMap((stu) =>
       stu.subjectEnrolments
         .filter((e) => !allowedPairs || allowedPairs.has(`${stu.batchId}:${e.subjectId}`))
         .map((e) => {
-          const subRecs = records.filter((r) => r.studentId === stu.id && r.session.subjectId === e.subjectId);
+          const subRecs = recordsByKey.get(`${stu.id}:${e.subjectId}`) ?? [];
           const totals = computeWeightedSessionTotals(
             subRecs.map((r) => ({ status: r.status, periodCount: r.session.periodCount })),
             cfg.weights,

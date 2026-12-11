@@ -294,7 +294,11 @@ export class FacultyController {
   @Get('faculty/me')
   async getMe(@CurrentUser() user: AuthUser) {
     if (!user.facultyId) throw new NotFoundException('Faculty profile not linked');
-    return this.prisma.faculty.findUnique({ where: { id: user.facultyId }, include: { department: true } });
+    return this.prisma.faculty.findUnique({
+      where: { id: user.facultyId },
+      relationLoadStrategy: 'join',
+      include: { department: true },
+    });
   }
 
   @Roles(UserRole.FACULTY)
@@ -310,6 +314,7 @@ export class FacultyController {
     if (!user.facultyId) throw new NotFoundException('Faculty profile not linked');
     return this.prisma.facultyAllocation.findMany({
       where: { facultyId: user.facultyId, status: 'Active' },
+      relationLoadStrategy: 'join',
       include: { subject: true, batch: true, branch: true, semester: true, academicYear: true },
     });
   }
@@ -578,6 +583,7 @@ export class FacultyController {
   @Get('faculty-allocations')
   listAllocations() {
     return this.prisma.facultyAllocation.findMany({
+      relationLoadStrategy: 'join',
       include: { faculty: true, subject: true, batch: true, semester: true },
     });
   }
@@ -627,10 +633,12 @@ export class FacultyController {
     ] = await Promise.all([
       this.prisma.evaluationBatch.findMany({
         where: examId ? { facultyId: fid, examId } : { facultyId: fid, status: { not: 'COMPLETED' } },
+        relationLoadStrategy: 'join',
         include: { scripts: { select: { status: true, totalMarks: true } } },
       }),
       this.prisma.invigilationDuty.findMany({
         where: { facultyId: fid },
+        relationLoadStrategy: 'join',
         include: { exam: { select: { name: true, type: true, status: true } }, room: { select: { roomNumber: true, building: true } }, subject: { select: { code: true, name: true } } },
         orderBy: { date: 'asc' },
       }),
@@ -647,6 +655,7 @@ export class FacultyController {
         where: {
           targetRoles: { has: UserRole.FACULTY },
         },
+        relationLoadStrategy: 'join',
         include: { readStates: { where: { userId: user.id } } },
         orderBy: { createdAt: 'desc' },
         take: 15,

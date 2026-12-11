@@ -32,6 +32,7 @@ import { AuthUser, CurrentUser, Public, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
 import { buildPdfDocument, formatPaise } from '../common/pdf.util';
 import { StorageService } from '../common/storage.module';
+import { getOrLoadSharedCache } from '../common/ttl-cache';
 import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { syncActiveExamEligibilityForScope } from '../examinations/eligibility-sync.util';
@@ -108,7 +109,9 @@ export class FeesController {
   @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
   @Get('fee-structures')
   listStructures() {
-    return this.prisma.feeStructure.findMany({ orderBy: { createdAt: 'desc' } });
+    return getOrLoadSharedCache('fees:structures', 180_000, () =>
+      this.prisma.feeStructure.findMany({ orderBy: { createdAt: 'desc' } }),
+    );
   }
 
   @Roles(UserRole.ACCOUNTS)
@@ -930,6 +933,7 @@ export class FeesController {
   listTransactions(@Query('status') status?: TransactionStatus) {
     return this.prisma.paymentTransaction.findMany({
       where: { ...(status ? { status } : {}) },
+      relationLoadStrategy: 'join',
       include: { student: { select: { rollNumber: true, name: true } }, receipt: true },
       orderBy: { initiatedAt: 'desc' },
     });
@@ -1179,6 +1183,7 @@ export class FeesController {
   @Get('fees/receipts')
   async listReceipts() {
     const receipts = await this.prisma.receipt.findMany({
+      relationLoadStrategy: 'join',
       include: {
         student: { select: { id: true, rollNumber: true, name: true } },
         transaction: true,
