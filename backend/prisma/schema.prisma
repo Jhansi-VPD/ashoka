@@ -535,6 +535,8 @@ model Subject {
   photocopyRequests         PhotocopyRequest[]
   graceMarkRequests         GraceMarkRequest[]
   remunerationClaims        ExaminerRemunerationClaim[]
+  practicalEvaluationRecords PracticalEvaluationRecord[]
+  facultyExpertise          FacultySubjectExpertise[]
 }
 
 model Student {
@@ -629,6 +631,7 @@ model Student {
   labRecords              LabRecordSubmission[]
   photocopyRequests       PhotocopyRequest[]
   graceMarkRequests       GraceMarkRequest[]
+  practicalEvaluationRecords PracticalEvaluationRecord[]
 }
 
 model StudentProfileHistory {
@@ -763,6 +766,8 @@ model Faculty {
   mobile             String
   departmentId       String     @db.Uuid
   designation        String
+  isExternalExaminer Boolean    @default(false)
+  externalInstitution String?
   isDepartmentHead   Boolean    @default(false)
   status             String     @default("Active")
   createdAt          DateTime   @default(now()) @db.Timestamptz(6)
@@ -792,8 +797,13 @@ model Faculty {
   resultVerificationLogs    ResultVerificationLog[]
   reportHistories           ReportHistory[]
   questionPapers            QuestionPaper[]
-  practicalSessions         PracticalSession[]
+  practicalSessions         PracticalSession[]             @relation("PracticalSessionInternalExaminer")
+  externalPracticalSessions PracticalSession[]             @relation("PracticalSessionExternalExaminer")
+  practicalEvaluationRecords PracticalEvaluationRecord[]
+  scriptPacketsReceived     ScriptPacket[]
   remunerationClaims        ExaminerRemunerationClaim[]
+  subjectExpertise          FacultySubjectExpertise[]
+  examinerAvailabilities    ExaminerAvailability[]
 }
 
 model FacultyAllocation {
@@ -1267,6 +1277,7 @@ model QuestionPaperVersion {
   approvedByName   String?
   approvedAt       DateTime?           @db.Timestamptz(6)
   rejectedReason   String?
+  blueprint        Json?
   createdById      String?
   createdByName    String
   createdAt        DateTime            @default(now()) @db.Timestamptz(6)
@@ -1354,6 +1365,7 @@ model PracticalSession {
   subjectId          String                 @db.Uuid
   roomId             String                 @db.Uuid
   examinerFacultyId  String?                @db.Uuid
+  externalExaminerFacultyId String?         @db.Uuid
   date               String
   shift              String
   startTime          String?
@@ -1369,8 +1381,10 @@ model PracticalSession {
   exam               Examination            @relation(fields: [examId], references: [id], onDelete: Cascade)
   subject            Subject                @relation(fields: [subjectId], references: [id])
   room               ExamRoom               @relation(fields: [roomId], references: [id])
-  examinerFaculty    Faculty?               @relation(fields: [examinerFacultyId], references: [id], onDelete: SetNull)
+  examinerFaculty    Faculty?               @relation("PracticalSessionInternalExaminer", fields: [examinerFacultyId], references: [id], onDelete: SetNull)
+  externalExaminerFaculty Faculty?          @relation("PracticalSessionExternalExaminer", fields: [externalExaminerFacultyId], references: [id], onDelete: SetNull)
   labRecords         LabRecordSubmission[]
+  practicalEvaluationRecords PracticalEvaluationRecord[]
 
   @@index([batchId, date, shift])
   @@index([examId, date, shift])
@@ -1688,6 +1702,9 @@ model Examination {
   photocopyRequests         PhotocopyRequest[]
   graceMarkRequests         GraceMarkRequest[]
   remunerationClaims        ExaminerRemunerationClaim[]
+  scriptPackets             ScriptPacket[]
+  practicalEvaluationRecords PracticalEvaluationRecord[]
+  examinerAvailabilities    ExaminerAvailability[]
 
   @@index([academicCalendarEventId])
   @@index([academicYearId, semesterId, branchId])
@@ -3320,6 +3337,7 @@ model EvaluationBatch {
   faculty         Faculty     @relation(fields: [facultyId], references: [id])
 
   scripts ScriptEvaluation[]
+  packets ScriptPacket[]
 
   @@map("evaluation_batches")
 }
@@ -3632,4 +3650,157 @@ model UserPreference {
   user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("user_preferences")
+}
+
+// ── Examiner Workflow Enhancement (additive, 2026-12-11) ──────────────────────
+// Script packets give physical answer-script custody a queryable record on top
+// of the existing EvaluationBatch/ScriptEvaluation (blinded) model. Packet
+// references are staff-issued identifiers; they encode no student data.
+model ScriptPacket {
+  id               String          @id @default(uuid()) @db.Uuid
+  examId           String          @db.Uuid
+  batchId          String          @db.Uuid
+  packetReference  String          @unique
+  scriptCount      Int
+  status           String          @default("CREATED")
+  notes            String?
+  flagReason       String?
+  dispatchedById   String?
+  dispatchedByName String?
+  dispatchedAt     DateTime?       @db.Timestamptz(6)
+  receivedByFacultyId String?      @db.Uuid
+  receivedByName   String?
+  receivedAt       DateTime?       @db.Timestamptz(6)
+  returnedById     String?
+  returnedByName   String?
+  returnedAt       DateTime?       @db.Timestamptz(6)
+  createdById      String?
+  createdByName    String
+  createdAt        DateTime        @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime        @updatedAt @db.Timestamptz(6)
+  exam             Examination     @relation(fields: [examId], references: [id], onDelete: Cascade)
+  batch            EvaluationBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  receivedByFaculty Faculty?       @relation(fields: [receivedByFacultyId], references: [id], onDelete: SetNull)
+  history          ScriptPacketHistory[]
+
+  @@index([examId, batchId])
+  @@index([examId, status])
+  @@map("script_packets")
+}
+
+model ScriptPacketHistory {
+  id         String      @id @default(uuid()) @db.Uuid
+  packetId   String      @db.Uuid
+  action     String
+  fromStatus String?
+  toStatus   String?
+  actorId    String?
+  actorName  String
+  actorRole  String?
+  notes      String?
+  metadata   Json?
+  createdAt  DateTime    @default(now()) @db.Timestamptz(6)
+  packet     ScriptPacket @relation(fields: [packetId], references: [id], onDelete: Cascade)
+
+  @@index([packetId, createdAt])
+  @@map("script_packet_history")
+}
+
+// Practical/viva component marks captured by the session examiner. Maxima are
+// staff/examiner-entered per record (no institutional weightage is assumed);
+// records do not feed result computation until the institution confirms how
+// the components combine (documented pending decision).
+model PracticalEvaluationRecord {
+  id                  String          @id @default(uuid()) @db.Uuid
+  examId              String          @db.Uuid
+  subjectId           String          @db.Uuid
+  studentId           String          @db.Uuid
+  practicalSessionId  String?         @db.Uuid
+  examinerFacultyId   String?         @db.Uuid
+  attendanceStatus    String          @default("PRESENT")
+  practicalMaxMarks   Float?
+  practicalMarks      Float?
+  vivaMaxMarks        Float?
+  vivaMarks           Float?
+  remarks             String?
+  status              String          @default("DRAFT")
+  evaluatedAt         DateTime?       @db.Timestamptz(6)
+  submittedById       String?
+  submittedByName     String?
+  submittedAt         DateTime?       @db.Timestamptz(6)
+  verifiedById        String?
+  verifiedByName      String?
+  verifiedAt          DateTime?       @db.Timestamptz(6)
+  returnRemarks       String?
+  createdById         String?
+  createdByName       String
+  createdAt           DateTime        @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime        @updatedAt @db.Timestamptz(6)
+  exam                Examination     @relation(fields: [examId], references: [id], onDelete: Cascade)
+  subject             Subject         @relation(fields: [subjectId], references: [id])
+  student             Student         @relation(fields: [studentId], references: [id])
+  practicalSession    PracticalSession? @relation(fields: [practicalSessionId], references: [id], onDelete: SetNull)
+  examinerFaculty     Faculty?        @relation(fields: [examinerFacultyId], references: [id], onDelete: SetNull)
+  history             PracticalEvaluationRecordHistory[]
+
+  @@unique([examId, studentId, subjectId])
+  @@index([examId, practicalSessionId])
+  @@index([examId, status])
+  @@map("practical_evaluation_records")
+}
+
+model PracticalEvaluationRecordHistory {
+  id         String                   @id @default(uuid()) @db.Uuid
+  recordId   String                   @db.Uuid
+  action     String
+  fromStatus String?
+  toStatus   String?
+  actorId    String?
+  actorName  String
+  actorRole  String?
+  notes      String?
+  metadata   Json?
+  createdAt  DateTime                 @default(now()) @db.Timestamptz(6)
+  record     PracticalEvaluationRecord @relation(fields: [recordId], references: [id], onDelete: Cascade)
+
+  @@index([recordId, createdAt])
+  @@map("practical_evaluation_record_history")
+}
+
+model FacultySubjectExpertise {
+  id              String   @id @default(uuid()) @db.Uuid
+  facultyId       String   @db.Uuid
+  subjectId       String   @db.Uuid
+  level           String?
+  areas           String[] @default([])
+  isPreferred     Boolean  @default(false)
+  verifiedById    String?
+  verifiedByName  String?
+  createdAt       DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(6)
+  faculty         Faculty  @relation(fields: [facultyId], references: [id], onDelete: Cascade)
+  subject         Subject  @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+
+  @@unique([facultyId, subjectId])
+  @@map("faculty_subject_expertise")
+}
+
+model ExaminerAvailability {
+  id              String      @id @default(uuid()) @db.Uuid
+  facultyId       String      @db.Uuid
+  examId          String      @db.Uuid
+  date            String
+  shift           String
+  available       Boolean     @default(true)
+  notes           String?
+  createdById     String?
+  createdByName   String
+  createdAt       DateTime    @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime    @updatedAt @db.Timestamptz(6)
+  faculty         Faculty     @relation(fields: [facultyId], references: [id], onDelete: Cascade)
+  exam            Examination @relation(fields: [examId], references: [id], onDelete: Cascade)
+
+  @@unique([facultyId, examId, date, shift])
+  @@index([examId, date, shift])
+  @@map("examiner_availabilities")
 }

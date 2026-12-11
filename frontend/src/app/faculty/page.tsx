@@ -27,6 +27,7 @@ import { ExaminationEvaluation } from '@/components/faculty/ExaminationEvaluatio
 import { FacultySettings } from '@/components/faculty/FacultySettings';
 import { InvigilationDuties } from '@/components/faculty/InvigilationDuties';
 import { FacultyRemuneration } from '@/components/faculty/FacultyRemuneration';
+import { ExaminerWorkspacePanel } from '@/components/faculty/ExaminerWorkspacePanel';
 import { MarksEntryGradebook } from '@/components/faculty/MarksEntryGradebook';
 import { ReportsDownloads } from '@/components/faculty/ReportsDownloads';
 import { RevaluationRequests } from '@/components/faculty/RevaluationRequests';
@@ -142,7 +143,7 @@ export default function FacultyDashboardPage() {
   const [subjectsSub, setSubjectsSub] = useState<'subjects' | 'syllabus' | 'classes'>('subjects');
   const [attendanceSub, setAttendanceSub] = useState<'register' | 'history' | 'corrections'>('register');
   const [assessmentsSub, setAssessmentsSub] = useState<'manage' | 'assignments' | 'documents' | 'sem8'>('manage');
-  const [marksSub, setMarksSub] = useState<'entry' | 'evaluation' | 'revaluation' | 'external'>('entry');
+  const [marksSub, setMarksSub] = useState<'entry' | 'evaluation' | 'revaluation' | 'external' | 'workspace'>('entry');
   const [dutiesSub, setDutiesSub] = useState<'duties' | 'seating' | 'exam_schedule' | 'bulk-seating' | 'remuneration'>('duties');
   const [analyticsSub, setAnalyticsSub] = useState<'analytics' | 'reports'>('analytics');
   const [notificationsSub, setNotificationsSub] = useState<'alerts' | 'queries'>('alerts');
@@ -2576,13 +2577,19 @@ export default function FacultyDashboardPage() {
             active={marksSub}
             onChange={(id) => setMarksSub(id as typeof marksSub)}
             tabs={[
+              { id: 'workspace', label: 'Examiner Workspace' },
               { id: 'entry', label: 'Marks Entry & Gradebook', badge: overviewSummary?.badges.pendingMarksEntry ?? 0 },
               { id: 'evaluation', label: 'Script Evaluation', badge: overviewSummary?.badges.pendingScripts ?? 0 },
               { id: 'revaluation', label: 'Revaluation Requests', badge: overviewSummary?.badges.pendingRevaluations ?? 0 },
               { id: 'external', label: 'External Examiner Marks' },
             ]}
           />
+<<<<<<< Updated upstream
           <KeepAliveTab active={marksSub === 'entry'}>
+=======
+          {marksSub === 'workspace' && <ExaminerWorkspacePanel onToast={setToast} onNavigate={setTab} />}
+          {marksSub === 'entry' && (
+>>>>>>> Stashed changes
             <MarksEntryGradebook initialAssessmentId={marksTargetAssessmentId} onToast={setToast} />
           </KeepAliveTab>
           <KeepAliveTab active={marksSub === 'evaluation'}>

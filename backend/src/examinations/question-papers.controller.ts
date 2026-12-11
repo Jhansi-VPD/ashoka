@@ -7,16 +7,18 @@ import {
   Get,
   Injectable,
   NotFoundException,
+  Optional,
   Param,
   Post,
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { Prisma, QuestionPaperStatus, UserRole } from '@prisma/client';
+import { NotificationType, Prisma, QuestionPaperStatus, UserRole } from '@prisma/client';
 import { createHash } from 'crypto';
-import { IsEnum, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsEnum, IsNotEmpty, IsOptional, IsString } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
+import { NotificationDispatchService } from '../notifications/notifications.module';
 import { StorageService } from '../common/storage.module';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -45,6 +47,13 @@ class UploadQuestionPaperVersionDto {
   @IsString() @IsNotEmpty() fileName!: string;
   @IsString() @IsNotEmpty() contentBase64!: string;
   @IsOptional() @IsString() mimeType?: string;
+  // Optional setter-declared blueprint: [{ questionNo, marks, coCode?, bloomLevel? }].
+  // Items are re-validated and sanitized in the handler before storage.
+  @IsOptional() @IsArray() blueprint?: unknown[];
+}
+
+class AssignSetterDto {
+  @IsString() @IsNotEmpty() facultyId!: string;
 }
 
 class TransitionQuestionPaperDto {
@@ -63,7 +72,7 @@ const PAPER_INCLUDE = {
     orderBy: { versionNumber: 'desc' as const },
     select: {
       id: true, paperId: true, versionNumber: true, fileName: true, contentType: true,
-      byteLength: true, checksumSha256: true, status: true, remarks: true,
+      byteLength: true, checksumSha256: true, status: true, remarks: true, blueprint: true,
       submittedById: true, submittedByName: true, submittedAt: true,
       reviewedById: true, reviewedByName: true, reviewedAt: true,
       approvedById: true, approvedByName: true, approvedAt: true,
@@ -103,7 +112,45 @@ export class QuestionPapersController {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly storage: StorageService,
+    @Optional() private readonly dispatcher?: NotificationDispatchService,
   ) {}
+
+  private async notifyQuietly(params: {
+    title: string; message: string; targetRoles: UserRole[]; targetFacultyIds?: string[]; targetExamId: string; createdBy: string;
+  }): Promise<void> {
+    if (!this.dispatcher) return;
+    try {
+      await this.dispatcher.createAndDispatch({ ...params, type: NotificationType.EXAM });
+    } catch {
+      // Notification delivery never fails the primary operation.
+    }
+  }
+
+  // Blueprint items are setter-declared labels (question number + marks with
+  // optional course-outcome/Bloom tags). No institutional CO master or
+  // attainment rule is assumed; only shape sanity is enforced.
+  private sanitizeBlueprint(raw: unknown): Array<Record<string, unknown>> | undefined {
+    if (raw === undefined || raw === null) return undefined;
+    if (!Array.isArray(raw)) throw new BadRequestException('blueprint must be an array of question items');
+    if (raw.length > 200) throw new BadRequestException('blueprint cannot exceed 200 items');
+    return raw.map((item, idx) => {
+      if (!item || typeof item !== 'object') throw new BadRequestException(`blueprint item ${idx + 1} must be an object`);
+      const row = item as Record<string, unknown>;
+      const questionNo = row.questionNo;
+      if (typeof questionNo !== 'string' && typeof questionNo !== 'number') {
+        throw new BadRequestException(`blueprint item ${idx + 1} requires a questionNo`);
+      }
+      const marks = row.marks;
+      if (typeof marks !== 'number' || !Number.isFinite(marks) || marks <= 0) {
+        throw new BadRequestException(`blueprint item ${idx + 1} requires positive numeric marks`);
+      }
+      const clean: Record<string, unknown> = { questionNo: String(questionNo), marks };
+      if (typeof row.coCode === 'string' && row.coCode.trim()) clean.coCode = row.coCode.trim().slice(0, 100);
+      if (typeof row.bloomLevel === 'string' && row.bloomLevel.trim()) clean.bloomLevel = row.bloomLevel.trim().slice(0, 100);
+      if (typeof row.unit === 'string' && row.unit.trim()) clean.unit = row.unit.trim().slice(0, 200);
+      return clean;
+    });
+  }
 
   private isStaff(user: AuthUser): boolean {
     return user.role === UserRole.EXAMINATION || user.role === UserRole.SUPER_ADMIN;
@@ -289,6 +336,7 @@ export class QuestionPapersController {
     }
     if (!dto.fileName?.trim()) throw new BadRequestException('fileName is required');
     if (!dto.contentBase64?.trim()) throw new BadRequestException('File content is required');
+    const blueprint = this.sanitizeBlueprint(dto.blueprint);
 
     // Upload first (existing validated private storage path); DB writes follow in one tx.
     const uploaded = await this.storage.uploadValidatedBase64({
@@ -310,9 +358,13 @@ export class QuestionPapersController {
           where: { paperId },
           orderBy: { versionNumber: 'desc' },
         });
-        if (current && current.status !== QuestionPaperStatus.REVISION_REQUIRED) {
+        if (
+          current &&
+          current.status !== QuestionPaperStatus.REVISION_REQUIRED &&
+          current.status !== QuestionPaperStatus.REJECTED
+        ) {
           throw new ConflictException(
-            `A new version cannot be uploaded while the current version is ${current.status}; only DRAFT (initial) or REVISION_REQUIRED papers can receive a new version`,
+            `A new version cannot be uploaded while the current version is ${current.status}; only initial (no version), REVISION_REQUIRED or REJECTED papers can receive a new version (resubmission always restarts review from DRAFT)`,
           );
         }
         const nextNumber = (current?.versionNumber ?? 0) + 1;
@@ -326,6 +378,7 @@ export class QuestionPapersController {
             byteLength: uploaded.byteLength,
             checksumSha256,
             status: QuestionPaperStatus.DRAFT,
+            blueprint: blueprint ? (blueprint as Prisma.InputJsonValue) : undefined,
             createdById: user.id,
             createdByName: user.name,
           },
@@ -345,7 +398,10 @@ export class QuestionPapersController {
             actorName: user.name,
             actorRole: user.role,
             notes: dto.fileName,
-            metadata: { versionNumber: nextNumber, byteLength: uploaded.byteLength, checksumSha256 } as Prisma.InputJsonValue,
+            metadata: {
+              versionNumber: nextNumber, byteLength: uploaded.byteLength, checksumSha256,
+              ...(blueprint ? { blueprintItems: blueprint.length, blueprintTotalMarks: blueprint.reduce((s, i) => s + Number(i.marks), 0) } : {}),
+            } as Prisma.InputJsonValue,
           },
         });
         return row;
@@ -365,6 +421,69 @@ export class QuestionPapersController {
       }
       throw err;
     }
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Post('examinations/:examId/question-papers/:paperId/assign-setter')
+  async assignSetter(
+    @CurrentUser() user: AuthUser,
+    @Param('examId') examId: string,
+    @Param('paperId') paperId: string,
+    @Body() dto: AssignSetterDto,
+  ) {
+    if (!this.isStaff(user)) throw new ForbiddenException('Only Examination Cell staff may assign a question setter');
+    const paper = await this.prisma.questionPaper.findUnique({
+      where: { id: paperId },
+      select: { id: true, examId: true, subjectId: true, setterFacultyId: true },
+    });
+    if (!paper || paper.examId !== examId) throw new NotFoundException('Question paper not found in this examination');
+
+    const [exam, faculty] = await Promise.all([
+      this.prisma.examination.findUnique({ where: { id: examId }, select: { id: true, branchId: true, name: true } }),
+      this.prisma.faculty.findUnique({ where: { id: dto.facultyId }, select: { id: true, name: true } }),
+    ]);
+    if (!exam) throw new NotFoundException('Examination not found');
+    if (!faculty) throw new NotFoundException('Faculty not found');
+    // Same allocation gate as faculty paper creation, applied to the assignee.
+    const allocation = await this.prisma.facultyAllocation.findFirst({
+      where: { facultyId: dto.facultyId, subjectId: paper.subjectId, branchId: exam.branchId, status: 'Active' },
+      select: { id: true },
+    });
+    if (!allocation) {
+      throw new BadRequestException('Only faculty allocated to this subject and branch may be assigned as question setter');
+    }
+    if (paper.setterFacultyId === dto.facultyId) {
+      throw new ConflictException('Faculty is already the assigned question setter for this paper');
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.questionPaper.update({ where: { id: paperId }, data: { setterFacultyId: dto.facultyId } });
+      await tx.questionPaperHistory.create({
+        data: {
+          paperId,
+          action: 'SETTER_ASSIGNED',
+          actorId: user.id, actorName: user.name, actorRole: user.role,
+          notes: `Setter assigned to ${faculty.name}`,
+          metadata: { facultyId: dto.facultyId, previousSetterFacultyId: paper.setterFacultyId } as Prisma.InputJsonValue,
+        },
+      });
+      return tx.questionPaper.findUnique({ where: { id: paperId }, include: PAPER_INCLUDE });
+    }, { maxWait: 10000, timeout: 30000 });
+
+    await this.audit.log({
+      actorId: user.id, actorName: user.name, role: user.role,
+      action: 'ASSIGN_QUESTION_SETTER', module: 'Examinations', entityId: paperId,
+      details: `${faculty.name} assigned as question setter for examination ${examId}`,
+    });
+    await this.notifyQuietly({
+      title: `Question Paper Setting Assigned: ${updated?.subject.code ?? ''}`,
+      message: `You have been assigned as question paper setter for ${updated?.subject.code ?? 'a subject'} (${exam.name}). Please prepare and upload the paper version.`,
+      targetRoles: [UserRole.FACULTY],
+      targetFacultyIds: [dto.facultyId],
+      targetExamId: examId,
+      createdBy: user.name,
+    });
+    return updated;
   }
 
   @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
@@ -462,6 +581,36 @@ export class QuestionPapersController {
       action: 'TRANSITION_QUESTION_PAPER', module: 'Examinations', entityId: paperId,
       details: `Question paper transitioned to ${dto.toStatus} for examination ${examId}`,
     });
+
+    const subjectCode = updated!.subject?.code ?? 'question paper';
+    if (dto.toStatus === QuestionPaperStatus.SUBMITTED || dto.toStatus === QuestionPaperStatus.UNDER_REVIEW) {
+      await this.notifyQuietly({
+        title: `Question Paper ${dto.toStatus === QuestionPaperStatus.SUBMITTED ? 'Submitted' : 'Under Review'}: ${subjectCode}`,
+        message: `Question paper for ${subjectCode} is ${dto.toStatus.replace(/_/g, ' ')} and awaits moderation.`,
+        targetRoles: [UserRole.EXAMINATION],
+        targetExamId: examId,
+        createdBy: user.name,
+      });
+    }
+    if (updated!.setterFaculty?.id) {
+      const setterNotices: Partial<Record<QuestionPaperStatus, string>> = {
+        [QuestionPaperStatus.REVISION_REQUIRED]: 'revision is required',
+        [QuestionPaperStatus.REJECTED]: 'was rejected',
+        [QuestionPaperStatus.APPROVED]: 'was approved',
+      };
+      const notice = setterNotices[dto.toStatus];
+      if (notice) {
+        const remarks = dto.remarks?.trim();
+        await this.notifyQuietly({
+          title: `Question Paper ${notice}: ${subjectCode}`,
+          message: `Your question paper for ${subjectCode} ${notice}${remarks ? `. Remarks: ${remarks}` : '.'}`,
+          targetRoles: [UserRole.FACULTY],
+          targetFacultyIds: [updated!.setterFaculty!.id],
+          targetExamId: examId,
+          createdBy: user.name,
+        });
+      }
+    }
     return updated;
   }
 

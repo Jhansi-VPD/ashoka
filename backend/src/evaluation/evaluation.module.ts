@@ -1,11 +1,13 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   ForbiddenException,
   Get,
   Module,
   NotFoundException,
+  Optional,
   Param,
   Post,
   Put,
@@ -19,6 +21,7 @@ import type { Request } from 'express';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
 import { PrismaService } from '../prisma/prisma.service';
+import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
 import { MarksProcessingService } from '../results/marks-processing.service';
 import { ResultsModule } from '../results/results.module';
 
@@ -43,6 +46,11 @@ class QuestionMarkDto {
   @IsNumber() @Min(0) marks!: number;
 }
 
+class ReassignEvaluationBatchDto {
+  @IsString() facultyId!: string;
+  @IsOptional() @IsString() reason?: string;
+}
+
 class SaveScriptMarksDto {
   @IsArray()
   @ValidateNested({ each: true })
@@ -59,8 +67,18 @@ export class EvaluationController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
-    private readonly marksProcessing: MarksProcessingService
+    private readonly marksProcessing: MarksProcessingService,
+    @Optional() private readonly dispatcher?: NotificationDispatchService
   ) {}
+
+  private async dispatchQuietly(notificationId: string | undefined | null): Promise<void> {
+    if (!notificationId || !this.dispatcher) return;
+    try {
+      await this.dispatcher.dispatch(notificationId);
+    } catch {
+      // Notification delivery never fails the primary operation.
+    }
+  }
 
   @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('batches')
@@ -130,6 +148,7 @@ export class EvaluationController {
     });
 
     const stamp = Date.now().toString().slice(-4);
+    let assignNotificationId: string | null = null;
     const batch = await this.prisma.$transaction(async (tx) => {
       const createdBatch = await tx.evaluationBatch.create({
         data: {
@@ -163,7 +182,7 @@ export class EvaluationController {
         });
       }
 
-      await tx.notification.create({
+      const notif = await tx.notification.create({
         data: {
           title: `Evaluation Batch Assigned: ${subject.code} (${dto.scriptCount} Scripts)`,
           message: `You are assigned as ${dto.role} for ${subject.code} — ${subject.name} (${exam.name}). Deadline: ${dto.deadline}.`,
@@ -173,6 +192,7 @@ export class EvaluationController {
           createdBy: user.name,
         },
       });
+      assignNotificationId = notif.id;
 
       return createdBatch;
     });
@@ -189,13 +209,14 @@ export class EvaluationController {
       ipAddress: getClientIp(req),
     });
 
+    await this.dispatchQuietly(assignNotificationId);
     return batch;
   }
 
-  @Roles(UserRole.FACULTY)
+  @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('batches/:id')
   async getBatchDetail(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    if (!user.facultyId) throw new NotFoundException('Faculty profile not linked');
+    if (user.role === UserRole.FACULTY && !user.facultyId) throw new NotFoundException('Faculty profile not linked');
     const batch = await this.prisma.evaluationBatch.findUnique({
       where: { id },
       include: {
@@ -205,7 +226,7 @@ export class EvaluationController {
       },
     });
     if (!batch) throw new NotFoundException('Evaluation batch not found');
-    if (batch.facultyId !== user.facultyId) throw new ForbiddenException('Not assigned to this evaluation batch');
+    if (user.role === UserRole.FACULTY && batch.facultyId !== user.facultyId) throw new ForbiddenException('Not assigned to this evaluation batch');
 
     // Blinded: strip studentId completely before returning to faculty evaluator
     return {
@@ -248,20 +269,22 @@ export class EvaluationController {
       throw new BadRequestException(`Total marks (${total}) exceed max marks (${script.maxMarks})`);
     }
 
-    const updated = await this.prisma.scriptEvaluation.update({
-      where: { id: scriptId },
-      data: {
-        questionMarks: dto.questionMarks as unknown as object,
-        totalMarks: Math.round(total * 10) / 10,
-        status: 'SAVED',
-        remarks: dto.remarks?.trim() || null,
-        evaluatedAt: new Date(),
-      },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const row = await tx.scriptEvaluation.update({
+        where: { id: scriptId },
+        data: {
+          questionMarks: dto.questionMarks as unknown as object,
+          totalMarks: Math.round(total * 10) / 10,
+          status: 'SAVED',
+          remarks: dto.remarks?.trim() || null,
+          evaluatedAt: new Date(),
+        },
+      });
+      if (batch.status === 'ASSIGNED') {
+        await tx.evaluationBatch.update({ where: { id: batchId }, data: { status: 'IN_PROGRESS' } });
+      }
+      return row;
     });
-
-    if (batch.status === 'ASSIGNED') {
-      await this.prisma.evaluationBatch.update({ where: { id: batchId }, data: { status: 'IN_PROGRESS' } });
-    }
 
     await this.audit.log({
       actorId: user.id,
@@ -339,7 +362,7 @@ export class EvaluationController {
       }
     });
 
-    await this.prisma.notification.create({
+    const submittedNotif = await this.prisma.notification.create({
       data: {
         title: `Evaluation Batch Submitted: ${batch.subject.code}`,
         message: `${user.name} submitted ${batch.scripts.length} evaluated scripts for ${batch.exam.name}. Marks fed to Marks & Results queue.`,
@@ -348,6 +371,7 @@ export class EvaluationController {
         createdBy: user.name,
       },
     });
+    await this.dispatchQuietly(submittedNotif.id);
 
     await this.audit.log({
       actorId: user.id,
@@ -364,10 +388,73 @@ export class EvaluationController {
 
     return { ok: true, submittedCount: batch.scripts.length };
   }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Post('batches/:id/reassign')
+  async reassignBatch(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReassignEvaluationBatchDto, @Req() req: Request) {
+    const batch = await this.prisma.evaluationBatch.findUnique({
+      where: { id },
+      include: {
+        subject: { select: { code: true, name: true } },
+        exam: { select: { name: true } },
+        scripts: { select: { status: true, totalMarks: true } },
+      },
+    });
+    if (!batch) throw new NotFoundException('Evaluation batch not found');
+    if (batch.status === 'COMPLETED') {
+      throw new ConflictException('A submitted (COMPLETED) evaluation batch cannot be reassigned');
+    }
+    const evaluatedCount = batch.scripts.filter((s) => s.status !== 'PENDING' && s.totalMarks !== null).length;
+    if (evaluatedCount > 0) {
+      throw new ConflictException(
+        `Batch cannot be reassigned after ${evaluatedCount} script(s) have been evaluated; evaluated work belongs to the current examiner`,
+      );
+    }
+    const faculty = await this.prisma.faculty.findUnique({ where: { id: dto.facultyId }, select: { id: true, name: true } });
+    if (!faculty) throw new NotFoundException('Faculty not found');
+    if (faculty.id === batch.facultyId) {
+      throw new ConflictException('Faculty is already assigned to this evaluation batch');
+    }
+
+    const updated = await this.prisma.evaluationBatch.update({
+      where: { id },
+      data: { facultyId: dto.facultyId },
+    });
+
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'REASSIGN_EVALUATION_BATCH',
+      module: 'Evaluation',
+      entityId: id,
+      details: `Evaluation batch for ${batch.subject.code} reassigned to ${faculty.name}${dto.reason ? `: ${dto.reason}` : ''}`,
+      oldValue: batch.facultyId,
+      newValue: dto.facultyId,
+      ipAddress: getClientIp(req),
+    });
+
+    if (this.dispatcher) {
+      try {
+        await this.dispatcher.createAndDispatch({
+          title: `Evaluation Batch Assigned: ${batch.subject.code} (${batch.scriptCount} Scripts)`,
+          message: `You are assigned as ${batch.role} for ${batch.subject.code} — ${batch.subject.name} (${batch.exam.name}). Deadline: ${batch.deadline}.`,
+          type: NotificationType.EXAM,
+          targetRoles: [UserRole.FACULTY],
+          targetFacultyIds: [dto.facultyId],
+          targetExamId: batch.examId,
+          createdBy: user.name,
+        });
+      } catch {
+        // Notification delivery never fails the primary operation.
+      }
+    }
+    return updated;
+  }
 }
 
 @Module({
-  imports: [ResultsModule],
+  imports: [ResultsModule, NotificationsModule],
   controllers: [EvaluationController],
 })
 export class EvaluationModule {}

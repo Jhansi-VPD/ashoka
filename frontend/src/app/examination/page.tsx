@@ -33,6 +33,8 @@ import { ControllerStagesPanel } from '@/components/exam/ControllerStagesPanel';
 import { ExamAdminElectiveQueuePanel, ExamShiftAndDraftBatchPanel, PassedOutArchiveSearchPanel } from '@/components/exam/TechSpecV2Panels';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
 import { ExamFacultyBridge } from '@/components/admin/ExamFacultyBridge';
+import { ExaminerWorkspacePanel } from '@/components/faculty/ExaminerWorkspacePanel';
+import { ExaminerReportsPanel } from '@/components/exam/ExaminerReportsPanel';
 import { ExamCompletionStatus } from '@/components/faculty/ExamCompletionStatus';
 import { MalpracticeCasePanel } from '@/components/faculty/MalpracticeCasePanel';
 import { SessionManagement } from '@/components/faculty/SessionManagement';
@@ -3318,6 +3320,7 @@ export default function ExaminationDashboardPage() {
       {/* REPORTS */}
       {tab === 'reports' && (
         <div className="space-y-6">
+          <ExaminerReportsPanel onToast={setToast} />
           <SectionHeader
             title="Examination Reports & Analytics"
             description="Operational reports across registrations, eligibility, shortages, hall tickets, marks, and results."
@@ -3534,9 +3537,18 @@ export default function ExaminationDashboardPage() {
       })()}
 
       {/* EVALUATOR & INVIGILATION BRIDGE */}
+<<<<<<< Updated upstream
       <KeepAliveTab active={tab === 'facultyops'}>
         <ExamFacultyBridge onToast={setToast} />
       </KeepAliveTab>
+=======
+      {tab === 'facultyops' && (
+        <div className="space-y-4">
+          <ExaminerWorkspacePanel onToast={setToast} />
+          <ExamFacultyBridge onToast={setToast} />
+        </div>
+      )}
+>>>>>>> Stashed changes
 
       {/* PREVIEW MODALS */}
       <Modal open={!!ticketPreview} onClose={() => setTicketPreview(null)} title="Hall Ticket Preview" maxWidth="max-w-2xl">

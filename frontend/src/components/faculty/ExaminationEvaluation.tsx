@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, ArrowLeft, CheckCircle2, Clock, FileCheck, Lock } from 'lucide-react';
 import { Badge, Card, ConfirmDialog, EmptyState, SectionHeader, StatCard, TableWrap } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
-import { apiRequest } from '@/lib/apiClient';
+import { ScriptPacketApi, apiRequest, listScriptPacketsApi, transitionScriptPacketApi } from '@/lib/apiClient';
 
 interface EvalBatchRow {
   id: string;
@@ -50,6 +50,9 @@ export function ExaminationEvaluation({ onToast }: { onToast: (msg: string) => v
   const [qMarks, setQMarks] = useState<QuestionMark[]>([]);
   const [scriptRemarks, setScriptRemarks] = useState('');
   const [confirmSubmit, setConfirmSubmit] = useState(false);
+  const [packets, setPackets] = useState<ScriptPacketApi[]>([]);
+  const [packetBusyId, setPacketBusyId] = useState('');
+  const [flagReasons, setFlagReasons] = useState<Record<string, string>>({});
 
   const loadBatches = useCallback(async () => {
     setLoading(true);
@@ -77,6 +80,11 @@ export function ExaminationEvaluation({ onToast }: { onToast: (msg: string) => v
         const detail = await apiRequest<EvalBatchRow & { scripts: BlindedScript[] }>(`/evaluation/batches/${id}`, { emailHint });
         setActiveBatchId(id);
         setBatchDetail(detail);
+        try {
+          setPackets(await listScriptPacketsApi(id));
+        } catch {
+          setPackets([]);
+        }
         const first = detail.scripts[0];
         if (first) {
           setSelectedScriptId(first.id);
@@ -117,6 +125,28 @@ export function ExaminationEvaluation({ onToast }: { onToast: (msg: string) => v
       void loadBatches();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to save script marks');
+    }
+  };
+
+  const handlePacketTransition = async (packetId: string, toStatus: string) => {
+    setPacketBusyId(packetId);
+    try {
+      await transitionScriptPacketApi(packetId, {
+        toStatus,
+        flagReason: toStatus === 'FLAGGED' ? (flagReasons[packetId] ?? '') : undefined,
+      });
+      onToast(toStatus === 'RECEIVED' ? 'Packet receipt confirmed. Custody recorded.' : 'Packet flagged for the Examination Cell.');
+      if (activeBatchId) {
+        try {
+          setPackets(await listScriptPacketsApi(activeBatchId));
+        } catch {
+          setPackets([]);
+        }
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Packet update failed');
+    } finally {
+      setPacketBusyId('');
     }
   };
 
@@ -185,6 +215,51 @@ export function ExaminationEvaluation({ onToast }: { onToast: (msg: string) => v
             <div className="h-full bg-[#0061F2] transition-all" style={{ width: `${pct}%` }} />
           </div>
         </Card>
+
+        {packets.length > 0 && (
+          <Card title="Script Packets — Custody" topAccent="cyan">
+            <div className="space-y-2 text-xs">
+              {packets.map((p) => (
+                <div key={p.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 px-3 py-2">
+                  <span className="font-mono font-bold">{p.packetReference}</span>
+                  <span className="text-slate-500">{p.scriptCount} scripts</span>
+                  <Badge tone={p.status === 'FLAGGED' ? 'red' : p.status === 'RECEIVED' ? 'green' : p.status === 'RETURNED' ? 'slate' : 'blue'}>{p.status}</Badge>
+                  {p.flagReason ? <span className="text-red-600">{p.flagReason}</span> : null}
+                  <span className="ml-auto flex items-center gap-1">
+                    {p.status === 'DISPATCHED' && (
+                      <button
+                        type="button"
+                        disabled={packetBusyId === p.id}
+                        onClick={() => void handlePacketTransition(p.id, 'RECEIVED')}
+                        className="rounded-lg bg-[#14233C] px-2.5 py-1 font-semibold text-white hover:bg-[#0061F2] disabled:opacity-40"
+                      >
+                        Confirm receipt
+                      </button>
+                    )}
+                    {p.status !== 'RETURNED' && p.status !== 'FLAGGED' && (
+                      <>
+                        <input
+                          value={flagReasons[p.id] ?? ''}
+                          onChange={(e) => setFlagReasons((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                          placeholder="Missing/damaged reason"
+                          className="w-40 rounded border border-slate-300 px-2 py-1"
+                        />
+                        <button
+                          type="button"
+                          disabled={packetBusyId === p.id || !(flagReasons[p.id] ?? '').trim()}
+                          onClick={() => void handlePacketTransition(p.id, 'FLAGGED')}
+                          className="rounded-lg border border-red-300 px-2.5 py-1 font-semibold text-red-700 hover:bg-red-50 disabled:opacity-40"
+                        >
+                          Report damaged/missing
+                        </button>
+                      </>
+                    )}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </Card>
+        )}
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <Card title="Blinded Scripts (Barcode)" topAccent="blue">

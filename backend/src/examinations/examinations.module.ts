@@ -84,6 +84,9 @@ import { PracticalsController } from './practicals.controller';
 import { PhotocopiesController } from './photocopies.controller';
 import { GraceMarksController } from './grace-marks.controller';
 import { RemunerationController } from './remuneration.controller';
+import { ExaminerWorkspaceController } from './examiner-workspace.controller';
+import { ScriptPacketsController } from './script-packets.controller';
+import { PracticalMarksController } from './practical-marks.controller';
 
 class CreateExamDto {
   @IsOptional() @IsString() academicCalendarEventId?: string;
@@ -3220,7 +3223,7 @@ export class ExaminationsController {
 
 @Module({
   imports: [NotificationsModule, ResultsModule],
-  controllers: [ExaminationsController, ExamPlanningController, MalpracticeCasesController, ExaminationSessionsController, QuestionPapersController, PracticalsController, PhotocopiesController, GraceMarksController, RemunerationController],
+  controllers: [ExaminationsController, ExamPlanningController, MalpracticeCasesController, ExaminationSessionsController, QuestionPapersController, PracticalsController, PhotocopiesController, GraceMarksController, RemunerationController, ExaminerWorkspaceController, ScriptPacketsController, PracticalMarksController],
   providers: [CondonationService, ExamPlanningService],
   exports: [CondonationService, ExamPlanningService],
 })

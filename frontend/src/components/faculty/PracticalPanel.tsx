@@ -6,9 +6,11 @@ import { useCms } from '@/context/CmsContext';
 import {
   LabRecordApi,
   PracticalBatchApi,
+  PracticalEvaluationsApi,
   PracticalSessionApi,
   apiRequest,
   allocatePracticalStudentsApi,
+  assignPracticalExaminersApi,
   autoAllocatePracticalStudentsApi,
   cancelPracticalSessionApi,
   completePracticalSessionApi,
@@ -21,10 +23,12 @@ import {
   listFacultyAdminApi,
   listLabRecordsApi,
   listPracticalBatchesApi,
+  listPracticalEvaluationsApi,
   listPracticalSessionsApi,
   listStudentsAdminApi,
   removePracticalStudentApi,
   reviewLabRecordApi,
+  verifyPracticalEvaluationApi,
 } from '@/lib/apiClient';
 
 const LAB_STATUS_TONE: Record<string, BadgeTone> = {
@@ -52,7 +56,8 @@ interface RegOption { id: string; studentId: string; subjectIds: string[]; statu
 
 export function PracticalPanel({ onToast }: { onToast: (msg: string) => void }) {
   const { currentUser } = useCms();
-  const role = (currentUser as { role?: string } | null)?.role ?? '';
+  const rawRole = (currentUser as { role?: string } | null)?.role ?? '';
+  const role = rawRole === 'exam' ? 'EXAMINATION' : rawRole === 'admin' ? 'SUPER_ADMIN' : rawRole === 'faculty' ? 'FACULTY' : rawRole === 'accounts' ? 'ACCOUNTS' : rawRole.toUpperCase();
   const isStaff = role === 'EXAMINATION' || role === 'SUPER_ADMIN';
 
   const [exams, setExams] = useState<ExamOption[]>([]);
@@ -74,9 +79,15 @@ export function PracticalPanel({ onToast }: { onToast: (msg: string) => void }) 
   const [selectedStudents, setSelectedStudents] = useState<string[]>([]);
   const [sessionForm, setSessionForm] = useState({
     roomId: '', date: '', shift: 'Morning', startTime: '', endTime: '',
-    examinerFacultyId: '', submissionDeadline: '',
+    examinerFacultyId: '', externalExaminerFacultyId: '', submissionDeadline: '',
   });
   const [busy, setBusy] = useState(false);
+
+  // Practical/viva marks review (staff) for a selected session
+  const [marksSession, setMarksSession] = useState<PracticalSessionApi | null>(null);
+  const [marksData, setMarksData] = useState<PracticalEvaluationsApi | null>(null);
+  const [examinerDraft, setExaminerDraft] = useState({ examinerFacultyId: '', externalExaminerFacultyId: '' });
+  const [marksBusy, setMarksBusy] = useState(false);
 
   const subjectOptions = useMemo(() => {
     const exam = exams.find((e) => e.id === examId);
@@ -254,6 +265,7 @@ export function PracticalPanel({ onToast }: { onToast: (msg: string) => void }) 
         batchId: detail.id, roomId: sessionForm.roomId, date: sessionForm.date, shift: sessionForm.shift,
         startTime: sessionForm.startTime || undefined, endTime: sessionForm.endTime || undefined,
         examinerFacultyId: sessionForm.examinerFacultyId || undefined,
+        externalExaminerFacultyId: sessionForm.externalExaminerFacultyId || undefined,
         submissionDeadline: sessionForm.submissionDeadline || undefined,
       });
       onToast('Practical session scheduled');
@@ -285,6 +297,56 @@ export function PracticalPanel({ onToast }: { onToast: (msg: string) => void }) 
       await loadAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Review failed');
+    }
+  };
+
+  const openSessionMarks = async (session: PracticalSessionApi) => {
+    setMarksSession(session);
+    setExaminerDraft({
+      examinerFacultyId: session.examinerFacultyId ?? '',
+      externalExaminerFacultyId: session.externalExaminerFacultyId ?? '',
+    });
+    try {
+      setMarksData(await listPracticalEvaluationsApi(examId, session.id));
+    } catch (err) {
+      setMarksData(null);
+      onToast(err instanceof Error ? err.message : 'Failed to load practical marks');
+    }
+  };
+
+  const handleAssignExaminers = async () => {
+    if (!marksSession) return;
+    setMarksBusy(true);
+    try {
+      const updated = await assignPracticalExaminersApi(examId, marksSession.id, {
+        examinerFacultyId: examinerDraft.examinerFacultyId,
+        externalExaminerFacultyId: examinerDraft.externalExaminerFacultyId,
+      });
+      onToast('Session examiners updated; newly assigned examiners notified.');
+      setMarksSession(updated);
+      await refresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Examiner assignment failed');
+    } finally {
+      setMarksBusy(false);
+    }
+  };
+
+  const handleVerifyMark = async (studentId: string, toStatus: 'VERIFIED' | 'RETURNED') => {
+    if (!marksSession) return;
+    const remarks = window.prompt(toStatus === 'VERIFIED' ? 'Verification remarks (optional)' : 'Reason for returning (required)');
+    if (toStatus === 'RETURNED' && !remarks?.trim()) { onToast('Remarks are required when returning a record'); return; }
+    setMarksBusy(true);
+    try {
+      await verifyPracticalEvaluationApi(examId, marksSession.id, studentId, {
+        toStatus, remarks: remarks?.trim() || undefined,
+      });
+      onToast(`Practical/viva record ${toStatus.toLowerCase()}`);
+      setMarksData(await listPracticalEvaluationsApi(examId, marksSession.id));
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Marks review failed');
+    } finally {
+      setMarksBusy(false);
     }
   };
 
@@ -437,11 +499,16 @@ export function PracticalPanel({ onToast }: { onToast: (msg: string) => void }) 
                 <ul className="space-y-1 text-xs">
                   {(detail.sessions ?? []).map((s) => (
                     <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2">
-                      <span>{s.date} · {s.shift} · {s.room?.roomNumber ?? s.roomId} · {s.status}{s.examinerFaculty ? ` · Examiner ${s.examinerFaculty.name}` : ''}</span>
-                      {isStaff && s.status === 'SCHEDULED' && (
+                      <span>{s.date} · {s.shift} · {s.room?.roomNumber ?? s.roomId} · {s.status}{s.examinerFaculty ? ` · Examiner ${s.examinerFaculty.name}` : ''}{s.externalExaminerFaculty ? ` · External ${s.externalExaminerFaculty.name}` : ''}</span>
+                      {isStaff && (
                         <span className="flex gap-2">
-                          <button type="button" onClick={() => void handleSessionStatus(s, 'COMPLETED')} className="font-semibold text-green-700 hover:underline">Complete</button>
-                          <button type="button" onClick={() => void handleSessionStatus(s, 'CANCELLED')} className="font-semibold text-red-600 hover:underline">Cancel</button>
+                          <button type="button" onClick={() => void openSessionMarks(s)} className="font-semibold text-[#0052CC] hover:underline">Marks</button>
+                          {s.status === 'SCHEDULED' && (
+                            <>
+                              <button type="button" onClick={() => void handleSessionStatus(s, 'COMPLETED')} className="font-semibold text-green-700 hover:underline">Complete</button>
+                              <button type="button" onClick={() => void handleSessionStatus(s, 'CANCELLED')} className="font-semibold text-red-600 hover:underline">Cancel</button>
+                            </>
+                          )}
                         </span>
                       )}
                     </li>
@@ -477,6 +544,13 @@ export function PracticalPanel({ onToast }: { onToast: (msg: string) => void }) 
                     </Select>
                   </div>
                   <div>
+                    <label className={labelCls}>External examiner (optional)</label>
+                    <Select value={sessionForm.externalExaminerFacultyId} onChange={(e) => setSessionForm({ ...sessionForm, externalExaminerFacultyId: e.target.value })} className={inputCls}>
+                      <option value="">Not assigned</option>
+                      {faculty.map((f) => <option key={f.id} value={f.id}>{f.name}{f.facultyCode ? ` (${f.facultyCode})` : ''}</option>)}
+                    </Select>
+                  </div>
+                  <div>
                     <label className={labelCls}>Lab-record deadline (optional)</label>
                     <input type="date" value={sessionForm.submissionDeadline} onChange={(e) => setSessionForm({ ...sessionForm, submissionDeadline: e.target.value })} className={inputCls} />
                   </div>
@@ -486,6 +560,74 @@ export function PracticalPanel({ onToast }: { onToast: (msg: string) => void }) 
                 </form>
               )}
             </div>
+          </div>
+        </Card>
+      )}
+
+      {marksSession && (
+        <Card title={`Practical / Viva Marks — ${marksSession.subject?.code ?? marksSession.subjectId} · ${marksSession.date} ${marksSession.shift}`} topAccent="cyan">
+          <div className="space-y-3 text-sm text-slate-700">
+            {isStaff && marksSession.status === 'SCHEDULED' && (
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="min-w-[200px]">
+                  <label className={labelCls}>Internal examiner</label>
+                  <Select value={examinerDraft.examinerFacultyId} onChange={(e) => setExaminerDraft((d) => ({ ...d, examinerFacultyId: e.target.value }))} className={inputCls}>
+                    <option value="">Not assigned</option>
+                    {faculty.map((f) => <option key={f.id} value={f.id}>{f.name}{f.facultyCode ? ` (${f.facultyCode})` : ''}</option>)}
+                  </Select>
+                </div>
+                <div className="min-w-[200px]">
+                  <label className={labelCls}>External examiner</label>
+                  <Select value={examinerDraft.externalExaminerFacultyId} onChange={(e) => setExaminerDraft((d) => ({ ...d, externalExaminerFacultyId: e.target.value }))} className={inputCls}>
+                    <option value="">Not assigned</option>
+                    {faculty.map((f) => <option key={f.id} value={f.id}>{f.name}{f.facultyCode ? ` (${f.facultyCode})` : ''}</option>)}
+                  </Select>
+                </div>
+                <button type="button" disabled={marksBusy} onClick={() => void handleAssignExaminers()} className="rounded-lg bg-[#6B46C1] px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                  Assign Examiners
+                </button>
+              </div>
+            )}
+            {!marksData ? (
+              <p className="text-sm text-slate-500">Loading practical/viva records…</p>
+            ) : marksData.records.length === 0 ? (
+              <EmptyState title="No marks entered yet" description="The assigned examiners enter practical/viva marks from their Examiner Workspace." />
+            ) : (
+              <TableWrap>
+                <thead className="bg-slate-50 uppercase text-slate-500">
+                  <tr>
+                    <th className="px-3 py-2">Student</th><th className="px-3 py-2">Attendance</th>
+                    <th className="px-3 py-2">Practical</th><th className="px-3 py-2">Viva</th>
+                    <th className="px-3 py-2">Examiner</th><th className="px-3 py-2">Status</th>
+                    <th className="px-3 py-2 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {marksData.records.map((r) => (
+                    <tr key={r.id}>
+                      <td className="px-3 py-2">{r.student ? `${r.student.rollNumber} — ${r.student.name}` : r.studentId}</td>
+                      <td className="px-3 py-2">{r.attendanceStatus}</td>
+                      <td className="px-3 py-2">{r.practicalMarks ?? '—'}{r.practicalMaxMarks != null ? ` / ${r.practicalMaxMarks}` : ''}</td>
+                      <td className="px-3 py-2">{r.vivaMarks ?? '—'}{r.vivaMaxMarks != null ? ` / ${r.vivaMaxMarks}` : ''}</td>
+                      <td className="px-3 py-2">{r.examinerFaculty?.name ?? '—'}{r.examinerFaculty?.isExternalExaminer ? ' (External)' : ''}</td>
+                      <td className="px-3 py-2">
+                        <Badge tone={r.status === 'VERIFIED' ? 'green' : r.status === 'SUBMITTED' ? 'blue' : 'slate'}>{r.status}</Badge>
+                        {r.returnRemarks ? <span className="block text-xs text-amber-700">Returned: {r.returnRemarks}</span> : null}
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        {isStaff && r.status === 'SUBMITTED' && (
+                          <>
+                            <button type="button" disabled={marksBusy} onClick={() => void handleVerifyMark(r.studentId, 'VERIFIED')} className="font-semibold text-green-700 hover:underline">Verify</button>
+                            {' · '}<button type="button" disabled={marksBusy} onClick={() => void handleVerifyMark(r.studentId, 'RETURNED')} className="font-semibold text-red-600 hover:underline">Return</button>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </TableWrap>
+            )}
+            <p className="text-xs text-slate-400">Component records do not alter published results; how practical/viva components combine into results awaits an institutional decision.</p>
           </div>
         </Card>
       )}
@@ -509,7 +651,10 @@ export function PracticalPanel({ onToast }: { onToast: (msg: string) => void }) 
                     <td className="px-3 py-2">{s.batch?.name ?? s.batchId}</td>
                     <td className="px-3 py-2">{s.subject ? `${s.subject.code} — ${s.subject.name}` : s.subjectId}</td>
                     <td className="px-3 py-2">{s.room?.roomNumber ?? s.roomId}</td>
-                    <td className="px-3 py-2">{s.examinerFaculty?.name ?? '—'}</td>
+                    <td className="px-3 py-2">
+                      {s.examinerFaculty?.name ?? '—'}
+                      {s.externalExaminerFaculty ? <span className="block text-xs text-slate-500">External: {s.externalExaminerFaculty.name}</span> : null}
+                    </td>
                     <td className="px-3 py-2"><Badge tone={SESSION_STATUS_TONE[s.status] ?? 'slate'}>{s.status}</Badge></td>
                   </tr>
                 ))}

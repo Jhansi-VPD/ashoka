@@ -1498,13 +1498,60 @@ export class ResultsController {
       details: `Authorized ${auth.faculty.name} for external marks entry on ${auth.subject.code}`,
       ipAddress: req.ip || '127.0.0.1',
     });
+    try {
+      await this.dispatcher.createAndDispatch({
+        title: `External Marks Entry Authorized: ${auth.subject.code}`,
+        message: `You are authorized to enter external marks for ${auth.subject.code} — ${auth.subject.name} in this examination.`,
+        type: NotificationType.EXAM,
+        targetRoles: [UserRole.FACULTY],
+        targetFacultyIds: [dto.facultyId],
+        targetExamId: examId,
+        createdBy: user.name,
+      });
+    } catch {
+      // Notification delivery never fails the primary operation.
+    }
     return auth;
   }
 
   @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Delete('examinations/:id/faculty-authorizations/:authId')
-  revokeExamAuthorization(@Param('authId') authId: string) {
-    return this.prisma.examFacultyAuthorization.delete({ where: { id: authId } });
+  async revokeExamAuthorization(
+    @CurrentUser() user: AuthUser,
+    @Param('id') examId: string,
+    @Param('authId') authId: string,
+    @Req() req: Request
+  ) {
+    const existing = await this.prisma.examFacultyAuthorization.findFirst({
+      where: { id: authId, examId },
+      include: { faculty: true, subject: true },
+    });
+    if (!existing) throw new NotFoundException('Authorization not found in this examination');
+    const deleted = await this.prisma.examFacultyAuthorization.delete({ where: { id: existing.id } });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'REVOKE_FACULTY_EXAM_MARKS',
+      module: 'Results',
+      entityId: existing.id,
+      details: `Revoked external marks entry authorization for ${existing.faculty.name} on ${existing.subject.code}`,
+      ipAddress: req.ip || '127.0.0.1',
+    });
+    try {
+      await this.dispatcher.createAndDispatch({
+        title: `External Marks Entry Revoked: ${existing.subject.code}`,
+        message: `Your external marks entry authorization for ${existing.subject.code} — ${existing.subject.name} in this examination has been revoked.`,
+        type: NotificationType.EXAM,
+        targetRoles: [UserRole.FACULTY],
+        targetFacultyIds: [existing.facultyId],
+        targetExamId: examId,
+        createdBy: user.name,
+      });
+    } catch {
+      // Notification delivery never fails the primary operation.
+    }
+    return deleted;
   }
 
   @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.SUPER_ADMIN)

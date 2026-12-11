@@ -39,7 +39,8 @@ function inr(paise: number): string {
 
 export function RemunerationPanel({ onToast }: { onToast: (msg: string) => void }) {
   const { currentUser } = useCms();
-  const role = (currentUser as { role?: string } | null)?.role ?? '';
+  const rawRole = (currentUser as { role?: string } | null)?.role ?? '';
+  const role = rawRole === 'exam' ? 'EXAMINATION' : rawRole === 'admin' ? 'SUPER_ADMIN' : rawRole === 'faculty' ? 'FACULTY' : rawRole === 'accounts' ? 'ACCOUNTS' : rawRole.toUpperCase();
   const canVerify = role === 'EXAMINATION' || role === 'SUPER_ADMIN';
   const canApprove = role === 'ACCOUNTS' || role === 'SUPER_ADMIN';
   const canReverse = role === 'SUPER_ADMIN';

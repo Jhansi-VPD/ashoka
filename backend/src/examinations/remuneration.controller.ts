@@ -7,6 +7,7 @@ import {
   Get,
   Injectable,
   NotFoundException,
+  Optional,
   Param,
   Post,
   Query,
@@ -23,6 +24,7 @@ import {
 import { IsEnum, IsInt, IsOptional, IsString, Min } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
+import { NotificationDispatchService } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { getExaminerRemunerationRatePaise } from '../common/settings.util';
 
@@ -111,6 +113,7 @@ export class RemunerationController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    @Optional() private readonly dispatcher?: NotificationDispatchService,
   ) {}
 
   private isStaffViewer(user: AuthUser): boolean {
@@ -545,7 +548,7 @@ export class RemunerationController {
     // Best-effort examiner notification after commit; never fails the transition.
     if (to === RemunerationClaimStatus.APPROVED || to === RemunerationClaimStatus.REJECTED || to === RemunerationClaimStatus.REVERSED) {
       try {
-        await this.prisma.notification.create({
+        const notif = await this.prisma.notification.create({
           data: {
             title: `Remuneration Claim ${to}`,
             message: `Your remuneration claim ${updated!.claimReference} (${updated!.amountPaise} paise) was ${to.toLowerCase()}${dto.remarks?.trim() ? `: ${dto.remarks.trim()}` : ''}.`,
@@ -556,6 +559,7 @@ export class RemunerationController {
             createdBy: user.name,
           },
         });
+        await this.dispatcher?.dispatch(notif.id);
       } catch { /* best-effort */ }
     }
     return updated;
