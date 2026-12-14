@@ -54,6 +54,7 @@ export function AdminResultVerification({ onToast, compact = false }: { onToast:
     action: 'VERIFIED' | 'APPROVED' | 'REJECTED' | 'SENT_BACK';
   } | null>(null);
   const [comment, setComment] = useState('');
+  const [decisionBusy, setDecisionBusy] = useState(false);
 
   const loadQueue = useCallback(async () => {
     setLoading(true);
@@ -90,6 +91,7 @@ export function AdminResultVerification({ onToast, compact = false }: { onToast:
       onToast('Comment is required when rejecting or sending marks back to faculty.');
       return;
     }
+    setDecisionBusy(true);
     try {
       await apiRequest('/results/verifications/decide', {
         method: 'POST',
@@ -109,10 +111,18 @@ export function AdminResultVerification({ onToast, compact = false }: { onToast:
       void loadQueue();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Verification action failed');
+    } finally {
+      setDecisionBusy(false);
     }
   };
 
-  const pendingCount = queue.filter((q) => q.status === 'PENDING_VERIFICATION' || q.status === 'SUBMITTED').length;
+  const pendingCount = queue.filter(
+    (q) =>
+      q.status === 'PENDING_VERIFICATION' ||
+      q.status === 'SUBMITTED' ||
+      q.status === 'HOD_VERIFIED' ||
+      q.status === 'REVIEWED',
+  ).length;
 
   return (
     <div className="space-y-6">
@@ -316,7 +326,7 @@ export function AdminResultVerification({ onToast, compact = false }: { onToast:
         )}
       </Modal>
 
-      <Modal open={!!decisionModal} onClose={() => setDecisionModal(null)} title={`Admin Action: ${decisionModal?.action.replace('_', ' ')}`} maxWidth="max-w-md">
+      <Modal open={!!decisionModal} onClose={() => { if (!decisionBusy) setDecisionModal(null); }} title={`Admin Action: ${decisionModal?.action.replace('_', ' ')}`} maxWidth="max-w-md">
         {decisionModal && (
           <form onSubmit={handleDecision} className="space-y-3 text-xs">
             <p className="text-slate-600">
@@ -336,9 +346,9 @@ export function AdminResultVerification({ onToast, compact = false }: { onToast:
               />
             </div>
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setDecisionModal(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold">Cancel</button>
-              <button type="submit" className="rounded-lg bg-[#14233C] px-4 py-1.5 font-semibold text-white hover:bg-[#0061F2]">
-                Confirm {decisionModal.action.replace('_', ' ')}
+              <button type="button" disabled={decisionBusy} onClick={() => setDecisionModal(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-50">Cancel</button>
+              <button type="submit" disabled={decisionBusy} className="rounded-lg bg-[#14233C] px-4 py-1.5 font-semibold text-white hover:bg-[#0061F2] disabled:opacity-50">
+                {decisionBusy ? 'Saving...' : `Confirm ${decisionModal.action.replace('_', ' ')}`}
               </button>
             </div>
           </form>

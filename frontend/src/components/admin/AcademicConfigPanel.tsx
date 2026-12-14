@@ -40,10 +40,12 @@ import {
   createExamRoomApi,
   createSemesterApi,
   createSubjectApi,
+  deleteAcademicYearApi,
   deleteBatchApi,
   deleteBranchApi,
   deleteCourseApi,
   deleteCurriculumStructureApi,
+  deleteDepartmentApi,
   deleteElectiveGroupApi,
   deleteElectiveOptionApi,
   deleteExamCentreApi,
@@ -53,12 +55,16 @@ import {
   deleteSubjectApi,
   listExamCentresApi,
   listRegulationsApi,
+  unmapCurriculumSubjectApi,
   updateAcademicYearApi,
   updateBatchApi,
   updateBranchApi,
   updateCourseApi,
   updateCurriculumSemesterApi,
+  updateCurriculumStructureApi,
   updateDepartmentApi,
+  updateElectiveGroupApi,
+  updateElectiveOptionApi,
   updateExamCentreApi,
   updateExamRoomApi,
   updateSemesterApi,
@@ -86,7 +92,10 @@ import {
   CmsState,
   Course,
   CurriculumSemester,
+  CurriculumStructure,
   Department,
+  ElectiveGroup,
+  ElectiveOption,
   ExamRoom,
   Subject,
 } from '@/types/cms';
@@ -145,18 +154,34 @@ export function AcademicConfigPanel({
     let active = true;
     void Promise.allSettled([listRegulationsApi(), listExamCentresApi()]).then(([regRes, cenRes]) => {
       if (!active) return;
-      if (regRes.status === 'fulfilled') setRegulations(regRes.value);
-      if (cenRes.status === 'fulfilled') setExamCentres(cenRes.value);
+      if (regRes.status === 'fulfilled') {
+        setRegulations(regRes.value);
+      } else {
+        setToast(regRes.reason instanceof Error ? regRes.reason.message : 'Unable to load regulations.');
+      }
+      if (cenRes.status === 'fulfilled') {
+        setExamCentres(cenRes.value);
+      } else {
+        setToast(cenRes.reason instanceof Error ? cenRes.reason.message : 'Unable to load examination centres.');
+      }
     });
     return () => {
       active = false;
     };
-  }, [state.curriculumStructures?.length, state.examRooms.length]);
+  }, [setToast, state.curriculumStructures?.length, state.examRooms.length]);
 
   const refreshAuxiliaryLists = async () => {
     const [regRes, cenRes] = await Promise.allSettled([listRegulationsApi(), listExamCentresApi()]);
-    if (regRes.status === 'fulfilled') setRegulations(regRes.value);
-    if (cenRes.status === 'fulfilled') setExamCentres(cenRes.value);
+    if (regRes.status === 'fulfilled') {
+      setRegulations(regRes.value);
+    } else {
+      setToast(regRes.reason instanceof Error ? regRes.reason.message : 'Unable to refresh regulations.');
+    }
+    if (cenRes.status === 'fulfilled') {
+      setExamCentres(cenRes.value);
+    } else {
+      setToast(cenRes.reason instanceof Error ? cenRes.reason.message : 'Unable to refresh examination centres.');
+    }
   };
 
   // ---- Sub-tab 1: Departments ----
@@ -270,6 +295,7 @@ export function AcademicConfigPanel({
 
   // Academic Year Modal
   const [ayModalOpen, setAyModalOpen] = useState(false);
+  const [editingAy, setEditingAy] = useState<AcademicYear | null>(null);
   const [ayLabel, setAyLabel] = useState('');
   const [ayCurrent, setAyCurrent] = useState(false);
   const [ayErrors, setAyErrors] = useState<AcademicEntityFieldErrors>({});
@@ -359,6 +385,11 @@ export function AcademicConfigPanel({
   const [currReg, setCurrReg] = useState('');
   const [currErrors, setCurrErrors] = useState<AcademicEntityFieldErrors>({});
   const [currSubmitting, setCurrSubmitting] = useState(false);
+  const [editingStruct, setEditingStruct] = useState<CurriculumStructure | null>(null);
+  const [editStructName, setEditStructName] = useState('');
+  const [editStructReg, setEditStructReg] = useState('');
+  const [editStructError, setEditStructError] = useState<string | null>(null);
+  const [editStructSubmitting, setEditStructSubmitting] = useState(false);
 
   const [editCurSem, setEditCurSem] = useState<CurriculumSemester | null>(null);
   const [csType, setCsType] = useState<'REGULAR' | 'ELECTIVE' | 'FINAL_YEAR'>('REGULAR');
@@ -378,10 +409,23 @@ export function AcademicConfigPanel({
   const [newGrpName, setNewGrpName] = useState('');
   const [newGrpMin, setNewGrpMin] = useState(1);
   const [newGrpMax, setNewGrpMax] = useState(2);
+  const [newGrpStart, setNewGrpStart] = useState('');
+  const [newGrpEnd, setNewGrpEnd] = useState('');
+  const [newGrpDeadline, setNewGrpDeadline] = useState('');
+  const [editingElecGroup, setEditingElecGroup] = useState<ElectiveGroup | null>(null);
+  const [editGrpName, setEditGrpName] = useState('');
+  const [editGrpMin, setEditGrpMin] = useState(1);
+  const [editGrpMax, setEditGrpMax] = useState(2);
+  const [editGrpStart, setEditGrpStart] = useState('');
+  const [editGrpEnd, setEditGrpEnd] = useState('');
+  const [editGrpDeadline, setEditGrpDeadline] = useState('');
   const [newOptGroupId, setNewOptGroupId] = useState('');
   const [newOptSubId, setNewOptSubId] = useState('');
   const [newOptFacId, setNewOptFacId] = useState('');
   const [newOptCap, setNewOptCap] = useState(40);
+  const [editingElecOption, setEditingElecOption] = useState<ElectiveOption | null>(null);
+  const [editOptFacId, setEditOptFacId] = useState('');
+  const [editOptCap, setEditOptCap] = useState(40);
   const [elecError, setElecError] = useState<string | null>(null);
   const [elecSubmitting, setElecSubmitting] = useState(false);
 
@@ -634,7 +678,10 @@ export function AcademicConfigPanel({
   // ---- Save Handlers ----
   const handleSaveAcademicYear = async (e: React.FormEvent) => {
     e.preventDefault();
-    const check = validateAcademicYearFields({ label: ayLabel }, { existingYears: state.academicYears });
+    const check = validateAcademicYearFields(
+      { label: ayLabel },
+      { existingYears: state.academicYears, editingId: editingAy?.id }
+    );
     if (!check.valid || !check.normalizedLabel) {
       setAyErrors(check.errors);
       return;
@@ -642,14 +689,23 @@ export function AcademicConfigPanel({
     setAyErrors({});
     setAySubmitting(true);
     try {
-      await createAcademicYearApi({ label: check.normalizedLabel, isCurrent: ayCurrent });
+      if (editingAy) {
+        await updateAcademicYearApi(editingAy.id, {
+          label: check.normalizedLabel,
+          isCurrent: ayCurrent,
+        });
+        setToast(`Academic Year "${check.normalizedLabel}" updated.`);
+      } else {
+        await createAcademicYearApi({ label: check.normalizedLabel, isCurrent: ayCurrent });
+        setToast(`Academic Year "${check.normalizedLabel}" created.`);
+      }
       setAyLabel('');
       setAyCurrent(false);
+      setEditingAy(null);
       setAyModalOpen(false);
       await reloadAdminData();
-      setToast(`Academic Year "${check.normalizedLabel}" created.`);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to create academic year.';
+      const msg = err instanceof Error ? err.message : 'Failed to save academic year.';
       setAyErrors({ form: msg, label: msg });
       setToast(msg);
     } finally {
@@ -1270,13 +1326,33 @@ export function AcademicConfigPanel({
                                 {dept.name}
                               </h4>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => openEditDepartmentModal(dept)}
-                              className="shrink-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0052CC] hover:bg-blue-50"
-                            >
-                              Edit
-                            </button>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => openEditDepartmentModal(dept)}
+                                className="shrink-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0052CC] hover:bg-blue-50"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openDeleteConfirm({
+                                    entityLabel: 'Department',
+                                    itemTitle: `${dept.code} — ${dept.name}`,
+                                    onConfirm: async () => {
+                                      await deleteDepartmentApi(dept.id);
+                                      await reloadAdminData();
+                                      setToast(`Deleted department ${dept.code}.`);
+                                    },
+                                  })
+                                }
+                                title="Delete unused department"
+                                className="inline-flex items-center justify-center rounded-lg border border-rose-200 bg-white px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
                           </div>
 
                           <div className="rounded-lg border border-slate-100 bg-slate-50/80 px-3 py-2 text-[11px]">
@@ -1415,6 +1491,7 @@ export function AcademicConfigPanel({
                   <button
                     type="button"
                     onClick={() => {
+                      setEditingAy(null);
                       setAyLabel('');
                       setAyCurrent(false);
                       setAyErrors({});
@@ -1447,17 +1524,51 @@ export function AcademicConfigPanel({
                           </td>
                           <td className="px-4 py-2.5 text-right font-medium">{state.batches.filter((b) => b.academicYearId === ay.id).length}</td>
                           <td className="px-4 py-2.5 text-right">
-                            {!ay.isCurrent ? (
+                            <div className="flex flex-wrap items-center justify-end gap-1.5">
+                              {!ay.isCurrent ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSetCurrentYear(ay)}
+                                  className="rounded border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-[#0052CC] hover:bg-blue-100"
+                                >
+                                  Set Current
+                                </button>
+                              ) : (
+                                <span className="text-[11px] font-semibold text-emerald-700">Active</span>
+                              )}
                               <button
                                 type="button"
-                                onClick={() => handleSetCurrentYear(ay)}
-                                className="rounded border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-[#0052CC] hover:bg-blue-100"
+                                onClick={() => {
+                                  setEditingAy(ay);
+                                  setAyLabel(ay.label);
+                                  setAyCurrent(ay.isCurrent);
+                                  setAyErrors({});
+                                  setAyModalOpen(true);
+                                }}
+                                className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
                               >
-                                Set Current
+                                Edit
                               </button>
-                            ) : (
-                              <span className="text-[11px] font-semibold text-emerald-700">Active</span>
-                            )}
+                              <button
+                                type="button"
+                                disabled={ay.isCurrent}
+                                title={ay.isCurrent ? 'Switch active year before deleting' : 'Delete unused academic year'}
+                                onClick={() =>
+                                  openDeleteConfirm({
+                                    entityLabel: 'Academic Year',
+                                    itemTitle: ay.label,
+                                    onConfirm: async () => {
+                                      await deleteAcademicYearApi(ay.id);
+                                      await reloadAdminData();
+                                      setToast(`Deleted academic year ${ay.label}.`);
+                                    },
+                                  })
+                                }
+                                className="inline-flex items-center justify-center rounded border border-rose-200 bg-white px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -2457,6 +2568,18 @@ export function AcademicConfigPanel({
                             <span>{state.academicYears.find((a) => a.id === activeStruct.academicYearId)?.label ?? ''}</span>
                             <button
                               type="button"
+                              onClick={() => {
+                                setEditingStruct(activeStruct);
+                                setEditStructName(activeStruct.name);
+                                setEditStructReg(activeStruct.regulationName);
+                                setEditStructError(null);
+                              }}
+                              className="ml-2 inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-[#0052CC] hover:bg-blue-50"
+                            >
+                              Edit Blueprint
+                            </button>
+                            <button
+                              type="button"
                               onClick={() =>
                                 openDeleteConfirm({
                                   entityLabel: 'Curriculum Structure',
@@ -2468,7 +2591,7 @@ export function AcademicConfigPanel({
                                   },
                                 })
                               }
-                              className="ml-2 inline-flex items-center gap-1 rounded border border-rose-200 bg-white px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                              className="inline-flex items-center gap-1 rounded border border-rose-200 bg-white px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
                             >
                               <Trash2 className="h-3 w-3" />
                               Delete Blueprint
@@ -2489,13 +2612,45 @@ export function AcademicConfigPanel({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 text-xs">
-                          {structSemesters.map((cs) => (
+                          {structSemesters.map((cs) => {
+                            const mappedSubs = (state.curriculumSubjects ?? []).filter((m) => m.curriculumSemesterId === cs.id);
+                            return (
                             <tr key={cs.id}>
                               <td className="px-4 py-2.5 font-semibold text-slate-900">
                                 <Badge tone={cs.structureType === 'ELECTIVE' ? 'purple' : cs.structureType === 'FINAL_YEAR' ? 'green' : 'blue'}>
                                   {formatDerivedAcademicYear(cs.semesterNumber)}
                                 </Badge>{' '}
                                 <span className="ml-1">Semester {cs.semesterNumber}</span>
+                                {mappedSubs.length > 0 && (
+                                  <div className="mt-1.5 flex flex-wrap gap-1 font-normal">
+                                    {mappedSubs.map((ms) => {
+                                      const subObj = state.subjects.find((s) => s.id === ms.subjectId);
+                                      return (
+                                        <span key={ms.id} className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-700">
+                                          <span className="font-mono font-semibold text-[#0052CC]">{subObj?.code ?? ms.subjectId.slice(0, 6)}</span>
+                                          <button
+                                            type="button"
+                                            title="Unmap subject from this curriculum semester"
+                                            onClick={() =>
+                                              openDeleteConfirm({
+                                                entityLabel: 'Subject Mapping',
+                                                itemTitle: `${subObj?.code ?? 'Subject'} from Semester ${cs.semesterNumber}`,
+                                                onConfirm: async () => {
+                                                  await unmapCurriculumSubjectApi(cs.id, ms.subjectId);
+                                                  await reloadAdminData();
+                                                  setToast(`Unmapped ${subObj?.code ?? 'subject'} from Semester ${cs.semesterNumber}.`);
+                                                },
+                                              })
+                                            }
+                                            className="text-slate-400 hover:text-rose-600"
+                                          >
+                                            <X className="h-2.5 w-2.5" />
+                                          </button>
+                                        </span>
+                                      );
+                                    })}
+                                  </div>
+                                )}
                               </td>
                               <td className="px-4 py-2.5">
                                 <Select
@@ -2551,7 +2706,8 @@ export function AcademicConfigPanel({
                                 </button>
                               </td>
                             </tr>
-                          ))}
+                            );
+                          })}
                         </tbody>
                       </TableWrap>
                     </>
@@ -2577,6 +2733,9 @@ export function AcademicConfigPanel({
                         setNewGrpName('');
                         setNewGrpMin(1);
                         setNewGrpMax(2);
+                        setNewGrpStart('');
+                        setNewGrpEnd('');
+                        setNewGrpDeadline('');
                         setElecGroupModalOpen(true);
                       }}
                       className="rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50"
@@ -2662,6 +2821,22 @@ export function AcademicConfigPanel({
                                 </button>
                                 <button
                                   type="button"
+                                  onClick={() => {
+                                    setElecError(null);
+                                    setEditingElecGroup(grp);
+                                    setEditGrpName(grp.name);
+                                    setEditGrpMin(grp.minSelections);
+                                    setEditGrpMax(grp.maxSelections);
+                                    setEditGrpStart(grp.selectionStartDate ?? '');
+                                    setEditGrpEnd(grp.selectionEndDate ?? '');
+                                    setEditGrpDeadline(grp.changeDeadlineDate ?? '');
+                                  }}
+                                  className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
                                   disabled={sels.length > 0}
                                   title={sels.length > 0 ? `Cannot delete: ${sels.length} student selection(s) exist` : 'Delete unused elective group'}
                                   onClick={() =>
@@ -2701,6 +2876,18 @@ export function AcademicConfigPanel({
                                         <Badge tone={opt.maxCapacity && count >= opt.maxCapacity ? 'red' : 'blue'}>
                                           {count}{opt.maxCapacity ? ` / ${opt.maxCapacity}` : ''} seats
                                         </Badge>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setElecError(null);
+                                            setEditingElecOption(opt);
+                                            setEditOptFacId(opt.facultyId ?? '');
+                                            setEditOptCap(opt.maxCapacity ?? 40);
+                                          }}
+                                          className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                        >
+                                          Edit
+                                        </button>
                                         <button
                                           type="button"
                                           disabled={count > 0}
@@ -3354,8 +3541,8 @@ export function AcademicConfigPanel({
         })()}
       </Modal>
 
-      {/* Add Academic Year Modal */}
-      <Modal open={ayModalOpen} onClose={() => { if (!aySubmitting) setAyModalOpen(false); }} title="Add Academic Year" maxWidth="max-w-md">
+      {/* Add / Edit Academic Year Modal */}
+      <Modal open={ayModalOpen} onClose={() => { if (!aySubmitting) { setAyModalOpen(false); setEditingAy(null); } }} title={editingAy ? `Edit Academic Year — ${editingAy.label}` : 'Add Academic Year'} maxWidth="max-w-md">
         <form noValidate onSubmit={handleSaveAcademicYear} className="space-y-4 text-xs">
           {ayErrors.form && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700">{ayErrors.form}</div>}
           <div className="space-y-1">
@@ -3368,8 +3555,10 @@ export function AcademicConfigPanel({
             Set as Current active Academic Year
           </label>
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-            <button type="button" onClick={() => setAyModalOpen(false)} className="rounded-lg border border-slate-300 px-3.5 py-2 font-semibold text-slate-700">Cancel</button>
-            <button type="submit" disabled={aySubmitting} className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white">{aySubmitting ? 'Saving...' : 'Create Academic Year'}</button>
+            <button type="button" onClick={() => { setAyModalOpen(false); setEditingAy(null); }} className="rounded-lg border border-slate-300 px-3.5 py-2 font-semibold text-slate-700">Cancel</button>
+            <button type="submit" disabled={aySubmitting} className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white">
+              {aySubmitting ? 'Saving...' : editingAy ? 'Save Academic Year' : 'Create Academic Year'}
+            </button>
           </div>
         </form>
       </Modal>
@@ -3733,6 +3922,14 @@ export function AcademicConfigPanel({
               setElecError('Max selections must be greater than or equal to Min selections (min >= 1).');
               return;
             }
+            if (newGrpStart && newGrpEnd && newGrpEnd < newGrpStart) {
+              setElecError('Selection end date cannot be earlier than selection start date.');
+              return;
+            }
+            if (newGrpStart && newGrpDeadline && newGrpDeadline < newGrpStart) {
+              setElecError('Change deadline date cannot be earlier than selection start date.');
+              return;
+            }
             setElecSubmitting(true);
             try {
               await createElectiveGroupApi({
@@ -3740,6 +3937,9 @@ export function AcademicConfigPanel({
                 name: newGrpName.trim(),
                 minSelections: Number(newGrpMin),
                 maxSelections: Number(newGrpMax),
+                selectionStartDate: newGrpStart || undefined,
+                selectionEndDate: newGrpEnd || undefined,
+                changeDeadlineDate: newGrpDeadline || undefined,
               });
               setElecGroupModalOpen(false);
               await reloadAdminData();
@@ -3760,9 +3960,15 @@ export function AcademicConfigPanel({
             <Select value={newGrpCurSemId} onChange={(e) => setNewGrpCurSemId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
               {(state.curriculumSemesters ?? [])
                 .filter((cs) => cs.hasElectives)
-                .map((cs) => (
-                  <option key={cs.id} value={cs.id}>Semester {cs.semesterNumber}</option>
-                ))}
+                .map((cs) => {
+                  const st = (state.curriculumStructures ?? []).find((x) => x.id === cs.curriculumStructureId);
+                  const br = state.branches.find((b) => b.id === st?.branchId);
+                  return (
+                    <option key={cs.id} value={cs.id}>
+                      Semester {cs.semesterNumber} · {st?.name ?? 'Curriculum'}{br ? ` (${br.code})` : ''}
+                    </option>
+                  );
+                })}
             </Select>
           </div>
           <div className="space-y-1">
@@ -3777,6 +3983,18 @@ export function AcademicConfigPanel({
             <div className="space-y-1">
               <label className="block font-semibold text-slate-600">Max Selections</label>
               <input type="number" min={1} max={4} value={newGrpMax} onChange={(e) => setNewGrpMax(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            </div>
+            <div className="space-y-1">
+              <label className="block font-semibold text-slate-600">Selection Start Date</label>
+              <input type="date" value={newGrpStart} onChange={(e) => setNewGrpStart(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            </div>
+            <div className="space-y-1">
+              <label className="block font-semibold text-slate-600">Selection End Date</label>
+              <input type="date" value={newGrpEnd} onChange={(e) => setNewGrpEnd(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            </div>
+            <div className="sm:col-span-2 space-y-1">
+              <label className="block font-semibold text-slate-600">Change Request Deadline (Optional)</label>
+              <input type="date" value={newGrpDeadline} onChange={(e) => setNewGrpDeadline(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
             </div>
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
@@ -3863,6 +4081,203 @@ export function AcademicConfigPanel({
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
             <button type="button" onClick={() => setElecOptModalOpen(false)} className="rounded-lg border border-slate-300 px-3.5 py-2 font-semibold text-slate-700">Cancel</button>
             <button type="submit" disabled={elecSubmitting} className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white">{elecSubmitting ? 'Mapping...' : 'Map Option'}</button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Curriculum Structure Modal */}
+      <Modal
+        open={Boolean(editingStruct)}
+        onClose={() => { if (!editStructSubmitting) setEditingStruct(null); }}
+        title={editingStruct ? `Edit Blueprint — ${editingStruct.name}` : 'Edit Blueprint'}
+        maxWidth="max-w-md"
+      >
+        <form
+          noValidate
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!editingStruct) return;
+            if (!editStructName.trim() || !editStructReg.trim()) {
+              setEditStructError('Both structure name and regulation code are required.');
+              return;
+            }
+            setEditStructError(null);
+            setEditStructSubmitting(true);
+            try {
+              await updateCurriculumStructureApi(editingStruct.id, {
+                name: editStructName.trim(),
+                regulationName: editStructReg.trim().toUpperCase(),
+              });
+              setEditingStruct(null);
+              await reloadAdminData();
+              setToast('Updated curriculum structure.');
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : 'Failed to update curriculum structure.';
+              setEditStructError(msg);
+              setToast(msg);
+            } finally {
+              setEditStructSubmitting(false);
+            }
+          }}
+          className="space-y-4 text-xs"
+        >
+          {editStructError && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700">{editStructError}</div>}
+          <div className="space-y-1">
+            <label className="block font-semibold text-slate-600">Structure Name <span className="text-red-500">*</span></label>
+            <input value={editStructName} onChange={(e) => setEditStructName(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+          </div>
+          <div className="space-y-1">
+            <label className="block font-semibold text-slate-600">Regulation Code <span className="text-red-500">*</span></label>
+            <input value={editStructReg} onChange={(e) => setEditStructReg(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono uppercase" />
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+            <button type="button" onClick={() => setEditingStruct(null)} className="rounded-lg border border-slate-300 px-3.5 py-2 font-semibold text-slate-700">Cancel</button>
+            <button type="submit" disabled={editStructSubmitting} className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white">
+              {editStructSubmitting ? 'Saving...' : 'Save Blueprint'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Elective Group Modal */}
+      <Modal
+        open={Boolean(editingElecGroup)}
+        onClose={() => { if (!elecSubmitting) setEditingElecGroup(null); }}
+        title={editingElecGroup ? `Edit Elective Group — ${editingElecGroup.name}` : 'Edit Elective Group'}
+        maxWidth="max-w-md"
+      >
+        <form
+          noValidate
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!editingElecGroup) return;
+            setElecError(null);
+            if (!editGrpName.trim()) {
+              setElecError('Group name is required.');
+              return;
+            }
+            if (editGrpMin < 1 || editGrpMax < editGrpMin) {
+              setElecError('Max selections must be >= Min selections (>= 1).');
+              return;
+            }
+            if (editGrpStart && editGrpEnd && editGrpEnd < editGrpStart) {
+              setElecError('Selection end date cannot precede start date.');
+              return;
+            }
+            if (editGrpStart && editGrpDeadline && editGrpDeadline < editGrpStart) {
+              setElecError('Change deadline date cannot precede start date.');
+              return;
+            }
+            setElecSubmitting(true);
+            try {
+              await updateElectiveGroupApi(editingElecGroup.id, {
+                name: editGrpName.trim(),
+                minSelections: Number(editGrpMin),
+                maxSelections: Number(editGrpMax),
+                selectionStartDate: editGrpStart || null,
+                selectionEndDate: editGrpEnd || null,
+                changeDeadlineDate: editGrpDeadline || null,
+              });
+              setEditingElecGroup(null);
+              await reloadAdminData();
+              setToast('Elective group updated.');
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : 'Failed to update elective group.';
+              setElecError(msg);
+              setToast(msg);
+            } finally {
+              setElecSubmitting(false);
+            }
+          }}
+          className="space-y-4 text-xs"
+        >
+          {elecError && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700">{elecError}</div>}
+          <div className="space-y-1">
+            <label className="block font-semibold text-slate-600">Group Name <span className="text-red-500">*</span></label>
+            <input value={editGrpName} onChange={(e) => setEditGrpName(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="block font-semibold text-slate-600">Min Selections</label>
+              <input type="number" min={1} max={4} value={editGrpMin} onChange={(e) => setEditGrpMin(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            </div>
+            <div className="space-y-1">
+              <label className="block font-semibold text-slate-600">Max Selections</label>
+              <input type="number" min={1} max={4} value={editGrpMax} onChange={(e) => setEditGrpMax(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            </div>
+            <div className="space-y-1">
+              <label className="block font-semibold text-slate-600">Selection Start Date</label>
+              <input type="date" value={editGrpStart} onChange={(e) => setEditGrpStart(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            </div>
+            <div className="space-y-1">
+              <label className="block font-semibold text-slate-600">Selection End Date</label>
+              <input type="date" value={editGrpEnd} onChange={(e) => setEditGrpEnd(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            </div>
+            <div className="sm:col-span-2 space-y-1">
+              <label className="block font-semibold text-slate-600">Change Request Deadline</label>
+              <input type="date" value={editGrpDeadline} onChange={(e) => setEditGrpDeadline(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+            <button type="button" onClick={() => setEditingElecGroup(null)} className="rounded-lg border border-slate-300 px-3.5 py-2 font-semibold text-slate-700">Cancel</button>
+            <button type="submit" disabled={elecSubmitting} className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white">{elecSubmitting ? 'Saving...' : 'Save Group'}</button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Elective Option Modal */}
+      <Modal
+        open={Boolean(editingElecOption)}
+        onClose={() => { if (!elecSubmitting) setEditingElecOption(null); }}
+        title="Edit Elective Option"
+        maxWidth="max-w-sm"
+      >
+        <form
+          noValidate
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!editingElecOption) return;
+            setElecError(null);
+            if (editOptCap < 1) {
+              setElecError('Seat capacity must be at least 1.');
+              return;
+            }
+            setElecSubmitting(true);
+            try {
+              await updateElectiveOptionApi(editingElecOption.id, {
+                facultyId: editOptFacId || null,
+                maxCapacity: Number(editOptCap),
+              });
+              setEditingElecOption(null);
+              await reloadAdminData();
+              setToast('Elective option updated.');
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : 'Failed to update elective option.';
+              setElecError(msg);
+              setToast(msg);
+            } finally {
+              setElecSubmitting(false);
+            }
+          }}
+          className="space-y-4 text-xs"
+        >
+          {elecError && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700">{elecError}</div>}
+          <div className="space-y-1">
+            <label className="block font-semibold text-slate-600">Assigned Faculty</label>
+            <Select value={editOptFacId} onChange={(e) => setEditOptFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <option value="">Unassigned Faculty</option>
+              {state.faculty.filter((f) => f.status === 'Active').map((f) => (
+                <option key={f.id} value={f.id}>{f.name}</option>
+              ))}
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <label className="block font-semibold text-slate-600">Seat Capacity (1–500)</label>
+            <input type="number" min={1} max={500} value={editOptCap} onChange={(e) => setEditOptCap(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+            <button type="button" onClick={() => setEditingElecOption(null)} className="rounded-lg border border-slate-300 px-3.5 py-2 font-semibold text-slate-700">Cancel</button>
+            <button type="submit" disabled={elecSubmitting} className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white">{elecSubmitting ? 'Saving...' : 'Save Option'}</button>
           </div>
         </form>
       </Modal>

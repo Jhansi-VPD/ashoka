@@ -1401,8 +1401,17 @@ export class ExamPlanningService {
   async adminExaminationOversight() {
     const [calendars, examinations, approvals] = await Promise.all([
       this.prisma.academicCalendar.findMany({
-        include: { academicYear: true, events: true },
+        include: {
+          academicYear: true,
+          course: true,
+          branch: true,
+          semester: true,
+          events: true,
+          applicabilities: { include: { course: true } },
+          history: { orderBy: { createdAt: 'desc' }, take: 50 },
+        },
         orderBy: { createdAt: 'desc' },
+        take: 100,
       }),
       this.prisma.examination.findMany({
         include: {
@@ -1422,6 +1431,7 @@ export class ExamPlanningService {
           _count: { select: { registrations: true } },
         },
         orderBy: { createdAt: 'desc' },
+        take: 200,
       }),
       this.listApprovalQueue(),
     ]);

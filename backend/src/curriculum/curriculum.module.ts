@@ -49,6 +49,25 @@ class CreateCurriculumStructureDto {
   @IsString() name!: string;
 }
 
+class UpdateCurriculumStructureDto {
+  @IsOptional() @IsString() name?: string;
+  @IsOptional() @IsString() regulationName?: string;
+}
+
+class UpdateElectiveGroupDto {
+  @IsOptional() @IsString() name?: string;
+  @IsOptional() @IsInt() @Min(0) minSelections?: number;
+  @IsOptional() @IsInt() @Min(1) maxSelections?: number;
+  @IsOptional() @IsString() selectionStartDate?: string | null;
+  @IsOptional() @IsString() selectionEndDate?: string | null;
+  @IsOptional() @IsString() changeDeadlineDate?: string | null;
+}
+
+class UpdateElectiveOptionDto {
+  @IsOptional() @IsString() facultyId?: string | null;
+  @IsOptional() @IsInt() @Min(1) maxCapacity?: number | null;
+}
+
 class UpdateCurriculumSemesterDto {
   @IsOptional() @IsEnum(CurriculumSemesterType) structureType?: CurriculumSemesterType;
   @IsOptional() @IsBoolean() hasCoreSubjects?: boolean;
@@ -362,6 +381,34 @@ export class CurriculumController {
   }
 
   @Roles(UserRole.SUPER_ADMIN)
+  @Patch('curriculum/structures/:id')
+  async updateStructure(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateCurriculumStructureDto,
+  ) {
+    const existing = await this.prisma.curriculumStructure.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Curriculum structure not found.');
+    const updated = await this.prisma.curriculumStructure.update({
+      where: { id },
+      data: {
+        ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+        ...(dto.regulationName !== undefined ? { regulationName: dto.regulationName.trim() } : {}),
+      },
+    });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'UPDATE_CURRICULUM_STRUCTURE',
+      module: 'Curriculum',
+      entityId: id,
+      details: `Updated curriculum structure ${updated.name} (${updated.regulationName})`,
+    });
+    return updated;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
   @Delete('curriculum/structures/:id')
   async deleteStructure(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     const structure = await this.prisma.curriculumStructure.findUnique({
@@ -399,19 +446,31 @@ export class CurriculumController {
 
   @Roles(UserRole.SUPER_ADMIN)
   @Patch('curriculum/semesters/:id')
-  updateCurriculumSemester(@Param('id') id: string, @Body() dto: UpdateCurriculumSemesterDto) {
-    return this.prisma.curriculumSemester.update({ where: { id }, data: dto });
+  async updateCurriculumSemester(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateCurriculumSemesterDto) {
+    const existing = await this.prisma.curriculumSemester.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Curriculum semester not found');
+    const updated = await this.prisma.curriculumSemester.update({ where: { id }, data: dto });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'UPDATE_CURRICULUM_SEMESTER',
+      module: 'Curriculum',
+      entityId: id,
+      details: `Updated curriculum semester S${updated.semesterNumber} rules (type=${updated.structureType})`,
+    });
+    return updated;
   }
 
   @Roles(UserRole.SUPER_ADMIN)
   @Post('curriculum/semesters/:id/subjects')
-  async mapCurriculumSubject(@Param('id') curriculumSemesterId: string, @Body() dto: MapCurriculumSubjectDto) {
+  async mapCurriculumSubject(@CurrentUser() user: AuthUser, @Param('id') curriculumSemesterId: string, @Body() dto: MapCurriculumSubjectDto) {
     const curSem = await this.prisma.curriculumSemester.findUnique({ where: { id: curriculumSemesterId } });
     if (!curSem) throw new NotFoundException('Curriculum semester not found');
     if (dto.category === CurriculumComponentCategory.ELECTIVE && !curSem.hasElectives) {
       throw new BadRequestException('Elective subjects are only permitted in Elective semesters (Semesters 5–7)');
     }
-    return this.prisma.curriculumSubject.upsert({
+    const mapped = await this.prisma.curriculumSubject.upsert({
       where: { curriculumSemesterId_subjectId: { curriculumSemesterId, subjectId: dto.subjectId } },
       update: {
         category: dto.category,
@@ -428,6 +487,43 @@ export class CurriculumController {
         isMandatory: dto.isMandatory ?? dto.category === CurriculumComponentCategory.CORE,
       },
     });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'MAP_CURRICULUM_SUBJECT',
+      module: 'Curriculum',
+      entityId: curriculumSemesterId,
+      details: `Mapped subject ${dto.subjectId} (${dto.category}) to curriculum semester S${curSem.semesterNumber}`,
+    });
+    return mapped;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Delete('curriculum/semesters/:id/subjects/:subjectId')
+  async unmapCurriculumSubject(
+    @CurrentUser() user: AuthUser,
+    @Param('id') curriculumSemesterId: string,
+    @Param('subjectId') subjectId: string,
+  ) {
+    const existing = await this.prisma.curriculumSubject.findUnique({
+      where: { curriculumSemesterId_subjectId: { curriculumSemesterId, subjectId } },
+      include: { subject: { select: { code: true } } },
+    });
+    if (!existing) throw new NotFoundException('Mapped curriculum subject not found.');
+    await this.prisma.curriculumSubject.delete({
+      where: { curriculumSemesterId_subjectId: { curriculumSemesterId, subjectId } },
+    });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'UNMAP_CURRICULUM_SUBJECT',
+      module: 'Curriculum',
+      entityId: curriculumSemesterId,
+      details: `Removed subject ${existing.subject.code} from curriculum semester`,
+    });
+    return { deleted: true };
   }
 
   // ---- ELECTIVE MANAGEMENT (SEMESTERS 5-7) ----
@@ -477,6 +573,43 @@ export class CurriculumController {
   }
 
   @Roles(UserRole.SUPER_ADMIN)
+  @Patch('electives/groups/:id')
+  async updateElectiveGroup(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateElectiveGroupDto,
+  ) {
+    const existing = await this.prisma.electiveGroup.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Elective group not found.');
+    const minSel = dto.minSelections ?? existing.minSelections;
+    const maxSel = dto.maxSelections ?? existing.maxSelections;
+    if (maxSel < minSel) {
+      throw new BadRequestException('maxSelections must be greater than or equal to minSelections.');
+    }
+    const updated = await this.prisma.electiveGroup.update({
+      where: { id },
+      data: {
+        ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+        minSelections: minSel,
+        maxSelections: maxSel,
+        ...(dto.selectionStartDate !== undefined ? { selectionStartDate: dto.selectionStartDate } : {}),
+        ...(dto.selectionEndDate !== undefined ? { selectionEndDate: dto.selectionEndDate } : {}),
+        ...(dto.changeDeadlineDate !== undefined ? { changeDeadlineDate: dto.changeDeadlineDate } : {}),
+      },
+    });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'UPDATE_ELECTIVE_GROUP',
+      module: 'Electives',
+      entityId: id,
+      details: `Updated ${updated.name} (min=${updated.minSelections}, max=${updated.maxSelections})`,
+    });
+    return updated;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
   @Delete('electives/groups/:id')
   async deleteElectiveGroup(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     const group = await this.prisma.electiveGroup.findUnique({
@@ -508,8 +641,8 @@ export class CurriculumController {
 
   @Roles(UserRole.SUPER_ADMIN)
   @Post('electives/groups/:groupId/options')
-  addElectiveOption(@Param('groupId') electiveGroupId: string, @Body() dto: CreateElectiveOptionDto) {
-    return this.prisma.electiveOption.create({
+  async addElectiveOption(@CurrentUser() user: AuthUser, @Param('groupId') electiveGroupId: string, @Body() dto: CreateElectiveOptionDto) {
+    const created = await this.prisma.electiveOption.create({
       data: {
         electiveGroupId,
         subjectId: dto.subjectId,
@@ -519,6 +652,48 @@ export class CurriculumController {
       },
       include: { subject: true, faculty: true },
     });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'ADD_ELECTIVE_OPTION',
+      module: 'Electives',
+      entityId: created.id,
+      details: `Added elective option ${created.subject.code} to group ${electiveGroupId}`,
+    });
+    return created;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Patch('electives/options/:id')
+  async updateElectiveOption(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateElectiveOptionDto,
+  ) {
+    const existing = await this.prisma.electiveOption.findUnique({
+      where: { id },
+      include: { subject: { select: { code: true } } },
+    });
+    if (!existing) throw new NotFoundException('Elective option not found.');
+    const updated = await this.prisma.electiveOption.update({
+      where: { id },
+      data: {
+        ...(dto.facultyId !== undefined ? { facultyId: dto.facultyId } : {}),
+        ...(dto.maxCapacity !== undefined ? { maxCapacity: dto.maxCapacity } : {}),
+      },
+      include: { subject: true, faculty: true },
+    });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'UPDATE_ELECTIVE_OPTION',
+      module: 'Electives',
+      entityId: id,
+      details: `Updated elective option ${existing.subject.code} (cap=${updated.maxCapacity ?? 'Unlimited'})`,
+    });
+    return updated;
   }
 
   @Roles(UserRole.SUPER_ADMIN)
@@ -1244,6 +1419,13 @@ export class CurriculumController {
     @Param('id') majorProjectId: string,
     @Body() dto: AssignSupervisorDto
   ) {
+    const [proj, fac] = await Promise.all([
+      this.prisma.majorProject.findUnique({ where: { id: majorProjectId } }),
+      this.prisma.faculty.findUnique({ where: { id: dto.facultyId } }),
+    ]);
+    if (!proj) throw new NotFoundException('Major project not found.');
+    if (!fac) throw new NotFoundException('Selected faculty supervisor not found.');
+
     await this.prisma.projectSupervisorAssignment.updateMany({
       where: { majorProjectId, isActive: true },
       data: { isActive: false },
@@ -1257,6 +1439,15 @@ export class CurriculumController {
     await this.prisma.majorProject.update({
       where: { id: majorProjectId },
       data: { status: ProjectInternshipStatus.IN_PROGRESS },
+    });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'ASSIGN_PROJECT_SUPERVISOR',
+      module: 'Curriculum',
+      entityId: majorProjectId,
+      details: `Assigned ${fac.name} to project "${proj.title}"`,
     });
     return assignment;
   }
@@ -1434,7 +1625,11 @@ export class CurriculumController {
     @Param('id') internshipRecordId: string,
     @Body() dto: VerifyInternshipDto
   ) {
+    const existing = await this.prisma.internshipRecord.findUnique({ where: { id: internshipRecordId } });
+    if (!existing) throw new NotFoundException('Internship record not found.');
     if (dto.facultyId) {
+      const fac = await this.prisma.faculty.findUnique({ where: { id: dto.facultyId } });
+      if (!fac) throw new NotFoundException('Selected faculty coordinator not found.');
       await this.prisma.internshipSupervisorAssignment.updateMany({
         where: { internshipRecordId, isActive: true },
         data: { isActive: false },
@@ -1445,7 +1640,7 @@ export class CurriculumController {
         create: { internshipRecordId, facultyId: dto.facultyId, assignedBy: user.name },
       });
     }
-    return this.prisma.internshipRecord.update({
+    const updated = await this.prisma.internshipRecord.update({
       where: { id: internshipRecordId },
       data: {
         status: dto.verified ? ProjectInternshipStatus.APPROVED : ProjectInternshipStatus.UNDER_REVIEW,
@@ -1453,6 +1648,16 @@ export class CurriculumController {
         verifiedAt: dto.verified ? new Date() : null,
       },
     });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: dto.verified ? 'VERIFY_INTERNSHIP' : 'UPDATE_INTERNSHIP',
+      module: 'Curriculum',
+      entityId: internshipRecordId,
+      details: `${dto.verified ? 'Verified' : 'Updated'} internship "${existing.organizationName}"`,
+    });
+    return updated;
   }
 
   @Roles(UserRole.STUDENT)

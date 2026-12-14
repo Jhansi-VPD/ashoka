@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { NotificationType, Prisma, UserRole } from '@prisma/client';
 import { IsArray, IsEnum, IsOptional, IsString, IsUUID } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
+import { AuditService } from '../common/audit.module';
 import { getNotificationChannels } from '../common/settings.util';
 import { getOrLoadSharedCache } from '../common/ttl-cache';
 import { PrismaService } from '../prisma/prisma.service';
@@ -267,7 +268,8 @@ export class NotificationDispatchService {
 export class NotificationsController {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly dispatcher: NotificationDispatchService
+    private readonly dispatcher: NotificationDispatchService,
+    private readonly audit: AuditService,
   ) {}
 
   @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.ACCOUNTS, UserRole.FACULTY)
@@ -291,13 +293,32 @@ export class NotificationsController {
       },
     });
     const delivery = await this.dispatcher.dispatch(created.id);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'CREATE_CIRCULAR',
+      module: 'Notifications',
+      entityId: created.id,
+      details: `Published circular "${created.title}" to roles [${created.targetRoles.join(', ')}]`,
+    });
     return { ...created, delivery };
   }
 
   @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Post('notifications/:id/dispatch')
-  dispatchNotification(@Param('id') id: string) {
-    return this.dispatcher.dispatch(id);
+  async dispatchNotification(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const result = await this.dispatcher.dispatch(id);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'DISPATCH_NOTIFICATION',
+      module: 'Notifications',
+      entityId: id,
+      details: `Dispatched multi-channel notification ${id}`,
+    });
+    return result;
   }
 
   @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.ACCOUNTS)
@@ -366,7 +387,9 @@ export class NotificationsController {
 
     const items = await this.prisma.notification.findMany({
       where: {
-        targetRoles: { has: user.role },
+        ...(user.role === UserRole.SUPER_ADMIN
+          ? { OR: [{ targetRoles: { has: user.role } }, { createdBy: user.name }] }
+          : { targetRoles: { has: user.role } }),
         ...(user.role === UserRole.STUDENT && user.studentId
           ? { OR: [{ targetStudentId: null }, { targetStudentId: user.studentId }] }
           : {}),

@@ -56,6 +56,7 @@ class CreateTimetableEntryDto {
 }
 
 class UpdateTimetableEntryDto {
+  @IsOptional() @IsString() subjectId?: string;
   @IsOptional() @IsString() facultyId?: string;
   @IsOptional() @IsString() roomLabel?: string;
   @IsOptional() @IsString() dayOfWeek?: string;
@@ -93,12 +94,49 @@ export class TimetablesController {
 
   @Roles(UserRole.SUPER_ADMIN)
   @Post('timetables/periods')
-  upsertPeriod(@Body() dto: CreatePeriodDto) {
-    return this.prisma.timetablePeriod.upsert({
+  async upsertPeriod(@CurrentUser() user: AuthUser, @Body() dto: CreatePeriodDto) {
+    if (dto.endTime <= dto.startTime) {
+      throw new BadRequestException('Period end time must be after start time.');
+    }
+    const saved = await this.prisma.timetablePeriod.upsert({
       where: { periodNumber: dto.periodNumber },
       update: { name: dto.name, startTime: dto.startTime, endTime: dto.endTime, periodType: dto.periodType ?? 'CLASS' },
       create: { periodNumber: dto.periodNumber, name: dto.name, startTime: dto.startTime, endTime: dto.endTime, periodType: dto.periodType ?? 'CLASS' },
     });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'UPSERT_TIMETABLE_PERIOD',
+      module: 'Timetables',
+      entityId: saved.id,
+      details: `Saved period #${saved.periodNumber} ${saved.name} (${saved.startTime}-${saved.endTime})`,
+    });
+    return saved;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Delete('timetables/periods/:id')
+  async deletePeriod(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const period = await this.prisma.timetablePeriod.findUnique({ where: { id } });
+    if (!period) throw new NotFoundException('Timetable period not found');
+    const inUse = await this.prisma.classTimetableEntry.count({
+      where: { periodNumbers: { has: period.periodNumber } },
+    });
+    if (inUse > 0) {
+      throw new ConflictException(`Period #${period.periodNumber} is referenced by ${inUse} timetable slot(s). Remove those slots first.`);
+    }
+    await this.prisma.timetablePeriod.delete({ where: { id } });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'DELETE_TIMETABLE_PERIOD',
+      module: 'Timetables',
+      entityId: id,
+      details: `Deleted period #${period.periodNumber} (${period.name})`,
+    });
+    return { deleted: true };
   }
 
   @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
@@ -123,7 +161,7 @@ export class TimetablesController {
       where: { batchId: dto.batchId },
       orderBy: { versionNumber: 'desc' },
     });
-    return this.prisma.classTimetableVersion.create({
+    const created = await this.prisma.classTimetableVersion.create({
       data: {
         academicYearId: dto.academicYearId,
         courseId: dto.courseId,
@@ -138,17 +176,27 @@ export class TimetablesController {
         createdBy: user.name,
       },
     });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'CREATE_TIMETABLE_VERSION',
+      module: 'Timetables',
+      entityId: created.id,
+      details: `Created timetable draft v${created.versionNumber} for batch ${dto.batchId}`,
+    });
+    return created;
   }
 
   @Roles(UserRole.SUPER_ADMIN)
   @Post('timetables/versions/:id/entries')
-  async addEntry(@Param('id') versionId: string, @Body() dto: CreateTimetableEntryDto) {
+  async addEntry(@CurrentUser() user: AuthUser, @Param('id') versionId: string, @Body() dto: CreateTimetableEntryDto) {
     const ver = await this.prisma.classTimetableVersion.findUnique({ where: { id: versionId } });
     if (!ver) throw new NotFoundException('Timetable version not found');
     if (ver.status === 'PUBLISHED') {
       throw new ConflictException('Published timetable cannot be edited directly; create a new version');
     }
-    return this.prisma.classTimetableEntry.create({
+    const created = await this.prisma.classTimetableEntry.create({
       data: {
         versionId,
         subjectId: dto.subjectId,
@@ -164,29 +212,59 @@ export class TimetablesController {
       },
       include: { subject: true, faculty: true },
     });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'ADD_TIMETABLE_SLOT',
+      module: 'Timetables',
+      entityId: created.id,
+      details: `Added ${dto.dayOfWeek} period [${dto.periodNumbers.join(',')}] slot to version ${versionId}`,
+    });
+    return created;
   }
 
   @Roles(UserRole.SUPER_ADMIN)
   @Patch('timetables/entries/:id')
-  async updateEntry(@Param('id') id: string, @Body() dto: UpdateTimetableEntryDto) {
+  async updateEntry(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateTimetableEntryDto) {
     const entry = await this.prisma.classTimetableEntry.findUnique({ where: { id }, include: { version: true } });
     if (!entry) throw new NotFoundException('Entry not found');
     if (entry.version.status === 'PUBLISHED') throw new ConflictException('Published timetable is read-only');
-    return this.prisma.classTimetableEntry.update({ where: { id }, data: dto });
+    const updated = await this.prisma.classTimetableEntry.update({ where: { id }, data: dto });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'UPDATE_TIMETABLE_SLOT',
+      module: 'Timetables',
+      entityId: id,
+      details: `Updated timetable slot ${updated.dayOfWeek} P[${updated.periodNumbers.join(',')}]`,
+    });
+    return updated;
   }
 
   @Roles(UserRole.SUPER_ADMIN)
   @Delete('timetables/entries/:id')
-  async removeEntry(@Param('id') id: string) {
+  async removeEntry(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     const entry = await this.prisma.classTimetableEntry.findUnique({ where: { id }, include: { version: true } });
     if (!entry) throw new NotFoundException('Entry not found');
     if (entry.version.status === 'PUBLISHED') throw new ConflictException('Published timetable is read-only');
-    return this.prisma.classTimetableEntry.delete({ where: { id } });
+    const deleted = await this.prisma.classTimetableEntry.delete({ where: { id } });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'DELETE_TIMETABLE_SLOT',
+      module: 'Timetables',
+      entityId: id,
+      details: `Removed timetable slot ${entry.dayOfWeek} P[${entry.periodNumbers.join(',')}] from version ${entry.versionId}`,
+    });
+    return deleted;
   }
 
   @Roles(UserRole.SUPER_ADMIN)
   @Post('timetables/versions/:id/generate')
-  async autoGenerateDraft(@Param('id') versionId: string) {
+  async autoGenerateDraft(@CurrentUser() user: AuthUser, @Param('id') versionId: string) {
     const ver = await this.prisma.classTimetableVersion.findUnique({ where: { id: versionId } });
     if (!ver) throw new NotFoundException('Timetable version not found');
     if (ver.status === 'PUBLISHED') throw new ConflictException('Cannot overwrite published version');
@@ -207,25 +285,47 @@ export class TimetablesController {
       { p: 4, start: '13:15', end: '14:15' },
       { p: 5, start: '14:15', end: '15:15' },
     ];
+    const occupiedSlotKeys = new Set<string>();
 
     for (let idx = 0; idx < allocs.length; idx++) {
       const alloc = allocs[idx];
-      const day = DAYS[idx % 5];
-      const slot = slotTimes[idx % slotTimes.length];
-      const room = rooms[idx % Math.max(1, rooms.length)];
+      let chosenDay = DAYS[idx % 5];
+      let chosenSlot = slotTimes[idx % slotTimes.length];
+      let chosenRoom = rooms[idx % Math.max(1, rooms.length)];
+      let found = false;
+      for (let dOff = 0; dOff < 5 && !found; dOff++) {
+        for (let sOff = 0; sOff < slotTimes.length && !found; sOff++) {
+          const candDay = DAYS[(idx + dOff) % 5];
+          const candSlot = slotTimes[(idx + sOff) % slotTimes.length];
+          const needConsec = alloc.subject.isElective && candSlot.p < 5;
+          const pList = needConsec ? [candSlot.p, candSlot.p + 1] : [candSlot.p];
+          const batchBusy = pList.some((p) => occupiedSlotKeys.has(`b:${candDay}:${p}`) || occupiedSlotKeys.has(`f:${alloc.facultyId}:${candDay}:${p}`));
+          if (!batchBusy) {
+            chosenDay = candDay;
+            chosenSlot = candSlot;
+            chosenRoom = rooms[(idx + dOff + sOff) % Math.max(1, rooms.length)];
+            for (const p of pList) {
+              occupiedSlotKeys.add(`b:${chosenDay}:${p}`);
+              occupiedSlotKeys.add(`f:${alloc.facultyId}:${chosenDay}:${p}`);
+            }
+            found = true;
+          }
+        }
+      }
+      const needConsec = alloc.subject.isElective && chosenSlot.p < 5;
       const entry = await this.prisma.classTimetableEntry.create({
         data: {
           versionId,
           subjectId: alloc.subjectId,
           facultyId: alloc.facultyId,
           batchId: ver.batchId,
-          roomId: room?.id,
-          roomLabel: room?.roomNumber ?? `Room ${101 + idx}`,
-          dayOfWeek: day,
+          roomId: chosenRoom?.id,
+          roomLabel: chosenRoom?.roomNumber ?? `Room ${101 + idx}`,
+          dayOfWeek: chosenDay,
           classType: alloc.subject.isElective ? 'LAB' : 'THEORY',
-          periodNumbers: alloc.subject.isElective && slot.p < 5 ? [slot.p, slot.p + 1] : [slot.p],
-          startTime: slot.start,
-          endTime: alloc.subject.isElective && slot.p < 5 ? slotTimes[slot.p].end : slot.end,
+          periodNumbers: needConsec ? [chosenSlot.p, chosenSlot.p + 1] : [chosenSlot.p],
+          startTime: chosenSlot.start,
+          endTime: needConsec ? slotTimes[chosenSlot.p].end : chosenSlot.end,
         },
       });
       created.push(entry);
@@ -234,6 +334,15 @@ export class TimetablesController {
     await this.prisma.classTimetableVersion.update({
       where: { id: versionId },
       data: { creationMethod: 'AUTO_GENERATED', status: 'DRAFT' },
+    });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'AUTO_GENERATE_TIMETABLE',
+      module: 'Timetables',
+      entityId: versionId,
+      details: `Auto-generated ${created.length} slot(s) for batch ${ver.batchId}`,
     });
     return { generated: created.length, entries: created };
   }
@@ -250,7 +359,7 @@ export class TimetablesController {
     });
     const conflicts = detectClassTimetableConflicts([...ver.entries, ...otherPublished]);
     const relevant = conflicts.filter((c) => ver.entries.some((e) => e.id === c.entryAId || e.id === c.entryBId));
-    return { versionId, conflictCount: relevant.length, conflicts: relevant };
+    return { versionId, valid: relevant.length === 0, conflictCount: relevant.length, conflicts: relevant };
   }
 
   @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
@@ -267,19 +376,92 @@ export class TimetablesController {
 
   @Roles(UserRole.SUPER_ADMIN)
   @Post('timetables/versions/:id/submit')
-  async submitReview(@Param('id') id: string) {
+  async submitReview(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     const { conflictCount, conflicts } = await this.validateVersionConflicts(id);
     if (conflictCount > 0) throw new ConflictException(`Resolve ${conflictCount} conflict(s) before review: ${conflicts[0].description}`);
-    return this.prisma.classTimetableVersion.update({ where: { id }, data: { status: 'UNDER_REVIEW' } });
+    const updated = await this.prisma.classTimetableVersion.update({ where: { id }, data: { status: 'UNDER_REVIEW' } });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'SUBMIT_TIMETABLE_REVIEW',
+      module: 'Timetables',
+      entityId: id,
+      details: `Submitted timetable v${updated.versionNumber} for review`,
+    });
+    return updated;
   }
 
   @Roles(UserRole.SUPER_ADMIN)
   @Post('timetables/versions/:id/approve')
-  approve(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.prisma.classTimetableVersion.update({
+  async approve(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const ver = await this.prisma.classTimetableVersion.findUnique({ where: { id } });
+    if (!ver) throw new NotFoundException('Timetable version not found');
+    if (ver.status === 'PUBLISHED') {
+      throw new ConflictException('Published timetable versions are locked.');
+    }
+    const updated = await this.prisma.classTimetableVersion.update({
       where: { id },
       data: { status: 'APPROVED', approvedBy: user.name },
     });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'APPROVE_TIMETABLE_VERSION',
+      module: 'Timetables',
+      entityId: id,
+      details: `Approved timetable v${updated.versionNumber}`,
+    });
+    return updated;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Post('timetables/versions/:id/reject')
+  async returnVersionToDraft(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const ver = await this.prisma.classTimetableVersion.findUnique({ where: { id } });
+    if (!ver) throw new NotFoundException('Timetable version not found');
+    if (ver.status === 'PUBLISHED') {
+      throw new ConflictException('Published timetable versions cannot be returned to Draft. Create a new version instead.');
+    }
+    const updated = await this.prisma.classTimetableVersion.update({
+      where: { id },
+      data: { status: 'DRAFT' },
+    });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'RETURN_TIMETABLE_DRAFT',
+      module: 'Timetables',
+      entityId: id,
+      details: `Returned timetable version v${ver.versionNumber} to DRAFT`,
+    });
+    return updated;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Delete('timetables/versions/:id')
+  async deleteVersion(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const ver = await this.prisma.classTimetableVersion.findUnique({ where: { id } });
+    if (!ver) throw new NotFoundException('Timetable version not found');
+    if (ver.status === 'PUBLISHED') {
+      throw new ConflictException('Published timetable versions cannot be deleted.');
+    }
+    await this.prisma.$transaction([
+      this.prisma.classTimetableEntry.deleteMany({ where: { versionId: id } }),
+      this.prisma.classTimetableVersion.delete({ where: { id } }),
+    ]);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'DELETE_TIMETABLE_VERSION',
+      module: 'Timetables',
+      entityId: id,
+      details: `Deleted draft timetable version v${ver.versionNumber}`,
+    });
+    return { deleted: true };
   }
 
   @Roles(UserRole.SUPER_ADMIN)
@@ -363,16 +545,40 @@ export class TimetablesController {
         createdBy: user.name,
       },
     });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'APPROVE_TIMETABLE_CHANGE',
+      module: 'Timetables',
+      entityId: id,
+      details: `Approved timetable change request ${id} -> ${req.proposedDay} P[${req.proposedPeriods.join(',')}]`,
+    });
     return updated;
   }
 
   @Roles(UserRole.SUPER_ADMIN)
   @Post('timetables/change-requests/:id/reject')
-  rejectChange(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReviewChangeRequestDto) {
-    return this.prisma.timetableChangeRequest.update({
+  async rejectChange(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReviewChangeRequestDto) {
+    const req = await this.prisma.timetableChangeRequest.findUnique({ where: { id } });
+    if (!req) throw new NotFoundException('Timetable change request not found');
+    if (req.status !== ApprovalStatus.PENDING) {
+      throw new ConflictException('Timetable change request has already been processed');
+    }
+    const updated = await this.prisma.timetableChangeRequest.update({
       where: { id },
       data: { status: ApprovalStatus.REJECTED, reviewedBy: user.name, reviewedAt: new Date(), remarks: dto.remarks ?? 'Rejected by Admin' },
     });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'REJECT_TIMETABLE_CHANGE',
+      module: 'Timetables',
+      entityId: id,
+      details: `Rejected timetable change request ${id}: ${dto.remarks ?? 'Rejected by Admin'}`,
+    });
+    return updated;
   }
 
   @Roles(UserRole.STUDENT)

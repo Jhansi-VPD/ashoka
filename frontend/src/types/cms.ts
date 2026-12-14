@@ -282,6 +282,7 @@ export interface StudentDocumentSubmission {
   status: 'Submitted' | 'Approved' | 'Rejected';
   remarks?: string;
   allowResubmit: boolean;
+  signedUrl?: string;
   version?: number;
   history?: { version: number; fileName: string; status: string; remarks?: string; submittedAt: string }[];
 }
@@ -296,6 +297,8 @@ export interface Certificate {
   source: 'Template' | 'Uploaded';
   fileName: string;
   signedUrl?: string;
+  status?: string;
+  revokeReason?: string;
 }
 
 export interface StudentRequest {

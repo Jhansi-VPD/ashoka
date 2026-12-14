@@ -3,6 +3,7 @@ import {
   Body,
   ConflictException,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   Module,
@@ -15,8 +16,10 @@ import {
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Prisma, StudentStatus, UserRole } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
-import { IsArray, IsBoolean, IsEmail, IsEnum, IsInt, IsOptional, IsString, Max, Min, MinLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsArray, IsBoolean, IsEmail, IsEnum, IsInt, IsOptional, IsString, Max, Min, MinLength, ValidateNested } from 'class-validator';
 import { AuthUser, CurrentUser, Permissions, Roles } from '../auth/decorators';
+import { invalidateJwtUserCache } from '../auth/jwt.strategy';
 import { AuditService } from '../common/audit.module';
 import { decryptSensitive, encryptSensitive, maskAadhaar } from '../common/crypto.util';
 import {
@@ -103,11 +106,24 @@ class BulkImportRowDto {
 
 class BulkValidateDto {
   @IsString() fileName!: string;
-  @IsArray() rows!: BulkImportRowDto[];
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => BulkImportRowDto)
+  rows!: BulkImportRowDto[];
 }
 
 class BulkConfirmDto {
-  @IsArray() rows!: CreateStudentDto[];
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreateStudentDto)
+  rows!: CreateStudentDto[];
+}
+
+class BulkEnrolDto {
+  @IsArray() @IsString({ each: true }) studentIds!: string[];
+  @IsString() academicYearId!: string;
+  @IsString() semesterId!: string;
+  @IsString() batchId!: string;
 }
 
 class EnrolAcademicDto {
@@ -561,6 +577,9 @@ export class StudentsController {
     @Query('page') page = '1',
     @Query('size') size = '25'
   ) {
+    if (status !== undefined && !Object.values(StudentStatus).includes(status)) {
+      throw new BadRequestException(`Invalid student status filter: ${status}`);
+    }
     const take = Math.min(500, Math.max(1, Number(size) || 25));
     const skip = (Math.max(1, Number(page) || 1) - 1) * take;
     const where = {
@@ -583,7 +602,14 @@ export class StudentsController {
         skip,
         take,
         relationLoadStrategy: 'join',
-        include: { course: true, branch: true, semester: true, batch: true },
+        include: {
+          course: true,
+          branch: true,
+          semester: true,
+          batch: true,
+          subjectEnrolments: { where: { active: true }, select: { subjectId: true, active: true } },
+          profileHistory: { orderBy: { modifiedAt: 'desc' }, take: 20 },
+        },
         orderBy: { rollNumber: 'asc' },
       }),
       this.prisma.student.count({ where }),
@@ -618,7 +644,7 @@ export class StudentsController {
 
   @Roles(UserRole.SUPER_ADMIN)
   @Post('roll-config')
-  async upsertRollConfig(@Body() dto: RollConfigDto) {
+  async upsertRollConfig(@CurrentUser() user: AuthUser, @Body() dto: RollConfigDto) {
     const prefix = dto.prefix.trim().toUpperCase();
     const yearCode = dto.yearCode.trim().toUpperCase();
     const branchCode = dto.branchCode.trim().toUpperCase();
@@ -643,7 +669,7 @@ export class StudentsController {
     if (br.courseId !== crs.id) {
       throw new BadRequestException('Selected branch does not belong to the selected course.');
     }
-    return this.prisma.rollNumberConfig.upsert({
+    const saved = await this.prisma.rollNumberConfig.upsert({
       where: {
         academicYearId_courseId_branchId: {
           academicYearId: dto.academicYearId,
@@ -672,6 +698,34 @@ export class StudentsController {
       },
       include: { academicYear: true, course: true, branch: true },
     });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'UPSERT_ROLL_CONFIG',
+      module: 'Students',
+      entityId: saved.id,
+      details: `Saved roll rule ${prefix}-${yearCode}-${branchCode} (next #${dto.nextSequence})`,
+    });
+    return saved;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Delete('roll-config/:id')
+  async deleteRollConfig(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const existing = await this.prisma.rollNumberConfig.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Roll number config not found');
+    await this.prisma.rollNumberConfig.delete({ where: { id } });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'DELETE_ROLL_CONFIG',
+      module: 'Students',
+      entityId: id,
+      details: `Deleted roll rule ${existing.prefix}-${existing.yearCode}-${existing.branchCode}`,
+    });
+    return { deleted: true };
   }
 
   @Roles(UserRole.SUPER_ADMIN)
@@ -1022,6 +1076,85 @@ export class StudentsController {
   }
 
   @Roles(UserRole.SUPER_ADMIN)
+  @Post('bulk-enrol')
+  async bulkAcademicEnrolment(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: BulkEnrolDto,
+  ) {
+    const uniqueStudentIds = Array.from(new Set(dto.studentIds.map((s) => s.trim()).filter(Boolean)));
+    if (uniqueStudentIds.length === 0) {
+      throw new BadRequestException('Select at least one active student to promote.');
+    }
+    const [ay, sem, batch] = await Promise.all([
+      this.prisma.academicYear.findUnique({ where: { id: dto.academicYearId } }),
+      this.prisma.semester.findUnique({ where: { id: dto.semesterId } }),
+      this.prisma.batch.findUnique({ where: { id: dto.batchId }, include: { branch: true } }),
+    ]);
+    if (!ay || !sem || !batch) {
+      throw new NotFoundException('Academic year, semester, or target batch not found.');
+    }
+    if (batch.semesterId !== sem.id) {
+      throw new BadRequestException('Selected batch does not belong to target semester.');
+    }
+    const students = await this.prisma.student.findMany({
+      where: { id: { in: uniqueStudentIds } },
+    });
+    if (students.length !== uniqueStudentIds.length) {
+      throw new NotFoundException('One or more selected student records were not found.');
+    }
+    const inactive = students.filter((s) => s.status !== StudentStatus.ACTIVE);
+    if (inactive.length > 0) {
+      throw new ConflictException(`Only Active students can be promoted (${inactive[0].rollNumber} is ${inactive[0].status}).`);
+    }
+    const mismatched = students.filter((s) => s.branchId !== batch.branchId);
+    if (mismatched.length > 0) {
+      throw new BadRequestException(`Student ${mismatched[0].rollNumber} belongs to a different branch than batch ${batch.name}.`);
+    }
+    await this.prisma.$transaction(async (tx) => {
+      for (const stu of students) {
+        const existingAnnual = await tx.academicEnrolment.findUnique({
+          where: { studentId_academicYearId: { studentId: stu.id, academicYearId: dto.academicYearId } },
+        });
+        const annual =
+          existingAnnual ??
+          (await tx.academicEnrolment.create({
+            data: {
+              studentId: stu.id,
+              academicYearId: dto.academicYearId,
+              courseId: stu.courseId,
+              branchId: stu.branchId,
+              batchId: dto.batchId,
+              semesterId: dto.semesterId,
+            },
+          }));
+        await tx.studentSemesterEnrolment.upsert({
+          where: { academicEnrolmentId_semesterId: { academicEnrolmentId: annual.id, semesterId: dto.semesterId } },
+          update: { batchId: dto.batchId, status: 'Active' },
+          create: { academicEnrolmentId: annual.id, studentId: stu.id, semesterId: dto.semesterId, batchId: dto.batchId },
+        });
+        await tx.student.update({
+          where: { id: stu.id },
+          data: {
+            academicYearId: dto.academicYearId,
+            batchId: dto.batchId,
+            semesterId: dto.semesterId,
+          },
+        });
+      }
+    });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'BULK_ENROL_STUDENTS',
+      module: 'Students',
+      entityId: batch.id,
+      details: `Promoted ${students.length} student(s) to ${sem.label} · ${batch.name}`,
+    });
+    return { promotedCount: students.length };
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
   @Patch(':id/status')
   async updateLifecycleStatus(
     @CurrentUser() user: AuthUser,
@@ -1096,6 +1229,10 @@ export class StudentsController {
       }
       return savedStu;
     });
+
+    if (stu.userId) {
+      invalidateJwtUserCache(stu.userId);
+    }
 
     await this.audit.log({
       actorId: user.id,
@@ -1183,13 +1320,41 @@ export class StudentsController {
       if (nextEmail && existing.userId) {
         await tx.user.update({
           where: { id: existing.userId },
-          data: { email: nextEmail, ...(dto.name ? { name: dto.name.trim() } : {}) },
+          data: {
+            email: nextEmail,
+            ...(dto.name ? { name: dto.name.trim() } : {}),
+            ...(dto.status !== undefined
+              ? { active: dto.status === StudentStatus.ACTIVE || dto.status === StudentStatus.PASSED_OUT }
+              : {}),
+          },
         });
-      } else if (dto.name && existing.userId) {
-        await tx.user.update({ where: { id: existing.userId }, data: { name: dto.name.trim() } });
+      } else if ((dto.name || dto.status !== undefined) && existing.userId) {
+        await tx.user.update({
+          where: { id: existing.userId },
+          data: {
+            ...(dto.name ? { name: dto.name.trim() } : {}),
+            ...(dto.status !== undefined
+              ? { active: dto.status === StudentStatus.ACTIVE || dto.status === StudentStatus.PASSED_OUT }
+              : {}),
+          },
+        });
+      }
+      if (
+        existing.userId &&
+        dto.status !== undefined &&
+        dto.status !== StudentStatus.ACTIVE &&
+        dto.status !== StudentStatus.PASSED_OUT
+      ) {
+        await tx.refreshToken.updateMany({
+          where: { userId: existing.userId, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
       }
       return saved;
     });
+    if (existing.userId && (nextEmail || dto.name || dto.status !== undefined)) {
+      invalidateJwtUserCache(existing.userId);
+    }
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
@@ -1224,6 +1389,8 @@ export class StudentsController {
         data: { revokedAt: new Date() },
       });
     });
+
+    if (existing.userId) invalidateJwtUserCache(existing.userId);
 
     await this.audit.log({
       actorId: user.id,

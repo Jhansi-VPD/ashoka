@@ -22,6 +22,7 @@ import { Type } from 'class-transformer';
 import { IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import type { Request } from 'express';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
+import { invalidateJwtUserCache } from '../auth/jwt.strategy';
 import { AuditService } from '../common/audit.module';
 import { DEFAULT_INITIAL_PASSWORD } from '../common/domain.util';
 import { getGradeBands, getMinAttendancePct } from '../common/settings.util';
@@ -529,6 +530,10 @@ export class FacultyController {
       });
     });
 
+    if (existing.userId) {
+      invalidateJwtUserCache(existing.userId);
+    }
+
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
@@ -566,6 +571,8 @@ export class FacultyController {
         data: { revokedAt: new Date() },
       });
     });
+
+    if (existing.userId) invalidateJwtUserCache(existing.userId);
 
     await this.audit.log({
       actorId: user.id,
@@ -615,8 +622,20 @@ export class FacultyController {
 
   @Roles(UserRole.SUPER_ADMIN)
   @Delete('faculty-allocations/:id')
-  deactivateAllocation(@Param('id') id: string) {
-    return this.prisma.facultyAllocation.update({ where: { id }, data: { status: 'Inactive' } });
+  async deactivateAllocation(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const existing = await this.prisma.facultyAllocation.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Faculty allocation not found');
+    const updated = await this.prisma.facultyAllocation.update({ where: { id }, data: { status: 'Inactive' } });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'DEACTIVATE_FACULTY_ALLOCATION',
+      module: 'Faculty',
+      entityId: id,
+      details: `Deactivated allocation ${id} for faculty ${existing.facultyId}`,
+    });
+    return updated;
   }
 
   // Overview Summary & Live Badges

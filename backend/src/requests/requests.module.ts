@@ -3,6 +3,7 @@ import {
   Body,
   ConflictException,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   Module,
@@ -93,6 +94,11 @@ class ReviewFeeExtensionDto {
   @IsEnum(['APPROVED', 'REJECTED']) decision!: 'APPROVED' | 'REJECTED';
   @IsOptional() @IsString() extendedDeadline?: string;
   @IsOptional() @IsString() remarks?: string;
+}
+
+class RevokeCertificateDto {
+  @IsOptional() @IsString() reason?: string;
+  @IsOptional() @IsString() replacedByCertId?: string;
 }
 
 @ApiTags('Requests, Documents & Certificates')
@@ -229,6 +235,12 @@ export class RequestsController {
   @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Get('requests')
   listRequests(@Query('type') type?: StudentRequestType, @Query('status') status?: ApprovalStatus) {
+    if (type !== undefined && !Object.values(StudentRequestType).includes(type)) {
+      throw new BadRequestException(`Invalid request type filter: ${type}`);
+    }
+    if (status !== undefined && !Object.values(ApprovalStatus).includes(status)) {
+      throw new BadRequestException(`Invalid request status filter: ${status}`);
+    }
     return this.prisma.studentRequest.findMany({
       where: { ...(type ? { type } : {}), ...(status ? { status } : {}) },
       include: { student: { select: { rollNumber: true, name: true } } },
@@ -448,6 +460,15 @@ export class RequestsController {
       },
     });
     await this.dispatcher.dispatch(notif.id);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'CREATE_DOCUMENT_REQUEST',
+      module: 'Requests',
+      entityId: req.id,
+      details: `Created document request "${req.title}" (deadline=${req.deadline})`,
+    });
     return req;
   }
 
@@ -485,6 +506,32 @@ export class RequestsController {
       });
     }
     return this.prisma.documentRequest.findMany({ orderBy: { createdAt: 'desc' } });
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Delete('document-requests/:id')
+  async deleteDocRequest(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const existing = await this.prisma.documentRequest.findUnique({
+      where: { id },
+      include: { _count: { select: { submissions: true } } },
+    });
+    if (!existing) throw new NotFoundException('Document request not found');
+    if (existing._count.submissions > 0) {
+      throw new ConflictException(
+        `Cannot delete document request "${existing.title}" because ${existing._count.submissions} student submission(s) already exist.`,
+      );
+    }
+    await this.prisma.documentRequest.delete({ where: { id } });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'DELETE_DOCUMENT_REQUEST',
+      module: 'Requests',
+      entityId: id,
+      details: `Deleted document request "${existing.title}"`,
+    });
+    return { deleted: true };
   }
 
   @Roles(UserRole.STUDENT)
@@ -793,7 +840,7 @@ export class RequestsController {
   async revokeCertificate(
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
-    @Body() dto: { reason?: string; replacedByCertId?: string },
+    @Body() dto: RevokeCertificateDto,
   ) {
     const cert = await this.prisma.certificate.findUnique({ where: { id } });
     if (!cert) throw new NotFoundException('Certificate not found');
@@ -915,6 +962,9 @@ export class RequestsController {
   @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.ACCOUNTS)
   @Get('fee-extension-requests')
   listFeeExtensions(@Query('status') status?: ApprovalStatus) {
+    if (status !== undefined && !Object.values(ApprovalStatus).includes(status)) {
+      throw new BadRequestException(`Invalid fee extension status filter: ${status}`);
+    }
     return this.prisma.feeExtensionRequest.findMany({
       where: { ...(status ? { status } : {}) },
       include: {

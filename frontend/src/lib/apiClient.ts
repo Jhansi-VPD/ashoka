@@ -168,9 +168,11 @@ let masterRefsCache: { token: string | null; value: MasterRefsPayload; expiresAt
 let inFlightMasterRefs: Promise<MasterRefsPayload> | null = null;
 
 /** Deduplicates concurrent async workspace loaders sharing the same key. */
-export function dedupePortalLoad<T>(key: string, loader: () => Promise<T>): Promise<T> {
-  const existing = inFlightPortalLoads.get(key) as Promise<T> | undefined;
-  if (existing) return existing;
+export function dedupePortalLoad<T>(key: string, loader: () => Promise<T>, force = false): Promise<T> {
+  if (!force) {
+    const existing = inFlightPortalLoads.get(key) as Promise<T> | undefined;
+    if (existing) return existing;
+  }
   const pending = loader().finally(() => {
     inFlightPortalLoads.delete(key);
   });
@@ -766,7 +768,7 @@ export const getPlanningEventDetailsApi = (eventId: string) =>
   apiRequest<PlanningEventApi & { applicableSubjects: ApplicableSubjectApi[] }>(`/examination-planning/events/${eventId}`);
 
 export const listBackendExaminationsApi = () =>
-  apiRequest<PlannedExaminationApi[]>('/examinations');
+  apiRequest<PlannedExaminationApi[]>('/examinations?limit=200');
 
 export const createPlannedExamApi = (payload: Record<string, unknown>) =>
   apiRequest<PlannedExaminationApi>('/examinations', { method: 'POST', body: JSON.stringify(payload) });
@@ -2087,6 +2089,8 @@ export interface CertificateApi {
   fileName: string;
   storageUri?: string | null;
   signedUrl?: string | null;
+  status?: string;
+  revokeReason?: string | null;
   student?: { id: string; rollNumber: string; name: string };
 }
 
@@ -2153,6 +2157,7 @@ export const listTimetableChangeRequestsApi = () =>
     Array<{
       id: string;
       entryId: string;
+      requestedBy?: string;
       proposedDay: string;
       proposedPeriods: number[];
       proposedRoom: string;
@@ -2222,6 +2227,7 @@ export const listAttendanceSessionsApi = (subjectId?: string, batchId?: string) 
       lockedBy?: string | null;
       subject: { id: string; code: string; name: string };
       batch: { id: string; name: string };
+      recordHistory?: Array<{ id: string }>;
       records: Array<{ id: string; studentId: string; status: string; student: { id: string; rollNumber: string; name: string } }>;
     }>
   >(`/attendance/sessions${qs ? `?${qs}` : ''}`);
@@ -2428,10 +2434,37 @@ export const setBatchClassInChargeApi = (batchId: string, facultyId: string | nu
     body: JSON.stringify({ facultyId }),
   });
 
-export const listStudentsAdminApi = (size = 100, page = 1) =>
-  apiRequest<{ data: Array<StudentMeApi & { course?: { name: string }; branch?: { name: string }; semester?: { label: string }; batch?: { name: string } }>; total: number; page?: number; size?: number }>(
-    `/students?size=${size}&page=${page}`,
-  );
+export const listStudentsAdminApi = (
+  size = 500,
+  page = 1,
+  filters?: { search?: string; branchId?: string; semesterId?: string; status?: string },
+) => {
+  const qs = new URLSearchParams({ size: String(size), page: String(page) });
+  if (filters?.search) qs.set('search', filters.search);
+  if (filters?.branchId) qs.set('branchId', filters.branchId);
+  if (filters?.semesterId) qs.set('semesterId', filters.semesterId);
+  if (filters?.status) qs.set('status', filters.status);
+  return apiRequest<{
+    data: Array<StudentMeApi & { course?: { name: string }; branch?: { name: string }; semester?: { label: string }; batch?: { name: string } }>;
+    total: number;
+    page?: number;
+    size?: number;
+  }>(`/students?${qs.toString()}`);
+};
+
+export const getAdminDashboardStatsApi = () =>
+  apiRequest<{
+    students: number;
+    activeStudents: number;
+    passedOutStudents: number;
+    certificatesTotal: number;
+    faculty: number;
+    departments: number;
+    subjects: number;
+    pendingRequests: number;
+    pendingCorrections: number;
+    feeOversight: { assignedPaise: number; paidPaise: number; outstandingPaise: number };
+  }>('/admin/dashboard');
 
 export const createStudentAdminApi = (payload: {
   name: string;
@@ -2532,6 +2565,8 @@ export const listFacultyAllocationsAdminApi = () =>
       branchId: string;
       semesterId: string;
       className: string;
+      status?: string;
+      effectiveFrom?: string;
       faculty?: { name: string };
       subject?: { code: string; name: string };
       batch?: { name: string };
@@ -2550,8 +2585,20 @@ export const createFacultyAllocationAdminApi = (payload: {
 }) =>
   apiRequest('/faculty-allocations', { method: 'POST', body: JSON.stringify(payload) });
 
+export const deleteFacultyAllocationAdminApi = (id: string) =>
+  apiRequest<{ id: string; status: string }>(`/faculty-allocations/${id}`, { method: 'DELETE' });
+
 export const listTimetablePeriodsApi = () =>
   apiRequest<Array<{ id: string; periodNumber: number; name: string; label?: string; startTime: string; endTime: string; periodType: string }>>('/timetables/periods');
+
+export const deleteTimetablePeriodApi = (id: string) =>
+  apiRequest<{ deleted: boolean }>(`/timetables/periods/${id}`, { method: 'DELETE' });
+
+export const rejectClassTimetableVersionApi = (versionId: string) =>
+  apiRequest(`/timetables/versions/${versionId}/reject`, { method: 'POST', body: JSON.stringify({}) });
+
+export const deleteClassTimetableVersionApi = (versionId: string) =>
+  apiRequest<{ deleted: boolean }>(`/timetables/versions/${versionId}`, { method: 'DELETE' });
 
 export const listClassTimetableVersionsApi = () =>
   apiRequest<
@@ -2662,6 +2709,12 @@ export const issueCertificateAdminApi = (payload: {
 
 export const listAllCertificatesAdminApi = () => apiRequest<CertificateApi[]>('/certificates');
 
+export const revokeCertificateAdminApi = (certificateId: string, reason?: string) =>
+  apiRequest<CertificateApi>(`/certificates/${certificateId}/revoke`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+
 // ---- Accounts & Fees APIs ----
 
 export const listFeeStructuresApi = () =>
@@ -2710,10 +2763,23 @@ export const resolveFeeReconciliationAdminApi = (txId: string, resolution: 'RECO
 export const listAllReceiptsAdminApi = () =>
   apiRequest<Array<ReceiptApi & { student?: { id: string; rollNumber: string; name: string } }>>('/fees/receipts');
 
-export const listAuditLogsApi = (moduleName?: string) =>
-  apiRequest<Array<{ id: string; actorName: string; role: string; action: string; module: string; details: string; timestamp: string }>>(
-    `/admin/audit-logs${moduleName ? `?module=${encodeURIComponent(moduleName)}` : ''}`,
+export const listAuditLogsApi = (
+  filters?:
+    | string
+    | { module?: string; search?: string; from?: string; to?: string; limit?: number },
+) => {
+  const opts = typeof filters === 'string' ? { module: filters } : filters ?? {};
+  const qs = new URLSearchParams();
+  if (opts.module && opts.module !== 'ALL') qs.set('module', opts.module);
+  if (opts.search?.trim()) qs.set('search', opts.search.trim());
+  if (opts.from) qs.set('from', opts.from);
+  if (opts.to) qs.set('to', opts.to);
+  if (opts.limit) qs.set('limit', String(opts.limit));
+  const query = qs.toString();
+  return apiRequest<Array<{ id: string; actorName: string; role: string; action: string; module: string; details: string; timestamp: string }>>(
+    `/admin/audit-logs${query ? `?${query}` : ''}`,
   );
+};
 
 export const getFeeCollectionReportApi = () =>
   apiRequest<{ totalAssignedPaise: number; totalPaidPaise: number; totalOutstandingPaise: number; count: number }>('/fees/reports/collection');
@@ -2960,6 +3026,9 @@ export const updateDepartmentApi = (
     body: JSON.stringify(payload),
   });
 
+export const deleteDepartmentApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/departments/${id}`, { method: 'DELETE' });
+
 export const createSubjectApi = (payload: {
   code: string;
   name: string;
@@ -3063,6 +3132,14 @@ export const listCurriculumStructuresApi = () =>
         selectionEndDate?: string | null;
         changeDeadlineDate?: string | null;
         notes?: string | null;
+        subjects?: Array<{
+          id: string;
+          subjectId: string;
+          category: string;
+          electiveGroupId?: string | null;
+          credits?: number;
+          isMandatory?: boolean;
+        }>;
       }>;
     }>
   >('/curriculum/structures');
@@ -3075,18 +3152,39 @@ export const createCurriculumStructureApi = (payload: {
   name: string;
 }) => apiRequest<{ id: string; name: string }>('/curriculum/structures', { method: 'POST', body: JSON.stringify(payload) });
 
+export const updateCurriculumStructureApi = (id: string, payload: { name?: string; regulationName?: string }) =>
+  apiRequest(`/curriculum/structures/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
 export const deleteCurriculumStructureApi = (id: string) =>
   apiRequest<{ deleted: boolean; id: string }>(`/curriculum/structures/${id}`, { method: 'DELETE' });
 
 export const updateCurriculumSemesterApi = (id: string, payload: Record<string, unknown>) =>
   apiRequest(`/curriculum/semesters/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
 
+export const unmapCurriculumSubjectApi = (curriculumSemesterId: string, subjectId: string) =>
+  apiRequest<{ deleted: boolean }>(`/curriculum/semesters/${curriculumSemesterId}/subjects/${subjectId}`, { method: 'DELETE' });
+
 export const createElectiveGroupApi = (payload: {
   curriculumSemesterId: string;
   name: string;
   minSelections: number;
   maxSelections: number;
+  selectionStartDate?: string;
+  selectionEndDate?: string;
+  changeDeadlineDate?: string;
 }) => apiRequest('/electives/groups', { method: 'POST', body: JSON.stringify(payload) });
+
+export const updateElectiveGroupApi = (
+  id: string,
+  payload: {
+    name?: string;
+    minSelections?: number;
+    maxSelections?: number;
+    selectionStartDate?: string | null;
+    selectionEndDate?: string | null;
+    changeDeadlineDate?: string | null;
+  },
+) => apiRequest(`/electives/groups/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
 
 export const deleteElectiveGroupApi = (id: string) =>
   apiRequest<{ deleted: boolean; id: string }>(`/electives/groups/${id}`, { method: 'DELETE' });
@@ -3095,6 +3193,11 @@ export const addElectiveOptionApi = (
   groupId: string,
   payload: { subjectId: string; facultyId?: string; maxCapacity?: number },
 ) => apiRequest(`/electives/groups/${groupId}/options`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const updateElectiveOptionApi = (
+  id: string,
+  payload: { facultyId?: string | null; maxCapacity?: number | null },
+) => apiRequest(`/electives/options/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
 
 export const deleteElectiveOptionApi = (id: string) =>
   apiRequest<{ deleted: boolean; id: string }>(`/electives/options/${id}`, { method: 'DELETE' });
@@ -3190,6 +3293,8 @@ export const listAttendanceShortagesAdminApi = () =>
       studentId: string;
       rollNumber: string;
       studentName: string;
+      batchId?: string;
+      batchName?: string;
       subjectId: string;
       subjectCode: string;
       subjectName: string;
@@ -3204,6 +3309,22 @@ export const listAdminUsersApi = () =>
 
 export const updateAdminUserApi = (id: string, payload: { active?: boolean; role?: string; permissions?: string[] }) =>
   apiRequest(`/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
+export const resetAdminUserPasswordApi = (id: string, password: string) =>
+  apiRequest<{ reset: boolean; email: string }>(`/admin/users/${id}/reset-password`, {
+    method: 'POST',
+    body: JSON.stringify({ password }),
+  });
+
+export const deleteAdminUserApi = (id: string) =>
+  apiRequest<{ deleted: boolean }>(`/admin/users/${id}`, { method: 'DELETE' });
+
+export const bulkEnrolStudentsApi = (payload: {
+  studentIds: string[];
+  academicYearId: string;
+  semesterId: string;
+  batchId: string;
+}) => apiRequest<{ promotedCount: number }>('/students/bulk-enrol', { method: 'POST', body: JSON.stringify(payload) });
 
 export const getAdminAssignmentsOverviewApi = () =>
   apiRequest<
@@ -4069,6 +4190,12 @@ export const createAdminUserApi = (payload: {
   role: string;
   permissions?: string[];
   rollNumber?: string;
+  departmentId?: string;
+  courseId?: string;
+  branchId?: string;
+  academicYearId?: string;
+  semesterId?: string;
+  batchId?: string;
 }) =>
   apiRequest<{ id: string; email: string; name: string; role: string; active: boolean; permissions: string[] }>('/admin/users', {
     method: 'POST',
@@ -4080,6 +4207,9 @@ export const createAcademicYearApi = (payload: { label: string; isCurrent?: bool
 
 export const updateAcademicYearApi = (id: string, payload: { label?: string; isCurrent?: boolean }) =>
   apiRequest(`/academic-years/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
+export const deleteAcademicYearApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/academic-years/${id}`, { method: 'DELETE' });
 
 export const createCourseApi = (payload: { code: string; name: string; departmentId: string }) =>
   apiRequest('/courses', { method: 'POST', body: JSON.stringify(payload) });
@@ -4178,7 +4308,8 @@ export const listStudentDocumentsAdminApi = () =>
   apiRequest<
     Array<{
       id: string;
-      documentRequestId: string;
+      requestId: string;
+      documentRequestId?: string;
       studentId: string;
       fileName: string;
       fileSizeKb?: number;
@@ -4188,6 +4319,7 @@ export const listStudentDocumentsAdminApi = () =>
       remarks?: string | null;
       signedUrl?: string | null;
       student?: { id: string; rollNumber: string; name: string };
+      request?: { id: string; title: string; category: string };
       documentRequest?: { id: string; title: string; category: string };
     }>
   >('/student-documents');
@@ -4197,6 +4329,12 @@ export const listNotificationDeliveriesApi = (notificationId: string) =>
     notificationId: string;
     deliveries: Array<{ id: string; notificationId: string; channel: 'IN_APP' | 'EMAIL' | 'SMS' | 'PUSH'; status: string; targetRole?: string | null; recipientAddress?: string | null; failureReason?: string | null; attemptedAt?: string }>;
   }>(`/notifications/${notificationId}/deliveries`);
+
+export const deleteRollConfigApi = (id: string) =>
+  apiRequest<{ deleted: boolean }>(`/students/roll-config/${id}`, { method: 'DELETE' });
+
+export const deleteDocumentRequestAdminApi = (id: string) =>
+  apiRequest<{ deleted: boolean }>(`/document-requests/${id}`, { method: 'DELETE' });
 
 export const listAdminQueriesApi = (status?: string) =>
   apiRequest<
@@ -4216,6 +4354,9 @@ export const listAdminQueriesApi = (status?: string) =>
 
 export const updateAdminQueryStatusApi = (id: string, status: string, escalatedNote?: string) =>
   apiRequest(`/queries/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status, escalatedNote }) });
+
+export const replyAdminQueryApi = (id: string, message: string) =>
+  apiRequest(`/queries/${id}/reply`, { method: 'POST', body: JSON.stringify({ message }) });
 
 export async function downloadAdminReportCsvApi(reportPath: string, fileName: string): Promise<void> {
   const token = getStoredApiToken();

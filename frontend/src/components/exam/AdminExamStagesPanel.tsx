@@ -19,6 +19,7 @@ import { Badge, Card, EmptyState, TableWrap, Select } from '@/components/ui/Shar
 export function AdminFeeExtensionsPanel({ onToast }: { onToast: (msg: string) => void }) {
   const [requests, setRequests] = useState<FeeExtensionRequestApi[]>([]);
   const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [deadlines, setDeadlines] = useState<Record<string, string>>({});
   const [remarks, setRemarks] = useState<Record<string, string>>({});
 
@@ -26,12 +27,12 @@ export function AdminFeeExtensionsPanel({ onToast }: { onToast: (msg: string) =>
     try {
       const list = await listFeeExtensionRequestsApi();
       setRequests(list);
-    } catch {
-      // Backend optional in demo mode
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to refresh fee extension requests.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [onToast]);
 
   useEffect(() => {
     let active = true;
@@ -39,16 +40,19 @@ export function AdminFeeExtensionsPanel({ onToast }: { onToast: (msg: string) =>
       .then((list) => {
         if (active) setRequests(list);
       })
-      .catch(() => undefined)
+      .catch((err) => {
+        if (active) onToast(err instanceof Error ? err.message : 'Unable to load fee extension requests.');
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [onToast]);
 
   const handleReview = async (req: FeeExtensionRequestApi, decision: 'APPROVED' | 'REJECTED') => {
+    setBusyId(req.id);
     try {
       await reviewFeeExtensionRequestApi(req.id, {
         decision,
@@ -63,6 +67,8 @@ export function AdminFeeExtensionsPanel({ onToast }: { onToast: (msg: string) =>
       await refresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Unable to review fee extension request');
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -110,15 +116,17 @@ export function AdminFeeExtensionsPanel({ onToast }: { onToast: (msg: string) =>
                   />
                   <button
                     type="button"
+                    disabled={busyId === r.id}
                     onClick={() => handleReview(r, 'APPROVED')}
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700"
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                   >
-                    <CheckCircle2 className="h-3.5 w-3.5" /> Approve Extension
+                    <CheckCircle2 className="h-3.5 w-3.5" /> {busyId === r.id ? 'Saving...' : 'Approve Extension'}
                   </button>
                   <button
                     type="button"
+                    disabled={busyId === r.id}
                     onClick={() => handleReview(r, 'REJECTED')}
-                    className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 font-semibold text-white hover:bg-rose-700"
+                    className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
                   >
                     <XCircle className="h-3.5 w-3.5" /> Reject
                   </button>
@@ -140,18 +148,23 @@ export function AdminResultApprovalPanel({ onToast }: { onToast: (msg: string) =
   const [exams, setExams] = useState<PlannedExaminationApi[]>([]);
   const [selectedExamId, setSelectedExamId] = useState('');
   const [statusData, setStatusData] = useState<ResultApprovalStatusApi | null>(null);
+  const [statusLoading, setStatusLoading] = useState(false);
   const [comments, setComments] = useState('');
   const [busy, setBusy] = useState(false);
 
   const loadStatus = useCallback(async (examId: string) => {
     if (!examId) return;
+    setStatusLoading(true);
     try {
       const data = await getResultApprovalStatusApi(examId);
       setStatusData(data);
-    } catch {
+    } catch (err) {
       setStatusData(null);
+      onToast(err instanceof Error ? err.message : 'Failed to load result approval status.');
+    } finally {
+      setStatusLoading(false);
     }
-  }, []);
+  }, [onToast]);
 
   useEffect(() => {
     let active = true;
@@ -163,11 +176,13 @@ export function AdminResultApprovalPanel({ onToast }: { onToast: (msg: string) =
           setSelectedExamId((prev) => prev || oversight.examinations[0].id);
         }
       })
-      .catch(() => undefined);
+      .catch((err) => {
+        if (active) onToast(err instanceof Error ? err.message : 'Failed to load examinations.');
+      });
     return () => {
       active = false;
     };
-  }, []);
+  }, [onToast]);
 
   useEffect(() => {
     if (!selectedExamId) return;
@@ -176,13 +191,16 @@ export function AdminResultApprovalPanel({ onToast }: { onToast: (msg: string) =
       .then((data) => {
         if (active) setStatusData(data);
       })
-      .catch(() => {
-        if (active) setStatusData(null);
+      .catch((err) => {
+        if (active) {
+          setStatusData(null);
+          onToast(err instanceof Error ? err.message : 'Failed to load result approval status.');
+        }
       });
     return () => {
       active = false;
     };
-  }, [selectedExamId]);
+  }, [selectedExamId, onToast]);
 
   const handleAction = async (action: 'APPROVE' | 'REJECT' | 'PUBLISH') => {
     if (!selectedExamId) return;
@@ -229,7 +247,9 @@ export function AdminResultApprovalPanel({ onToast }: { onToast: (msg: string) =
         </Select>
       }
     >
-      {!statusData || statusData.totalRecords === 0 ? (
+      {statusLoading ? (
+        <p className="text-xs text-slate-500">Loading result verification &amp; SGPA summary...</p>
+      ) : !statusData || statusData.totalRecords === 0 ? (
         <EmptyState
           title="No submitted marks yet for selected exam"
           description="Faculty enter external marks, Controller verifies completeness and submits for Admin final approval."

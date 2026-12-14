@@ -888,9 +888,9 @@ export function validateSubjectFormFields(
   if (!input.semesterId.trim()) {
     errors.semesterId = 'Select a semester.';
   } else if (input.isElective) {
-    const cs = options?.curriculumSemesters?.find((x) => x.semesterId === input.semesterId);
+    const matchingCurSems = options?.curriculumSemesters?.filter((x) => x.semesterId === input.semesterId) ?? [];
     const sem = options?.semesters?.find((s) => s.id === input.semesterId);
-    const allowed = cs ? cs.hasElectives : Boolean(sem && sem.number >= 5 && sem.number <= 7);
+    const allowed = matchingCurSems.length > 0 ? matchingCurSems.some((x) => x.hasElectives) : Boolean(sem && sem.number >= 5 && sem.number <= 7);
     if (!allowed) {
       errors.semesterId = 'Electives are restricted to Elective semesters (5–7).';
     }

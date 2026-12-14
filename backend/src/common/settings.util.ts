@@ -151,6 +151,14 @@ export function getMaxSupplementaryAttempts(prisma: PrismaService): Promise<numb
   return getSetting<number | null>(prisma, SETTING_KEYS.maxSupplementaryAttempts, null);
 }
 
+export async function getInstitutionName(prisma: PrismaService): Promise<string> {
+  const primary = await getSetting<string | null>(prisma, 'institution.name', null);
+  if (typeof primary === 'string' && primary.trim()) return primary.trim();
+  const legacy = await getSetting<string | null>(prisma, 'institutionName', null);
+  if (typeof legacy === 'string' && legacy.trim()) return legacy.trim();
+  return 'Ashoka Institute of Engineering';
+}
+
 /**
  * P5-05: institution-configured examiner remuneration rate (paise per unit) for a
  * duty type, or null when no positive-integer rate setting exists. Deliberately

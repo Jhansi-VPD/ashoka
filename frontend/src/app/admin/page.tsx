@@ -35,6 +35,7 @@ import {
   KeepAliveTab,
   Modal,
   NotificationTimeline,
+  PaginationBar,
   SectionHeader,
   StatCard,
   TabPanelFallback,
@@ -53,6 +54,7 @@ import {
   autoGenerateClassTimetableApi,
   autoLockAttendanceSessionsApi,
   bulkCreateFacultyAdminApi,
+  bulkEnrolStudentsApi,
   confirmStudentImportApi,
   createAdminUserApi,
   createClassTimetableVersionApi,
@@ -60,6 +62,12 @@ import {
   createDocumentRequestApi,
   createFacultyAdminApi,
   dedupePortalLoad,
+  deleteAdminUserApi,
+  deleteClassTimetableVersionApi,
+  deleteDocumentRequestAdminApi,
+  deleteFacultyAllocationAdminApi,
+  deleteRollConfigApi,
+  deleteTimetablePeriodApi,
   createFacultyAllocationAdminApi,
   createStudentAdminApi,
   createTimetablePeriodApi,
@@ -69,6 +77,7 @@ import {
   fetchBackendNotificationsApi,
   fetchMasterRefsApi,
   getAdminAssignmentsOverviewApi,
+  getAdminDashboardStatsApi,
   getInstitutionSettingsApi,
   issueCertificateAdminApi,
   listAdminQueriesApi,
@@ -102,24 +111,31 @@ import {
   listRollConfigsApi,
   listStudentDocumentsAdminApi,
   listStudentFeesAdminApi,
+  listStudentImportBatchesApi,
   listStudentRequestsAdminApi,
   listStudentsAdminApi,
   listTimetableChangeRequestsApi,
   listTimetablePeriodsApi,
   lockAttendanceSessionApi,
   markBackendNotificationReadApi,
+  openProtectedFile,
   publishClassTimetableVersionApi,
   putInstitutionSettingApi,
+  rejectClassTimetableVersionApi,
   rejectStudentRequestAdminApi,
   rejectTimetableChangeRequestApi,
   removeClassTimetableEntryApi,
+  replyAdminQueryApi,
+  resetAdminUserPasswordApi,
   resetFacultyPasswordAdminApi,
   resetStudentPasswordAdminApi,
   reviewAttendanceCorrectionApi,
   reviewDocumentSubmissionApi,
+  revokeCertificateAdminApi,
   submitClassTimetableApi,
   updateAdminQueryStatusApi,
   updateAdminUserApi,
+  updateClassTimetableEntryApi,
   updateFacultyAdminApi,
   updateStudentAdminApi,
   updateStudentLifecycleStatusApi,
@@ -163,6 +179,7 @@ import {
   ClassTimetableEntry,
   ClassTimetableVersion,
   CmsState,
+  CurriculumComponentCategory,
   ElectiveChangeRequest,
   ElectiveGroup,
   ElectiveOption,
@@ -223,6 +240,7 @@ const ExamFacultyBridge = dynamic(
 
 const STATUS_LABEL_MAP: Record<string, string> = {
   ACTIVE: 'Active',
+  INACTIVE: 'Inactive',
   PASSED_OUT: 'Passed Out',
   DISCONTINUED: 'Discontinued',
   TRANSFERRED: 'Transferred',
@@ -231,6 +249,7 @@ const STATUS_LABEL_MAP: Record<string, string> = {
   PENDING: 'Pending',
   PENDING_FACULTY_REVIEW: 'Pending',
   PENDING_ADMIN_REVIEW: 'Pending',
+  PENDING_VERIFICATION: 'Pending Verification',
   APPROVED: 'Approved',
   REJECTED: 'Rejected',
   DRAFT: 'Draft',
@@ -238,11 +257,62 @@ const STATUS_LABEL_MAP: Record<string, string> = {
   PUBLISHED: 'Published',
   SUBMITTED: 'Submitted',
   LOCKED: 'Locked',
+  IN_PROGRESS: 'In Progress',
+  FINAL_SUBMITTED: 'Final Submitted',
+  EVALUATED: 'Evaluated',
+  CHANGED: 'Changed',
+  CONFIRMED: 'Confirmed',
   PAID: 'Paid',
   UNPAID: 'Unpaid',
   PARTIAL: 'Partial',
+  OVERDUE: 'Overdue',
+  WAIVED: 'Waived',
   ELIGIBLE: 'Eligible',
+  INELIGIBLE: 'Ineligible',
   APPROVED_OVERRIDE: 'Approved Override',
+  ATTENDANCE_SHORTAGE: 'Attendance Shortage',
+  FEE_DUE: 'Fee Due',
+  ATTENDANCE_AND_FEE_BLOCK: 'Attendance & Fee Block',
+  REVIEW_REQUIRED: 'Review Required',
+  NOT_ENROLLED: 'Not Enrolled',
+  NONE: 'None',
+  REQUESTED: 'Requested',
+  APPROVED_AND_PAID: 'Approved & Paid',
+  INITIATED: 'Initiated',
+  GATEWAY_PROCESSING: 'Gateway Processing',
+  SUCCESSFUL: 'Successful',
+  FAILED: 'Failed',
+  RECONCILIATION_REQUIRED: 'Reconciliation Required',
+  RECONCILED: 'Reconciled',
+  CLOSED: 'Closed',
+  CANCELLED: 'Cancelled',
+  OPEN: 'Open',
+  ESCALATED: 'Escalated',
+  RESOLVED: 'Resolved',
+  HOD_VERIFIED: 'HOD Verified',
+  REVIEWED: 'Reviewed',
+  SENT_BACK: 'Sent Back',
+  ISSUED: 'Issued',
+  REVOKED: 'Revoked',
+  REPLACED: 'Replaced',
+  DELIVERED: 'Delivered',
+  SKIPPED: 'Skipped',
+  SEMESTER_FEE: 'Semester Fee',
+  EXAMINATION_FEE: 'Examination Fee',
+  CONDONATION_FEE: 'Condonation Fee',
+  REVALUATION_FEE: 'Revaluation Fee',
+  GENERAL: 'General',
+  ACADEMIC: 'Academic',
+  EXAM: 'Exam',
+  ATTENDANCE: 'Attendance',
+  FEE: 'Fee',
+  DOCUMENT: 'Document',
+  EMERGENCY: 'Emergency',
+  PRESENT: 'Present',
+  ABSENT: 'Absent',
+  LATE: 'Late',
+  ON_DUTY: 'On Duty',
+  MEDICAL_LEAVE: 'Medical Leave',
 };
 
 const toUiStatus = (val?: string | null): string => {
@@ -348,6 +418,8 @@ const EMPTY_ADMIN_STATE: CmsState = {
   },
 };
 
+let adminReloadNonce = 0;
+
 export default function AdminDashboardPage() {
   const { currentUser } = useCms();
   const [liveState, setLiveState] = useState<CmsState>(EMPTY_ADMIN_STATE);
@@ -387,10 +459,13 @@ export default function AdminDashboardPage() {
   const [stuPage, setStuPage] = useState(1);
   const lastAdminLoadedKeyRef = useRef<string | null>(null);
   const lastAdminSecondaryKeyRef = useRef<string | null>(null);
+  const [coreLoading, setCoreLoading] = useState(true);
+  const [coreError, setCoreError] = useState<string | null>(null);
+  const [secondaryError, setSecondaryError] = useState<string | null>(null);
   const currentUserId = currentUser?.id ?? null;
   const [stuTotal, setStuTotal] = useState(0);
   // Changes after every save so lists reload with fresh data, never a stale in-flight load.
-  const adminReloadNonceRef = useRef(0);
+  const [stuCounts, setStuCounts] = useState<{ active: number; passedOut: number; certificates: number } | null>(null);
   const [stuQuery, setStuQuery] = useState('');
   const [stuDeptFilter, setStuDeptFilter] = useState('');
   const [stuBranchFilter, setStuBranchFilter] = useState('');
@@ -495,13 +570,21 @@ export default function AdminDashboardPage() {
   const [cfgSeqLen, setCfgSeqLen] = useState(3);
   const [cfgNextSeq, setCfgNextSeq] = useState(5);
   const [cfgSuffix, setCfgSuffix] = useState('');
-  const [_rollCfgError, setRollCfgError] = useState<string | null>(null);
+  const [rollCfgError, setRollCfgError] = useState<string | null>(null);
+  const [savingRollCfg, setSavingRollCfg] = useState(false);
+  const [importBatches, setImportBatches] = useState<Array<Awaited<ReturnType<typeof listStudentImportBatchesApi>>[number]>>([]);
 
   // Academic Enrolment & Progression form
   const [enrolStuId, setEnrolStuId] = useState('');
   const [enrolSemId, setEnrolSemId] = useState('');
   const [enrolBatchId, setEnrolBatchId] = useState('');
   const [enrolError, setEnrolError] = useState<string | null>(null);
+  const [bulkEnrolBranchId, setBulkEnrolBranchId] = useState('');
+  const [bulkEnrolSrcSemId, setBulkEnrolSrcSemId] = useState('');
+  const [bulkEnrolDstSemId, setBulkEnrolDstSemId] = useState('');
+  const [bulkEnrolDstBatchId, setBulkEnrolDstBatchId] = useState('');
+  const [bulkEnrolSelectedIds, setBulkEnrolSelectedIds] = useState<string[]>([]);
+  const [bulkEnrolBusy, setBulkEnrolBusy] = useState(false);
 
   // Certificates form (System-Generated OR Uploaded)
   const [certStudentId, setCertStudentId] = useState('');
@@ -518,6 +601,9 @@ export default function AdminDashboardPage() {
   const [certError, setCertError] = useState<string | null>(null);
   const [certSearch, setCertSearch] = useState('');
   const [previewAdminCert, setPreviewAdminCert] = useState<Certificate | null>(null);
+  const [revokeCertTarget, setRevokeCertTarget] = useState<Certificate | null>(null);
+  const [revokeCertReason, setRevokeCertReason] = useState('');
+  const [revokingCert, setRevokingCert] = useState(false);
   const [inspectStatusHistory, setInspectStatusHistory] = useState<StudentStatusHistoryItem[]>([]);
 
   // Profile & Lifecycle modal (Admin edit authority)
@@ -553,7 +639,8 @@ export default function AdminDashboardPage() {
   const [facDeptFilter, setFacDeptFilter] = useState('');
   const [facStatusFilter, setFacStatusFilter] = useState<'all' | 'Active' | 'Inactive'>('all');
   const [facPage, setFacPage] = useState(1);
-  const [facPageSize, setFacPageSize] = useState(5);
+  const [facPageSize, setFacPageSize] = useState(10);
+  const [actionBusy, setActionBusy] = useState(false);
   const [facExportMenuOpen, setFacExportMenuOpen] = useState(false);
   const [facFieldErrors, setFacFieldErrors] = useState<FacultyFieldErrors>({});
   const [facActionConfirm, setFacActionConfirm] = useState<{
@@ -882,6 +969,15 @@ export default function AdminDashboardPage() {
   const [allocFacId, setAllocFacId] = useState('');
   const [allocSubId, setAllocSubId] = useState('');
   const [allocBatchId, setAllocBatchId] = useState('');
+  const [allocSearch, setAllocSearch] = useState('');
+  const [allocStatusFilter, setAllocStatusFilter] = useState<'ALL' | 'Active' | 'Inactive'>('ALL');
+  const [editingSlotId, setEditingSlotId] = useState<string | null>(null);
+  const [editSlotDay, setEditSlotDay] = useState<ClassTimetableEntry['dayOfWeek']>('Monday');
+  const [editSlotSubId, setEditSlotSubId] = useState('');
+  const [editSlotFacId, setEditSlotFacId] = useState('');
+  const [editSlotRoom, setEditSlotRoom] = useState('');
+  const [editSlotType, setEditSlotType] = useState<ClassTimetableEntry['classType']>('THEORY');
+  const [editSlotPeriods, setEditSlotPeriods] = useState<number[]>([1]);
 
   // Request review remarks
   const [reqRemarks, setReqRemarks] = useState<Record<string, string>>({});
@@ -898,6 +994,7 @@ export default function AdminDashboardPage() {
   const [ttClassType, setTtClassType] = useState<ClassTimetableEntry['classType']>('THEORY');
   const [ttPeriods, setTtPeriods] = useState<number[]>([1]);
   const [newPeriodNo, setNewPeriodNo] = useState(1);
+  const [editingPeriodNo, setEditingPeriodNo] = useState<number | null>(null);
   const [newPeriodName, setNewPeriodName] = useState('');
   const [newPeriodStart, setNewPeriodStart] = useState('09:00');
   const [newPeriodEnd, setNewPeriodEnd] = useState('10:00');
@@ -923,17 +1020,29 @@ export default function AdminDashboardPage() {
   const [newUserPassword, setNewUserPassword] = useState('');
   const [newUserRole, setNewUserRole] = useState('FACULTY');
   const [newUserRollNo, setNewUserRollNo] = useState('');
+  const [newUserBranchId, setNewUserBranchId] = useState('');
+  const [newUserSemId, setNewUserSemId] = useState('');
+  const [newUserBatchId, setNewUserBatchId] = useState('');
   const [newUserPerms, setNewUserPerms] = useState('');
   const [editUserId, setEditUserId] = useState<string | null>(null);
   const [editUserRole, setEditUserRole] = useState('FACULTY');
   const [editUserPerms, setEditUserPerms] = useState('');
+  const [resetPwdUser, setResetPwdUser] = useState<{ id: string; email: string; name: string } | null>(null);
+  const [resetPwdValue, setResetPwdValue] = useState('');
+  const [resetPwdBusy, setResetPwdBusy] = useState(false);
   const [instName, setInstName] = useState(state.settings.institutionName);
   const [auditSearch, setAuditSearch] = useState('');
   const [auditModuleFilter, setAuditModuleFilter] = useState('ALL');
+  const [auditFromDate, setAuditFromDate] = useState('');
+  const [auditToDate, setAuditToDate] = useState('');
 
   // Attendance monitoring filters & rules form
   const [attBatchFilter, setAttBatchFilter] = useState('all');
   const [attSubFilter, setAttSubFilter] = useState('all');
+  const [attSessPage, setAttSessPage] = useState(1);
+  const [attSessPageSize, setAttSessPageSize] = useState(10);
+  const [reconTxPage, setReconTxPage] = useState(1);
+  const [reconTxPageSize, setReconTxPageSize] = useState(10);
 
   // Settings form
   const [minAtt, setMinAtt] = useState(state.settings.minAttendancePct);
@@ -953,6 +1062,8 @@ export default function AdminDashboardPage() {
   const [revalFeeAmt, setRevalFeeAmt] = useState(state.settings.revaluationFeeAmount ?? 1500);
   const [revalWindowDays, setRevalWindowDays] = useState(state.settings.revaluationWindowDays ?? 7);
   const [revalDiffThreshold, setRevalDiffThreshold] = useState(state.settings.revaluationDiffThreshold ?? 5);
+  const [resultApprovalReq, setResultApprovalReq] = useState<boolean>(state.settings.resultApprovalRequired ?? true);
+  const [queryReplyText, setQueryReplyText] = useState<Record<string, string>>({});
   const [backendAuditLogs, setBackendAuditLogs] = useState<Array<{ id: string; actorName: string; action: string; module: string; details: string; oldValue?: string; newValue?: string; ipAddress?: string; timestamp: string }>>([]);
   const [channelCfg, setChannelCfg] = useState<NotificationChannelsConfig>(
     state.settings.notificationChannels ?? { IN_APP: true, EMAIL: false, SMS: false, PUSH: false }
@@ -971,15 +1082,27 @@ export default function AdminDashboardPage() {
   const [circSemesterId, setCircSemesterId] = useState('all');
   const [circBatchId, setCircBatchId] = useState('all');
 
-  const loadAdminCore = useCallback(async () => {
+  const loadAdminCore = useCallback(async (force = false, syncSettings = force) => {
     setAdminLoading(true);
-    return dedupePortalLoad(`admin-core:${stuPage}:${adminReloadNonceRef.current}`, async () => {
+    setCoreError(null);
+    const serverStuFilters =
+      stuTotal > 500
+        ? {
+            ...(stuQuery.trim() ? { search: stuQuery.trim() } : {}),
+            ...(stuBranchFilter ? { branchId: stuBranchFilter } : {}),
+            ...(stuSemFilter ? { semesterId: stuSemFilter } : {}),
+            ...(stuStatusFilter !== 'all' ? { status: toBackendLifecycleStatus(stuStatusFilter as StudentLifecycleStatus) } : {}),
+          }
+        : undefined;
+    const dedupeKey = `admin-core:${stuPage}:${adminReloadNonce}:${JSON.stringify(serverStuFilters ?? {})}`;
+    return dedupePortalLoad(dedupeKey, async () => {
     try {
       const [
         masterRes,
         deptsRes,
         batchesRes,
         studentsRes,
+        dashRes,
         facultyRes,
         allocsRes,
         electivesRes,
@@ -998,7 +1121,8 @@ export default function AdminDashboardPage() {
         fetchMasterRefsApi(),
         listDepartmentsApi(),
         listBatchesApi(),
-        listStudentsAdminApi(200, stuPage),
+        listStudentsAdminApi(500, stuPage, serverStuFilters),
+        getAdminDashboardStatsApi(),
         listFacultyAdminApi(),
         listFacultyAllocationsAdminApi(),
         listElectiveOverviewApi(),
@@ -1015,11 +1139,31 @@ export default function AdminDashboardPage() {
         listAdminQueriesApi(),
       ]);
 
+      const coreCriticalResults = [
+        { label: 'Master References', res: masterRes },
+        { label: 'Departments', res: deptsRes },
+        { label: 'Students', res: studentsRes },
+        { label: 'Faculty', res: facultyRes },
+        { label: 'Settings', res: settingsRes },
+      ];
+      const failedCore = coreCriticalResults.filter((x) => x.res.status === 'rejected');
+      if (failedCore.length > 0) {
+        setCoreError(`Partial backend load error (${failedCore.map((f) => f.label).join(', ')}). Click Retry to reload.`);
+      }
+
       const master = masterRes.status === 'fulfilled' ? masterRes.value : null;
       const depts = deptsRes.status === 'fulfilled' ? deptsRes.value : [];
       const batches = batchesRes.status === 'fulfilled' ? batchesRes.value : [];
       const studentsRaw = studentsRes.status === 'fulfilled' ? studentsRes.value.data : [];
-      const totalStudentsCount = studentsRes.status === 'fulfilled' ? studentsRes.value.total : studentsRaw.length;
+      const dashStats = dashRes.status === 'fulfilled' ? dashRes.value : null;
+      const totalStudentsCount = dashStats?.students ?? (studentsRes.status === 'fulfilled' ? studentsRes.value.total : studentsRaw.length);
+      if (dashStats) {
+        setStuCounts({
+          active: dashStats.activeStudents,
+          passedOut: dashStats.passedOutStudents,
+          certificates: dashStats.certificatesTotal,
+        });
+      }
       const facultyRaw = facultyRes.status === 'fulfilled' ? facultyRes.value : [];
       const allocsRaw = allocsRes.status === 'fulfilled' ? allocsRes.value : [];
       const electivesRaw = electivesRes.status === 'fulfilled' ? electivesRes.value : null;
@@ -1081,6 +1225,7 @@ export default function AdminDashboardPage() {
         revaluationFeeAmount: Math.round(Number(settingMap['fees.revaluationFeePaise'] ?? 150000) / 100),
         revaluationWindowDays: Number(settingMap['exams.revaluationWindowDays'] ?? 7),
         revaluationDiffThreshold: Number(settingMap['exams.revaluationDiffThreshold'] ?? 5),
+        resultApprovalRequired: Boolean(settingMap['exams.resultApprovalRequired'] ?? true),
         notificationChannels: (settingMap['notifications.channels'] as NotificationChannelsConfig) ?? { IN_APP: true, EMAIL: false, SMS: false, PUSH: false },
         attendanceStatusConfigs: (settingMap['attendance.statusConfigs'] as AttendanceStatusConfig[]) ?? DEFAULT_ATTENDANCE_STATUS_CONFIGS,
         gradeBands: (settingMap['grading.gradeBands'] as GradeBand[]) ?? DEFAULT_GRADE_BANDS,
@@ -1162,7 +1307,7 @@ export default function AdminDashboardPage() {
               id: row.studentId,
               rollNumber: row.rollNumber,
               name: row.studentName,
-              batchId: matchedStu?.batchId ?? '',
+              batchId: row.batchId ?? matchedStu?.batchId ?? '',
             },
             subject: { id: row.subjectId, code: row.subjectCode, name: row.subjectName },
             attended: row.attended,
@@ -1196,8 +1341,8 @@ export default function AdminDashboardPage() {
           semesterId: a.semesterId,
           batchId: a.batchId,
           className: a.className,
-          status: 'Active',
-          effectiveFrom: '2026-07-01',
+          status: (toUiStatus(a.status) as 'Active' | 'Inactive') || 'Active',
+          effectiveFrom: a.effectiveFrom ?? '2026-07-01',
         })),
         electiveGroups: normElectiveGroups,
         electiveOptions: normElectiveOptions,
@@ -1221,6 +1366,7 @@ export default function AdminDashboardPage() {
           entryId: r.entryId,
           requestedBy:
             (r.entry as { faculty?: { name?: string }; subject?: { code?: string } } | undefined)?.faculty?.name ??
+            r.requestedBy ??
             (r.entry?.subject?.code ? `${r.entry.subject.code} Faculty` : 'Faculty'),
           proposedDay: r.proposedDay as ClassTimetableEntry['dayOfWeek'],
           proposedPeriods: r.proposedPeriods,
@@ -1242,7 +1388,7 @@ export default function AdminDashboardPage() {
         })),
         documentSubmissions: docSubsRaw.map((ds) => ({
           id: ds.id,
-          requestId: ds.documentRequestId,
+          requestId: ds.requestId ?? ds.documentRequestId ?? '',
           studentId: ds.studentId,
           fileName: ds.fileName,
           fileSizeKb: ds.fileSizeKb ?? 0,
@@ -1250,6 +1396,7 @@ export default function AdminDashboardPage() {
           status: (toUiStatus(ds.status) as 'Submitted' | 'Approved' | 'Rejected') || 'Submitted',
           remarks: ds.remarks ?? undefined,
           allowResubmit: false,
+          signedUrl: ds.signedUrl ?? undefined,
         })),
         studentRequests: requestsRaw.map((r) => {
           const rExtra = r as { currentSubjectId?: string | null };
@@ -1294,24 +1441,27 @@ export default function AdminDashboardPage() {
         notificationDeliveries: hydratedDeliveries,
       }));
 
-      setInstName(nextSettings.institutionName);
-      setMinAtt(nextSettings.minAttendancePct);
-      setCondPct(nextSettings.condonationThresholdPct);
-      setRounding(nextSettings.roundingMethod);
-      setDirectCorr(nextSettings.facultyDirectCorrection);
-      setEditWinHours(nextSettings.editWindowHours ?? 48);
-      setOverallCalc(nextSettings.overallCalculationMethod ?? 'WEIGHTED');
-      setPracticalMode(nextSettings.practicalCountingMode ?? 'PERIOD_WISE');
-      setAutoLockOn(nextSettings.autoLockEnabled ?? false);
-      setAutoLockHrs(nextSettings.autoLockAfterHours ?? 72);
-      setStatusConfigs(nextSettings.attendanceStatusConfigs ?? DEFAULT_ATTENDANCE_STATUS_CONFIGS);
-      setExamFeeAmt(nextSettings.examFeeAmount ?? 2500);
-      setCondFeeAmt(nextSettings.condonationFeeAmount ?? 1500);
-      setRevalFeeAmt(nextSettings.revaluationFeeAmount ?? 1500);
-      setRevalWindowDays(nextSettings.revaluationWindowDays ?? 7);
-      setRevalDiffThreshold(nextSettings.revaluationDiffThreshold ?? 5);
-      setChannelCfg(nextSettings.notificationChannels ?? { IN_APP: true, EMAIL: false, SMS: false, PUSH: false });
-      setBandsText(JSON.stringify(nextSettings.gradeBands ?? DEFAULT_GRADE_BANDS, null, 2));
+      if (syncSettings) {
+        setInstName(nextSettings.institutionName);
+        setMinAtt(nextSettings.minAttendancePct);
+        setCondPct(nextSettings.condonationThresholdPct);
+        setRounding(nextSettings.roundingMethod);
+        setDirectCorr(nextSettings.facultyDirectCorrection);
+        setEditWinHours(nextSettings.editWindowHours ?? 48);
+        setOverallCalc(nextSettings.overallCalculationMethod ?? 'WEIGHTED');
+        setPracticalMode(nextSettings.practicalCountingMode ?? 'PERIOD_WISE');
+        setAutoLockOn(nextSettings.autoLockEnabled ?? false);
+        setAutoLockHrs(nextSettings.autoLockAfterHours ?? 72);
+        setStatusConfigs(nextSettings.attendanceStatusConfigs ?? DEFAULT_ATTENDANCE_STATUS_CONFIGS);
+        setExamFeeAmt(nextSettings.examFeeAmount ?? 2500);
+        setCondFeeAmt(nextSettings.condonationFeeAmount ?? 1500);
+        setRevalFeeAmt(nextSettings.revaluationFeeAmount ?? 1500);
+        setRevalWindowDays(nextSettings.revaluationWindowDays ?? 7);
+        setRevalDiffThreshold(nextSettings.revaluationDiffThreshold ?? 5);
+        setResultApprovalReq(nextSettings.resultApprovalRequired ?? true);
+        setChannelCfg(nextSettings.notificationChannels ?? { IN_APP: true, EMAIL: false, SMS: false, PUSH: false });
+        setBandsText(JSON.stringify(nextSettings.gradeBands ?? DEFAULT_GRADE_BANDS, null, 2));
+      }
 
       const defaultStu = normStudents[0]?.id ?? '';
       const defaultSem = master?.semesters[0]?.id ?? '';
@@ -1333,14 +1483,22 @@ export default function AdminDashboardPage() {
       setTtSubId((p) => p || defaultSub);
       setTtFacId((p) => p || defaultFac);
     } catch (err) {
-      setToast(err instanceof Error ? err.message : 'Unable to load admin workspace from backend.');
+      const msg = err instanceof Error ? err.message : 'Unable to load admin workspace from backend.';
+      setCoreError(msg);
+      setToast(msg);
     } finally {
+      setCoreLoading(false);
       setAdminLoading(false);
     }
-    });
+    }, force);
   }, [
     currentUserId,
     stuPage,
+    stuTotal,
+    stuQuery,
+    stuBranchFilter,
+    stuSemFilter,
+    stuStatusFilter,
     setAdminQueries,
     setAllocBatchId,
     setAllocFacId,
@@ -1365,6 +1523,7 @@ export default function AdminDashboardPage() {
     setOverallCalc,
     setPendingFeeExtCount,
     setPracticalMode,
+    setResultApprovalReq,
     setRevalDiffThreshold,
     setRevalFeeAmt,
     setRevalWindowDays,
@@ -1378,8 +1537,9 @@ export default function AdminDashboardPage() {
     setTtSubId,
   ]);
 
-  const loadAdminSecondary = useCallback(async () => {
-    return dedupePortalLoad(`admin-secondary:${adminReloadNonceRef.current}`, async () => {
+  const loadAdminSecondary = useCallback(async (force = false) => {
+    return dedupePortalLoad(`admin-secondary:${adminReloadNonce}`, async () => {
+    setSecondaryError(null);
     try {
       const [
         currRes,
@@ -1397,6 +1557,7 @@ export default function AdminDashboardPage() {
         feeStructsRes,
         feeTxsRes,
         docReqsRes,
+        importBatchesRes,
       ] = await Promise.allSettled([
         listCurriculumStructuresApi(),
         listMajorProjectsAdminApi(),
@@ -1413,6 +1574,7 @@ export default function AdminDashboardPage() {
         listFeeStructuresApi(),
         listFeeTransactionsAdminApi(),
         listDocumentRequestsAdminApi(),
+        listStudentImportBatchesApi(),
       ]);
 
       const currRaw = currRes.status === 'fulfilled' ? currRes.value : [];
@@ -1430,7 +1592,9 @@ export default function AdminDashboardPage() {
       const feeStructsRaw = feeStructsRes.status === 'fulfilled' ? feeStructsRes.value : [];
       const feeTxsRaw = feeTxsRes.status === 'fulfilled' ? feeTxsRes.value : [];
       const docReqsRaw = docReqsRes.status === 'fulfilled' ? docReqsRes.value : [];
+      const importBatchesRaw = importBatchesRes.status === 'fulfilled' ? importBatchesRes.value : [];
 
+      setImportBatches(importBatchesRaw);
       setReconTxs(feeTxsRaw);
       setBackendAuditLogs(auditsRaw);
 
@@ -1443,7 +1607,7 @@ export default function AdminDashboardPage() {
         seatings: Awaited<ReturnType<typeof listExamSeatingApi>>;
       }[] = [];
       void Promise.allSettled(
-        examsRaw.slice(0, 5).map(async (ex) => {
+        examsRaw.map(async (ex) => {
           const [regs, eligs, slots, seatings] = await Promise.allSettled([
             listExamRegistrationsApi(ex.id),
             listExamEligibilityApi(ex.id),
@@ -1559,8 +1723,30 @@ export default function AdminDashboardPage() {
         period: sess.period,
         periodCount: sess.periodCount,
         status: toUiStatus(sess.status) as AttendanceSession['status'],
+        recordHistory: (sess.recordHistory ?? []).map((rh) => ({
+          studentId: rh.id,
+          oldStatus: '',
+          newStatus: '',
+          changedBy: '',
+          changedAt: '',
+          reason: '',
+        })),
         records: Object.fromEntries(sess.records.map((r) => [r.studentId, toUiStatus(r.status) as 'Present' | 'Absent' | 'Late' | 'On Duty' | 'Medical Leave'])),
       }));
+
+      const normCurrSubjects = currRaw.flatMap((cs) =>
+        cs.semesters.flatMap((sem) =>
+          (sem.subjects ?? []).map((m) => ({
+            id: m.id,
+            curriculumSemesterId: sem.id,
+            subjectId: m.subjectId,
+            category: m.category as CurriculumComponentCategory,
+            electiveGroupId: m.electiveGroupId ?? undefined,
+            credits: m.credits ?? 3,
+            isMandatory: m.isMandatory ?? true,
+          })),
+        ),
+      );
 
       const normCurrSemesters = currRaw.flatMap((cs) =>
         cs.semesters.map((s) => ({
@@ -1607,6 +1793,7 @@ export default function AdminDashboardPage() {
           isActive: true,
         })),
         curriculumSemesters: normCurrSemesters,
+        curriculumSubjects: normCurrSubjects,
         majorProjects: projectsRaw.map((p) => ({
           id: p.id,
           studentId: p.student.id,
@@ -1699,6 +1886,8 @@ export default function AdminDashboardPage() {
           source: (c.source as 'Template' | 'Uploaded') ?? 'Template',
           fileName: c.fileName,
           signedUrl: c.signedUrl ?? undefined,
+          status: c.status ?? 'Issued',
+          revokeReason: c.revokeReason ?? undefined,
         })),
         feeStructures: feeStructsRaw.map((fs): FeeStructure => ({
           id: fs.id,
@@ -1823,10 +2012,11 @@ export default function AdminDashboardPage() {
         setCfgSuffix(rollCfgRaw[0].suffix ?? '');
       }
       setTtVersionId((p) => p || normVersions[0]?.id || '');
-    } catch {
-      // Non-fatal secondary hydration
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load secondary admin datasets.';
+      setSecondaryError(msg);
     }
-    });
+    }, force);
   }, [
     setBackendAuditLogs,
     setCfgBranch,
@@ -1871,21 +2061,28 @@ export default function AdminDashboardPage() {
   const reloadAdminData = useCallback(async () => {
     // Bump the nonce so a reload never reuses an in-flight load that started
     // before this save. Without it the directory stayed on the old list.
-    adminReloadNonceRef.current += 1;
-    await Promise.all([loadAdminCore(), loadAdminSecondary()]);
-  }, [loadAdminCore, loadAdminSecondary]);
+    adminReloadNonce += 1;
+    if (tab === 'overview') {
+      await loadAdminCore(true);
+      return;
+    }
+    await Promise.all([loadAdminCore(true), loadAdminSecondary(true)]);
+  }, [tab, loadAdminCore, loadAdminSecondary]);
 
   useEffect(() => {
     if (!currentUserId || currentUser?.role !== 'admin') return;
-    const loadKey = `${currentUserId}:${stuPage}`;
+    const isInitialLoad = lastAdminLoadedKeyRef.current === null;
+    const serverKey =
+      stuTotal > 500 ? `${stuQuery.trim()}:${stuBranchFilter}:${stuSemFilter}:${stuStatusFilter}` : '';
+    const loadKey = `${currentUserId}:${stuPage}:${serverKey}`;
     if (lastAdminLoadedKeyRef.current === loadKey) return;
     const id = window.setTimeout(() => {
       if (lastAdminLoadedKeyRef.current === loadKey) return;
       lastAdminLoadedKeyRef.current = loadKey;
-      void loadAdminCore();
+      void loadAdminCore(false, isInitialLoad);
     }, 0);
     return () => window.clearTimeout(id);
-  }, [currentUserId, currentUser?.role, stuPage, loadAdminCore]);
+  }, [currentUserId, currentUser?.role, stuPage, stuTotal, stuQuery, stuBranchFilter, stuSemFilter, stuStatusFilter, loadAdminCore]);
 
   useEffect(() => {
     if (!currentUserId || currentUser?.role !== 'admin' || tab === 'overview') return;
@@ -1908,6 +2105,8 @@ export default function AdminDashboardPage() {
       setToast('Select at least one target role.');
       return;
     }
+    if (actionBusy) return;
+    setActionBusy(true);
     try {
       const typeMap: Record<NotificationItem['type'], 'GENERAL' | 'EXAM' | 'FEE' | 'ATTENDANCE' | 'DOCUMENT'> = {
         General: 'GENERAL',
@@ -1941,6 +2140,8 @@ export default function AdminDashboardPage() {
       );
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'Failed to publish circular.');
+    } finally {
+      setActionBusy(false);
     }
   };
 
@@ -2408,6 +2609,7 @@ export default function AdminDashboardPage() {
       return;
     }
 
+    setSavingRollCfg(true);
     try {
       await upsertRollConfigApi({
         academicYearId: ay.id,
@@ -2431,6 +2633,8 @@ export default function AdminDashboardPage() {
       const msg = err instanceof Error ? err.message : 'Failed to save roll number configuration.';
       setRollCfgError(msg);
       setToast(msg);
+    } finally {
+      setSavingRollCfg(false);
     }
   };
 
@@ -2516,6 +2720,13 @@ export default function AdminDashboardPage() {
     const mobileErr = validateMobileValue(editStuMobile, 'Mobile number');
     if (mobileErr) {
       setEditStuError(mobileErr);
+      return;
+    }
+    const matchingBatches = state.batches.filter(
+      (b) => b.branchId === editStuBranchId && b.semesterId === editStuSemId,
+    );
+    if (matchingBatches.length > 0 && !matchingBatches.some((b) => b.id === editStuBatchId)) {
+      setEditStuError('Select a section batch matching the chosen branch and semester.');
       return;
     }
 
@@ -2604,6 +2815,8 @@ export default function AdminDashboardPage() {
         return;
       }
     }
+    if (actionBusy) return;
+    setActionBusy(true);
     try {
       const created = await issueCertificateAdminApi({
         studentId: st.id,
@@ -2627,19 +2840,24 @@ export default function AdminDashboardPage() {
       const msg = err instanceof Error ? err.message : 'Failed to issue certificate.';
       setCertError(msg);
       setToast(msg);
+    } finally {
+      setActionBusy(false);
     }
   };
 
   const handleAllocateFaculty = async (e: React.FormEvent) => {
     e.preventDefault();
-    const batch = state.batches.find((b) => b.id === allocBatchId) ?? state.batches[0];
-    const sub = state.subjects.find((s) => s.id === allocSubId) ?? state.subjects[0];
-    const br = state.branches.find((b) => b.id === (sub?.branchId || batch?.branchId)) ?? state.branches[0];
+    const fac = state.faculty.find((f) => f.id === allocFacId && f.status === 'Active');
+    const batch = state.batches.find((b) => b.id === allocBatchId);
+    const sub = state.subjects.find((s) => s.id === allocSubId);
+    const br = state.branches.find((b) => b.id === (sub?.branchId || batch?.branchId));
     const ay = state.academicYears.find((a) => a.isCurrent) ?? state.academicYears[0];
-    if (!allocFacId || !sub || !batch || !br || !ay) {
-      setToast('Select a valid faculty, subject, and batch.');
+    if (!fac || !sub || !batch || !br || !ay) {
+      setToast('Select a valid Active faculty member, subject, and section batch.');
       return;
     }
+    if (actionBusy) return;
+    setActionBusy(true);
     try {
       await createFacultyAllocationAdminApi({
         facultyId: allocFacId,
@@ -2655,20 +2873,28 @@ export default function AdminDashboardPage() {
       setToast('Faculty allocated successfully. Faculty Dashboard updated.');
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'Failed to allocate faculty.');
+    } finally {
+      setActionBusy(false);
     }
   };
 
   const handleReviewCorrection = async (corrId: string, decision: 'Approved' | 'Rejected') => {
+    if (actionBusy) return;
+    setActionBusy(true);
     try {
       await reviewAttendanceCorrectionApi(corrId, decision === 'Approved' ? 'APPROVED' : 'REJECTED');
       await reloadAdminData();
       setToast(`Attendance correction ${decision.toLowerCase()}. Student & Eligibility views updated.`);
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'Failed to review attendance correction.');
+    } finally {
+      setActionBusy(false);
     }
   };
 
   const handleReviewStudentRequest = async (reqId: string, decision: 'Approved' | 'Rejected') => {
+    if (actionBusy) return;
+    setActionBusy(true);
     const remarks =
       reqRemarks[reqId] ??
       (decision === 'Approved' ? 'Approved by Administration.' : 'Rejected by Academic Committee.');
@@ -2682,6 +2908,8 @@ export default function AdminDashboardPage() {
       setToast(`Student request ${decision.toLowerCase()} in PostgreSQL.`);
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'Failed to review student request.');
+    } finally {
+      setActionBusy(false);
     }
   };
 
@@ -2699,10 +2927,39 @@ export default function AdminDashboardPage() {
       academicYear={state.settings.academicYear}
     >
       <Toast message={toast} onClear={() => setToast(null)} />
+      {(coreError || secondaryError) && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800">
+          <span>{coreError ?? secondaryError}</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void reloadAdminData()}
+              className="rounded-lg bg-rose-600 px-3 py-1 font-semibold text-white hover:bg-rose-700"
+            >
+              Retry Load
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCoreError(null);
+                setSecondaryError(null);
+              }}
+              className="font-semibold text-rose-700 hover:underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+      {coreLoading && !coreError && state.students.length === 0 && state.departments.length === 0 && (
+        <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs font-medium text-[#0052CC]">
+          Synchronizing live Admin Control Center data from PostgreSQL...
+        </div>
+      )}
 
       {/* ACADEMIC CALENDAR & EXAM OVERSIGHT */}
       <KeepAliveTab active={tab === 'calendar'}>
-        <AdminCalendarOversightPanel onToast={setToast} />
+        <AdminCalendarOversightPanel onToast={setToast} institutionName={state.settings.institutionName} />
       </KeepAliveTab>
 
       {/* OVERVIEW */}
@@ -2714,9 +2971,9 @@ export default function AdminDashboardPage() {
               tag="Students"
               label="Total Enrolled Students"
               loading={adminLoading}
-              value={state.students.length}
-              subtext={`${state.students.filter((s) => s.status === 'Active').length} Active - ${state.students.filter((s) => s.status === 'Passed Out').length} Passed Out`}
-              progress={Math.round((state.students.filter((s) => s.status === 'Active').length / Math.max(1, state.students.length)) * 100)}
+              value={stuTotal || state.students.length}
+              subtext={`${stuCounts?.active ?? state.students.filter((s) => s.status === 'Active').length} Active - ${stuCounts?.passedOut ?? state.students.filter((s) => s.status === 'Passed Out').length} Passed Out`}
+              progress={Math.round(((stuCounts?.active ?? state.students.filter((s) => s.status === 'Active').length) / Math.max(1, stuTotal || state.students.length)) * 100)}
               icon={<GraduationCap className="h-5 w-5" />}
               accent="blue"
               onClick={() => setTab('students')}
@@ -2969,10 +3226,10 @@ export default function AdminDashboardPage() {
       {tab === 'students' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard loading={adminLoading} tag="Total" label="Student Records" value={state.students.length} accent="blue" icon={<GraduationCap className="h-5 w-5" />} onClick={() => { setStuView('directory'); setStuStatusFilter('all'); setStuDirPage(1); }} />
-            <StatCard tag="Active" label="Currently Enrolled" value={state.students.filter((s) => s.status === 'Active').length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} onClick={() => { setStuView('directory'); setStuStatusFilter('Active'); setStuDirPage(1); }} />
-            <StatCard tag="Alumni" label="Passed Out Students" value={state.students.filter((s) => s.status === 'Passed Out').length} accent="cyan" icon={<Users className="h-5 w-5" />} onClick={() => setStuView('archive')} />
-            <StatCard tag="Certs" label="Issued Certificates" value={state.certificates.length} accent="amber" icon={<FileCheck2 className="h-5 w-5" />} onClick={() => setStuView('certificates')} />
+            <StatCard loading={adminLoading} tag="Total" label="Student Records" value={stuTotal || state.students.length} accent="blue" icon={<GraduationCap className="h-5 w-5" />} onClick={() => { setStuView('directory'); setStuStatusFilter('all'); setStuDirPage(1); }} />
+            <StatCard loading={adminLoading} tag="Active" label="Currently Enrolled" value={stuCounts?.active ?? state.students.filter((s) => s.status === 'Active').length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} onClick={() => { setStuView('directory'); setStuStatusFilter('Active'); setStuDirPage(1); }} />
+            <StatCard loading={adminLoading} tag="Alumni" label="Passed Out Students" value={stuCounts?.passedOut ?? state.students.filter((s) => s.status === 'Passed Out').length} accent="cyan" icon={<Users className="h-5 w-5" />} onClick={() => setStuView('archive')} />
+            <StatCard loading={adminLoading} tag="Certs" label="Issued Certificates" value={stuCounts?.certificates ?? state.certificates.length} accent="amber" icon={<FileCheck2 className="h-5 w-5" />} onClick={() => setStuView('certificates')} />
           </div>
 
           <SectionHeader
@@ -3037,6 +3294,12 @@ export default function AdminDashboardPage() {
 
             const exportStudentDirectory = (format: 'csv' | 'xlsx') => {
               setStuExportMenuOpen(false);
+              if (format === 'csv' && stuTotal > 500) {
+                void downloadAdminReportCsvApi('/reports/students', `student_directory_full_${new Date().toISOString().slice(0, 10)}.csv`)
+                  .then(() => setToast(`Downloaded full ${stuTotal} student records CSV from server.`))
+                  .catch((err) => setToast(err instanceof Error ? err.message : 'Failed to export students CSV.'));
+                return;
+              }
               if (filteredStudents.length === 0) {
                 setToast('No matching student rows to download.');
                 return;
@@ -3337,7 +3600,9 @@ export default function AdminDashboardPage() {
                                           })),
                                         );
                                       })
-                                      .catch(() => { });
+                                      .catch((err) => {
+                                        setToast(err instanceof Error ? err.message : 'Unable to load lifecycle history.');
+                                      });
                                   }}
                                   className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-[#0052CC] hover:bg-blue-50"
                                 >
@@ -3350,62 +3615,14 @@ export default function AdminDashboardPage() {
                       </tbody>
                     </TableWrap>
 
-                    <div className="mt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-t border-slate-200 pt-3 text-xs">
-                      <div className="flex flex-wrap items-center gap-3 text-slate-500">
-                        <span>
-                          Showing {dirStartIdx + 1}-{dirStartIdx + paginatedStudents.length} of {filteredStudents.length} student(s)
-                        </span>
-                        <label className="inline-flex items-center gap-1.5">
-                          <span>Rows per page:</span>
-                          <Select
-                            aria-label="Student rows per page"
-                            value={stuDirPageSize}
-                            onChange={(e) => {
-                              setStuDirPageSize(Number(e.target.value));
-                              setStuDirPage(1);
-                            }}
-                            className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700"
-                          >
-                            <option value={5}>5</option>
-                            <option value={10}>10</option>
-                            <option value={25}>25</option>
-                            <option value={50}>50</option>
-                          </Select>
-                        </label>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={safeDirPage <= 1}
-                          onClick={() => setStuDirPage((p) => Math.max(1, p - 1))}
-                          className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                        >
-                          Prev
-                        </button>
-                        {Array.from({ length: totalDirPages }, (_, i) => i + 1).map((pageNum) => (
-                          <button
-                            key={pageNum}
-                            type="button"
-                            onClick={() => setStuDirPage(pageNum)}
-                            className={`rounded-md border px-2.5 py-1 font-semibold transition ${pageNum === safeDirPage
-                              ? 'bg-[#14233C] text-white border-[#14233C]'
-                              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-                              }`}
-                          >
-                            {pageNum}
-                          </button>
-                        ))}
-                        <button
-                          type="button"
-                          disabled={safeDirPage >= totalDirPages}
-                          onClick={() => setStuDirPage((p) => Math.min(totalDirPages, p + 1))}
-                          className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                        >
-                          Next
-                        </button>
-                      </div>
-                    </div>
+                    <PaginationBar
+                      page={safeDirPage}
+                      pageSize={stuDirPageSize}
+                      total={filteredStudents.length}
+                      itemLabel="student(s)"
+                      onPageChange={setStuDirPage}
+                      onPageSizeChange={setStuDirPageSize}
+                    />
                   </>
                 )}
 
@@ -3418,15 +3635,21 @@ export default function AdminDashboardPage() {
                       <button
                         type="button"
                         disabled={stuPage <= 1}
-                        onClick={() => setStuPage((p) => Math.max(1, p - 1))}
+                        onClick={() => {
+                          setStuPage((p) => Math.max(1, p - 1));
+                          setStuDirPage(1);
+                        }}
                         className="rounded border border-slate-300 bg-white px-2.5 py-1 font-semibold hover:bg-slate-50 disabled:opacity-40"
                       >
                         Prev Batch
                       </button>
                       <button
                         type="button"
-                        disabled={stuPage * 200 >= stuTotal}
-                        onClick={() => setStuPage((p) => p + 1)}
+                        disabled={stuPage * 500 >= stuTotal}
+                        onClick={() => {
+                          setStuPage((p) => p + 1);
+                          setStuDirPage(1);
+                        }}
                         className="rounded border border-slate-300 bg-white px-2.5 py-1 font-semibold hover:bg-slate-50 disabled:opacity-40"
                       >
                         Next Batch
@@ -3487,6 +3710,114 @@ export default function AdminDashboardPage() {
             }
 
             return (
+              <div className="space-y-6">
+              <Card
+                title="Roll Number Format Rules & Auto-Generator"
+                topAccent="amber"
+                subtitle="Configure atomic per-branch roll number templates used to auto-suggest roll numbers during student registration."
+              >
+                <div className="space-y-4 text-xs">
+                  {rollCfgError && (
+                    <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700 font-medium">
+                      {rollCfgError}
+                    </div>
+                  )}
+                  <form onSubmit={handleSaveRollNumberConfig} className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 items-end">
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Prefix</label>
+                      <input value={cfgPrefix} onChange={(e) => setCfgPrefix(e.target.value)} placeholder="ASH" className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono uppercase" />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Year Code</label>
+                      <input value={cfgYear} onChange={(e) => setCfgYear(e.target.value)} placeholder="26" className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono uppercase" />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Branch Code</label>
+                      <Select value={cfgBranch} onChange={(e) => setCfgBranch(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-mono">
+                        {state.branches.map((b) => (
+                          <option key={b.id} value={b.code}>{b.code}</option>
+                        ))}
+                      </Select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Seq Digits</label>
+                      <input type="number" min={1} max={6} value={cfgSeqLen} onChange={(e) => setCfgSeqLen(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono" />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Next Seq</label>
+                      <input type="number" min={1} value={cfgNextSeq} onChange={(e) => setCfgNextSeq(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono" />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Suffix (Opt)</label>
+                      <input value={cfgSuffix} onChange={(e) => setCfgSuffix(e.target.value)} placeholder="FT" className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono uppercase" />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingRollCfg}
+                      className="min-h-[36px] rounded-lg bg-[#14233C] px-3 py-1.5 font-semibold text-white hover:bg-[#0061F2] disabled:opacity-60"
+                    >
+                      {savingRollCfg ? 'Saving...' : 'Save Rule'}
+                    </button>
+                  </form>
+                  {state.rollNumberConfigs.length > 0 && (
+                    <TableWrap>
+                      <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
+                        <tr>
+                          <th className="px-3 py-2">Branch</th>
+                          <th className="px-3 py-2">Sample Next ID</th>
+                          <th className="px-3 py-2">Digits / Next Seq</th>
+                          <th className="px-3 py-2 text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-xs">
+                        {state.rollNumberConfigs.map((rc) => (
+                          <tr key={rc.id}>
+                            <td className="px-3 py-2 font-semibold">{rc.branchCode}</td>
+                            <td className="px-3 py-2 font-mono text-[#0052CC]">
+                              {formatRollNumberFromConfig(
+                                { prefix: rc.prefix, yearCode: rc.yearCode, branchCode: rc.branchCode, sequenceLength: rc.sequenceLength, suffix: rc.suffix },
+                                rc.nextSequence,
+                              )}
+                            </td>
+                            <td className="px-3 py-2 font-mono text-slate-600">{rc.sequenceLength} digits · next #{rc.nextSequence}</td>
+                            <td className="px-3 py-2 text-right space-x-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCfgPrefix(rc.prefix);
+                                  setCfgYear(rc.yearCode);
+                                  setCfgBranch(rc.branchCode);
+                                  setCfgSeqLen(rc.sequenceLength);
+                                  setCfgNextSeq(rc.nextSequence);
+                                  setCfgSuffix(rc.suffix ?? '');
+                                }}
+                                className="text-[#0061F2] font-semibold hover:underline"
+                              >
+                                Load
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await deleteRollConfigApi(rc.id);
+                                    await reloadAdminData();
+                                    setToast(`Deleted roll number rule for ${rc.branchCode}.`);
+                                  } catch (err) {
+                                    setToast(err instanceof Error ? err.message : 'Failed to delete roll config.');
+                                  }
+                                }}
+                                className="text-rose-600 font-semibold hover:underline"
+                              >
+                                Delete
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </TableWrap>
+                  )}
+                </div>
+              </Card>
               <Card
                 title="Single Student Registration & Account Provisioning"
                 topAccent="blue"
@@ -3988,6 +4319,7 @@ export default function AdminDashboardPage() {
                   </div>
                 </form>
               </Card>
+              </div>
             );
           })()}
 
@@ -4224,6 +4556,35 @@ export default function AdminDashboardPage() {
                     )}
                   </div>
                 </Card>
+
+                <Card title={`Recent Bulk Import Batches (${importBatches.length})`} topAccent="cyan">
+                  {importBatches.length === 0 ? (
+                    <EmptyState title="No bulk student imports recorded yet" description="Validated CSV/XLSX bulk student imports will appear in this audit ledger." />
+                  ) : (
+                    <TableWrap>
+                      <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                        <tr>
+                          <th className="px-4 py-2">File Name</th>
+                          <th className="px-4 py-2">Uploaded By</th>
+                          <th className="px-4 py-2 text-right">Rows (Valid / Failed / Imported)</th>
+                          <th className="px-4 py-2">Status</th>
+                          <th className="px-4 py-2">Uploaded</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-xs">
+                        {importBatches.map((b) => (
+                          <tr key={b.id}>
+                            <td className="px-4 py-2 font-mono font-semibold text-slate-800">{b.fileName}</td>
+                            <td className="px-4 py-2 text-slate-600">{b.uploadedBy}</td>
+                            <td className="px-4 py-2 text-right font-mono">{b.totalRows} ({b.validCount} / {b.failedCount} / {b.importedCount})</td>
+                            <td className="px-4 py-2"><Badge tone={b.status === 'CONFIRMED' ? 'green' : 'amber'}>{b.status}</Badge></td>
+                            <td className="px-4 py-2 whitespace-nowrap">{new Date(b.uploadedAt).toLocaleString()}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </TableWrap>
+                  )}
+                </Card>
               </div>
             );
           })()}
@@ -4247,6 +4608,7 @@ export default function AdminDashboardPage() {
               selectedEnrolStu?.batchId === activeBatchId;
 
             return (
+              <div className="space-y-4">
               <Card title="Academic Enrolment & Semester Progression" topAccent="green" subtitle="Maintains one academic-year enrolment per student while recording semester transitions and subject mappings.">
                 <div className="space-y-3 text-xs">
                   {enrolError && (
@@ -4335,6 +4697,173 @@ export default function AdminDashboardPage() {
                   )}
                 </div>
               </Card>
+
+              <Card
+                title="Bulk Batch Semester Promotion"
+                topAccent="blue"
+                subtitle="Promote multiple Active students in the same branch together to the next semester and section batch."
+              >
+                {(() => {
+                  const activeBranchId = bulkEnrolBranchId || state.branches[0]?.id || '';
+                  const eligibleBranchStudents = state.students.filter(
+                    (s) =>
+                      s.status === 'Active' &&
+                      (!activeBranchId || s.branchId === activeBranchId) &&
+                      (!bulkEnrolSrcSemId || s.semesterId === bulkEnrolSrcSemId),
+                  );
+                  const targetBatches = state.batches.filter(
+                    (b) => (!activeBranchId || b.branchId === activeBranchId) && (!bulkEnrolDstSemId || b.semesterId === bulkEnrolDstSemId),
+                  );
+                  const resolvedDstBatchId = targetBatches.some((b) => b.id === bulkEnrolDstBatchId)
+                    ? bulkEnrolDstBatchId
+                    : (targetBatches[0]?.id ?? '');
+                  const activeAy = state.academicYears.find((a) => a.isCurrent) ?? state.academicYears[0];
+                  const selectedInScope = eligibleBranchStudents.filter((s) => bulkEnrolSelectedIds.includes(s.id));
+
+                  return (
+                    <div className="space-y-3 text-xs">
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                        <div>
+                          <label className="block font-semibold text-slate-600 mb-1">Branch</label>
+                          <Select
+                            value={activeBranchId}
+                            onChange={(e) => {
+                              setBulkEnrolBranchId(e.target.value);
+                              setBulkEnrolSelectedIds([]);
+                            }}
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                          >
+                            {state.branches.map((b) => (
+                              <option key={b.id} value={b.id}>{b.code} - {b.name}</option>
+                            ))}
+                          </Select>
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-600 mb-1">Current Semester</label>
+                          <Select
+                            value={bulkEnrolSrcSemId}
+                            onChange={(e) => {
+                              setBulkEnrolSrcSemId(e.target.value);
+                              setBulkEnrolSelectedIds([]);
+                            }}
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                          >
+                            <option value="">All Semesters</option>
+                            {state.semesters.map((s) => (
+                              <option key={s.id} value={s.id}>{s.label}</option>
+                            ))}
+                          </Select>
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-600 mb-1">Target Semester</label>
+                          <Select
+                            value={bulkEnrolDstSemId}
+                            onChange={(e) => setBulkEnrolDstSemId(e.target.value)}
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                          >
+                            <option value="">Select Target Semester...</option>
+                            {state.semesters.map((s) => (
+                              <option key={s.id} value={s.id}>{s.label}</option>
+                            ))}
+                          </Select>
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-600 mb-1">Target Batch</label>
+                          <Select
+                            value={resolvedDstBatchId}
+                            onChange={(e) => setBulkEnrolDstBatchId(e.target.value)}
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                          >
+                            {targetBatches.length === 0 ? (
+                              <option value="">No matching batch</option>
+                            ) : (
+                              targetBatches.map((b) => (
+                                <option key={b.id} value={b.id}>{b.name}</option>
+                              ))
+                            )}
+                          </Select>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setBulkEnrolSelectedIds(eligibleBranchStudents.map((s) => s.id))}
+                            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            Select All ({eligibleBranchStudents.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setBulkEnrolSelectedIds([])}
+                            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            Clear
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={bulkEnrolBusy || selectedInScope.length === 0 || !bulkEnrolDstSemId || !resolvedDstBatchId || !activeAy}
+                          onClick={async () => {
+                            if (!activeAy || !bulkEnrolDstSemId || !resolvedDstBatchId || selectedInScope.length === 0) return;
+                            setBulkEnrolBusy(true);
+                            try {
+                              const res = await bulkEnrolStudentsApi({
+                                studentIds: selectedInScope.map((s) => s.id),
+                                academicYearId: activeAy.id,
+                                semesterId: bulkEnrolDstSemId,
+                                batchId: resolvedDstBatchId,
+                              });
+                              setBulkEnrolSelectedIds([]);
+                              await reloadAdminData();
+                              setToast(`Bulk promoted ${res.promotedCount} student(s) successfully.`);
+                            } catch (err) {
+                              setToast(err instanceof Error ? err.message : 'Bulk semester promotion failed.');
+                            } finally {
+                              setBulkEnrolBusy(false);
+                            }
+                          }}
+                          className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50"
+                        >
+                          {bulkEnrolBusy ? 'Promoting...' : `Promote ${selectedInScope.length} Selected Student(s)`}
+                        </button>
+                      </div>
+
+                      {eligibleBranchStudents.length === 0 ? (
+                        <EmptyState title="No matching Active students" description="Adjust branch or semester filter to view Active students eligible for promotion." />
+                      ) : (
+                        <div className="max-h-60 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100">
+                          {eligibleBranchStudents.map((s) => {
+                            const checked = bulkEnrolSelectedIds.includes(s.id);
+                            const semLabel = state.semesters.find((sm) => sm.id === s.semesterId)?.label ?? '-';
+                            const batLabel = state.batches.find((bt) => bt.id === s.batchId)?.name ?? '-';
+                            return (
+                              <label key={s.id} className="flex items-center justify-between gap-2 px-3 py-2 hover:bg-slate-50 cursor-pointer">
+                                <span className="flex items-center gap-2 min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(e) =>
+                                      setBulkEnrolSelectedIds((prev) =>
+                                        e.target.checked ? [...prev, s.id] : prev.filter((id) => id !== s.id),
+                                      )
+                                    }
+                                  />
+                                  <span className="font-mono font-semibold text-slate-900">{s.rollNumber}</span>
+                                  <span className="text-slate-700 truncate">{s.name}</span>
+                                </span>
+                                <span className="text-[11px] text-slate-500 shrink-0">{semLabel} · {batLabel}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </Card>
+              </div>
             );
           })()}
 
@@ -4701,7 +5230,14 @@ export default function AdminDashboardPage() {
                                 <div className="text-[11px] text-slate-500">{c.type}</div>
                               </td>
                               <td className="px-4 py-2.5">
-                                <Badge tone={c.source === 'Uploaded' ? 'blue' : 'green'}>{c.source}</Badge>
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <Badge tone={c.source === 'Uploaded' ? 'blue' : 'green'}>{c.source}</Badge>
+                                  {(c.status === 'Revoked' || c.status === 'Replaced') ? (
+                                    <Badge tone="red">{c.status}</Badge>
+                                  ) : (
+                                    <Badge tone="green">{c.status || 'Issued'}</Badge>
+                                  )}
+                                </div>
                               </td>
                               <td className="px-4 py-2.5 font-mono text-[11px] text-slate-600">{c.fileName}</td>
                               <td className="px-4 py-2.5 whitespace-nowrap">{new Date(c.issuedAt).toLocaleDateString()}</td>
@@ -4710,21 +5246,32 @@ export default function AdminDashboardPage() {
                                   <button
                                     type="button"
                                     onClick={() => setPreviewAdminCert(c)}
-                                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                    className="inline-flex min-h-[36px] items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
                                   >
                                     <Eye className="h-3 w-3" /> Preview
                                   </button>
                                   {c.signedUrl ? (
-                                    <a
-                                      href={c.signedUrl}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-[#0052CC] hover:bg-blue-100"
+                                    <button
+                                      type="button"
+                                      onClick={() => void openProtectedFile(c.signedUrl, c.fileName)}
+                                      className="inline-flex min-h-[36px] items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-[#0052CC] hover:bg-blue-100"
                                     >
                                       <Download className="h-3 w-3" /> Open
-                                    </a>
+                                    </button>
                                   ) : (
                                     <span className="text-slate-400 px-1">-</span>
+                                  )}
+                                  {c.status !== 'Revoked' && c.status !== 'Replaced' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setRevokeCertTarget(c);
+                                        setRevokeCertReason('');
+                                      }}
+                                      className="inline-flex min-h-[36px] items-center rounded border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                                    >
+                                      Revoke
+                                    </button>
                                   )}
                                 </div>
                               </td>
@@ -5019,62 +5566,14 @@ export default function AdminDashboardPage() {
                       </tbody>
                     </TableWrap>
 
-                    <div className="mt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-t border-slate-200 pt-3 text-xs">
-                      <div className="flex flex-wrap items-center gap-3 text-slate-500">
-                        <span>
-                          Showing {facStartIdx + 1}-{facStartIdx + paginatedFaculty.length} of {filteredFaculty.length} faculty
-                        </span>
-                        <label className="inline-flex items-center gap-1.5">
-                          <span>Rows per page:</span>
-                          <Select
-                            aria-label="Faculty rows per page"
-                            value={facPageSize}
-                            onChange={(e) => {
-                              setFacPageSize(Number(e.target.value));
-                              setFacPage(1);
-                            }}
-                            className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700"
-                          >
-                            <option value={5}>5</option>
-                            <option value={10}>10</option>
-                            <option value={25}>25</option>
-                            <option value={50}>50</option>
-                          </Select>
-                        </label>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={safeFacPage <= 1}
-                          onClick={() => setFacPage((p) => Math.max(1, p - 1))}
-                          className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                        >
-                          Prev
-                        </button>
-                        {Array.from({ length: totalFacPages }, (_, i) => i + 1).map((pageNum) => (
-                          <button
-                            key={pageNum}
-                            type="button"
-                            onClick={() => setFacPage(pageNum)}
-                            className={`rounded-md border px-2.5 py-1 font-semibold transition ${pageNum === safeFacPage
-                              ? 'bg-[#14233C] text-white border-[#14233C]'
-                              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-                              }`}
-                          >
-                            {pageNum}
-                          </button>
-                        ))}
-                        <button
-                          type="button"
-                          disabled={safeFacPage >= totalFacPages}
-                          onClick={() => setFacPage((p) => Math.min(totalFacPages, p + 1))}
-                          className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                        >
-                          Next
-                        </button>
-                      </div>
-                    </div>
+                    <PaginationBar
+                      page={safeFacPage}
+                      pageSize={facPageSize}
+                      total={filteredFaculty.length}
+                      itemLabel="faculty"
+                      onPageChange={setFacPage}
+                      onPageSizeChange={setFacPageSize}
+                    />
                   </>
                 )}
               </Card>
@@ -5801,6 +6300,12 @@ export default function AdminDashboardPage() {
             setToast('Configure Academic Year, Branch, and Batch first.');
             return;
           }
+          if (ttEffectiveFrom && ttEffectiveTo && ttEffectiveTo < ttEffectiveFrom) {
+            setToast('Timetable "Effective To" date cannot be earlier than "Effective From".');
+            return;
+          }
+          if (actionBusy) return;
+          setActionBusy(true);
           try {
             const ver = await createClassTimetableVersionApi({
               academicYearId: ay.id,
@@ -5824,15 +6329,18 @@ export default function AdminDashboardPage() {
             );
           } catch (err) {
             setToast(err instanceof Error ? err.message : 'Failed to create timetable draft.');
+          } finally {
+            setActionBusy(false);
           }
         };
 
         const handleVersionTransition = async (nextStatus: 'Under Review' | 'Approved' | 'Published') => {
-          if (!activeVer) return;
+          if (!activeVer || actionBusy) return;
           if (nextStatus === 'Published' && activeConflicts.length > 0) {
             setToast(`Cannot publish: ${activeConflicts.length} timetable conflict(s) must be resolved first.`);
             return;
           }
+          setActionBusy(true);
           try {
             await validateClassTimetableVersionApi(activeVer.id);
             if (nextStatus === 'Under Review') {
@@ -5846,12 +6354,14 @@ export default function AdminDashboardPage() {
             setToast(`Timetable v${activeVer.versionNumber} marked as ${nextStatus}.`);
           } catch (err) {
             setToast(err instanceof Error ? err.message : 'Failed to update timetable version status.');
+          } finally {
+            setActionBusy(false);
           }
         };
 
         const handleAddManualSlot = async (e: React.FormEvent) => {
           e.preventDefault();
-          if (!activeVer) return;
+          if (!activeVer || actionBusy) return;
           if (activeVer.status === 'Published') {
             setToast('Published timetables are locked. Create a new Draft version to make structural edits.');
             return;
@@ -5863,6 +6373,7 @@ export default function AdminDashboardPage() {
           }
           const firstP = periods.find((p) => p.periodNumber === sortedPeriods[0]);
           const lastP = periods.find((p) => p.periodNumber === sortedPeriods[sortedPeriods.length - 1]);
+          setActionBusy(true);
           try {
             await addClassTimetableEntryApi(activeVer.id, {
               subjectId: ttSubId,
@@ -5879,10 +6390,14 @@ export default function AdminDashboardPage() {
             setToast(`Added ${ttClassType} class on ${ttDay} (P${sortedPeriods.join(', P')}).`);
           } catch (err) {
             setToast(err instanceof Error ? err.message : 'Failed to add timetable slot.');
+          } finally {
+            setActionBusy(false);
           }
         };
 
         const handleReviewChangeRequest = async (reqId: string, decision: 'Approved' | 'Rejected') => {
+          if (actionBusy) return;
+          setActionBusy(true);
           try {
             if (decision === 'Approved') {
               await approveTimetableChangeRequestApi(reqId);
@@ -5893,6 +6408,8 @@ export default function AdminDashboardPage() {
             setToast(`Timetable change request ${decision.toLowerCase()}.`);
           } catch (err) {
             setToast(err instanceof Error ? err.message : 'Failed to review timetable change request.');
+          } finally {
+            setActionBusy(false);
           }
         };
 
@@ -5912,18 +6429,22 @@ export default function AdminDashboardPage() {
                       onChange={(e) => setTtVersionId(e.target.value)}
                       className="w-full sm:w-auto max-w-full min-w-0 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium"
                     >
-                      {versions.map((v) => {
-                        const bName = state.batches.find((b) => b.id === v.batchId)?.name ?? v.batchId;
-                        return (
-                          <option key={v.id} value={v.id}>
-                            {bName} - v{v.versionNumber} ({v.creationMethod}) [{v.status}]
-                          </option>
-                        );
-                      })}
+                      {versions.length === 0 ? (
+                        <option value="">No timetable versions yet — create a Draft →</option>
+                      ) : (
+                        versions.map((v) => {
+                          const bName = state.batches.find((b) => b.id === v.batchId)?.name ?? v.batchId;
+                          return (
+                            <option key={v.id} value={v.id}>
+                              {bName} - v{v.versionNumber} ({v.creationMethod}) [{v.status}]
+                            </option>
+                          );
+                        })
+                      )}
                     </Select>
                   </div>
                   {activeVer && (
-                    <div className="flex items-center gap-2 pt-4">
+                    <div className="flex flex-wrap items-center gap-2 pt-4">
                       <Badge tone={activeVer.status === 'Published' ? 'green' : activeVer.status === 'Approved' ? 'blue' : activeVer.status === 'Under Review' ? 'amber' : 'slate'}>
                         {activeVer.status}
                       </Badge>
@@ -5940,6 +6461,41 @@ export default function AdminDashboardPage() {
                       {activeVer.status === 'Approved' && (
                         <button type="button" onClick={() => handleVersionTransition('Published')} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700">
                           Publish Timetable
+                        </button>
+                      )}
+                      {(activeVer.status === 'Under Review' || activeVer.status === 'Approved') && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await rejectClassTimetableVersionApi(activeVer.id);
+                              await reloadAdminData();
+                              setToast(`Returned timetable v${activeVer.versionNumber} to Draft.`);
+                            } catch (err) {
+                              setToast(err instanceof Error ? err.message : 'Failed to return timetable to draft.');
+                            }
+                          }}
+                          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          Return to Draft
+                        </button>
+                      )}
+                      {activeVer.status !== 'Published' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await deleteClassTimetableVersionApi(activeVer.id);
+                              setTtVersionId('');
+                              await reloadAdminData();
+                              setToast(`Deleted timetable draft v${activeVer.versionNumber}.`);
+                            } catch (err) {
+                              setToast(err instanceof Error ? err.message : 'Failed to delete timetable version.');
+                            }
+                          }}
+                          className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                        >
+                          Delete Draft
                         </button>
                       )}
                     </div>
@@ -5995,7 +6551,7 @@ export default function AdminDashboardPage() {
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Faculty</label>
                     <Select value={ttFacId} onChange={(e) => setTtFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
-                      {state.faculty.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                      {state.faculty.filter((f) => f.status === 'Active').map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
                     </Select>
                   </div>
                   <div>
@@ -6064,31 +6620,152 @@ export default function AdminDashboardPage() {
                           .map((entry) => {
                             const sub = state.subjects.find((s) => s.id === entry.subjectId);
                             const fac = state.faculty.find((f) => f.id === entry.facultyId);
+                            const isEditingSlot = editingSlotId === entry.id;
                             return (
                               <tr key={entry.id}>
-                                <td className="px-4 py-2.5 font-semibold text-slate-800">{entry.dayOfWeek}</td>
-                                <td className="px-4 py-2.5 font-mono">P{entry.periodNumbers.join('+P')} - {entry.startTime}-{entry.endTime}</td>
-                                <td className="px-4 py-2.5 font-medium">{sub?.code} - {sub?.name}</td>
-                                <td className="px-4 py-2.5">{fac?.name}</td>
-                                <td className="px-4 py-2.5 font-mono">{entry.roomLabel}</td>
-                                <td className="px-4 py-2.5"><Badge tone={entry.classType === 'LAB' || entry.classType === 'PRACTICAL' ? 'amber' : 'blue'}>{entry.classType}</Badge></td>
-                                <td className="px-4 py-2.5 text-right">
+                                <td className="px-4 py-2.5 font-semibold text-slate-800">
+                                  {isEditingSlot ? (
+                                    <Select value={editSlotDay} onChange={(e) => setEditSlotDay(e.target.value as ClassTimetableEntry['dayOfWeek'])} className="rounded border border-slate-300 bg-white px-2 py-1 text-xs">
+                                      {days.map((d) => <option key={d} value={d}>{d}</option>)}
+                                    </Select>
+                                  ) : (
+                                    entry.dayOfWeek
+                                  )}
+                                </td>
+                                <td className="px-4 py-2.5 font-mono">
+                                  {isEditingSlot ? (
+                                    <div className="flex flex-wrap gap-1">
+                                      {classPeriods.map((p) => {
+                                        const sel = editSlotPeriods.includes(p.periodNumber);
+                                        return (
+                                          <button
+                                            key={p.id}
+                                            type="button"
+                                            onClick={() =>
+                                              setEditSlotPeriods((prev) =>
+                                                prev.includes(p.periodNumber) ? prev.filter((x) => x !== p.periodNumber) : [...prev, p.periodNumber],
+                                              )
+                                            }
+                                            className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${sel ? 'border-[#0061F2] bg-[#0061F2] text-white' : 'border-slate-300 bg-white text-slate-600'}`}
+                                          >
+                                            P{p.periodNumber}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  ) : (
+                                    `P${entry.periodNumbers.join('+P')} - ${entry.startTime}-${entry.endTime}`
+                                  )}
+                                </td>
+                                <td className="px-4 py-2.5 font-medium">
+                                  {isEditingSlot ? (
+                                    <Select value={editSlotSubId} onChange={(e) => setEditSlotSubId(e.target.value)} className="rounded border border-slate-300 bg-white px-2 py-1 text-xs">
+                                      {state.subjects.map((s) => <option key={s.id} value={s.id}>{s.code} - {s.name}</option>)}
+                                    </Select>
+                                  ) : (
+                                    `${sub?.code ?? ''} - ${sub?.name ?? ''}`
+                                  )}
+                                </td>
+                                <td className="px-4 py-2.5">
+                                  {isEditingSlot ? (
+                                    <Select value={editSlotFacId} onChange={(e) => setEditSlotFacId(e.target.value)} className="rounded border border-slate-300 bg-white px-2 py-1 text-xs">
+                                      {state.faculty.filter((f) => f.status === 'Active').map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                                    </Select>
+                                  ) : (
+                                    fac?.name
+                                  )}
+                                </td>
+                                <td className="px-4 py-2.5 font-mono">
+                                  {isEditingSlot ? (
+                                    <input value={editSlotRoom} onChange={(e) => setEditSlotRoom(e.target.value)} className="w-24 rounded border border-slate-300 px-2 py-1 text-xs" />
+                                  ) : (
+                                    entry.roomLabel
+                                  )}
+                                </td>
+                                <td className="px-4 py-2.5">
+                                  {isEditingSlot ? (
+                                    <Select value={editSlotType} onChange={(e) => setEditSlotType(e.target.value as ClassTimetableEntry['classType'])} className="rounded border border-slate-300 bg-white px-2 py-1 text-xs">
+                                      <option value="THEORY">THEORY</option>
+                                      <option value="LAB">LAB</option>
+                                      <option value="PRACTICAL">PRACTICAL</option>
+                                      <option value="TUTORIAL">TUTORIAL</option>
+                                    </Select>
+                                  ) : (
+                                    <Badge tone={entry.classType === 'LAB' || entry.classType === 'PRACTICAL' ? 'amber' : 'blue'}>{entry.classType}</Badge>
+                                  )}
+                                </td>
+                                <td className="px-4 py-2.5 text-right whitespace-nowrap">
                                   {activeVer?.status !== 'Published' ? (
-                                    <button
-                                      type="button"
-                                      onClick={async () => {
-                                        try {
-                                          await removeClassTimetableEntryApi(entry.id);
-                                          await reloadAdminData();
-                                          setToast('Removed timetable slot.');
-                                        } catch (err) {
-                                          setToast(err instanceof Error ? err.message : 'Failed to remove timetable entry.');
-                                        }
-                                      }}
-                                      className="rounded border border-rose-200 px-2 py-0.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
-                                    >
-                                      Remove
-                                    </button>
+                                    isEditingSlot ? (
+                                      <div className="inline-flex items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={async () => {
+                                            const sorted = [...editSlotPeriods].sort((a, b) => a - b);
+                                            if (sorted.length === 0) {
+                                              setToast('Select at least one period.');
+                                              return;
+                                            }
+                                            const fp = periods.find((p) => p.periodNumber === sorted[0]);
+                                            const lp = periods.find((p) => p.periodNumber === sorted[sorted.length - 1]);
+                                            try {
+                                              await updateClassTimetableEntryApi(entry.id, {
+                                                dayOfWeek: editSlotDay,
+                                                subjectId: editSlotSubId,
+                                                facultyId: editSlotFacId,
+                                                roomLabel: editSlotRoom.trim() || entry.roomLabel,
+                                                classType: editSlotType,
+                                                periodNumbers: sorted,
+                                                startTime: fp?.startTime ?? entry.startTime,
+                                                endTime: lp?.endTime ?? entry.endTime,
+                                              });
+                                              setEditingSlotId(null);
+                                              await reloadAdminData();
+                                              setToast('Updated timetable slot.');
+                                            } catch (err) {
+                                              setToast(err instanceof Error ? err.message : 'Failed to update slot.');
+                                            }
+                                          }}
+                                          className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] font-semibold text-white"
+                                        >
+                                          Save
+                                        </button>
+                                        <button type="button" onClick={() => setEditingSlotId(null)} className="text-[11px] text-slate-500 hover:underline">Cancel</button>
+                                      </div>
+                                    ) : (
+                                      <div className="inline-flex items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setEditingSlotId(entry.id);
+                                            setEditSlotDay(entry.dayOfWeek);
+                                            setEditSlotSubId(entry.subjectId);
+                                            setEditSlotFacId(entry.facultyId);
+                                            setEditSlotRoom(entry.roomLabel);
+                                            setEditSlotType(entry.classType);
+                                            setEditSlotPeriods(entry.periodNumbers);
+                                          }}
+                                          className="rounded border border-slate-300 px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                        >
+                                          Edit
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={async () => {
+                                            try {
+                                              await removeClassTimetableEntryApi(entry.id);
+                                              await reloadAdminData();
+                                              setToast('Removed timetable slot.');
+                                            } catch (err) {
+                                              setToast(err instanceof Error ? err.message : 'Failed to remove timetable entry.');
+                                            }
+                                          }}
+                                          className="rounded border border-rose-200 px-2 py-0.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                                        >
+                                          Remove
+                                        </button>
+                                      </div>
+                                    )
                                   ) : (
                                     <span className="text-[11px] text-slate-400">Locked</span>
                                   )}
@@ -6111,26 +6788,43 @@ export default function AdminDashboardPage() {
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  if (!newPeriodName.trim()) return;
+                  if (actionBusy) return;
+                  if (!newPeriodName.trim()) {
+                    setToast('Enter a bell period label before saving.');
+                    return;
+                  }
+                  if (newPeriodEnd <= newPeriodStart) {
+                    setToast('Period end time must be after start time.');
+                    return;
+                  }
+                  const targetNo = editingPeriodNo ?? Math.max(1, Number(newPeriodNo) || 1);
+                  setActionBusy(true);
                   try {
                     await createTimetablePeriodApi({
-                      periodNumber: Math.max(1, Number(newPeriodNo) || 1),
+                      periodNumber: targetNo,
                       name: newPeriodName.trim(),
                       startTime: newPeriodStart,
                       endTime: newPeriodEnd,
                       periodType: newPeriodType,
                     });
                     setNewPeriodName('');
-                    setNewPeriodNo((n) => n + 1);
+                    setEditingPeriodNo(null);
+                    setNewPeriodNo((n) => (editingPeriodNo ? n : n + 1));
                     await reloadAdminData();
-                    setToast('Bell timetable period saved to PostgreSQL.');
+                    setToast(
+                      editingPeriodNo
+                        ? `Updated Bell Period P${editingPeriodNo} in PostgreSQL.`
+                        : 'Bell timetable period saved to PostgreSQL.'
+                    );
                   } catch (err) {
                     setToast(err instanceof Error ? err.message : 'Failed to create bell period.');
+                  } finally {
+                    setActionBusy(false);
                   }
                 }}
                 className="mt-3 grid grid-cols-1 sm:grid-cols-6 gap-2 text-xs"
               >
-                <input type="number" min={1} max={15} value={newPeriodNo} onChange={(e) => setNewPeriodNo(Number(e.target.value))} placeholder="Period #" className="rounded-lg border border-slate-300 px-3 py-1.5" />
+                <input type="number" min={1} max={15} disabled={editingPeriodNo !== null} value={newPeriodNo} onChange={(e) => setNewPeriodNo(Number(e.target.value))} placeholder="Period #" className="rounded-lg border border-slate-300 px-3 py-1.5 disabled:bg-slate-100" />
                 <input value={newPeriodName} onChange={(e) => setNewPeriodName(e.target.value)} placeholder="Label (e.g. Period 1)" className="rounded-lg border border-slate-300 px-3 py-1.5" />
                 <input type="time" value={newPeriodStart} onChange={(e) => setNewPeriodStart(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5" />
                 <input type="time" value={newPeriodEnd} onChange={(e) => setNewPeriodEnd(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5" />
@@ -6138,8 +6832,81 @@ export default function AdminDashboardPage() {
                   <option value="CLASS">CLASS</option>
                   <option value="BREAK">BREAK</option>
                 </Select>
-                <button type="submit" className="rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC]">+ Add Period</button>
+                <div className="flex items-center gap-1.5">
+                  <button type="submit" disabled={actionBusy} className="flex-1 rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
+                    {editingPeriodNo ? `Update P${editingPeriodNo}` : 'Save Period'}
+                  </button>
+                  {editingPeriodNo !== null && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingPeriodNo(null);
+                        setNewPeriodName('');
+                      }}
+                      className="rounded-lg border border-slate-300 px-2 py-1.5 font-semibold text-slate-600 hover:bg-slate-50"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
               </form>
+              {periods.length > 0 && (
+                <div className="mt-4">
+                  <TableWrap>
+                    <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                      <tr>
+                        <th className="px-3 py-2">#</th>
+                        <th className="px-3 py-2">Label</th>
+                        <th className="px-3 py-2">Timing</th>
+                        <th className="px-3 py-2">Type</th>
+                        <th className="px-3 py-2 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs">
+                      {periods.map((p) => (
+                        <tr key={p.id}>
+                          <td className="px-3 py-2 font-mono font-semibold">P{p.periodNumber}</td>
+                          <td className="px-3 py-2 font-medium">{p.name}</td>
+                          <td className="px-3 py-2 font-mono">{p.startTime} - {p.endTime}</td>
+                          <td className="px-3 py-2"><Badge tone={p.periodType === 'BREAK' ? 'amber' : 'blue'}>{p.periodType}</Badge></td>
+                          <td className="px-3 py-2 text-right space-x-2 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingPeriodNo(p.periodNumber);
+                                setNewPeriodNo(p.periodNumber);
+                                setNewPeriodName(p.name);
+                                setNewPeriodStart(p.startTime);
+                                setNewPeriodEnd(p.endTime);
+                                setNewPeriodType((p.periodType as 'CLASS' | 'BREAK') || 'CLASS');
+                                setToast(`Loaded ${p.name} (P${p.periodNumber}) into editor above — click Update P${p.periodNumber} to save.`);
+                              }}
+                              className="font-semibold text-[#0061F2] hover:underline"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await deleteTimetablePeriodApi(p.id);
+                                  await reloadAdminData();
+                                  setToast(`Deleted period P${p.periodNumber}.`);
+                                } catch (err) {
+                                  setToast(err instanceof Error ? err.message : 'Cannot delete bell period.');
+                                }
+                              }}
+                              className="font-semibold text-rose-600 hover:underline"
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </TableWrap>
+                </div>
+              )}
             </Card>
 
             <Card className="p-5">
@@ -6165,7 +6932,7 @@ export default function AdminDashboardPage() {
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-xs">
                       {(state.timetableChangeRequests ?? []).map((r) => {
-                        const fac = state.faculty.find((f) => f.id === r.requestedBy);
+                        const fac = state.faculty.find((f) => f.id === r.requestedBy || f.name === r.requestedBy);
                         return (
                           <tr key={r.id}>
                             <td className="px-4 py-2 font-medium">{fac?.name ?? r.requestedBy}</td>
@@ -6273,7 +7040,7 @@ export default function AdminDashboardPage() {
           <Card title="Assign Faculty to Subject & Batch" topAccent="blue">
             <form onSubmit={handleAllocateFaculty} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
               <Select value={allocFacId} onChange={(e) => setAllocFacId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
-                {state.faculty.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                {state.faculty.filter((f) => f.status === 'Active').map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
               </Select>
               <Select value={allocSubId} onChange={(e) => setAllocSubId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
                 {state.subjects.map((s) => <option key={s.id} value={s.id}>{s.code} - {s.name}</option>)}
@@ -6333,34 +7100,98 @@ export default function AdminDashboardPage() {
             </div>
           </Card>
 
-          <Card title="Active Teaching Allocations" topAccent="amber">
-            <TableWrap>
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                <tr>
-                  <th className="px-4 py-2.5">Faculty</th>
-                  <th className="px-4 py-2.5">Subject</th>
-                  <th className="px-4 py-2.5">Class / Batch</th>
-                  <th className="px-4 py-2.5">Effective From</th>
-                  <th className="px-4 py-2.5">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {state.facultyAllocations.map((a) => {
-                  const fac = state.faculty.find((f) => f.id === a.facultyId);
-                  const sub = state.subjects.find((s) => s.id === a.subjectId);
-                  const bat = state.batches.find((b) => b.id === a.batchId);
-                  return (
-                    <tr key={a.id}>
-                      <td className="px-4 py-2.5 font-medium">{fac?.name}</td>
-                      <td className="px-4 py-2.5">{sub?.code} - {sub?.name}</td>
-                      <td className="px-4 py-2.5">{a.className} ({bat?.name})</td>
-                      <td className="px-4 py-2.5">{a.effectiveFrom}</td>
-                      <td className="px-4 py-2.5"><Badge>{a.status}</Badge></td>
+          <Card
+            title="Active Teaching Allocations"
+            topAccent="amber"
+            action={
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <Select
+                  value={allocStatusFilter}
+                  onChange={(e) => setAllocStatusFilter(e.target.value as 'ALL' | 'Active' | 'Inactive')}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                >
+                  <option value="ALL">All Status</option>
+                  <option value="Active">Active</option>
+                  <option value="Inactive">Inactive</option>
+                </Select>
+                <input
+                  value={allocSearch}
+                  onChange={(e) => setAllocSearch(e.target.value)}
+                  placeholder="Search faculty, subject, batch..."
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5"
+                />
+              </div>
+            }
+          >
+            {(() => {
+              const q = allocSearch.trim().toLowerCase();
+              const visibleAllocs = state.facultyAllocations.filter((a) => {
+                const fac = state.faculty.find((f) => f.id === a.facultyId);
+                const sub = state.subjects.find((s) => s.id === a.subjectId);
+                const bat = state.batches.find((b) => b.id === a.batchId);
+                const matchS = allocStatusFilter === 'ALL' || a.status === allocStatusFilter;
+                const matchQ =
+                  !q ||
+                  (fac?.name ?? '').toLowerCase().includes(q) ||
+                  (sub?.code ?? '').toLowerCase().includes(q) ||
+                  (sub?.name ?? '').toLowerCase().includes(q) ||
+                  (bat?.name ?? '').toLowerCase().includes(q) ||
+                  a.className.toLowerCase().includes(q);
+                return matchS && matchQ;
+              });
+              if (visibleAllocs.length === 0) {
+                return <EmptyState title="No teaching allocations match" description="Allocate faculty above or clear active filters." />;
+              }
+              return (
+                <TableWrap>
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5">Faculty</th>
+                      <th className="px-4 py-2.5">Subject</th>
+                      <th className="px-4 py-2.5">Class / Batch</th>
+                      <th className="px-4 py-2.5">Effective From</th>
+                      <th className="px-4 py-2.5">Status</th>
+                      <th className="px-4 py-2.5 text-right">Action</th>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </TableWrap>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {visibleAllocs.map((a) => {
+                      const fac = state.faculty.find((f) => f.id === a.facultyId);
+                      const sub = state.subjects.find((s) => s.id === a.subjectId);
+                      const bat = state.batches.find((b) => b.id === a.batchId);
+                      return (
+                        <tr key={a.id}>
+                          <td className="px-4 py-2.5 font-medium">{fac?.name}</td>
+                          <td className="px-4 py-2.5">{sub?.code} - {sub?.name}</td>
+                          <td className="px-4 py-2.5">{a.className} ({bat?.name})</td>
+                          <td className="px-4 py-2.5">{a.effectiveFrom}</td>
+                          <td className="px-4 py-2.5"><Badge tone={a.status === 'Active' ? 'green' : 'slate'}>{a.status}</Badge></td>
+                          <td className="px-4 py-2.5 text-right">
+                            {a.status === 'Active' && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await deleteFacultyAllocationAdminApi(a.id);
+                                    await reloadAdminData();
+                                    setToast('Deactivated teaching allocation.');
+                                  } catch (err) {
+                                    setToast(err instanceof Error ? err.message : 'Failed to deactivate allocation.');
+                                  }
+                                }}
+                                className="rounded border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                              >
+                                Deactivate
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </TableWrap>
+              );
+            })()}
           </Card>
         </div>
       )}
@@ -6510,44 +7341,69 @@ export default function AdminDashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {state.attendanceSessions
-                  .filter((s) => (attBatchFilter === 'all' || s.batchId === attBatchFilter) && (attSubFilter === 'all' || s.subjectId === attSubFilter))
-                  .slice(0, 10)
-                  .map((sess) => {
-                    const sub = state.subjects.find((x) => x.id === sess.subjectId);
+                {(() => {
+                  const filteredSess = state.attendanceSessions.filter(
+                    (s) => (attBatchFilter === 'all' || s.batchId === attBatchFilter) && (attSubFilter === 'all' || s.subjectId === attSubFilter),
+                  );
+                  if (filteredSess.length === 0) {
                     return (
-                      <tr key={sess.id}>
-                        <td className="px-4 py-2.5">{sess.date} - {sess.period}</td>
-                        <td className="px-4 py-2.5">{sub?.code} - {sub?.name}</td>
-                        <td className="px-4 py-2.5">{sess.recordHistory?.length ?? 0} edit(s)</td>
-                        <td className="px-4 py-2.5"><Badge tone={sess.status === 'Locked' ? 'red' : sess.status === 'Submitted' ? 'green' : 'amber'}>{sess.status}</Badge></td>
-                        <td className="px-4 py-2.5 text-right">
-                          {sess.status === 'Submitted' && (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                try {
-                                  await lockAttendanceSessionApi(sess.id, 'Locked after Admin review');
-                                  await reloadAdminData();
-                                  setToast(`Locked attendance session ${sess.date} (${sub?.code}). Direct Faculty edits disabled.`);
-                                } catch (err) {
-                                  setToast(err instanceof Error ? err.message : 'Failed to lock session.');
-                                }
-                              }}
-                              className="inline-flex items-center gap-1 rounded bg-[#14233C] px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-800"
-                            >
-                              <Lock className="h-3 w-3" /> Lock Session
-                            </button>
-                          )}
+                      <tr>
+                        <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                          No attendance sessions found for the selected batch/subject filter.
                         </td>
                       </tr>
                     );
-                  })}
+                  }
+                  const safeSessPage = Math.min(attSessPage, Math.max(1, Math.ceil(filteredSess.length / attSessPageSize)));
+                  return filteredSess
+                    .slice((safeSessPage - 1) * attSessPageSize, safeSessPage * attSessPageSize)
+                    .map((sess) => {
+                      const sub = state.subjects.find((x) => x.id === sess.subjectId);
+                      return (
+                        <tr key={sess.id}>
+                          <td className="px-4 py-2.5">{sess.date} - {sess.period}</td>
+                          <td className="px-4 py-2.5">{sub?.code} - {sub?.name}</td>
+                          <td className="px-4 py-2.5">{sess.recordHistory?.length ?? 0} edit(s)</td>
+                          <td className="px-4 py-2.5"><Badge tone={sess.status === 'Locked' ? 'red' : sess.status === 'Submitted' ? 'green' : 'amber'}>{sess.status}</Badge></td>
+                          <td className="px-4 py-2.5 text-right">
+                            {sess.status === 'Submitted' && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await lockAttendanceSessionApi(sess.id, 'Locked after Admin review');
+                                    await reloadAdminData();
+                                    setToast(`Locked attendance session ${sess.date} (${sub?.code}). Direct Faculty edits disabled.`);
+                                  } catch (err) {
+                                    setToast(err instanceof Error ? err.message : 'Failed to lock session.');
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded bg-[#14233C] px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-800"
+                              >
+                                <Lock className="h-3 w-3" /> Lock Session
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    });
+                })()}
               </tbody>
             </TableWrap>
+            <PaginationBar
+              page={attSessPage}
+              pageSize={attSessPageSize}
+              total={state.attendanceSessions.filter((s) => (attBatchFilter === 'all' || s.batchId === attBatchFilter) && (attSubFilter === 'all' || s.subjectId === attSubFilter)).length}
+              itemLabel="session(s)"
+              onPageChange={setAttSessPage}
+              onPageSizeChange={setAttSessPageSize}
+            />
           </Card>
 
           <Card title="Faculty Attendance Correction Queue" topAccent="amber">
+            {state.attendanceCorrections.length === 0 ? (
+              <EmptyState title="No attendance correction requests" description="Faculty post-submission correction requests will appear here for Admin review." />
+            ) : (
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -6583,6 +7439,7 @@ export default function AdminDashboardPage() {
                 })}
               </tbody>
             </TableWrap>
+            )}
           </Card>
         </div>
       )}
@@ -6631,7 +7488,12 @@ export default function AdminDashboardPage() {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (!docReqTitle.trim() || !docReqDesc.trim()) return;
+                if (!docReqTitle.trim() || !docReqDesc.trim()) {
+                  setToast('Enter both title and instructions for the document request.');
+                  return;
+                }
+                if (actionBusy) return;
+                setActionBusy(true);
                 try {
                   await createDocumentRequestApi({
                     title: docReqTitle.trim(),
@@ -6648,6 +7510,8 @@ export default function AdminDashboardPage() {
                   setToast('Document submission request published to students.');
                 } catch (err) {
                   setToast(err instanceof Error ? err.message : 'Failed to create document request.');
+                } finally {
+                  setActionBusy(false);
                 }
               }}
               className="grid grid-cols-1 sm:grid-cols-5 gap-2 mb-4 text-xs"
@@ -6666,9 +7530,45 @@ export default function AdminDashboardPage() {
               </Select>
               <div className="flex gap-2">
                 <input type="date" value={docReqDeadline} onChange={(e) => setDocReqDeadline(e.target.value)} className="flex-1 rounded-lg border border-slate-300 px-2 py-1.5" />
-                <button type="submit" className="rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC]">Publish</button>
+                <button type="submit" disabled={actionBusy} className="rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
+                  {actionBusy ? 'Saving...' : 'Publish'}
+                </button>
               </div>
             </form>
+            {state.documentRequests.length > 0 && (
+              <div className="mb-4 space-y-2 text-xs">
+                <p className="font-semibold text-slate-700">Published Document Requests ({state.documentRequests.length})</p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {state.documentRequests.map((dr) => {
+                    const batchName = dr.targetBatchId ? state.batches.find((b) => b.id === dr.targetBatchId)?.name : 'All Batches';
+                    const subCount = state.documentSubmissions.filter((ds) => ds.requestId === dr.id).length;
+                    return (
+                      <div key={dr.id} className="flex items-start justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-900">{dr.title} <span className="font-normal text-slate-500">({dr.category})</span></p>
+                          <p className="text-[11px] text-slate-600">{batchName || 'Scoped Batch'} · Deadline {dr.deadline} · {subCount} submission(s)</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await deleteDocumentRequestAdminApi(dr.id);
+                              await reloadAdminData();
+                              setToast(`Deleted document request "${dr.title}".`);
+                            } catch (err) {
+                              setToast(err instanceof Error ? err.message : 'Cannot delete document request.');
+                            }
+                          }}
+                          className="shrink-0 rounded border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             {state.documentSubmissions.length > 0 && (
               <TableWrap>
                 <thead className="bg-slate-50 text-xs uppercase text-slate-500">
@@ -6685,14 +7585,28 @@ export default function AdminDashboardPage() {
                     return (
                       <tr key={ds.id}>
                         <td className="px-4 py-2 font-medium">{st?.rollNumber ?? ds.studentId} - {st?.name ?? ''}</td>
-                        <td className="px-4 py-2 font-mono">{ds.fileName}</td>
+                        <td className="px-4 py-2 font-mono">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span>{ds.fileName}</span>
+                            {ds.signedUrl && (
+                              <button
+                                type="button"
+                                onClick={() => void openProtectedFile(ds.signedUrl, ds.fileName)}
+                                className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-[#0052CC] hover:bg-blue-100"
+                              >
+                                <Eye className="h-3 w-3" /> View
+                              </button>
+                            )}
+                          </div>
+                        </td>
                         <td className="px-4 py-2"><Badge tone={ds.status === 'Approved' ? 'green' : ds.status === 'Rejected' ? 'red' : 'amber'}>{ds.status}</Badge></td>
-                        <td className="px-4 py-2 text-right space-x-1.5">
+                        <td className="px-4 py-2 text-right">
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
                           <input
                             value={docReviewRemarks[ds.id] ?? ''}
                             onChange={(e) => setDocReviewRemarks((p) => ({ ...p, [ds.id]: e.target.value }))}
                             placeholder="Remarks..."
-                            className="rounded border border-slate-300 px-2 py-1 text-[11px]"
+                            className="rounded border border-slate-300 px-2 py-1 text-[11px] min-w-[110px]"
                           />
                           <button
                             type="button"
@@ -6705,7 +7619,7 @@ export default function AdminDashboardPage() {
                                 setToast(err instanceof Error ? err.message : 'Failed to approve document.');
                               }
                             }}
-                            className="rounded bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white"
+                            className="rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white"
                           >
                             Approve
                           </button>
@@ -6724,6 +7638,7 @@ export default function AdminDashboardPage() {
                           >
                             Reject
                           </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -6739,33 +7654,90 @@ export default function AdminDashboardPage() {
             ) : (
               <div className="space-y-2 text-xs">
                 {adminQueries.map((q) => (
-                  <div key={q.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
-                    <div>
-                      <p className="font-semibold text-slate-900">
-                        {q.title} <span className="font-normal text-slate-500">({q.student?.rollNumber} - {q.subject?.code ?? q.category})</span>
-                      </p>
-                      {q.escalatedNote && <p className="text-[11px] text-rose-700">Escalation Note: {q.escalatedNote}</p>}
+                  <div key={q.id} className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="font-semibold text-slate-900">
+                          {q.title} <span className="font-normal text-slate-500">({q.student?.rollNumber} - {q.subject?.code ?? q.category})</span>
+                        </p>
+                        {q.escalatedNote && <p className="text-[11px] text-rose-700">Escalation Note: {q.escalatedNote}</p>}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge tone={q.status === 'ESCALATED' ? 'red' : q.status === 'RESOLVED' ? 'green' : 'amber'}>{q.status}</Badge>
+                        {q.status !== 'IN_PROGRESS' && q.status !== 'RESOLVED' && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await updateAdminQueryStatusApi(q.id, 'IN_PROGRESS');
+                                await reloadAdminData();
+                                setToast('Marked query as IN PROGRESS.');
+                              } catch (err) {
+                                setToast(err instanceof Error ? err.message : 'Failed to update query status.');
+                              }
+                            }}
+                            className="rounded border border-amber-300 bg-white px-2.5 py-1 font-semibold text-amber-800 hover:bg-amber-50"
+                          >
+                            In Progress
+                          </button>
+                        )}
+                        {q.status !== 'RESOLVED' && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await updateAdminQueryStatusApi(q.id, 'RESOLVED', queryReplyText[q.id]?.trim() || 'Resolved by Administration');
+                                await reloadAdminData();
+                                setToast('Marked escalated query as RESOLVED.');
+                              } catch (err) {
+                                setToast(err instanceof Error ? err.message : 'Failed to resolve query.');
+                              }
+                            }}
+                            className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-700"
+                          >
+                            Resolve
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <Badge tone={q.status === 'ESCALATED' ? 'red' : q.status === 'RESOLVED' ? 'green' : 'amber'}>{q.status}</Badge>
-                      {q.status !== 'RESOLVED' && (
+                    {q.replies && q.replies.length > 0 && (
+                      <div className="space-y-1 border-t border-slate-200 pt-2">
+                        {q.replies.map((rep) => (
+                          <div key={rep.id} className="rounded bg-white px-2.5 py-1.5 text-[11px] text-slate-700 border border-slate-100">
+                            <span className="font-semibold text-slate-900">{rep.senderName} ({rep.senderRole}): </span>
+                            <span>{rep.message}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {q.status !== 'RESOLVED' && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <input
+                          value={queryReplyText[q.id] ?? ''}
+                          onChange={(e) => setQueryReplyText((p) => ({ ...p, [q.id]: e.target.value }))}
+                          placeholder="Write an institutional reply..."
+                          className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs"
+                        />
                         <button
                           type="button"
                           onClick={async () => {
+                            const msg = (queryReplyText[q.id] ?? '').trim();
+                            if (!msg) return;
                             try {
-                              await updateAdminQueryStatusApi(q.id, 'RESOLVED', 'Resolved by Administration');
+                              await replyAdminQueryApi(q.id, msg);
+                              setQueryReplyText((p) => ({ ...p, [q.id]: '' }));
                               await reloadAdminData();
-                              setToast('Marked escalated query as RESOLVED.');
+                              setToast('Sent official reply to student query thread.');
                             } catch (err) {
-                              setToast(err instanceof Error ? err.message : 'Failed to resolve query.');
+                              setToast(err instanceof Error ? err.message : 'Failed to send reply.');
                             }
                           }}
-                          className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white"
+                          className="rounded bg-[#0061F2] px-3 py-1 font-semibold text-white hover:bg-[#0052CC]"
                         >
-                          Resolve
+                          Send Reply
                         </button>
-                      )}
-                    </div>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -6818,6 +7790,8 @@ export default function AdminDashboardPage() {
                     setToast('Select a fee record and provide a mandatory concession/adjustment reason.');
                     return;
                   }
+                  if (actionBusy) return;
+                  setActionBusy(true);
                   try {
                     await adjustStudentFeeApi(adjustFeeId, {
                       assignedPaise: Math.round(Math.max(0, Number(adjustFeeAmt)) * 100),
@@ -6828,6 +7802,8 @@ export default function AdminDashboardPage() {
                     setToast('Fee adjustment applied and audited in PostgreSQL.');
                   } catch (err) {
                     setToast(err instanceof Error ? err.message : 'Failed to adjust student fee.');
+                  } finally {
+                    setActionBusy(false);
                   }
                 }}
                 className="space-y-2 text-xs"
@@ -6859,6 +7835,9 @@ export default function AdminDashboardPage() {
           </div>
 
           <Card title="Student Fee Summary" topAccent="blue">
+            {state.studentFeeRecords.length === 0 ? (
+              <EmptyState title="No student fee records" description="Assigned fee ledger entries from Accounts will appear here." />
+            ) : (
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -6884,6 +7863,7 @@ export default function AdminDashboardPage() {
                 })}
               </tbody>
             </TableWrap>
+            )}
           </Card>
 
           {reconTxs.length > 0 && (
@@ -6899,7 +7879,12 @@ export default function AdminDashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {reconTxs.slice(0, 20).map((tx) => (
+                  {reconTxs
+                    .slice(
+                      (Math.min(reconTxPage, Math.max(1, Math.ceil(reconTxs.length / reconTxPageSize))) - 1) * reconTxPageSize,
+                      Math.min(reconTxPage, Math.max(1, Math.ceil(reconTxs.length / reconTxPageSize))) * reconTxPageSize,
+                    )
+                    .map((tx) => (
                     <tr key={tx.id}>
                       <td className="px-4 py-2 font-mono">{tx.gatewayTxId}</td>
                       <td className="px-4 py-2">{tx.student?.rollNumber} - {tx.student?.name}</td>
@@ -6909,6 +7894,14 @@ export default function AdminDashboardPage() {
                   ))}
                 </tbody>
               </TableWrap>
+              <PaginationBar
+                page={reconTxPage}
+                pageSize={reconTxPageSize}
+                total={reconTxs.length}
+                itemLabel="transaction(s)"
+                onPageChange={setReconTxPage}
+                onPageSizeChange={setReconTxPageSize}
+              />
             </Card>
           )}
         </div>
@@ -6918,7 +7911,7 @@ export default function AdminDashboardPage() {
       <KeepAliveTab active={tab === 'results'}>
           <AdminResultApprovalPanel onToast={setToast} />
           <AdminResultVerification onToast={setToast} />
-          <ExamFacultyBridge onToast={setToast} />
+          <ExamFacultyBridge onToast={setToast} showVerificationQueue={false} />
       </KeepAliveTab>
 
       {/* REPORTS */}
@@ -6985,6 +7978,8 @@ export default function AdminDashboardPage() {
                   { label: 'Hall Ticket Eligibility', sub: `${state.eligibilityRecords.length} eligibility rows`, path: '/reports/hall-ticket-eligibility', file: 'report_eligibility.csv' },
                   { label: 'Seating Allocations', sub: `${state.seatingAllocations.length} seatings`, path: '/reports/seating-allocations', file: 'report_seating_allocations.csv' },
                   { label: 'Examination Results', sub: 'Marks & grades export', path: '/reports/results', file: 'report_results.csv' },
+                  { label: 'Supplementary Exams', sub: `${state.examinations.filter((e) => e.type === 'Supplementary').length} supplementary exam(s)`, path: '/reports/supplementary', file: 'report_supplementary_exams.csv' },
+                  { label: 'Attendance Sessions', sub: `${state.attendanceSessions.length} recorded session(s)`, path: '/reports/attendance', file: 'report_attendance_sessions.csv' },
                   { label: 'Fee Collections', sub: `${state.studentFeeRecords.length} fee records`, path: '/reports/fee-collections', file: 'report_fee_collections.csv' },
                 ] as const
               ).map((rep) => (
@@ -7005,26 +8000,6 @@ export default function AdminDashboardPage() {
                   <p className="mt-1 text-[11px] text-slate-500">{rep.sub}</p>
                 </button>
               ))}
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    const supp = await apiRequest<Array<{ id: string; name: string; status: string; registrations?: unknown[] }>>('/reports/supplementary');
-                    downloadCsv(
-                      'report_supplementary_exams.csv',
-                      ['Exam', 'Status', 'Registrations'],
-                      supp.map((x) => [x.name, x.status, x.registrations?.length ?? 0]),
-                    );
-                    setToast('Downloaded report_supplementary_exams.csv.');
-                  } catch (err) {
-                    setToast(err instanceof Error ? err.message : 'Failed to export supplementary report.');
-                  }
-                }}
-                className="rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-[#0061F2] hover:shadow-sm"
-              >
-                <p className="font-semibold text-slate-800">Supplementary Exams</p>
-                <p className="mt-1 text-[11px] text-slate-500">{state.examinations.filter((e) => e.type === 'Supplementary').length} supplementary exam(s)</p>
-              </button>
             </div>
           </Card>
         </div>
@@ -7041,7 +8016,10 @@ export default function AdminDashboardPage() {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (!newUserName.trim() || !newUserEmail.trim() || !newUserPassword) return;
+                if (!newUserName.trim() || !newUserEmail.trim() || !newUserPassword) {
+                  setToast('Enter full name, email address, and initial password.');
+                  return;
+                }
                 if (newUserPassword.trim().length < 6) {
                   setToast('Initial password must be at least 6 characters.');
                   return;
@@ -7050,6 +8028,8 @@ export default function AdminDashboardPage() {
                   setToast('Roll number is required when creating a Student account.');
                   return;
                 }
+                if (actionBusy) return;
+                setActionBusy(true);
                 const cleanEmail = newUserEmail.trim().toLowerCase();
                 try {
                   await createAdminUserApi({
@@ -7058,46 +8038,145 @@ export default function AdminDashboardPage() {
                     password: newUserPassword.trim(),
                     role: newUserRole,
                     permissions: newUserPerms.split(',').map((p) => p.trim()).filter(Boolean),
-                    ...(newUserRole === 'STUDENT' ? { rollNumber: newUserRollNo.trim() } : {}),
+                    ...(newUserRole === 'STUDENT'
+                      ? {
+                          rollNumber: newUserRollNo.trim(),
+                          ...(newUserBranchId ? { branchId: newUserBranchId } : {}),
+                          ...(newUserSemId ? { semesterId: newUserSemId } : {}),
+                          ...(newUserBatchId ? { batchId: newUserBatchId } : {}),
+                        }
+                      : {}),
                   });
                   setNewUserName('');
                   setNewUserEmail('');
                   setNewUserPassword('');
                   setNewUserRollNo('');
+                  setNewUserBranchId('');
+                  setNewUserSemId('');
+                  setNewUserBatchId('');
                   setNewUserPerms('');
                   await reloadAdminData();
                   setToast(`Created ${newUserRole} login & profile (${cleanEmail}) in PostgreSQL.`);
                 } catch (err) {
                   setToast(err instanceof Error ? err.message : 'Failed to create user.');
+                } finally {
+                  setActionBusy(false);
                 }
               }}
-              className="grid grid-cols-1 sm:grid-cols-6 gap-2 text-xs"
+              className="space-y-3 text-xs"
             >
-              <input required value={newUserName} onChange={(e) => setNewUserName(e.target.value)} placeholder="Full Name" className="rounded-lg border border-slate-300 px-3 py-2" />
-              <input required type="email" value={newUserEmail} onChange={(e) => setNewUserEmail(e.target.value)} placeholder="Email" className="rounded-lg border border-slate-300 px-3 py-2" />
-              <input required minLength={6} type="password" value={newUserPassword} onChange={(e) => setNewUserPassword(e.target.value)} placeholder="Initial Password (min 6)" className="rounded-lg border border-slate-300 px-3 py-2" />
-              <Select value={newUserRole} onChange={(e) => setNewUserRole(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
-                <option value="STUDENT">STUDENT</option>
-                <option value="FACULTY">FACULTY</option>
-                <option value="EXAMINATION">EXAMINATION</option>
-                <option value="ACCOUNTS">ACCOUNTS</option>
-                {(currentUser?.permissions?.includes('user.manage') || currentUser?.role === 'admin') && (
-                  <option value="SUPER_ADMIN">SUPER_ADMIN</option>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+                <input required value={newUserName} onChange={(e) => setNewUserName(e.target.value)} placeholder="Full Name" className="rounded-lg border border-slate-300 px-3 py-2" />
+                <input required type="email" value={newUserEmail} onChange={(e) => setNewUserEmail(e.target.value)} placeholder="Email" className="rounded-lg border border-slate-300 px-3 py-2" />
+                <input required minLength={6} type="password" value={newUserPassword} onChange={(e) => setNewUserPassword(e.target.value)} placeholder="Initial Password (min 6)" className="rounded-lg border border-slate-300 px-3 py-2" />
+                <Select value={newUserRole} onChange={(e) => setNewUserRole(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  <option value="STUDENT">STUDENT</option>
+                  <option value="FACULTY">FACULTY</option>
+                  <option value="EXAMINATION">EXAMINATION</option>
+                  <option value="ACCOUNTS">ACCOUNTS</option>
+                  {(currentUser?.permissions?.includes('user.manage') || currentUser?.role === 'admin') && (
+                    <option value="SUPER_ADMIN">SUPER_ADMIN</option>
+                  )}
+                </Select>
+                {newUserRole === 'STUDENT' ? (
+                  <input
+                    required
+                    value={newUserRollNo}
+                    onChange={(e) => setNewUserRollNo(e.target.value)}
+                    placeholder="Roll Number *"
+                    className="rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                  />
+                ) : (
+                  <button type="submit" disabled={actionBusy} className="min-h-[38px] rounded-lg bg-[#0061F2] px-3 py-2 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
+                    {actionBusy ? 'Creating...' : '+ Create User'}
+                  </button>
                 )}
-              </Select>
+              </div>
               {newUserRole === 'STUDENT' && (
-                <input
-                  required
-                  value={newUserRollNo}
-                  onChange={(e) => setNewUserRollNo(e.target.value)}
-                  placeholder="Roll Number *"
-                  className="rounded-lg border border-slate-300 px-3 py-2 font-mono"
-                />
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <Select
+                    value={newUserBranchId}
+                    onChange={(e) => {
+                      setNewUserBranchId(e.target.value);
+                      setNewUserBatchId('');
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                  >
+                    <option value="">Default Branch (Auto)</option>
+                    {state.branches.map((b) => (
+                      <option key={b.id} value={b.id}>{b.code} — {b.name}</option>
+                    ))}
+                  </Select>
+                  <Select
+                    value={newUserSemId}
+                    onChange={(e) => {
+                      setNewUserSemId(e.target.value);
+                      setNewUserBatchId('');
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                  >
+                    <option value="">Default Semester (Sem 1)</option>
+                    {state.semesters.map((s) => (
+                      <option key={s.id} value={s.id}>{s.label}</option>
+                    ))}
+                  </Select>
+                  <Select
+                    value={newUserBatchId}
+                    onChange={(e) => setNewUserBatchId(e.target.value)}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                  >
+                    <option value="">Default Batch (Auto Match)</option>
+                    {state.batches
+                      .filter((bt) => (!newUserBranchId || bt.branchId === newUserBranchId) && (!newUserSemId || bt.semesterId === newUserSemId))
+                      .map((bt) => (
+                        <option key={bt.id} value={bt.id}>{bt.name}</option>
+                      ))}
+                  </Select>
+                </div>
               )}
-              <input value={newUserPerms} onChange={(e) => setNewUserPerms(e.target.value)} placeholder="Permissions (comma-sep)" className="rounded-lg border border-slate-300 px-3 py-2" />
-              <button type="submit" className="rounded-lg bg-[#0061F2] px-3 py-2 font-semibold text-white hover:bg-[#0052CC]">
-                + Create User
-              </button>
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-700">Granular Permissions (Optional presets)</span>
+                  {newUserRole === 'STUDENT' && (
+                    <button type="submit" disabled={actionBusy} className="min-h-[36px] rounded-lg bg-[#0061F2] px-4 py-1.5 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
+                      {actionBusy ? 'Creating...' : '+ Create Student User'}
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    'student.sensitive.read',
+                    'attendance.mark',
+                    'documents.review',
+                    'exam.configure',
+                    'marks.manage',
+                    'fee.configure',
+                    'payment.reconcile',
+                    'user.manage',
+                    'system.manage',
+                    'results.approve',
+                    'results.publish',
+                  ].map((perm) => {
+                    const current = newUserPerms.split(',').map((x) => x.trim()).filter(Boolean);
+                    const checked = current.includes(perm);
+                    return (
+                      <label key={perm} className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const next = e.target.checked
+                              ? [...new Set([...current, perm])]
+                              : current.filter((x) => x !== perm);
+                            setNewUserPerms(next.join(', '));
+                          }}
+                        />
+                        <span className="font-mono">{perm}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
             </form>
           </Card>
 
@@ -7130,7 +8209,19 @@ export default function AdminDashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {state.users
+                {state.users.filter((u) => {
+                  const q = userSearch.trim().toLowerCase();
+                  const matchQ = !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
+                  const matchR = userRoleFilter === 'ALL' || u.password === userRoleFilter;
+                  return matchQ && matchR;
+                }).length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
+                      No user accounts match your search or role filter.
+                    </td>
+                  </tr>
+                ) : (
+                state.users
                   .filter((u) => {
                     const q = userSearch.trim().toLowerCase();
                     const matchQ = !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
@@ -7159,7 +8250,30 @@ export default function AdminDashboardPage() {
                         </td>
                         <td className="px-4 py-2.5 text-slate-500">
                           {isEditing ? (
-                            <input value={editUserPerms} onChange={(e) => setEditUserPerms(e.target.value)} placeholder="student.sensitive.read, ..." className="w-full rounded border border-slate-300 px-2 py-1 text-xs" />
+                            <div className="space-y-1.5">
+                              <input value={editUserPerms} onChange={(e) => setEditUserPerms(e.target.value)} placeholder="student.sensitive.read, ..." className="w-full rounded border border-slate-300 px-2 py-1 text-xs font-mono" />
+                              <div className="flex flex-wrap gap-1">
+                                {['user.manage', 'system.manage', 'results.approve', 'results.publish', 'exam.configure', 'fee.configure', 'student.sensitive.read'].map((perm) => {
+                                  const cur = editUserPerms.split(',').map((x) => x.trim()).filter(Boolean);
+                                  const has = cur.includes(perm);
+                                  return (
+                                    <button
+                                      key={perm}
+                                      type="button"
+                                      onClick={() =>
+                                        setEditUserPerms(
+                                          (has ? cur.filter((x) => x !== perm) : [...cur, perm]).join(', '),
+                                        )
+                                      }
+                                      className={`rounded px-1.5 py-0.5 text-[10px] font-mono border ${has ? 'border-[#0061F2] bg-blue-50 text-[#0052CC]' : 'border-slate-200 bg-white text-slate-500'}`}
+                                    >
+                                      {has ? '✓ ' : '+ '}
+                                      {perm}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
                           ) : (
                             <>
                               {u.permissions.slice(0, 3).join(', ')}
@@ -7168,9 +8282,9 @@ export default function AdminDashboardPage() {
                           )}
                         </td>
                         <td className="px-4 py-2.5"><Badge tone={u.active ? 'green' : 'red'}>{u.active ? 'Active' : 'Inactive'}</Badge></td>
-                        <td className="px-4 py-2.5 text-right space-x-2">
+                        <td className="px-4 py-2.5 text-right whitespace-nowrap">
                           {u.id !== currentUser?.id && (
-                            <>
+                            <div className="inline-flex flex-wrap items-center justify-end gap-2">
                               {isEditing ? (
                                 <>
                                   <button
@@ -7209,6 +8323,16 @@ export default function AdminDashboardPage() {
                               )}
                               <button
                                 type="button"
+                                onClick={() => {
+                                  setResetPwdUser({ id: u.id, email: u.email, name: u.name });
+                                  setResetPwdValue('');
+                                }}
+                                className="text-amber-700 font-semibold hover:underline"
+                              >
+                                Reset Password
+                              </button>
+                              <button
+                                type="button"
                                 onClick={async () => {
                                   try {
                                     await updateAdminUserApi(u.id, { active: !u.active });
@@ -7222,15 +8346,84 @@ export default function AdminDashboardPage() {
                               >
                                 {u.active ? 'Deactivate' : 'Activate'}
                               </button>
-                            </>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await deleteAdminUserApi(u.id);
+                                    await reloadAdminData();
+                                    setToast(`Deleted user account ${u.email}.`);
+                                  } catch (err) {
+                                    setToast(err instanceof Error ? err.message : 'Cannot delete user.');
+                                  }
+                                }}
+                                className="text-rose-600 font-semibold hover:underline"
+                              >
+                                Delete
+                              </button>
+                            </div>
                           )}
                         </td>
                       </tr>
                     );
-                  })}
+                  })
+                )}
               </tbody>
             </TableWrap>
           </Card>
+
+          <Modal
+            open={!!resetPwdUser}
+            onClose={() => { if (!resetPwdBusy) setResetPwdUser(null); }}
+            title={resetPwdUser ? `Reset Password — ${resetPwdUser.name}` : 'Reset Password'}
+            maxWidth="max-w-md"
+          >
+            {resetPwdUser && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (resetPwdValue.trim().length < 6) {
+                    setToast('New password must be at least 6 characters.');
+                    return;
+                  }
+                  setResetPwdBusy(true);
+                  try {
+                    await resetAdminUserPasswordApi(resetPwdUser.id, resetPwdValue.trim());
+                    setToast(`Reset password for ${resetPwdUser.email}. User must change password on next sign-in.`);
+                    setResetPwdUser(null);
+                    setResetPwdValue('');
+                  } catch (err) {
+                    setToast(err instanceof Error ? err.message : 'Failed to reset user password.');
+                  } finally {
+                    setResetPwdBusy(false);
+                  }
+                }}
+                className="space-y-4 text-xs"
+              >
+                <p className="text-slate-600">
+                  Set a temporary password for <strong className="font-mono text-slate-900">{resetPwdUser.email}</strong>. Existing sessions will be revoked.
+                </p>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Temporary Password (min 6 chars) *</label>
+                  <input
+                    type="password"
+                    minLength={6}
+                    required
+                    value={resetPwdValue}
+                    onChange={(e) => setResetPwdValue(e.target.value)}
+                    placeholder="Enter temporary password"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button type="button" disabled={resetPwdBusy} onClick={() => setResetPwdUser(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold text-slate-700">Cancel</button>
+                  <button type="submit" disabled={resetPwdBusy} className="rounded-lg bg-amber-600 px-4 py-1.5 font-semibold text-white hover:bg-amber-700 disabled:opacity-60">
+                    {resetPwdBusy ? 'Resetting...' : 'Reset Password'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </Modal>
         </div>
       )}
 
@@ -7246,18 +8439,34 @@ export default function AdminDashboardPage() {
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
+                  const minNum = Number(minAtt);
+                  const condNum = Number(condPct);
+                  if (!Number.isFinite(minNum) || minNum < 0 || minNum > 100 || !Number.isFinite(condNum) || condNum < 0 || condNum > 100) {
+                    setToast('Min Attendance % and Condonation Min % must be between 0 and 100.');
+                    return;
+                  }
+                  if (condNum > minNum) {
+                    setToast('Condonation Min % cannot exceed Min Attendance %.');
+                    return;
+                  }
                   const computed = computeAttendancePct(3, 4, rounding);
                   let gradeBands: GradeBand[];
                   try {
                     const parsed = JSON.parse(bandsText) as GradeBand[];
-                    if (!Array.isArray(parsed) || parsed.length === 0 || parsed.some((b) => typeof b.minPct !== 'number' || !b.grade)) {
+                    if (
+                      !Array.isArray(parsed) ||
+                      parsed.length === 0 ||
+                      parsed.some((b) => typeof b.minPct !== 'number' || !Number.isFinite(b.minPct) || !b.grade || typeof b.passed !== 'boolean')
+                    ) {
                       throw new Error('shape');
                     }
                     gradeBands = parsed;
                   } catch {
-                    setToast('Grade bands must be a JSON array of { minPct, grade, passed } objects.');
+                    setToast('Grade bands must be a valid JSON array of { minPct: number, grade: string, passed: boolean } objects.');
                     return;
                   }
+                  if (actionBusy) return;
+                  setActionBusy(true);
                   try {
                     await Promise.all([
                       putInstitutionSettingApi('institution.name', instName.trim() || state.settings.institutionName),
@@ -7278,6 +8487,7 @@ export default function AdminDashboardPage() {
                       putInstitutionSettingApi('fees.revaluationFeePaise', Math.round((Number(revalFeeAmt) || 0) * 100)),
                       putInstitutionSettingApi('exams.revaluationWindowDays', Number(revalWindowDays) || 7),
                       putInstitutionSettingApi('exams.revaluationDiffThreshold', Number(revalDiffThreshold) || 5),
+                      putInstitutionSettingApi('exams.resultApprovalRequired', resultApprovalReq),
                       putInstitutionSettingApi('notifications.channels', channelCfg),
                       putInstitutionSettingApi('grading.gradeBands', gradeBands),
                     ]);
@@ -7285,6 +8495,8 @@ export default function AdminDashboardPage() {
                     setToast(`Global policy persisted to PostgreSQL (e.g. 3/4 rounds to ${computed}%, Exam fee ₹${Number(examFeeAmt) || 0}, revaluation fee ₹${Number(revalFeeAmt) || 0}, top band ${gradeBands[0]?.grade ?? '-'}).`);
                   } catch (err) {
                     setToast(err instanceof Error ? err.message : 'Failed to save settings.');
+                  } finally {
+                    setActionBusy(false);
                   }
                 }}
                 className="space-y-3 text-xs"
@@ -7390,6 +8602,14 @@ export default function AdminDashboardPage() {
                       <input type="number" min={1} value={revalDiffThreshold} onChange={(e) => setRevalDiffThreshold(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                     </div>
                   </div>
+                  <label className="flex items-center gap-2 pt-1 text-slate-700 font-medium">
+                    <input
+                      type="checkbox"
+                      checked={resultApprovalReq}
+                      onChange={(e) => setResultApprovalReq(e.target.checked)}
+                    />
+                    Require Principal / Admin Result Approval Before Publication
+                  </label>
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Notification Channels (§4/§8 - in-portal delivery)</label>
                     <div className="flex flex-wrap gap-3 pt-1">
@@ -7421,8 +8641,8 @@ export default function AdminDashboardPage() {
                   <input type="checkbox" checked={directCorr} onChange={(e) => setDirectCorr(e.target.checked)} />
                   Allow Faculty Direct Attendance Correction without Admin approval
                 </label>
-                <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
-                  Save Institution Settings
+                <button type="submit" disabled={actionBusy} className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
+                  {actionBusy ? 'Saving...' : 'Save Institution Settings'}
                 </button>
               </form>
             </Card>
@@ -7434,17 +8654,44 @@ export default function AdminDashboardPage() {
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
-                    onClick={() => {
-                      downloadCsv(
-                        'admin_audit_logs.csv',
-                        ['Timestamp', 'Actor', 'Module', 'Action', 'Details'],
-                        backendAuditLogs.map((a) => [String(a.timestamp).slice(0, 19), a.actorName, a.module, a.action, a.details]),
-                      );
-                      setToast('Audit logs CSV exported.');
+                    onClick={async () => {
+                      try {
+                        const fresh = await listAuditLogsApi({
+                          module: auditModuleFilter,
+                          search: auditSearch,
+                          from: auditFromDate,
+                          to: auditToDate,
+                          limit: 300,
+                        });
+                        setBackendAuditLogs(fresh);
+                        setToast(`Loaded ${fresh.length} filtered audit log entry(ies).`);
+                      } catch (err) {
+                        setToast(err instanceof Error ? err.message : 'Failed to query audit logs.');
+                      }
+                    }}
+                    className="rounded border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-[#0052CC] hover:bg-blue-100"
+                  >
+                    Query Server
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const qs = new URLSearchParams();
+                        if (auditModuleFilter !== 'ALL') qs.set('module', auditModuleFilter);
+                        if (auditSearch.trim()) qs.set('search', auditSearch.trim());
+                        if (auditFromDate) qs.set('from', auditFromDate);
+                        if (auditToDate) qs.set('to', auditToDate);
+                        qs.set('limit', '500');
+                        await downloadAdminReportCsvApi(`/admin/audit-logs?${qs.toString()}`, 'admin_audit_logs_filtered.csv');
+                        setToast('Filtered Audit Logs CSV exported.');
+                      } catch (err) {
+                        setToast(err instanceof Error ? err.message : 'Failed to export filtered audit logs.');
+                      }
                     }}
                     className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
                   >
-                    Export CSV
+                    Export Filtered CSV
                   </button>
                 </div>
               }
@@ -7456,17 +8703,25 @@ export default function AdminDashboardPage() {
                     <option key={m} value={m}>{m}</option>
                   ))}
                 </Select>
-                <input value={auditSearch} onChange={(e) => setAuditSearch(e.target.value)} placeholder="Filter action, actor, or details..." className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5" />
+                <input value={auditSearch} onChange={(e) => setAuditSearch(e.target.value)} placeholder="Filter action, actor, or details..." className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-1.5" />
+                <input type="date" aria-label="Audit from date" value={auditFromDate} onChange={(e) => setAuditFromDate(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-1.5" />
+                <input type="date" aria-label="Audit to date" value={auditToDate} onChange={(e) => setAuditToDate(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-1.5" />
               </div>
               <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 text-xs">
-                {backendAuditLogs
-                  .filter((a) => {
+                {(() => {
+                  const visibleLogs = backendAuditLogs.filter((a) => {
                     const q = auditSearch.trim().toLowerCase();
+                    const tsDay = String(a.timestamp).slice(0, 10);
                     const matchM = auditModuleFilter === 'ALL' || a.module === auditModuleFilter;
                     const matchQ = !q || a.action.toLowerCase().includes(q) || a.actorName.toLowerCase().includes(q) || a.details.toLowerCase().includes(q);
-                    return matchM && matchQ;
-                  })
-                  .map((a) => (
+                    const matchFrom = !auditFromDate || tsDay >= auditFromDate;
+                    const matchTo = !auditToDate || tsDay <= auditToDate;
+                    return matchM && matchQ && matchFrom && matchTo;
+                  });
+                  if (visibleLogs.length === 0) {
+                    return <EmptyState title="No matching audit entries" description="Adjust filters or click Query Server to search historical logs." />;
+                  }
+                  return visibleLogs.map((a) => (
                     <div key={a.id} className="py-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-semibold text-[#0061F2]">{a.action}</span>
@@ -7480,7 +8735,8 @@ export default function AdminDashboardPage() {
                       )}
                       <p className="text-[11px] text-slate-400">{a.actorName} ({a.module}){a.ipAddress ? ` - IP ${a.ipAddress}` : ''}</p>
                     </div>
-                  ))}
+                  ));
+                })()}
               </div>
             </Card>
           </div>
@@ -7569,14 +8825,42 @@ export default function AdminDashboardPage() {
                   <input type="email" value={editStuEmail} onChange={(e) => { setEditStuEmail(e.target.value); setEditStuError(null); }} placeholder="Institutional Email" className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
                   <input value={editStuMobile} onChange={(e) => { setEditStuMobile(e.target.value); setEditStuError(null); }} placeholder="Mobile" className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
                   <input value={editStuGuardian} onChange={(e) => { setEditStuGuardian(e.target.value); setEditStuError(null); }} placeholder="Guardian Name" className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
-                  <Select value={editStuBranchId} onChange={(e) => setEditStuBranchId(e.target.value)} className="rounded border border-slate-300 bg-white px-2.5 py-1.5">
+                  <Select
+                    value={editStuBranchId}
+                    onChange={(e) => {
+                      const nextBranchId = e.target.value;
+                      setEditStuBranchId(nextBranchId);
+                      const matched = state.batches.filter((bt) => bt.branchId === nextBranchId && bt.semesterId === editStuSemId);
+                      if (matched.length > 0 && !matched.some((b) => b.id === editStuBatchId)) {
+                        setEditStuBatchId(matched[0].id);
+                      }
+                    }}
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                  >
                     {state.branches.map((b) => <option key={b.id} value={b.id}>{b.code} - {b.name}</option>)}
                   </Select>
-                  <Select value={editStuSemId} onChange={(e) => setEditStuSemId(e.target.value)} className="rounded border border-slate-300 bg-white px-2.5 py-1.5">
+                  <Select
+                    value={editStuSemId}
+                    onChange={(e) => {
+                      const nextSemId = e.target.value;
+                      setEditStuSemId(nextSemId);
+                      const matched = state.batches.filter((bt) => bt.branchId === editStuBranchId && bt.semesterId === nextSemId);
+                      if (matched.length > 0 && !matched.some((b) => b.id === editStuBatchId)) {
+                        setEditStuBatchId(matched[0].id);
+                      }
+                    }}
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                  >
                     {state.semesters.map((sm) => <option key={sm.id} value={sm.id}>{sm.label}</option>)}
                   </Select>
                   <Select value={editStuBatchId} onChange={(e) => setEditStuBatchId(e.target.value)} className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5">
-                    {state.batches.map((bt) => <option key={bt.id} value={bt.id}>{bt.name}</option>)}
+                    {(() => {
+                      const matchedBatches = state.batches.filter(
+                        (bt) => (!editStuBranchId || bt.branchId === editStuBranchId) && (!editStuSemId || bt.semesterId === editStuSemId),
+                      );
+                      const list = matchedBatches.length > 0 ? matchedBatches : state.batches;
+                      return list.map((bt) => <option key={bt.id} value={bt.id}>{bt.name}</option>);
+                    })()}
                   </Select>
                   <button type="submit" disabled={stuModalSubmitting} className="rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
                     {stuModalSubmitting ? 'Saving...' : 'Save Modifications'}
@@ -7703,19 +8987,82 @@ export default function AdminDashboardPage() {
                   Close
                 </button>
                 {previewAdminCert.signedUrl && (
-                  <a
-                    href={previewAdminCert.signedUrl}
-                    target="_blank"
-                    rel="noreferrer"
+                  <button
+                    type="button"
+                    onClick={() => void openProtectedFile(previewAdminCert.signedUrl, previewAdminCert.fileName)}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
                   >
                     <Download className="h-3.5 w-3.5" /> Open Stored File
-                  </a>
+                  </button>
                 )}
               </div>
             </div>
           );
         })()}
+      </Modal>
+
+      {/* REVOKE CERTIFICATE CONFIRMATION MODAL */}
+      <Modal
+        open={!!revokeCertTarget}
+        onClose={() => {
+          if (!revokingCert) setRevokeCertTarget(null);
+        }}
+        title={revokeCertTarget ? `Revoke Certificate — ${revokeCertTarget.certificateNo}` : 'Revoke Certificate'}
+      >
+        {revokeCertTarget && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setRevokingCert(true);
+              try {
+                await revokeCertificateAdminApi(
+                  revokeCertTarget.id,
+                  revokeCertReason.trim() || 'Revoked by Administration',
+                );
+                await reloadAdminData();
+                setToast(`Certificate ${revokeCertTarget.certificateNo} revoked.`);
+                setRevokeCertTarget(null);
+                setRevokeCertReason('');
+              } catch (err) {
+                setToast(err instanceof Error ? err.message : 'Failed to revoke certificate.');
+              } finally {
+                setRevokingCert(false);
+              }
+            }}
+            className="space-y-4 text-xs"
+          >
+            <p className="text-slate-600">
+              Revoke <span className="font-semibold text-slate-900">{revokeCertTarget.title}</span> ({revokeCertTarget.certificateNo})? This notifies the student and marks the certificate as Revoked.
+            </p>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Revocation Reason *</label>
+              <input
+                value={revokeCertReason}
+                onChange={(e) => setRevokeCertReason(e.target.value)}
+                required
+                placeholder="e.g., Superseded by updated marks/details or clerical error"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={revokingCert}
+                onClick={() => setRevokeCertTarget(null)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={revokingCert}
+                className="rounded-lg bg-rose-600 px-4 py-1.5 font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
+              >
+                {revokingCert ? 'Revoking...' : 'Confirm Revoke'}
+              </button>
+            </div>
+          </form>
+        )}
       </Modal>
     </DashboardShell>
   );

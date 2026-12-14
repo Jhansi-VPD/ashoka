@@ -114,11 +114,52 @@ export class ReportsController {
 
   @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('supplementary')
-  supplementary() {
-    return this.prisma.examination.findMany({
+  async supplementary(@Query('format') format: string | undefined, @Res() res: Response) {
+    const data = await this.prisma.examination.findMany({
       where: { type: ExamType.SUPPLEMENTARY },
       include: { registrations: true },
     });
+    return this.sendFormat(
+      res,
+      format,
+      'supplementary-examinations.csv',
+      ['ExamCode', 'Name', 'AcademicYearId', 'StartDate', 'EndDate', 'Status', 'Registrations'],
+      data.map((e) => [e.examinationCode ?? e.id, e.name, e.academicYearId, e.examStart, e.examEnd, e.status, e.registrations.length]),
+      data,
+    );
+  }
+
+  @Roles(UserRole.SUPER_ADMIN, UserRole.FACULTY)
+  @Get('attendance')
+  async attendanceSessionsReport(@Query('format') format: string | undefined, @Res() res: Response) {
+    const sessions = await this.prisma.attendanceSession.findMany({
+      relationLoadStrategy: 'join',
+      include: {
+        subject: { select: { code: true, name: true } },
+        batch: { select: { name: true } },
+        faculty: { select: { name: true } },
+        records: { select: { status: true } },
+      },
+      orderBy: [{ date: 'desc' }],
+      take: 500,
+    });
+    return this.sendFormat(
+      res,
+      format,
+      'attendance-sessions.csv',
+      ['Date', 'Batch', 'Subject', 'Faculty', 'Periods', 'Status', 'TotalMarked', 'PresentCount'],
+      sessions.map((s) => [
+        s.date,
+        s.batch?.name ?? s.batchId,
+        s.subject?.code ?? s.subjectId,
+        s.faculty?.name ?? s.facultyId,
+        s.periodCount,
+        s.status,
+        s.records.length,
+        s.records.filter((r) => r.status === 'PRESENT' || r.status === 'LATE' || r.status === 'ON_DUTY').length,
+      ]),
+      sessions,
+    );
   }
 
   @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)

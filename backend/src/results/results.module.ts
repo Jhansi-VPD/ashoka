@@ -45,6 +45,10 @@ class AuthorizeFacultyExamDto {
   @IsOptional() @IsString() batchId?: string;
 }
 
+class SubmitFacultyMarksDto {
+  @IsString() subjectId!: string;
+}
+
 class FacultyExamMarkRowDto {
   @IsString() studentId!: string;
   @IsOptional() @IsNumber() @Min(0) marksObtained?: number;
@@ -486,20 +490,34 @@ export class ResultsController {
 
   @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/results/submit')
-  submitBatch(@Param('id') examId: string) {
-    return this.prisma.marksRecord.updateMany({
+  async submitBatch(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
+    const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
+    if (!exam) throw new NotFoundException('Examination not found');
+    const updated = await this.prisma.marksRecord.updateMany({
       where: {
         examId,
         status: { in: [MarksWorkflowStatus.DRAFT, MarksWorkflowStatus.SENT_BACK] },
       },
       data: { status: MarksWorkflowStatus.SUBMITTED },
     });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'SUBMIT_EXAM_RESULTS_BATCH',
+      module: 'Results',
+      entityId: examId,
+      details: `Submitted ${updated.count} marks record(s) for ${exam.name}`,
+    });
+    return updated;
   }
 
   @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/results/review')
-  reviewBatch(@Param('id') examId: string) {
-    return this.prisma.marksRecord.updateMany({
+  async reviewBatch(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
+    const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
+    if (!exam) throw new NotFoundException('Examination not found');
+    const updated = await this.prisma.marksRecord.updateMany({
       where: {
         examId,
         status: {
@@ -513,6 +531,16 @@ export class ResultsController {
       },
       data: { status: MarksWorkflowStatus.REVIEWED },
     });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'REVIEW_EXAM_RESULTS_BATCH',
+      module: 'Results',
+      entityId: examId,
+      details: `Marked ${updated.count} marks record(s) as REVIEWED for ${exam.name}`,
+    });
+    return updated;
   }
 
   /**
@@ -1681,9 +1709,10 @@ export class ResultsController {
   async submitFacultyExamMarks(
     @CurrentUser() user: AuthUser,
     @Param('id') examId: string,
-    @Body('subjectId') subjectId: string,
+    @Body() dto: SubmitFacultyMarksDto,
     @Req() req: Request
   ) {
+    const subjectId = dto.subjectId;
     if (!subjectId) throw new BadRequestException('subjectId is required');
     if (user.role === UserRole.FACULTY) {
       if (!user.facultyId) throw new NotFoundException('Faculty profile not linked');

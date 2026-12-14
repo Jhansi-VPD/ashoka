@@ -65,7 +65,7 @@ class PaymentWebhookDto {
 
 class AssignStudentFeeDto {
   @IsString() feeStructureId!: string;
-  @IsArray() studentIds!: string[];
+  @IsArray() @IsString({ each: true }) studentIds!: string[];
   @IsOptional() @IsString() dueDate?: string;
 }
 
@@ -184,6 +184,9 @@ export class FeesController {
   @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
   @Get('student-fees')
   listStudentFees(@Query('status') status?: FeeDueStatus) {
+    if (status !== undefined && !Object.values(FeeDueStatus).includes(status)) {
+      throw new BadRequestException(`Invalid fee status filter: ${status}`);
+    }
     return this.prisma.studentFeeRecord.findMany({
       where: { ...(status ? { status } : {}) },
       include: { student: { select: { rollNumber: true, name: true } } },

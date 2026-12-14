@@ -26,10 +26,10 @@ export function ExamAdminElectiveQueuePanel({ onToast }: { onToast: (msg: string
   const reload = useCallback(async () => {
     try {
       setRows(await listElectiveChangeQueueApi());
-    } catch {
-      // Backend optional in offline demo state
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to refresh elective change queue.');
     }
-  }, []);
+  }, [onToast]);
 
   useEffect(() => {
     let active = true;
@@ -37,11 +37,13 @@ export function ExamAdminElectiveQueuePanel({ onToast }: { onToast: (msg: string
       .then((res) => {
         if (active) setRows(res);
       })
-      .catch(() => undefined);
+      .catch((err) => {
+        if (active) onToast(err instanceof Error ? err.message : 'Unable to load elective change queue.');
+      });
     return () => {
       active = false;
     };
-  }, []);
+  }, [onToast]);
 
   const handleDecision = async (req: EnrichedElectiveChangeRequestApi, approve: boolean) => {
     setBusyId(req.id);
@@ -385,14 +387,62 @@ export function PassedOutArchiveSearchPanel({ onToast }: { onToast: (msg: string
           </TableWrap>
 
           {selectedArchive && (
-            <div className="rounded-xl border border-cyan-200 bg-cyan-50/50 p-3 text-xs space-y-1.5">
-              <p className="font-bold text-slate-900">
-                Archive Snapshot: {selectedArchive.rollNumber} — {selectedArchive.name}
-                {selectedArchive.archiveRecord?.graduatedAt ? ` (Graduated: ${selectedArchive.archiveRecord.graduatedAt})` : ''}
-              </p>
+            <div className="rounded-xl border border-cyan-200 bg-cyan-50/50 p-3 text-xs space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-bold text-slate-900">
+                  Archive Snapshot: {selectedArchive.rollNumber} — {selectedArchive.name}
+                  {selectedArchive.archiveRecord?.graduatedAt ? ` (Graduated: ${selectedArchive.archiveRecord.graduatedAt})` : ''}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSelectedArchive(null)}
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Close Snapshot
+                </button>
+              </div>
               <p className="text-slate-700">
                 Marks Memos: <strong>{selectedArchive.marksMemos.length}</strong> · Exam Attempts: <strong>{selectedArchive.examRegistrations.length}</strong> · Certificates: <strong>{selectedArchive.certificates.length}</strong>
               </p>
+              {selectedArchive.marksMemos.length > 0 && (
+                <div className="space-y-1">
+                  <p className="font-semibold text-slate-800">Marks Memos</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {selectedArchive.marksMemos.map((m, idx) => (
+                      <div key={String(m.id ?? idx)} className="rounded border border-cyan-200 bg-white px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2">
+                        <span className="font-medium text-slate-800">{m.memoNumber || m.exam?.name || `Memo #${idx + 1}`}</span>
+                        <span className="font-mono text-slate-600">{m.sgpa != null ? `SGPA ${m.sgpa}` : m.overallPass ? 'Pass' : 'Fail'}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {selectedArchive.examRegistrations.length > 0 && (
+                <div className="space-y-1">
+                  <p className="font-semibold text-slate-800">Examination Attempts</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {selectedArchive.examRegistrations.map((er, idx) => (
+                      <div key={String(er.id ?? idx)} className="rounded border border-cyan-200 bg-white px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2">
+                        <span className="font-mono text-slate-800">{String(er.applicationNo ?? `Attempt #${idx + 1}`)}</span>
+                        <Badge>{String(er.status ?? 'RECORDED')}</Badge>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {selectedArchive.certificates.length > 0 && (
+                <div className="space-y-1">
+                  <p className="font-semibold text-slate-800">Archived Certificates</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {selectedArchive.certificates.map((cert, idx) => (
+                      <div key={String(cert.id ?? idx)} className="rounded border border-cyan-200 bg-white px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2">
+                        <span className="font-medium text-slate-800">{String(cert.title ?? cert.certificateNo ?? `Certificate #${idx + 1}`)}</span>
+                        <span className="font-mono text-slate-500">{String(cert.certificateNo ?? '')}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -423,11 +473,13 @@ export function PendingPolicyConfigPanel({ onToast }: { onToast: (msg: string) =
           }
         }
       })
-      .catch(() => undefined);
+      .catch((err) => {
+        if (active) onToast(err instanceof Error ? err.message : 'Unable to load policy configuration.');
+      });
     return () => {
       active = false;
     };
-  }, []);
+  }, [onToast]);
 
   const savePolicy = async (key: string, val: string) => {
     try {

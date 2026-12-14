@@ -123,7 +123,13 @@ interface RevalRow {
   assignedFacultyId?: string | null;
 }
 
-export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void }) {
+export function ExamFacultyBridge({
+  onToast,
+  showVerificationQueue = true,
+}: {
+  onToast: (msg: string) => void;
+  showVerificationQueue?: boolean;
+}) {
   const { currentUser } = useCms();
   const [subTab, setSubTab] = useState<'evaluators' | 'invigilation' | 'queue' | 'revaluation'>('evaluators');
   const [loading, setLoading] = useState(true);
@@ -155,9 +161,16 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
   const [dutyShift, setDutyShift] = useState('Morning (09:30 - 12:30)');
   const [dutyRole, setDutyRole] = useState<'CHIEF_INVIGILATOR' | 'ROOM_INVIGILATOR'>('ROOM_INVIGILATOR');
 
+  const [authExamId, setAuthExamId] = useState('');
   const [authSubId, setAuthSubId] = useState('');
   const [authFacId, setAuthFacId] = useState('');
+  const [shiftOptions, setShiftOptions] = useState<string[]>([
+    'Morning (09:30 - 12:30)',
+    'Afternoon (14:00 - 17:00)',
+  ]);
   const [revalAssignFac, setRevalAssignFac] = useState<Record<string, string>>({});
+  const [revalAssignDeadline, setRevalAssignDeadline] = useState<Record<string, string>>({});
+  const [defaultRevalDeadline] = useState(() => new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10));
 
   // Script packet custody + batch reassignment
   const [packetBatchId, setPacketBatchId] = useState('');
@@ -168,6 +181,8 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
   const [flagReasons, setFlagReasons] = useState<Record<string, string>>({});
   const [reassignFacId, setReassignFacId] = useState('');
   const [reassignReason, setReassignReason] = useState('');
+  const [actionBusy, setActionBusy] = useState(false);
+  const [showAllLedgerMarks, setShowAllLedgerMarks] = useState(false);
 
   const emailHint = currentUser?.email;
 
@@ -175,7 +190,7 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
     setLoading(true);
     setError(null);
     try {
-      const [ex, sub, fac, rm, bt, dt, rq, rv] = await Promise.all([
+      const [ex, sub, fac, rm, bt, dt, rq, rv, shiftsRaw] = await Promise.all([
         apiRequest<BackendExam[]>('/examinations', { emailHint }),
         apiRequest<BackendSubject[]>('/subjects', { emailHint }),
         apiRequest<BackendFaculty[]>('/faculty', { emailHint }),
@@ -184,6 +199,10 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
         apiRequest<{ duties: DutyRow[]; swapRequests: SwapRow[] }>('/invigilation/duties', { emailHint }),
         apiRequest<ReviewQueueData>('/results/review-queue', { emailHint }),
         apiRequest<RevalRow[]>('/results/revaluation', { emailHint }),
+        apiRequest<Array<{ shiftCode: string; label: string; startTime: string; endTime: string; isActive?: boolean }>>('/examination-shifts', { emailHint }).catch((err) => {
+          onToast(err instanceof Error ? err.message : 'Unable to load examination shifts; using defaults.');
+          return [];
+        }),
       ]);
       setExams(ex);
       setSubjects(sub);
@@ -194,10 +213,18 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
       setSwaps(dt.swapRequests);
       setQueue(rq);
       setRevals(rv);
+      const activeShifts = shiftsRaw
+        .filter((s) => s.isActive !== false)
+        .map((s) => `${s.label} (${s.startTime} - ${s.endTime})`);
+      if (activeShifts.length > 0) {
+        setShiftOptions(activeShifts);
+        setDutyShift((p) => (activeShifts.includes(p) ? p : activeShifts[0]));
+      }
 
       if (ex[0]?.id) {
         setEvalExamId((p) => p || ex[0].id);
         setDutyExamId((p) => p || ex[0].id);
+        setAuthExamId((p) => p || ex[0].id);
       }
       if (sub[0]?.id) {
         setEvalSubId((p) => p || sub[0].id);
@@ -214,7 +241,7 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
     } finally {
       setLoading(false);
     }
-  }, [emailHint]);
+  }, [emailHint, onToast]);
 
   useEffect(() => {
     const id = window.setTimeout(() => {
@@ -225,6 +252,8 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
 
   const handleAssignEvaluator = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (actionBusy) return;
+    setActionBusy(true);
     try {
       await apiRequest('/evaluation/batches', {
         method: 'POST',
@@ -243,6 +272,8 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
       void loadAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Assignment failed');
+    } finally {
+      setActionBusy(false);
     }
   };
 
@@ -314,6 +345,8 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
 
   const handleAssignDuty = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (actionBusy) return;
+    setActionBusy(true);
     try {
       await apiRequest('/invigilation/duties', {
         method: 'POST',
@@ -331,10 +364,14 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
       void loadAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Duty assignment failed');
+    } finally {
+      setActionBusy(false);
     }
   };
 
   const handleReviewSwap = async (swapId: string, decision: 'APPROVED' | 'REJECTED') => {
+    if (actionBusy) return;
+    setActionBusy(true);
     try {
       await apiRequest(`/invigilation/swaps/${swapId}/review`, {
         method: 'POST',
@@ -345,14 +382,18 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
       void loadAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Swap review failed');
+    } finally {
+      setActionBusy(false);
     }
   };
 
   const handleAuthorizeFaculty = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!evalExamId) return;
+    const targetExamId = authExamId || evalExamId;
+    if (!targetExamId || actionBusy) return;
+    setActionBusy(true);
     try {
-      await apiRequest(`/examinations/${evalExamId}/faculty-authorizations`, {
+      await apiRequest(`/examinations/${targetExamId}/faculty-authorizations`, {
         method: 'POST',
         emailHint,
         body: JSON.stringify({ subjectId: authSubId, facultyId: authFacId }),
@@ -360,10 +401,14 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
       onToast('Faculty authorized for external exam marks entry.');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Authorization failed');
+    } finally {
+      setActionBusy(false);
     }
   };
 
   const handleReviewCorrection = async (id: string, decision: 'APPROVED' | 'REJECTED') => {
+    if (actionBusy) return;
+    setActionBusy(true);
     try {
       await apiRequest(`/marks/correction-requests/${id}/review`, {
         method: 'POST',
@@ -374,22 +419,28 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
       void loadAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Review failed');
+    } finally {
+      setActionBusy(false);
     }
   };
 
   const handleAssignRevaluation = async (id: string) => {
     const fid = revalAssignFac[id] || facultyList[0]?.id;
-    if (!fid) return;
+    if (!fid || actionBusy) return;
+    setActionBusy(true);
+    const deadline = revalAssignDeadline[id] || defaultRevalDeadline;
     try {
       await apiRequest(`/results/revaluation/${id}/assign`, {
         method: 'POST',
         emailHint,
-        body: JSON.stringify({ facultyId: fid, deadline: '2026-12-28' }),
+        body: JSON.stringify({ facultyId: fid, deadline }),
       });
       onToast('Revaluation request assigned to faculty.');
       void loadAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Revaluation assignment failed');
+    } finally {
+      setActionBusy(false);
     }
   };
 
@@ -459,8 +510,8 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
                 <input type="checkbox" checked={evalConflict} onChange={(e) => setEvalConflict(e.target.checked)} />
                 Flag same-department conflict block
               </label>
-              <button type="submit" className="w-full rounded-lg bg-[#14233C] px-4 py-2 font-semibold text-white hover:bg-[#0061F2]">
-                Assign Blinded Batch
+              <button type="submit" disabled={actionBusy} className="w-full rounded-lg bg-[#14233C] px-4 py-2 font-semibold text-white hover:bg-[#0061F2] disabled:opacity-50">
+                {actionBusy ? 'Assigning...' : 'Assign Blinded Batch'}
               </button>
             </form>
           </Card>
@@ -656,13 +707,14 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Shift</label>
                     <Select value={dutyShift} onChange={(e) => setDutyShift(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2">
-                      <option value="Morning (09:30 - 12:30)">Morning (09:30 - 12:30)</option>
-                      <option value="Afternoon (14:00 - 17:00)">Afternoon (14:00 - 17:00)</option>
+                      {shiftOptions.map((s) => (
+                        <option key={s} value={s}>{s}</option>
+                      ))}
                     </Select>
                   </div>
                 </div>
-                <button type="submit" className="w-full rounded-lg bg-[#14233C] px-4 py-2 font-semibold text-white hover:bg-[#0061F2]">
-                  Assign Duty
+                <button type="submit" disabled={actionBusy} className="w-full rounded-lg bg-[#14233C] px-4 py-2 font-semibold text-white hover:bg-[#0061F2] disabled:opacity-50">
+                  {actionBusy ? 'Assigning...' : 'Assign Duty'}
                 </button>
               </form>
             </Card>
@@ -684,8 +736,8 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
                         <Badge>{s.status}</Badge>
                         {s.status === 'PENDING' && (
                           <>
-                            <button type="button" onClick={() => void handleReviewSwap(s.id, 'APPROVED')} className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white">Approve</button>
-                            <button type="button" onClick={() => void handleReviewSwap(s.id, 'REJECTED')} className="rounded bg-rose-600 px-2.5 py-1 font-semibold text-white">Reject</button>
+                            <button type="button" disabled={actionBusy} onClick={() => void handleReviewSwap(s.id, 'APPROVED')} className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white disabled:opacity-50">Approve</button>
+                            <button type="button" disabled={actionBusy} onClick={() => void handleReviewSwap(s.id, 'REJECTED')} className="rounded bg-rose-600 px-2.5 py-1 font-semibold text-white disabled:opacity-50">Reject</button>
                           </>
                         )}
                       </div>
@@ -697,6 +749,9 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
           </div>
 
           <Card title={`All Invigilation Duties (${duties.length})`} topAccent="cyan">
+            {duties.length === 0 ? (
+              <EmptyState title="No invigilation duties assigned" description="Assign faculty invigilators to rooms and shifts above." />
+            ) : (
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -719,6 +774,7 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
                 ))}
               </tbody>
             </TableWrap>
+            )}
           </Card>
         </div>
       )}
@@ -726,7 +782,13 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
       {!loading && subTab === 'queue' && queue && (
         <div className="space-y-6">
           <Card title="Authorize Faculty for External Exam Marks Entry" topAccent="blue">
-            <form onSubmit={handleAuthorizeFaculty} className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs items-end">
+            <form onSubmit={handleAuthorizeFaculty} className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs items-end">
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Examination</label>
+                <Select value={authExamId} onChange={(e) => setAuthExamId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  {exams.map((ex) => <option key={ex.id} value={ex.id}>{ex.name}</option>)}
+                </Select>
+              </div>
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">Subject</label>
                 <Select value={authSubId} onChange={(e) => setAuthSubId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
@@ -739,8 +801,8 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
                   {facultyList.map((f) => <option key={f.id} value={f.id}>{f.name} ({f.facultyCode})</option>)}
                 </Select>
               </div>
-              <button type="submit" className="rounded-lg bg-[#14233C] px-4 py-2 font-semibold text-white hover:bg-[#0061F2]">
-                Grant Exam Session Access
+              <button type="submit" disabled={actionBusy} className="min-h-[40px] rounded-lg bg-[#14233C] px-4 py-2 font-semibold text-white hover:bg-[#0061F2] disabled:opacity-50">
+                {actionBusy ? 'Granting...' : 'Grant Exam Session Access'}
               </button>
             </form>
           </Card>
@@ -775,9 +837,26 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
             )}
           </Card>
 
-          <AdminResultVerification onToast={onToast} compact />
+          {showVerificationQueue && <AdminResultVerification onToast={onToast} compact />}
 
-          <Card title={`Faculty Marks Ledger (${queue.examMarks.length})`} topAccent="cyan">
+          <Card
+            title={`Faculty Marks Ledger (${queue.examMarks.length})`}
+            topAccent="cyan"
+            action={
+              queue.examMarks.length > 15 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllLedgerMarks((v) => !v)}
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  {showAllLedgerMarks ? 'Show Latest 15' : `Show All (${queue.examMarks.length})`}
+                </button>
+              )
+            }
+          >
+            {queue.examMarks.length === 0 ? (
+              <EmptyState title="No exam marks recorded" description="Faculty-submitted external exam marks appear here once entered." />
+            ) : (
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -788,7 +867,7 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {queue.examMarks.slice(0, 15).map((m) => (
+                {(showAllLedgerMarks ? queue.examMarks : queue.examMarks.slice(0, 15)).map((m) => (
                   <tr key={m.id}>
                     <td className="px-3 py-2">{m.student.rollNumber} — {m.student.name}</td>
                     <td className="px-3 py-2">{m.subject.code}</td>
@@ -798,6 +877,7 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
                 ))}
               </tbody>
             </TableWrap>
+            )}
           </Card>
         </div>
       )}
@@ -835,7 +915,7 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
                     </td>
                     <td className="px-4 py-2.5"><Badge>{r.status}</Badge></td>
                     <td className="px-4 py-2.5">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <Select
                           value={revalAssignFac[r.id] || r.assignedFacultyId || facultyList[0]?.id || ''}
                           onChange={(e) => setRevalAssignFac((p) => ({ ...p, [r.id]: e.target.value }))}
@@ -843,12 +923,20 @@ export function ExamFacultyBridge({ onToast }: { onToast: (msg: string) => void 
                         >
                           {facultyList.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
                         </Select>
+                        <input
+                          type="date"
+                          aria-label="Revaluation evaluation deadline"
+                          value={revalAssignDeadline[r.id] || defaultRevalDeadline}
+                          onChange={(e) => setRevalAssignDeadline((p) => ({ ...p, [r.id]: e.target.value }))}
+                          className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                        />
                         <button
                           type="button"
+                          disabled={actionBusy}
                           onClick={() => void handleAssignRevaluation(r.id)}
-                          className="inline-flex items-center gap-1 rounded bg-[#14233C] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0061F2]"
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded bg-[#14233C] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0061F2] disabled:opacity-50"
                         >
-                          <UserCheck className="h-3 w-3" /> Assign
+                          <UserCheck className="h-3 w-3" /> {actionBusy ? 'Assigning...' : 'Assign'}
                         </button>
                       </div>
                     </td>

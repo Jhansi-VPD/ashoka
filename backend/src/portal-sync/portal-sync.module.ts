@@ -20,7 +20,9 @@ import * as bcrypt from 'bcryptjs';
 import { IsInt, IsObject, IsOptional } from 'class-validator';
 import { createHash } from 'crypto';
 import { AuthUser, CurrentUser } from '../auth/decorators';
+import { invalidateJwtUserCache } from '../auth/jwt.strategy';
 import { encryptSensitive, maskAadhaar } from '../common/crypto.util';
+import { invalidateSharedCache } from '../common/ttl-cache';
 import { PrismaService } from '../prisma/prisma.service';
 
 class SyncPortalStateDto {
@@ -710,6 +712,7 @@ export class PortalSyncService {
                 ...(u.password ? { passwordHash: await bcrypt.hash(u.password, 10) } : {}),
               },
             });
+            invalidateJwtUserCache(existingUser.id);
           } else {
             const passwordHash = await bcrypt.hash(u.password || 'Ashoka@123', 10);
             const created = await this.prisma.user.create({
@@ -1041,6 +1044,9 @@ export class PortalSyncService {
       console.warn('Portal relational sync partial notice:', (err as Error).message);
     }
 
+    if (Object.keys(summary).length > 0) {
+      invalidateSharedCache();
+    }
     return summary;
   }
 }

@@ -254,6 +254,18 @@ export class AttendanceController {
     if (dto.correctionWindowHours !== undefined) {
       settingSyncs.push({ key: 'editWindowHours', value: dto.correctionWindowHours });
     }
+    if (dto.overallCalculationMethod !== undefined) {
+      settingSyncs.push({ key: 'attendance.overallCalculationMethod', value: dto.overallCalculationMethod });
+    }
+    if (dto.practicalCountingMode !== undefined) {
+      settingSyncs.push({ key: 'attendance.practicalCountingMode', value: dto.practicalCountingMode });
+    }
+    if (dto.autoLockEnabled !== undefined) {
+      settingSyncs.push({ key: 'attendance.autoLockEnabled', value: dto.autoLockEnabled });
+    }
+    if (dto.autoLockAfterHours !== undefined) {
+      settingSyncs.push({ key: 'attendance.autoLockAfterHours', value: dto.autoLockAfterHours });
+    }
     for (const s of settingSyncs) {
       await this.prisma.institutionSetting.upsert({
         where: { key: s.key },
@@ -632,24 +644,26 @@ export class AttendanceController {
     const cutoff = new Date(Date.now() - cfg.autoLockAfterHours * 3600 * 1000);
     const eligible = await this.prisma.attendanceSession.findMany({
       where: { status: SessionStatus.SUBMITTED, submittedAt: { lte: cutoff } },
+      select: { id: true, status: true },
     });
-    for (const s of eligible) {
+    if (eligible.length > 0) {
+      const now = new Date();
       await this.prisma.$transaction(async (tx) => {
-        await tx.attendanceSessionHistory.create({
-          data: {
+        await tx.attendanceSessionHistory.createMany({
+          data: eligible.map((s) => ({
             sessionId: s.id,
             oldStatus: s.status,
             newStatus: SessionStatus.LOCKED,
             action: 'AUTO_LOCK',
             reason: `Auto-locked after ${cfg.autoLockAfterHours}h deadline`,
             changedBy: user.name,
-          },
+          })),
         });
-        await tx.attendanceSession.update({
-          where: { id: s.id },
+        await tx.attendanceSession.updateMany({
+          where: { id: { in: eligible.map((s) => s.id) } },
           data: {
             status: SessionStatus.LOCKED,
-            lockedAt: new Date(),
+            lockedAt: now,
             lockedBy: user.name,
             lockReason: `Auto-locked after ${cfg.autoLockAfterHours}h deadline`,
           },
@@ -702,7 +716,12 @@ export class AttendanceController {
         ...(status ? { status } : {}),
       },
       relationLoadStrategy: 'join',
-      include: { subject: true, batch: true, records: { include: { student: { select: { id: true, rollNumber: true, name: true } } } } },
+      include: {
+        subject: true,
+        batch: true,
+        recordHistory: { select: { id: true } },
+        records: { include: { student: { select: { id: true, rollNumber: true, name: true } } } },
+      },
       orderBy: { date: 'desc' },
       take: 200,
     });
@@ -763,6 +782,8 @@ export class AttendanceController {
         },
         relationLoadStrategy: 'join',
         include: { batch: true, subjectEnrolments: { where: { active: true, ...(subjectId ? { subjectId } : {}) }, include: { subject: true } } },
+        orderBy: { rollNumber: 'asc' },
+        take: 2000,
       }),
       this.prisma.attendanceRecord.findMany({
         where: {
@@ -828,15 +849,21 @@ export class AttendanceController {
 
   @Roles(UserRole.SUPER_ADMIN)
   @Get('attendance/shortages')
-  async shortages() {
-    const all = await this.computeAttendanceSummaryRows();
+  async shortages(
+    @Query('batchId') batchId?: string,
+    @Query('subjectId') subjectId?: string
+  ) {
+    const all = await this.computeAttendanceSummaryRows(batchId, subjectId);
     return all.filter((r) => r.shortage);
   }
 
   @Roles(UserRole.SUPER_ADMIN)
   @Get('attendance/reports/shortages')
-  async reportShortages() {
-    return this.shortages();
+  async reportShortages(
+    @Query('batchId') batchId?: string,
+    @Query('subjectId') subjectId?: string
+  ) {
+    return this.shortages(batchId, subjectId);
   }
 
   @Roles(UserRole.SUPER_ADMIN)

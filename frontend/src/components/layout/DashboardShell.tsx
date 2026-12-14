@@ -200,18 +200,28 @@ export function DashboardShell({
     accounts: 'calendar',
   };
 
+  const mapBackendNotifType = (rawType?: string): NotificationItem['type'] => {
+    const up = (rawType ?? '').toUpperCase();
+    if (up === 'EXAM') return 'Exam';
+    if (up === 'FEE') return 'Fee';
+    if (up === 'ATTENDANCE') return 'Attendance';
+    if (up === 'DOCUMENT') return 'Document';
+    return 'General';
+  };
+
   const backendMapped: Array<NotificationItem & { targetCalendarId?: string | null }> = backendNotifs.map((b) => ({
     id: `be-${b.id}`,
     title: b.title,
     message: b.message,
-    type: 'Exam',
+    type: mapBackendNotifType(b.type),
     targetRoles: [role],
     targetCalendarId: b.targetCalendarId ?? undefined,
     createdBy: b.createdBy,
     createdAt: b.createdAt.slice(0, 16).replace('T', ' '),
     readBy: b.read ? [currentUser.id] : [],
   }));
-  const myNotifs = [...backendMapped, ...localNotifs];
+  // Admin notifications originate from PostgreSQL /notifications; avoid mixing legacy portal JSON blob items.
+  const myNotifs = role === 'admin' && apiToken ? backendMapped : [...backendMapped, ...localNotifs];
   const unreadCount = myNotifs.filter((n) => !(n.readBy ?? []).includes(currentUser.id)).length;
   const activeNav = navItems.find((i) => i.id === activeTab);
   const avatarSrc = getUserAvatarPath(currentUser, linkedStudent?.gender);
@@ -429,10 +439,17 @@ export function DashboardShell({
                             onClick={() => {
                               if (n.id.startsWith('be-')) {
                                 const rawId = n.id.slice(3);
+                                const wasRead = n.readBy?.includes(currentUser.id) ?? false;
                                 setBackendNotifs((prev) =>
                                   prev.map((x) => (x.id === rawId ? { ...x, read: true } : x)),
                                 );
-                                markBackendNotificationReadApi(rawId).catch(() => {});
+                                markBackendNotificationReadApi(rawId).catch(() => {
+                                  if (!wasRead) {
+                                    setBackendNotifs((prev) =>
+                                      prev.map((x) => (x.id === rawId ? { ...x, read: false } : x)),
+                                    );
+                                  }
+                                });
                               } else {
                                 markNotificationRead(n.id);
                               }

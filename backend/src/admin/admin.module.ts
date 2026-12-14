@@ -1,13 +1,15 @@
-import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Module, NotFoundException, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Module, NotFoundException, Param, Patch, Post, Put, Query, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { Prisma, UserRole } from '@prisma/client';
+import { Prisma, StudentStatus, UserRole } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { IsArray, IsBoolean, IsEmail, IsEnum, IsOptional, IsString, MinLength } from 'class-validator';
+import type { Response } from 'express';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { invalidateJwtUserCache } from '../auth/jwt.strategy';
 import { AuditService } from '../common/audit.module';
 import { getOrLoadSharedCache } from '../common/ttl-cache';
-import { DEFAULT_INITIAL_PASSWORD } from '../common/domain.util';
+import { DEFAULT_INITIAL_PASSWORD, toCsv } from '../common/domain.util';
+import { syncActiveExamEligibilityForScope } from '../examinations/eligibility-sync.util';
 import { provisionFacultyInTx } from '../faculty/faculty.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { registerStudentInTx } from '../students/students.module';
@@ -43,6 +45,10 @@ class UpdateUserDto {
   @IsOptional() @IsArray() @IsString({ each: true }) permissions?: string[];
 }
 
+class ResetUserPasswordDto {
+  @IsString() @MinLength(6) password!: string;
+}
+
 const ALLOWED_SETTING_KEYS = new Set<string>([
   'institution.name',
   'institutionName',
@@ -70,6 +76,7 @@ const ALLOWED_SETTING_KEYS = new Set<string>([
   'exams.revaluationDiffThreshold',
   'exams.hallTicketShortagePolicy',
   'exams.seatingAdjacencyMode',
+  'exams.resultApprovalRequired',
   'notifications.channels',
   'grading.gradeBands',
 ]);
@@ -86,8 +93,22 @@ export class AdminController {
   @Roles(UserRole.SUPER_ADMIN)
   @Get('dashboard')
   async dashboard() {
-    const [students, faculty, departments, subjects, pendingRequests, pendingCorrections, feeRows] = await Promise.all([
+    const [
+      students,
+      activeStudents,
+      passedOutStudents,
+      certificatesTotal,
+      faculty,
+      departments,
+      subjects,
+      pendingRequests,
+      pendingCorrections,
+      feeRows,
+    ] = await Promise.all([
       this.prisma.student.count(),
+      this.prisma.student.count({ where: { status: StudentStatus.ACTIVE } }),
+      this.prisma.student.count({ where: { status: StudentStatus.PASSED_OUT } }),
+      this.prisma.certificate.count(),
       this.prisma.faculty.count(),
       this.prisma.department.count(),
       this.prisma.subject.count(),
@@ -97,6 +118,9 @@ export class AdminController {
     ]);
     return {
       students,
+      activeStudents,
+      passedOutStudents,
+      certificatesTotal,
       faculty,
       departments,
       subjects,
@@ -291,6 +315,74 @@ export class AdminController {
   }
 
   @Roles(UserRole.SUPER_ADMIN)
+  @Post('users/:id/reset-password')
+  async resetUserPassword(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: ResetUserPasswordDto,
+  ) {
+    const existing = await this.prisma.user.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('User not found');
+    const passwordHash = await bcrypt.hash(dto.password.trim(), 10);
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id },
+        data: { passwordHash, mustResetPassword: true },
+      }),
+      this.prisma.refreshToken.updateMany({
+        where: { userId: id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      }),
+    ]);
+    invalidateJwtUserCache(id);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'ADMIN_RESET_USER_PASSWORD',
+      module: 'Admin',
+      entityId: id,
+      details: `Administrator reset password for ${existing.email} (${existing.role})`,
+    });
+    return { reset: true, email: existing.email };
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Delete('users/:id')
+  async deleteUser(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    if (id === user.id) {
+      throw new ForbiddenException('You cannot delete your own active administrator account.');
+    }
+    const existing = await this.prisma.user.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('User not found');
+    const [linkedStu, linkedFac] = await Promise.all([
+      this.prisma.student.count({ where: { userId: id } }),
+      this.prisma.faculty.count({ where: { userId: id } }),
+    ]);
+    if (linkedStu > 0 || linkedFac > 0) {
+      throw new ConflictException(
+        `Cannot delete user "${existing.email}" because a Student or Faculty profile is linked. Deactivate the account instead.`,
+      );
+    }
+    await this.prisma.$transaction([
+      this.prisma.refreshToken.deleteMany({ where: { userId: id } }),
+      this.prisma.notificationReadState.deleteMany({ where: { userId: id } }),
+      this.prisma.user.delete({ where: { id } }),
+    ]);
+    invalidateJwtUserCache(id);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'DELETE_USER',
+      module: 'Admin',
+      entityId: id,
+      details: `Deleted standalone user account ${existing.email} (${existing.role})`,
+    });
+    return { deleted: true };
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
   @Get('settings')
   getSettings() {
     return getOrLoadSharedCache('admin:settings', 180_000, () =>
@@ -362,6 +454,8 @@ export class AdminController {
       if (!Number.isFinite(n) || !Number.isInteger(n) || n < 0) {
         throw new BadRequestException('exams.maxSupplementaryAttempts must be a non-negative integer or null');
       }
+    } else if (key === 'exams.resultApprovalRequired' && typeof value !== 'boolean') {
+      throw new BadRequestException('exams.resultApprovalRequired must be a boolean');
     }
 
     const saved = await this.prisma.institutionSetting.upsert({
@@ -391,6 +485,9 @@ export class AdminController {
     }
     if (Object.keys(rulePatch).length > 0 && this.prisma.attendanceRule?.updateMany) {
       await this.prisma.attendanceRule.updateMany({ where: { isActive: true }, data: rulePatch });
+      if (rulePatch.minimumAttendancePercentage !== undefined || rulePatch.roundingMethod !== undefined) {
+        await syncActiveExamEligibilityForScope(this.prisma, {});
+      }
     }
     await this.audit.log({
       actorId: user.id,
@@ -406,13 +503,57 @@ export class AdminController {
 
   @Roles(UserRole.SUPER_ADMIN, UserRole.ACCOUNTS)
   @Get('audit-logs')
-  auditLogs(@CurrentUser() user: AuthUser, @Query('module') mod?: string) {
-    const scopedMod = user.role === UserRole.ACCOUNTS ? 'Accounts' : mod;
-    return this.prisma.auditLog.findMany({
-      where: { ...(scopedMod ? { module: scopedMod } : {}) },
+  async auditLogs(
+    @CurrentUser() user: AuthUser,
+    @Res() res: Response,
+    @Query('module') mod?: string,
+    @Query('search') search?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('limit') limit?: string,
+    @Query('format') format?: string,
+  ) {
+    const scopedMod = user.role === UserRole.ACCOUNTS ? 'Accounts' : mod && mod !== 'ALL' ? mod : undefined;
+    const take = Math.min(500, Math.max(1, Number(limit) || 150));
+    const q = search?.trim();
+    const fromDate = from ? new Date(`${from}T00:00:00.000Z`) : undefined;
+    const toDate = to ? new Date(`${to}T23:59:59.999Z`) : undefined;
+    const timestampFilter: Prisma.DateTimeFilter | undefined =
+      fromDate || toDate
+        ? {
+            ...(fromDate && !Number.isNaN(fromDate.getTime()) ? { gte: fromDate } : {}),
+            ...(toDate && !Number.isNaN(toDate.getTime()) ? { lte: toDate } : {}),
+          }
+        : undefined;
+    const rows = await this.prisma.auditLog.findMany({
+      where: {
+        ...(scopedMod ? { module: scopedMod } : {}),
+        ...(timestampFilter && Object.keys(timestampFilter).length > 0 ? { timestamp: timestampFilter } : {}),
+        ...(q
+          ? {
+              OR: [
+                { actorName: { contains: q, mode: 'insensitive' } },
+                { action: { contains: q, mode: 'insensitive' } },
+                { details: { contains: q, mode: 'insensitive' } },
+                { module: { contains: q, mode: 'insensitive' } },
+              ],
+            }
+          : {}),
+      },
       orderBy: { timestamp: 'desc' },
-      take: 100,
+      take,
     });
+    if (format === 'csv') {
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', 'attachment; filename="audit-logs.csv"');
+      return res.send(
+        toCsv(
+          ['Timestamp', 'Actor', 'Role', 'Module', 'Action', 'EntityId', 'Details'],
+          rows.map((l) => [l.timestamp.toISOString(), l.actorName, l.role ?? '', l.module, l.action, l.entityId ?? '', l.details]),
+        ),
+      );
+    }
+    return res.json(rows);
   }
 
   @Roles(UserRole.SUPER_ADMIN)

@@ -35,7 +35,7 @@ import {
   UserRole,
 } from '@prisma/client';
 import { randomBytes } from 'crypto';
-import { IsArray, IsBoolean, IsEnum, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 import type { Response } from 'express';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
@@ -61,6 +61,7 @@ import {
   getExamFeePaise,
   getGradeBands,
   getHallTicketShortagePolicy,
+  getInstitutionName,
   getMaxSupplementaryAttempts,
   getMinAttendancePct,
   getNotificationChannels,
@@ -139,7 +140,7 @@ class CreateRoomDto {
   @IsInt() @Min(1) capacity!: number;
   @IsOptional() @IsArray() unavailableSeats?: string[];
   @IsOptional() @IsBoolean() accessible?: boolean;
-  @IsOptional() @IsString() status?: string;
+  @IsOptional() @IsIn(['Available', 'Maintenance']) status?: string;
 }
 
 class UpdateRoomDto {
@@ -152,7 +153,7 @@ class UpdateRoomDto {
   @IsOptional() @IsInt() @Min(1) capacity?: number;
   @IsOptional() @IsArray() unavailableSeats?: string[];
   @IsOptional() @IsBoolean() accessible?: boolean;
-  @IsOptional() @IsString() status?: string;
+  @IsOptional() @IsIn(['Available', 'Maintenance']) status?: string;
 }
 
 class ShiftConfigDto {
@@ -164,6 +165,46 @@ class ShiftConfigDto {
   @IsString() reportingTime!: string;
   @IsOptional() @IsInt() durationMinutes?: number;
   @IsOptional() @IsBoolean() isActive?: boolean;
+}
+
+class UpdateShiftConfigDto {
+  @IsOptional() @IsString() academicYearId?: string;
+  @IsOptional() @IsString() shiftCode?: string;
+  @IsOptional() @IsString() label?: string;
+  @IsOptional() @IsString() startTime?: string;
+  @IsOptional() @IsString() endTime?: string;
+  @IsOptional() @IsString() reportingTime?: string;
+  @IsOptional() @IsInt() durationMinutes?: number;
+  @IsOptional() @IsBoolean() isActive?: boolean;
+}
+
+class UpdateExamStatusDto {
+  @IsEnum(ExamStatus) status!: ExamStatus;
+}
+
+class BulkGenerateSeatingDto {
+  @IsOptional() @IsString() policy?: string;
+  @IsOptional() @IsString() adjacencyMode?: string;
+  @IsOptional() @IsArray() @IsString({ each: true }) slotIds?: string[];
+}
+
+class BulkProcessResultsDto {
+  @IsOptional() @IsBoolean() preview?: boolean;
+  @IsOptional() @IsString() branchId?: string;
+  @IsOptional() @IsString() semesterId?: string;
+  @IsOptional() @IsString() batchId?: string;
+}
+
+class CreateExamCentreDto {
+  @IsString() code!: string;
+  @IsString() name!: string;
+  @IsString() address!: string;
+}
+
+class UpdateExamCentreDto {
+  @IsOptional() @IsString() code?: string;
+  @IsOptional() @IsString() name?: string;
+  @IsOptional() @IsString() address?: string;
 }
 
 class GenerateSeatingDto {
@@ -199,6 +240,7 @@ class GenerateHallTicketsDto {
   @IsOptional() @IsString() batchId?: string;
   @IsOptional() @IsString() studentId?: string;
   @IsOptional() @IsBoolean() registerIfMissing?: boolean;
+  @IsOptional() @IsBoolean() preview?: boolean;
 }
 
 class ExamDayAttendanceDto {
@@ -436,7 +478,7 @@ export class ExaminationsController {
       ...(search ? { name: { contains: search, mode: Prisma.QueryMode.insensitive } } : {}),
     };
     const pageNum = Math.max(1, Number(page) || 1);
-    const takeNum = Math.min(100, Math.max(1, Number(limit) || 20));
+    const takeNum = Math.min(500, Math.max(1, Number(limit) || 20));
     const skip = (pageNum - 1) * takeNum;
     return this.prisma.examination.findMany({
       where,
@@ -464,8 +506,8 @@ export class ExaminationsController {
 
   @Roles(UserRole.EXAMINATION)
   @Patch('examinations/:id')
-  updateStatus(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body('status') status: ExamStatus) {
-    return this.planning.updateExamination(user, id, { status });
+  updateStatus(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateExamStatusDto) {
+    return this.planning.updateExamination(user, id, { status: dto.status });
   }
 
   @Roles(UserRole.EXAMINATION)
@@ -1092,7 +1134,7 @@ export class ExaminationsController {
 
   @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Post('examination-shifts')
-  createShift(@Body() dto: ShiftConfigDto) {
+  async createShift(@Body() dto: ShiftConfigDto, @CurrentUser() user?: AuthUser) {
     const toMins = (t: string) => {
       const m = /^(\d{2}):(\d{2})$/.exec((t || '').trim());
       return m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
@@ -1106,7 +1148,7 @@ export class ExaminationsController {
     if (!Number.isFinite(rep) || rep > st) {
       throw new BadRequestException(`Reporting time (${dto.reportingTime}) must be at or before startTime (${dto.startTime})`);
     }
-    return this.prisma.examinationShiftConfiguration.create({
+    const created = await this.prisma.examinationShiftConfiguration.create({
       data: {
         academicYearId: dto.academicYearId ?? null,
         shiftCode: dto.shiftCode.trim(),
@@ -1118,12 +1160,50 @@ export class ExaminationsController {
         isActive: dto.isActive ?? true,
       },
     });
+    await this.audit.log({
+      actorId: user?.id,
+      actorName: user?.name ?? 'System',
+      role: user?.role ?? UserRole.SUPER_ADMIN,
+      action: 'CREATE_EXAM_SHIFT',
+      module: 'Examinations',
+      entityId: created.id,
+      details: `${created.shiftCode} (${created.startTime}-${created.endTime})`,
+    });
+    return created;
   }
 
   @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Patch('examination-shifts/:id')
-  updateShift(@Param('id') id: string, @Body() dto: Partial<ShiftConfigDto>) {
-    return this.prisma.examinationShiftConfiguration.update({ where: { id }, data: dto });
+  async updateShift(@Param('id') id: string, @Body() dto: UpdateShiftConfigDto, @CurrentUser() user?: AuthUser) {
+    const existing = await this.prisma.examinationShiftConfiguration.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Examination shift configuration not found');
+    const nextStart = (dto.startTime ?? existing.startTime).trim();
+    const nextEnd = (dto.endTime ?? existing.endTime).trim();
+    const nextRep = (dto.reportingTime ?? existing.reportingTime).trim();
+    const toMins = (t: string) => {
+      const m = /^(\d{2}):(\d{2})$/.exec(t);
+      return m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
+    };
+    const st = toMins(nextStart);
+    const en = toMins(nextEnd);
+    const rep = toMins(nextRep);
+    if (!Number.isFinite(st) || !Number.isFinite(en) || en <= st) {
+      throw new BadRequestException(`Shift endTime (${nextEnd}) must be after startTime (${nextStart})`);
+    }
+    if (!Number.isFinite(rep) || rep > st) {
+      throw new BadRequestException(`Reporting time (${nextRep}) must be at or before startTime (${nextStart})`);
+    }
+    const updated = await this.prisma.examinationShiftConfiguration.update({ where: { id }, data: dto });
+    await this.audit.log({
+      actorId: user?.id,
+      actorName: user?.name ?? 'System',
+      role: user?.role ?? UserRole.SUPER_ADMIN,
+      action: 'UPDATE_EXAM_SHIFT',
+      module: 'Examinations',
+      entityId: id,
+      details: `Updated shift ${updated.shiftCode} (${updated.startTime}-${updated.endTime})`,
+    });
+    return updated;
   }
 
   @Roles(UserRole.FACULTY, UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
@@ -1812,7 +1892,7 @@ export class ExaminationsController {
 
   @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/seating/bulk-generate')
-  async bulkGenerateSeating(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Body() dto: { policy?: string; adjacencyMode?: string; slotIds?: string[] }) {
+  async bulkGenerateSeating(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Body() dto: BulkGenerateSeatingDto) {
     if (!user.facultyId && user.role !== UserRole.EXAMINATION && user.role !== UserRole.SUPER_ADMIN) throw new ForbiddenException('Insufficient permissions');
 
     const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
@@ -2522,7 +2602,7 @@ export class ExaminationsController {
   async generateHallTickets(
     @CurrentUser() user: AuthUser,
     @Param('id') examId: string,
-    @Body() dto?: GenerateHallTicketsDto & { preview?: boolean }
+    @Body() dto?: GenerateHallTicketsDto
   ) {
     const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
     if (!exam) throw new NotFoundException('Examination not found');
@@ -2852,7 +2932,7 @@ export class ExaminationsController {
 
   @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/results/bulk-process')
-  async bulkProcessResults(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Body() dto?: { preview?: boolean } & { branchId?: string; semesterId?: string; batchId?: string }) {
+  async bulkProcessResults(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Body() dto?: BulkProcessResultsDto) {
     const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
     if (!exam) throw new NotFoundException('Examination not found');
 
@@ -3244,6 +3324,7 @@ export class ExaminationsController {
   async getExamSettings() {
     return getOrLoadSharedCache('exams:settings', 180_000, async () => {
     const [
+      institutionName,
       minAttendancePct,
       examFeePaise,
       condonationFeePaise,
@@ -3256,6 +3337,7 @@ export class ExaminationsController {
       notificationChannels,
       gradeBands,
     ] = await Promise.all([
+      getInstitutionName(this.prisma),
       getMinAttendancePct(this.prisma),
       getExamFeePaise(this.prisma),
       getCondonationFeePaise(this.prisma),
@@ -3269,7 +3351,7 @@ export class ExaminationsController {
       getGradeBands(this.prisma),
     ]);
     return {
-      institutionName: 'Ashoka Institute of Technology & Management',
+      institutionName,
       minAttendancePct,
       examFeePaise,
       condonationFeePaise,
@@ -3296,7 +3378,7 @@ export class ExaminationsController {
 
   @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Post('exam-centres')
-  async createExamCentre(@CurrentUser() user: AuthUser, @Body() body: { code?: string; name?: string; address?: string }) {
+  async createExamCentre(@CurrentUser() user: AuthUser, @Body() body: CreateExamCentreDto) {
     if (!body?.code?.trim() || !body?.name?.trim() || !body?.address?.trim()) {
       throw new BadRequestException('Exam centre code, name, and address are required');
     }
@@ -3332,7 +3414,7 @@ export class ExaminationsController {
   async updateExamCentre(
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
-    @Body() body: { code?: string; name?: string; address?: string }
+    @Body() body: UpdateExamCentreDto
   ) {
     const existing = await this.prisma.examCentre.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Exam centre not found.');

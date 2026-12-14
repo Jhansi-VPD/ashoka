@@ -192,12 +192,12 @@ class ReviseCalendarEventPatchDto {
 
 class ReviseCalendarDto {
   @IsString() reason!: string;
-  @IsOptional() @IsBooleanLikeString() keepPublished?: string;
-  @IsOptional() @IsArray() eventUpdates?: ReviseCalendarEventPatchDto[];
-}
-
-function IsBooleanLikeString() {
-  return IsOptional();
+  @IsOptional() keepPublished?: boolean | string;
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ReviseCalendarEventPatchDto)
+  eventUpdates?: ReviseCalendarEventPatchDto[];
 }
 
 function mapSlotEventType(slot: 'MID_1' | 'MID_2' | 'SEMESTER_EXAM'): AcademicCalendarEventType {
@@ -1398,7 +1398,7 @@ export class AcademicCalendarService {
     if (!dto.reason?.trim()) throw new BadRequestException('Revision reason is required');
 
     const affectedExamIds = new Set<string>();
-    const nextStatus = dto.keepPublished === 'false'
+    const nextStatus = dto.keepPublished === false || dto.keepPublished === 'false'
       ? AcademicCalendarStatus.REVISION_REQUIRED
       : AcademicCalendarStatus.PUBLISHED;
 

@@ -64,7 +64,13 @@ function statusTone(status: string): 'blue' | 'green' | 'amber' | 'red' | 'slate
   return 'slate';
 }
 
-export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string) => void }) {
+export function AdminCalendarOversightPanel({
+  onToast,
+  institutionName,
+}: {
+  onToast: (msg: string) => void;
+  institutionName?: string;
+}) {
   const { apiToken, focusedCalendarId, setFocusedCalendarId } = useCms();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const retriedFocusIdRef = useRef<string | null>(null);
@@ -72,6 +78,7 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
   const [calendars, setCalendars] = useState<AcademicCalendarApi[]>([]);
   const [oversightExams, setOversightExams] = useState<PlannedExaminationApi[]>([]);
   const [approvalQueue, setApprovalQueue] = useState<TimetableVersionApi[]>([]);
+  const [busyCalId, setBusyCalId] = useState<string | null>(null);
 
   const [selectedCalId, setSelectedCalId] = useState<string>('');
   const [subView, setSubView] = useState<'calendars' | 'approvals' | 'oversight'>('calendars');
@@ -203,6 +210,10 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
       onToast('Enter calendar name and academic year.');
       return;
     }
+    if (calStart && calEnd && calEnd < calStart) {
+      onToast('Calendar end date cannot be earlier than start date.');
+      return;
+    }
     try {
       const created = await createAcademicCalendarApi({
         name: calName.trim(),
@@ -227,6 +238,10 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
   const handleAddEvent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedCal || !evTitle.trim()) return;
+    if (evStart && evEnd && evEnd < evStart) {
+      onToast('Event end date cannot be earlier than start date.');
+      return;
+    }
     try {
       await addCalendarEventApi(selectedCal.id, {
         title: evTitle.trim(),
@@ -251,12 +266,22 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
   const handleSaveEditedEvent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingEvent) return;
+    if (!editingEvent.title.trim()) {
+      onToast('Event title is required.');
+      return;
+    }
+    if (editingEvent.startDate && editingEvent.endDate && editingEvent.endDate < editingEvent.startDate) {
+      onToast('Event end date cannot be earlier than start date.');
+      return;
+    }
     try {
       await updateCalendarEventApi(editingEvent.id, {
-        title: editingEvent.title,
+        title: editingEvent.title.trim(),
         eventType: editingEvent.eventType,
         startDate: editingEvent.startDate,
         endDate: editingEvent.endDate,
+        branchId: editingEvent.branchId ?? undefined,
+        semesterId: editingEvent.semesterId ?? undefined,
         description: editingEvent.description,
         instructions: editingEvent.instructions ?? '',
         revisionReason: evRevReason.trim() || undefined,
@@ -383,6 +408,14 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
         ))}
       </div>
 
+      {subView === 'calendars' && calMode === 'builder' && !refs && (
+        <Card title="Loading Calendar Builder..." topAccent="blue">
+          <div className="py-8 text-center text-xs text-slate-500">
+            Loading courses, branches, semesters, and holiday types from backend...
+          </div>
+        </Card>
+      )}
+
       {subView === 'calendars' && calMode === 'builder' && refs && (
         <AdminCalendarBuilderForm
           refs={refs}
@@ -411,6 +444,7 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
       {subView === 'calendars' && calMode === 'detail' && selectedCal && (
         <PublishedCalendarDetailView
           calendar={selectedCal}
+          institutionNameOverride={institutionName}
           onBack={() => setCalMode('list')}
         />
       )}
@@ -557,16 +591,18 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
                               >
                                 <Printer className="h-3 w-3" /> View &amp; Print
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setBuilderCal(cal);
-                                  setCalMode('builder');
-                                }}
-                                className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-                              >
-                                <Edit3 className="h-3 w-3" /> {cal.status === 'DRAFT' ? 'Open Draft Builder' : 'Edit Structured'}
-                              </button>
+                              {cal.status !== 'PUBLISHED' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setBuilderCal(cal);
+                                    setCalMode('builder');
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                >
+                                  <Edit3 className="h-3 w-3" /> {cal.status === 'DRAFT' ? 'Open Draft Builder' : 'Edit Structured'}
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => setEditingCal(cal)}
@@ -584,18 +620,22 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
                               {cal.status === 'DRAFT' && (
                                 <button
                                   type="button"
+                                  disabled={busyCalId === cal.id}
                                   onClick={async () => {
+                                    setBusyCalId(cal.id);
                                     try {
                                       await submitCalendarApi(cal.id);
                                       onToast(`Submitted "${cal.name}" for approval.`);
                                       await loadAll();
                                     } catch (err) {
                                       onToast((err as Error).message);
+                                    } finally {
+                                      setBusyCalId(null);
                                     }
                                   }}
-                                  className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                                  className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
                                 >
-                                  <Send className="h-3 w-3" /> Submit
+                                  <Send className="h-3 w-3" /> {busyCalId === cal.id ? 'Submitting...' : 'Submit'}
                                 </button>
                               )}
                               {(cal.status === 'DRAFT' || cal.status === 'PENDING_APPROVAL' || cal.status === 'REVISION_REQUIRED') && (
@@ -864,7 +904,14 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
-              {filteredOversightExams.map((ex) => {
+              {filteredOversightExams.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-3 py-6 text-center text-slate-500">
+                    No examinations match the selected search or status filter.
+                  </td>
+                </tr>
+              ) : (
+                filteredOversightExams.map((ex) => {
                 const activePub = ex.timetableVersions?.find((v) => v.status === 'PUBLISHED');
                 const latestVer = activePub ?? ex.timetableVersions?.[0];
                 return (
@@ -894,7 +941,7 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
                         <Badge tone="slate">NO TIMETABLE YET</Badge>
                       )}
                     </td>
-                    <td className="px-3 py-2.5 text-right">
+                <td className="px-3 py-2.5 text-right">
                       <button
                         type="button"
                         onClick={() => setPreviewExam(ex)}
@@ -905,7 +952,8 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
                     </td>
                   </tr>
                 );
-              })}
+              })
+              )}
             </tbody>
           </TableWrap>
         </Card>
@@ -917,6 +965,10 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
           <form
             onSubmit={async (e) => {
               e.preventDefault();
+              if (editingCal.startDate && editingCal.endDate && editingCal.endDate < editingCal.startDate) {
+                onToast('Calendar end date cannot be earlier than start date.');
+                return;
+              }
               try {
                 await updateAcademicCalendarApi(editingCal.id, {
                   name: editingCal.name,
@@ -960,12 +1012,47 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
       <Modal open={!!editingEvent} onClose={() => setEditingEvent(null)} title="Edit Calendar Event">
         {editingEvent && (
           <form onSubmit={handleSaveEditedEvent} className="space-y-3 text-xs">
-            <input value={editingEvent.title} onChange={(e) => setEditingEvent({ ...editingEvent, title: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <input type="date" value={editingEvent.startDate} onChange={(e) => setEditingEvent({ ...editingEvent, startDate: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2" />
-              <input type="date" value={editingEvent.endDate} onChange={(e) => setEditingEvent({ ...editingEvent, endDate: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2" />
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-slate-600 mb-1">Event Title</label>
+                <input required value={editingEvent.title} onChange={(e) => setEditingEvent({ ...editingEvent, title: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Event Category</label>
+                <Select
+                  value={editingEvent.eventType}
+                  onChange={(e) => setEditingEvent({ ...editingEvent, eventType: e.target.value as CalendarEventTypeApi })}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                >
+                  {EVENT_TYPE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </Select>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Semester Scope</label>
+                <Select
+                  value={editingEvent.semesterId ?? ''}
+                  onChange={(e) => setEditingEvent({ ...editingEvent, semesterId: e.target.value || undefined })}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                >
+                  <option value="">All Semesters</option>
+                  {(refs?.semesters ?? []).map((s) => (
+                    <option key={s.id} value={s.id}>{s.label}</option>
+                  ))}
+                </Select>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Start Date</label>
+                <input type="date" value={editingEvent.startDate} onChange={(e) => setEditingEvent({ ...editingEvent, startDate: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">End Date</label>
+                <input type="date" value={editingEvent.endDate} onChange={(e) => setEditingEvent({ ...editingEvent, endDate: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+              </div>
             </div>
-            <textarea rows={2} value={editingEvent.description} onChange={(e) => setEditingEvent({ ...editingEvent, description: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <textarea rows={2} value={editingEvent.description} onChange={(e) => setEditingEvent({ ...editingEvent, description: e.target.value })} placeholder="Event description..." className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <input value={editingEvent.instructions ?? ''} onChange={(e) => setEditingEvent({ ...editingEvent, instructions: e.target.value })} placeholder="Instructions (optional)" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
             <input value={evRevReason} onChange={(e) => setEvRevReason(e.target.value)} placeholder="Revision note (shown on linked exams if dates change)" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
             <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">Save Event</button>
           </form>
@@ -991,8 +1078,12 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
               <button
                 type="button"
                 onClick={async () => {
+                  if (!reviseReason.trim()) {
+                    onToast('Please enter a mandatory reason before recording revision.');
+                    return;
+                  }
                   try {
-                    const res = await reviseCalendarApi(reviseModalCal.id, { reason: reviseReason, keepPublished: 'true' });
+                    const res = await reviseCalendarApi(reviseModalCal.id, { reason: reviseReason.trim(), keepPublished: 'true' });
                     setReviseModalCal(null);
                     onToast(`Calendar revised (flagged ${res.flaggedExaminationIds.length} linked examination(s)).`);
                     await loadAll();
@@ -1007,8 +1098,12 @@ export function AdminCalendarOversightPanel({ onToast }: { onToast: (msg: string
               <button
                 type="button"
                 onClick={async () => {
+                  if (!reviseReason.trim()) {
+                    onToast('Please enter a mandatory reason before unpublishing.');
+                    return;
+                  }
                   try {
-                    await reviseCalendarApi(reviseModalCal.id, { reason: reviseReason, keepPublished: 'false' });
+                    await reviseCalendarApi(reviseModalCal.id, { reason: reviseReason.trim(), keepPublished: 'false' });
                     setReviseModalCal(null);
                     onToast('Calendar moved to REVISION_REQUIRED & unpublished from new planning.');
                     await loadAll();

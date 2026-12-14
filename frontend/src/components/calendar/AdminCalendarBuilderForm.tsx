@@ -1151,10 +1151,18 @@ export function AdminCalendarBuilderForm({
           </p>
         ) : (
           <div className="space-y-3 text-xs">
-            {examWindows.map((w, idx) => (
+            {examWindows.map((w, idx) => {
+              const badWinOrder = Boolean(w.startDate && w.endDate && w.endDate < w.startDate);
+              const outOfWinRange = Boolean(
+                (w.startDate && startDate && w.startDate < startDate) ||
+                  (w.endDate && endDate && w.endDate > endDate),
+              );
+              return (
               <div
                 key={w.id ?? `win-${idx}`}
-                className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 rounded-lg border border-slate-200 bg-slate-50/60 p-3 items-start"
+                className={`grid grid-cols-1 sm:grid-cols-12 gap-2.5 rounded-lg border p-3 items-start ${
+                  badWinOrder || outOfWinRange ? 'border-rose-300 bg-rose-50/40' : 'border-slate-200 bg-slate-50/60'
+                }`}
               >
                 <div className="sm:col-span-3">
                   <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">Window Name</label>
@@ -1288,8 +1296,16 @@ export function AdminCalendarBuilderForm({
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
+                {(badWinOrder || outOfWinRange) && (
+                  <p className="sm:col-span-12 text-[11px] font-medium text-rose-600">
+                    {badWinOrder
+                      ? 'Window end date cannot be earlier than start date.'
+                      : `Window dates must fall within Academic Year (${startDate} to ${endDate}).`}
+                  </p>
+                )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </Card>

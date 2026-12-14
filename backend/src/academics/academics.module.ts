@@ -16,6 +16,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { StudentStatus, UserRole } from '@prisma/client';
 import { IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
+import { invalidateJwtUserCache } from '../auth/jwt.strategy';
 import { AuditService } from '../common/audit.module';
 import { getOrLoadSharedCache, invalidateSharedCache } from '../common/ttl-cache';
 import {
@@ -86,10 +87,14 @@ class UpdateSemesterDto {
 
 class CreateBatchDto {
   @IsOptional() @IsString() name?: string;
-  @IsOptional() @IsArray() names?: string[];
+  @IsOptional() @IsArray() @IsString({ each: true }) names?: string[];
   @IsString() branchId!: string;
   @IsString() semesterId!: string;
   @IsString() academicYearId!: string;
+}
+
+class AddRegulationDto {
+  @IsString() code!: string;
 }
 
 class UpdateBatchDto {
@@ -205,7 +210,7 @@ export class AcademicsController {
     const nextStatus = dto.status ?? (existing.status as 'Active' | 'Inactive');
     if (nextStatus === 'Inactive' && existing.status !== 'Inactive') {
       const [activeFaculty, activeStudents] = await Promise.all([
-        this.prisma.faculty.count({ where: { departmentId: id, status: 'ACTIVE' } }),
+        this.prisma.faculty.count({ where: { departmentId: id, status: 'Active' } }),
         this.prisma.student.count({ where: { departmentId: id, status: StudentStatus.ACTIVE } }),
       ]);
       if (activeFaculty > 0 || activeStudents > 0) {
@@ -216,6 +221,7 @@ export class AcademicsController {
     }
 
     let hodDetail = '';
+    let newHodUserId: string | null = null;
     if (dto.hodFacultyId !== undefined) {
       const targetHodId = dto.hodFacultyId?.trim() || null;
       if (targetHodId) {
@@ -224,14 +230,23 @@ export class AcademicsController {
         if (fac.departmentId !== id) {
           throw new BadRequestException(`${fac.name} does not belong to department ${check.normalizedCode}.`);
         }
-        if (fac.status !== 'ACTIVE') {
+        if (fac.status !== 'Active') {
           throw new ConflictException(`Cannot assign inactive faculty member ${fac.name} as HOD.`);
         }
+        newHodUserId = fac.userId;
         hodDetail = ` · HOD: ${fac.name}`;
       } else {
         hodDetail = ' · HOD unassigned';
       }
     }
+
+    const prevHodUsers =
+      dto.hodFacultyId !== undefined
+        ? await this.prisma.faculty.findMany({
+            where: { departmentId: id, isDepartmentHead: true },
+            select: { userId: true },
+          })
+        : [];
 
     const updated = await this.prisma.$transaction(async (tx) => {
       if (dto.hodFacultyId !== undefined) {
@@ -257,6 +272,13 @@ export class AcademicsController {
       });
     });
 
+    for (const h of prevHodUsers) {
+      if (h.userId) invalidateJwtUserCache(h.userId);
+    }
+    if (newHodUserId) {
+      invalidateJwtUserCache(newHodUserId);
+    }
+
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
@@ -269,6 +291,39 @@ export class AcademicsController {
       details: `Updated department ${updated.code} — ${updated.name}${hodDetail}`,
     });
     return updated;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Delete('departments/:id')
+  async deleteDepartment(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const existing = await this.prisma.department.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Department not found.');
+    const [courses, branches, subjects, faculty, students] = await Promise.all([
+      this.prisma.course.count({ where: { departmentId: id } }),
+      this.prisma.branch.count({ where: { departmentId: id } }),
+      this.prisma.subject.count({ where: { branch: { departmentId: id } } }),
+      this.prisma.faculty.count({ where: { departmentId: id } }),
+      this.prisma.student.count({ where: { departmentId: id } }),
+    ]);
+    const blocked = findBlockingLinksMessage('Department', `${existing.code} — ${existing.name}`, [
+      ['course(s)', courses],
+      ['branch(es)', branches],
+      ['subject(s)', subjects],
+      ['faculty member(s)', faculty],
+      ['student(s)', students],
+    ]);
+    if (blocked) throw new ConflictException(blocked);
+    await this.prisma.department.delete({ where: { id } });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'DELETE_DEPARTMENT',
+      module: 'Academics',
+      entityId: id,
+      details: `Deleted unused department ${existing.code} — ${existing.name}`,
+    });
+    return { deleted: true, id };
   }
 
   @Get('academic-years')
@@ -352,6 +407,41 @@ export class AcademicsController {
       details: `${updated.label}${updated.isCurrent ? ' (Set Current)' : ''}`,
     });
     return updated;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Delete('academic-years/:id')
+  async deleteYear(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const existing = await this.prisma.academicYear.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Academic year not found.');
+    const [batches, students, rollConfigs, structures, calendars, exams] = await Promise.all([
+      this.prisma.batch.count({ where: { academicYearId: id } }),
+      this.prisma.student.count({ where: { academicYearId: id } }),
+      this.prisma.rollNumberConfig.count({ where: { academicYearId: id } }),
+      this.prisma.curriculumStructure.count({ where: { academicYearId: id } }),
+      this.prisma.academicCalendar.count({ where: { academicYearId: id } }),
+      this.prisma.examination.count({ where: { academicYearId: id } }),
+    ]);
+    const blocked = findBlockingLinksMessage('Academic Year', existing.label, [
+      ['batch(es)', batches],
+      ['student(s)', students],
+      ['roll config(s)', rollConfigs],
+      ['curriculum structure(s)', structures],
+      ['academic calendar(s)', calendars],
+      ['examination(s)', exams],
+    ]);
+    if (blocked) throw new ConflictException(blocked);
+    await this.prisma.academicYear.delete({ where: { id } });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'DELETE_ACADEMIC_YEAR',
+      module: 'Academics',
+      entityId: id,
+      details: `Deleted unused academic year ${existing.label}`,
+    });
+    return { deleted: true, id };
   }
 
   /** Verifies department exists and is Active before linking Courses or Branches. */
@@ -1243,8 +1333,8 @@ export class AcademicsController {
 
   @Roles(UserRole.SUPER_ADMIN)
   @Post('regulations')
-  async addRegulation(@CurrentUser() user: AuthUser, @Body('code') rawCode: string) {
-    const code = String(rawCode || '').trim().toUpperCase();
+  async addRegulation(@CurrentUser() user: AuthUser, @Body() dto: AddRegulationDto) {
+    const code = String(dto.code || '').trim().toUpperCase();
     if (!code) {
       throw new BadRequestException('Regulation code is required');
     }
