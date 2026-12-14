@@ -392,10 +392,10 @@ export default function AccountsDashboardPage() {
       {tab === 'overview' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard tag="Assigned Fees" label="Total Assigned Dues" value={formatPaiseInr(totalAssignedPaise)} subtext={`${studentFees.length} student fee record(s)`} progress={100} icon={<FileCheck2 className="h-5 w-5" />} accent="blue" onClick={() => setTab('studentfees')} />
-            <StatCard tag="Verified Collection" label="Total Collected" value={formatPaiseInr(totalCollectedPaise)} subtext={`${receipts.length} official receipt(s)`} progress={totalAssignedPaise > 0 ? Math.round((totalCollectedPaise / totalAssignedPaise) * 100) : 0} icon={<CheckCircle2 className="h-5 w-5" />} accent="green" onClick={() => setTab('receipts')} />
-            <StatCard tag="Outstanding" label="Pending Student Dues" value={formatPaiseInr(totalOutstandingPaise)} subtext={`${studentFees.filter((f) => f.status !== 'PAID').length} unpaid record(s)`} progress={totalAssignedPaise > 0 ? Math.round((totalOutstandingPaise / totalAssignedPaise) * 100) : 0} icon={<CreditCard className="h-5 w-5" />} accent="amber" onClick={() => setTab('collection')} />
-            <StatCard tag="Reconciliation" label="Gateway Exceptions" value={reconRequiredList.length} subtext="Pending or mismatched events" progress={transactions.length > 0 ? Math.round(((transactions.length - reconRequiredList.length) / transactions.length) * 100) : 100} icon={<GitCompare className="h-5 w-5" />} accent={reconRequiredList.length > 0 ? 'coral' : 'cyan'} onClick={() => setTab('reconciliation')} />
+            <StatCard tag="Assigned Fees" label="Total Assigned Dues" value={formatPaiseInr(totalAssignedPaise)} subtext={`${studentFees.length} student fee record(s)`} progress={100} icon={<FileCheck2 className="h-5 w-5" />} loading={loading} accent="blue" onClick={() => setTab('studentfees')} />
+            <StatCard tag="Verified Collection" label="Total Collected" value={formatPaiseInr(totalCollectedPaise)} subtext={`${receipts.length} official receipt(s)`} progress={totalAssignedPaise > 0 ? Math.round((totalCollectedPaise / totalAssignedPaise) * 100) : 0} icon={<CheckCircle2 className="h-5 w-5" />} loading={loading} accent="green" onClick={() => setTab('receipts')} />
+            <StatCard tag="Outstanding" label="Pending Student Dues" value={formatPaiseInr(totalOutstandingPaise)} subtext={`${studentFees.filter((f) => f.status !== 'PAID').length} unpaid record(s)`} progress={totalAssignedPaise > 0 ? Math.round((totalOutstandingPaise / totalAssignedPaise) * 100) : 0} icon={<CreditCard className="h-5 w-5" />} loading={loading} accent="amber" onClick={() => setTab('collection')} />
+            <StatCard tag="Reconciliation" label="Gateway Exceptions" value={reconRequiredList.length} subtext="Pending or mismatched events" progress={transactions.length > 0 ? Math.round(((transactions.length - reconRequiredList.length) / transactions.length) * 100) : 100} icon={<GitCompare className="h-5 w-5" />} loading={loading} accent={reconRequiredList.length > 0 ? 'coral' : 'cyan'} onClick={() => setTab('reconciliation')} />
           </div>
 
           <WelcomeBanner
@@ -838,9 +838,9 @@ export default function AccountsDashboardPage() {
             }
           />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <StatCard tag="Collection" label="Collection Rate" value={`${totalAssignedPaise > 0 ? Math.round((totalCollectedPaise / totalAssignedPaise) * 100) : 0}%`} progress={totalAssignedPaise > 0 ? Math.round((totalCollectedPaise / totalAssignedPaise) * 100) : 0} icon={<BarChart3 className="h-5 w-5" />} accent="green" />
-            <StatCard tag="Verified" label="Successful / Reconciled Tx" value={transactions.filter((t) => t.status === 'SUCCESSFUL' || t.status === 'RECONCILED').length} icon={<CheckCircle2 className="h-5 w-5" />} accent="blue" />
-            <StatCard tag="Exceptions" label="Pending / Failed Tx" value={transactions.filter((t) => t.status === 'PENDING' || t.status === 'FAILED' || t.status === 'RECONCILIATION_REQUIRED').length} icon={<ShieldAlert className="h-5 w-5" />} accent="coral" />
+            <StatCard loading={loading} tag="Collection" label="Collection Rate" value={`${totalAssignedPaise > 0 ? Math.round((totalCollectedPaise / totalAssignedPaise) * 100) : 0}%`} progress={totalAssignedPaise > 0 ? Math.round((totalCollectedPaise / totalAssignedPaise) * 100) : 0} icon={<BarChart3 className="h-5 w-5" />} accent="green" />
+            <StatCard loading={loading} tag="Verified" label="Successful / Reconciled Tx" value={transactions.filter((t) => t.status === 'SUCCESSFUL' || t.status === 'RECONCILED').length} icon={<CheckCircle2 className="h-5 w-5" />} accent="blue" />
+            <StatCard loading={loading} tag="Exceptions" label="Pending / Failed Tx" value={transactions.filter((t) => t.status === 'PENDING' || t.status === 'FAILED' || t.status === 'RECONCILIATION_REQUIRED').length} icon={<ShieldAlert className="h-5 w-5" />} accent="coral" />
           </div>
         </div>
       )}

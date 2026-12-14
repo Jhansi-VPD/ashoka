@@ -617,9 +617,11 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       setStoredSession(authRes.accessToken, authRes.user);
       setApiToken(authRes.accessToken);
       setBackendUser(authRes.user);
-      const hydratedBackendState =
-        (await hydrateFromBackend(authRes.accessToken, role === 'admin', latestStateRef.current)) ??
-        latestStateRef.current;
+      // Do not block login on the full data load. The dashboard page loads its own
+      // data after navigation, so login can finish as soon as auth succeeds.
+      // Still start the load in the background so cached state stays fresh.
+      void hydrateFromBackend(authRes.accessToken, role === 'admin', latestStateRef.current);
+      const hydratedBackendState = latestStateRef.current;
       const linkedStu =
         role === 'student'
           ? hydratedBackendState.students.find((s) => s.institutionalEmail.toLowerCase() === cleanEmail) ??

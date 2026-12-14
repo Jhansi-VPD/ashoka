@@ -410,6 +410,16 @@ const LIFECYCLE_STEPS: ExamStatus[] = [
   'Results Published',
 ];
 
+// Open the exam that carries real work (registration, timetable, seats), not a draft.
+const pickPortalExamId = (
+  exams: Array<{ id: string; status?: string }>,
+  keepId?: string,
+): string => {
+  if (keepId && exams.some((e) => e.id === keepId)) return keepId;
+  const usable = exams.find((e) => e.status && e.status !== 'DRAFT');
+  return usable?.id ?? exams[0]?.id ?? '';
+};
+
 export default function ExaminationDashboardPage() {
   const { currentUser, hydrated } = useCms();
   const router = useRouter();
@@ -726,9 +736,7 @@ export default function ExaminationDashboardPage() {
         const revalsRaw = revalsRes.status === 'fulfilled' ? revalsRes.value : [];
         const notifsRaw = notifsRes.status === 'fulfilled' ? notifsRes.value : [];
 
-        const activeId =
-          overrideExamId ||
-          (examsRaw.some((e) => e.id === selectedExamId) ? selectedExamId : examsRaw[0]?.id ?? '');
+        const activeId = overrideExamId || pickPortalExamId(examsRaw, selectedExamId);
 
         if (activeId && activeId !== selectedExamId) {
           setSelectedExamId(activeId);
@@ -944,9 +952,7 @@ export default function ExaminationDashboardPage() {
         const notifsRaw = notifsRes.status === 'fulfilled' ? notifsRes.value : [];
         const suppRaw = suppRes.status === 'fulfilled' ? suppRes.value : [];
 
-        const activeId =
-          overrideExamId ||
-          (examsRaw.some((e) => e.id === selectedExamId) ? selectedExamId : examsRaw[0]?.id ?? '');
+        const activeId = overrideExamId || pickPortalExamId(examsRaw, selectedExamId);
 
         if (activeId && activeId !== selectedExamId) {
           setSelectedExamId(activeId);
@@ -1924,6 +1930,7 @@ export default function ExaminationDashboardPage() {
             <StatCard
               tag="Registrations"
               label="Total Applications"
+              loading={!examPortalLoaded}
               value={examRegs.length}
               subtext={`${examRegs.filter((r) => r.feePaid).length} fee verified`}
               progress={
@@ -1938,6 +1945,7 @@ export default function ExaminationDashboardPage() {
             <StatCard
               tag="Eligibility"
               label="Eligible Subject Records"
+              loading={!examPortalLoaded}
               value={examElig.filter((e) => isEligibilityPassingStatus(e.status)).length}
               subtext={`${blockedEligCount} blocked (att / fee)`}
               progress={
@@ -1952,6 +1960,7 @@ export default function ExaminationDashboardPage() {
             <StatCard
               tag="Hall Tickets"
               label="Generated Tickets"
+              loading={!examPortalLoaded}
               value={examTickets.length}
               subtext={`${examTickets.filter((t) => t.status === 'Published').length} published`}
               progress={
@@ -1964,6 +1973,7 @@ export default function ExaminationDashboardPage() {
             <StatCard
               tag="Results"
               label="Marks Records"
+              loading={!examPortalLoaded}
               value={examMarks.length}
               subtext={
                 exam
@@ -2358,9 +2368,9 @@ export default function ExaminationDashboardPage() {
       {/* REGISTRATIONS */}
       <KeepAliveTab active={tab === 'registrations'}>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <StatCard tag="Total" label="Applications Submitted" value={examRegs.length} accent="blue" icon={<ClipboardList className="h-5 w-5" />} />
-          <StatCard tag="Confirmed" label="Fee Verified" value={examRegs.filter((r) => r.feePaid).length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
-          <StatCard tag="Pending" label="Awaiting Fee Payment" value={examRegs.filter((r) => !r.feePaid).length} accent="amber" icon={<Users className="h-5 w-5" />} />
+          <StatCard loading={!examPortalLoaded} tag="Total" label="Applications Submitted" value={examRegs.length} accent="blue" icon={<ClipboardList className="h-5 w-5" />} />
+          <StatCard loading={!examPortalLoaded} tag="Confirmed" label="Fee Verified" value={examRegs.filter((r) => r.feePaid).length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
+          <StatCard loading={!examPortalLoaded} tag="Pending" label="Awaiting Fee Payment" value={examRegs.filter((r) => !r.feePaid).length} accent="amber" icon={<Users className="h-5 w-5" />} />
         </div>
         <SectionHeader title="Examination Registrations" description="Tracks student registrations and verified fee status from Accounts." />
         <ControllerStagesPanel examId={exam?.id} stage="registrations" onToast={setToast} onUpdated={() => loadExamPortalData()} />
@@ -2411,9 +2421,9 @@ export default function ExaminationDashboardPage() {
           ) : (
             <>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <StatCard tag="Evaluated" label="Total Subject Records" value={examElig.length} accent="blue" icon={<ShieldCheck className="h-5 w-5" />} />
-                <StatCard tag="Cleared" label="Eligible / Override" value={examElig.filter((e) => isEligibilityPassingStatus(e.status)).length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
-                <StatCard tag="Flagged" label="Attendance or Fee Block" value={blockedEligCount} accent="coral" icon={<Users className="h-5 w-5" />} />
+                <StatCard loading={!examPortalLoaded} tag="Evaluated" label="Total Subject Records" value={examElig.length} accent="blue" icon={<ShieldCheck className="h-5 w-5" />} />
+                <StatCard loading={!examPortalLoaded} tag="Cleared" label="Eligible / Override" value={examElig.filter((e) => isEligibilityPassingStatus(e.status)).length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
+                <StatCard loading={!examPortalLoaded} tag="Flagged" label="Attendance or Fee Block" value={blockedEligCount} accent="coral" icon={<Users className="h-5 w-5" />} />
               </div>
               <SectionHeader
                 title="Dual-Condition Eligibility Engine"
@@ -2583,9 +2593,9 @@ export default function ExaminationDashboardPage() {
         ) : (
           <>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <StatCard tag="Confirmed" label="Registered Candidates" value={examRegs.filter((r) => r.status === 'Confirmed').length} accent="blue" icon={<Users className="h-5 w-5" />} />
-              <StatCard tag="Generated" label="Issued Hall Tickets" value={examTickets.length} accent="amber" icon={<Ticket className="h-5 w-5" />} />
-              <StatCard tag="Published" label="Visible to Students" value={examTickets.filter((t) => t.status === 'Published').length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
+              <StatCard loading={!examPortalLoaded} tag="Confirmed" label="Registered Candidates" value={examRegs.filter((r) => r.status === 'Confirmed').length} accent="blue" icon={<Users className="h-5 w-5" />} />
+              <StatCard loading={!examPortalLoaded} tag="Generated" label="Issued Hall Tickets" value={examTickets.length} accent="amber" icon={<Ticket className="h-5 w-5" />} />
+              <StatCard loading={!examPortalLoaded} tag="Published" label="Visible to Students" value={examTickets.filter((t) => t.status === 'Published').length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
             </div>
             <SectionHeader
               title="Hall-Ticket Lifecycle & Revalidation"

@@ -931,72 +931,73 @@ async function main() {
     });
   }
 
-  // Invigilation Duties (Upcoming & Past)
-  const existingDuties = await prisma.invigilationDuty.count({ where: { facultyId: priya.id } });
-  if (existingDuties === 0) {
-    const d1 = await prisma.invigilationDuty.create({
-      data: {
+  // Invigilation Duties: date and shift come from the published timetable slot,
+  // so a duty can never sit on a different day than its exam.
+  const dutySeed = [
+    {
+      faculty: priya,
+      subject: subDbms,
+      slot: slotDbms,
+      room: roomA101,
+      role: 'CHIEF_INVIGILATOR',
+      status: 'ASSIGNED',
+      respondedAt: null as Date | null,
+    },
+    {
+      faculty: priya,
+      subject: subOs,
+      slot: slotOs,
+      room: roomA101,
+      role: 'ROOM_INVIGILATOR',
+      status: 'ACCEPTED',
+      respondedAt: new Date('2026-12-01T09:00:00Z'),
+    },
+    {
+      faculty: priya,
+      subject: subAi,
+      slot: slotAi,
+      room: roomA102,
+      role: 'ROOM_INVIGILATOR',
+      status: 'ACCEPTED',
+      respondedAt: new Date('2026-12-01T09:00:00Z'),
+    },
+    {
+      faculty: arjun,
+      subject: subOs,
+      slot: slotOs,
+      room: roomA102,
+      role: 'ROOM_INVIGILATOR',
+      status: 'ACCEPTED',
+      respondedAt: null as Date | null,
+    },
+  ];
+  for (const duty of dutySeed) {
+    const dutyData = {
+      examId: examSem3.id,
+      subjectId: duty.subject.id,
+      slotId: duty.slot.id,
+      centreId: centreA.id,
+      roomId: duty.room.id,
+      date: duty.slot.date,
+      shift: duty.slot.shift,
+      role: duty.role,
+      status: duty.status,
+      respondedAt: duty.respondedAt,
+      assignedBy: 'Prof. Rajesh Verma',
+    };
+    const existingDuty = await prisma.invigilationDuty.findFirst({
+      where: {
         examId: examSem3.id,
-        subjectId: subDbms.id,
-        slotId: slotDbms.id,
-        centreId: centreA.id,
-        roomId: roomA101.id,
-        facultyId: priya.id,
-        date: '2026-12-14',
-        shift: 'Morning (09:30 - 12:30)',
-        role: 'CHIEF_INVIGILATOR',
-        status: 'ASSIGNED',
-        assignedBy: 'Prof. Rajesh Verma',
+        facultyId: duty.faculty.id,
+        subjectId: duty.subject.id,
+        role: duty.role,
       },
     });
-    await prisma.invigilationDuty.create({
-      data: {
-        examId: examSem3.id,
-        subjectId: subOs.id,
-        slotId: slotOs.id,
-        centreId: centreA.id,
-        roomId: roomA101.id,
-        facultyId: priya.id,
-        date: '2026-12-16',
-        shift: 'Morning (09:30 - 12:30)',
-        role: 'ROOM_INVIGILATOR',
-        status: 'ACCEPTED',
-        respondedAt: new Date('2026-12-01T09:00:00Z'),
-        assignedBy: 'Prof. Rajesh Verma',
-      },
-    });
-    await prisma.invigilationDuty.create({
-      data: {
-        examId: examSem3.id,
-        subjectId: subAi.id,
-        slotId: slotAi.id,
-        centreId: centreA.id,
-        roomId: roomA102.id,
-        facultyId: priya.id,
-        date: '2026-11-10',
-        shift: 'Afternoon (14:00 - 17:00)',
-        role: 'ROOM_INVIGILATOR',
-        status: 'ACCEPTED',
-        respondedAt: new Date('2026-11-05T09:00:00Z'),
-        assignedBy: 'Prof. Rajesh Verma',
-      },
-    });
-    await prisma.invigilationDuty.create({
-      data: {
-        examId: examSem3.id,
-        subjectId: subOs.id,
-        slotId: slotOs.id,
-        centreId: centreA.id,
-        roomId: roomA102.id,
-        facultyId: arjun.id,
-        date: '2026-12-16',
-        shift: 'Morning (09:30 - 12:30)',
-        role: 'ROOM_INVIGILATOR',
-        status: 'ACCEPTED',
-        assignedBy: 'Prof. Rajesh Verma',
-      },
-    });
-    void d1;
+    if (existingDuty) {
+      await prisma.invigilationDuty.update({ where: { id: existingDuty.id }, data: dutyData });
+    } else {
+      await prisma.invigilationDuty.create({ data: { ...dutyData, facultyId: duty.faculty.id } });
+    }
   }
 
   // Revaluation Request assigned to Dr. Priya Nair
@@ -1292,14 +1293,6 @@ async function main() {
     await prisma.notification.createMany({
       data: [
         {
-          title: 'Invigilation Duty Assigned (Room A-101)',
-          message: 'You are assigned Chief Invigilator for CS301 on 2026-12-14 (Morning 09:30 - 12:30). Please accept or request swap.',
-          type: NotificationType.EXAM,
-          targetRoles: [UserRole.FACULTY],
-          targetFacultyIds: [priya.id],
-          createdBy: 'Prof. Rajesh Verma',
-        },
-        {
           title: 'Evaluation Batch Assigned: CS301 (4 Scripts)',
           message: '4 blinded scripts for CS301 have been assigned to you. Submission deadline: 2026-12-20.',
           type: NotificationType.EXAM,
@@ -1326,6 +1319,20 @@ async function main() {
       ],
     });
   }
+
+  // Duty notifications must show the same date as the published slot.
+  // Delete stale duty notices, then write the current one, so a re-run never duplicates it.
+  await prisma.notification.deleteMany({ where: { title: { contains: 'Invigilation Duty' } } });
+  await prisma.notification.create({
+    data: {
+      title: 'Invigilation Duty Assigned (Room A-101)',
+      message: `You are assigned Chief Invigilator for CS301 on ${slotDbms.date} (${slotDbms.shift}). Please accept or request swap.`,
+      type: NotificationType.EXAM,
+      targetRoles: [UserRole.FACULTY],
+      targetFacultyIds: [priya.id],
+      createdBy: 'Prof. Rajesh Verma',
+    },
+  });
 
   // UserPreference for Dr. Priya Nair
   await prisma.userPreference.upsert({

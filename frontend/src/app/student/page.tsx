@@ -32,6 +32,7 @@ import {
   NotificationTimeline,
   SectionHeader,
   StatCard,
+  DashboardSkeleton,
   TabPanelFallback,
   TableWrap,
   Toast,
@@ -825,9 +826,8 @@ export default function StudentDashboardPage() {
   if (loading && !profile) {
     return (
       <DashboardShell role="student" navItems={[]} activeTab={tab} onSelectTab={setTab}>
-        <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">
-          Loading student profile & academic records from Supabase...
-        </div>
+        <DashboardSkeleton cardCount={4} />
+        <p className="-mt-4 text-center text-xs text-slate-500">Loading student profile and academic records from the database…</p>
       </DashboardShell>
     );
   }
@@ -885,6 +885,7 @@ export default function StudentDashboardPage() {
             <StatCard
               tag="Attendance"
               label="Overall Attendance"
+              loading={loading}
               value={hasAttendanceData ? `${overallAttPct}%` : '0%'}
               subtext={hasAttendanceData ? `Min required: ${minAttendancePct}%` : 'No sessions conducted yet'}
               progress={overallAttPct}
@@ -895,6 +896,7 @@ export default function StudentDashboardPage() {
             <StatCard
               tag="Fees & Dues"
               label="Outstanding Balance"
+              loading={loading}
               value={formatPaiseInr(totalOutstandingPaise)}
               subtext={dues.length === 0 ? 'No fees assigned yet' : totalOutstandingPaise > 0 ? 'Click to pay online' : 'All dues cleared'}
               progress={totalAssignedPaise > 0 ? Math.round((totalPaidPaise / totalAssignedPaise) * 100) : 0}
@@ -905,6 +907,7 @@ export default function StudentDashboardPage() {
             <StatCard
               tag="Documents"
               label="Pending Submissions"
+              loading={loading}
               value={pendingDocsCount}
               subtext={`${docRequests.length} active requests`}
               progress={docRequests.length > 0 ? Math.round(((docRequests.length - pendingDocsCount) / docRequests.length) * 100) : 0}
@@ -915,6 +918,7 @@ export default function StudentDashboardPage() {
             <StatCard
               tag="Circulars"
               label="Unread Notifications"
+              loading={loading}
               value={unreadNotifs}
               subtext={`${certificates.length} certificate(s) ready`}
               progress={beNotifications.length > 0 ? Math.round(((beNotifications.length - unreadNotifs) / beNotifications.length) * 100) : 0}
@@ -1558,9 +1562,9 @@ export default function StudentDashboardPage() {
       {tab === 'attendance' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <StatCard tag="Overall" label="Attendance Average" value={hasAttendanceData ? `${overallAttPct}%` : '0%'} subtext={hasAttendanceData ? `Threshold: ${minAttendancePct}%` : 'No sessions conducted yet'} progress={overallAttPct} accent={!hasAttendanceData ? 'cyan' : overallAttPct >= minAttendancePct ? 'blue' : 'coral'} icon={<ClipboardCheck className="h-5 w-5" />} />
-            <StatCard tag="Sessions" label="Classes Attended" value={`${attendance?.overall?.attended ?? 0} / ${attendance?.overall?.conducted ?? 0}`} subtext="Weighted across enrolled subjects" accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
-            <StatCard tag="Shortages" label="Subjects Below Threshold" value={(attendance?.subjects ?? []).filter((x) => x.shortage || (x.conducted > 0 && x.percentage < minAttendancePct)).length} subtext="Requires attention or condonation" accent={(attendance?.subjects ?? []).some((x) => x.shortage || (x.conducted > 0 && x.percentage < minAttendancePct)) ? 'coral' : 'cyan'} icon={<Bell className="h-5 w-5" />} />
+            <StatCard loading={loading} tag="Overall" label="Attendance Average" value={hasAttendanceData ? `${overallAttPct}%` : '0%'} subtext={hasAttendanceData ? `Threshold: ${minAttendancePct}%` : 'No sessions conducted yet'} progress={overallAttPct} accent={!hasAttendanceData ? 'cyan' : overallAttPct >= minAttendancePct ? 'blue' : 'coral'} icon={<ClipboardCheck className="h-5 w-5" />} />
+            <StatCard loading={loading} tag="Sessions" label="Classes Attended" value={`${attendance?.overall?.attended ?? 0} / ${attendance?.overall?.conducted ?? 0}`} subtext="Weighted across enrolled subjects" accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
+            <StatCard loading={loading} tag="Shortages" label="Subjects Below Threshold" value={(attendance?.subjects ?? []).filter((x) => x.shortage || (x.conducted > 0 && x.percentage < minAttendancePct)).length} subtext="Requires attention or condonation" accent={(attendance?.subjects ?? []).some((x) => x.shortage || (x.conducted > 0 && x.percentage < minAttendancePct)) ? 'coral' : 'cyan'} icon={<Bell className="h-5 w-5" />} />
           </div>
           <SectionHeader title="Subject-Wise Attendance (Read-Only)" description={`Live attendance fetched from PostgreSQL (threshold ${minAttendancePct}%). Contact Faculty for official corrections.`} />
           <Card title="Attendance Summary by Subject" topAccent="blue">
@@ -1874,9 +1878,9 @@ export default function StudentDashboardPage() {
       {tab === 'fees' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <StatCard tag="Assigned" label="Total Fees Assigned" value={formatPaiseInr(totalAssignedPaise)} accent="blue" icon={<CreditCard className="h-5 w-5" />} />
-            <StatCard tag="Paid" label="Verified Payments" value={formatPaiseInr(totalPaidPaise)} subtext={`${receipts.length} official receipt(s)`} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
-            <StatCard tag="Due" label="Outstanding Balance" value={formatPaiseInr(totalOutstandingPaise)} subtext={totalOutstandingPaise > 0 ? 'Pay securely below' : 'No dues pending'} accent={totalOutstandingPaise > 0 ? 'amber' : 'cyan'} icon={<FileText className="h-5 w-5" />} />
+            <StatCard loading={loading} tag="Assigned" label="Total Fees Assigned" value={formatPaiseInr(totalAssignedPaise)} accent="blue" icon={<CreditCard className="h-5 w-5" />} />
+            <StatCard loading={loading} tag="Paid" label="Verified Payments" value={formatPaiseInr(totalPaidPaise)} subtext={`${receipts.length} official receipt(s)`} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
+            <StatCard loading={loading} tag="Due" label="Outstanding Balance" value={formatPaiseInr(totalOutstandingPaise)} subtext={totalOutstandingPaise > 0 ? 'Pay securely below' : 'No dues pending'} accent={totalOutstandingPaise > 0 ? 'amber' : 'cyan'} icon={<FileText className="h-5 w-5" />} />
           </div>
           <SectionHeader title="Fees, Server-Verified Payments & Receipts" description="Every order and signature verification runs server-side on NestJS before fee clearance and receipt PDF creation." />
 

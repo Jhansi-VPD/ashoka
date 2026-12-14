@@ -139,6 +139,7 @@ export function StatCard({
   icon,
   accent = 'blue',
   onClick,
+  loading,
 }: {
   label: string;
   tag?: string;
@@ -148,11 +149,34 @@ export function StatCard({
   icon?: React.ReactNode;
   accent?: KpiColor | 'indigo' | 'rose';
   onClick?: () => void;
+  /** Shows a skeleton instead of 0/empty while data loads from the database. */
+  loading?: boolean;
 }) {
   const mapped: KpiColor =
     accent === 'indigo' ? 'blue' : accent === 'rose' ? 'coral' : accent;
   const st = KPI_STYLE[mapped];
   const pct = progress !== undefined ? Math.max(0, Math.min(100, progress)) : undefined;
+
+  if (loading) {
+    return (
+      <div
+        aria-busy="true"
+        aria-label={`Loading ${label}`}
+        className="w-full rounded-xl border border-slate-200/80 bg-white p-4 shadow-xs"
+      >
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="h-5 w-16 animate-pulse rounded-md bg-slate-200" />
+          <div className="h-9 w-9 animate-pulse rounded-lg bg-slate-100" />
+        </div>
+        <div className="h-8 w-20 animate-pulse rounded bg-slate-200" />
+        <div className="mt-2 h-3 w-28 animate-pulse rounded bg-slate-100" />
+        <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-2.5">
+          <div className="h-3 w-36 animate-pulse rounded bg-slate-100" />
+          <div className="h-1.5 w-full animate-pulse rounded-full bg-slate-100" />
+        </div>
+      </div>
+    );
+  }
 
   const Wrapper = onClick ? 'button' : 'div';
 
@@ -643,6 +667,35 @@ export function TabPanelFallback() {
         <div className="h-20 animate-pulse rounded-lg bg-slate-100" />
       </div>
       <div className="h-36 animate-pulse rounded-lg bg-slate-100" />
+    </div>
+  );
+}
+
+/** Full-dashboard skeleton: statistic cards, banner and content blocks. */
+export function DashboardSkeleton({ cardCount = 4 }: { cardCount?: number }) {
+  return (
+    <div className="space-y-6" aria-busy="true" aria-label="Loading dashboard">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {Array.from({ length: cardCount }).map((_, i) => (
+          <div key={i} className="rounded-xl border border-slate-200/80 bg-white p-4 shadow-xs">
+            <div className="flex items-start justify-between">
+              <div className="h-5 w-16 animate-pulse rounded-md bg-slate-200" />
+              <div className="h-9 w-9 animate-pulse rounded-lg bg-slate-100" />
+            </div>
+            <div className="mt-3 h-8 w-20 animate-pulse rounded bg-slate-200" />
+            <div className="mt-2 h-3 w-28 animate-pulse rounded bg-slate-100" />
+            <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-2.5">
+              <div className="h-3 w-36 animate-pulse rounded bg-slate-100" />
+              <div className="h-1.5 w-full animate-pulse rounded-full bg-slate-100" />
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="h-28 animate-pulse rounded-xl bg-slate-100" />
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <div className="h-56 animate-pulse rounded-xl bg-slate-100 lg:col-span-2" />
+        <div className="h-56 animate-pulse rounded-xl bg-slate-100" />
+      </div>
     </div>
   );
 }

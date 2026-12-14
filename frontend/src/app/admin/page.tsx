@@ -350,6 +350,7 @@ const EMPTY_ADMIN_STATE: CmsState = {
 export default function AdminDashboardPage() {
   const { currentUser } = useCms();
   const [liveState, setLiveState] = useState<CmsState>(EMPTY_ADMIN_STATE);
+  const [adminLoading, setAdminLoading] = useState(true);
   const [shortageRows, setShortageRows] = useState<
     Array<{
       student: { id: string; rollNumber: string; name: string; batchId: string };
@@ -968,6 +969,7 @@ export default function AdminDashboardPage() {
   const [circBatchId, setCircBatchId] = useState('all');
 
   const loadAdminCore = useCallback(async () => {
+    setAdminLoading(true);
     return dedupePortalLoad(`admin-core:${stuPage}`, async () => {
     try {
       const [
@@ -1034,22 +1036,28 @@ export default function AdminDashboardPage() {
       setPendingFeeExtCount(feeExtPending);
       setAdminQueries(queriesRaw);
 
-      const deliverySettled = await Promise.allSettled(
+      // Delivery details are secondary. Load them after the main screen shows.
+      const hydratedDeliveries: NotificationDelivery[] = [];
+      void Promise.allSettled(
         notifsRaw.slice(0, 8).map((n) => listNotificationDeliveriesApi(n.id)),
-      );
-      const hydratedDeliveries: NotificationDelivery[] = deliverySettled.flatMap((r) =>
-        r.status === 'fulfilled'
-          ? r.value.deliveries.map((d) => ({
-            id: d.id,
-            notificationId: d.notificationId,
-            channel: d.channel,
-            recipient: d.recipientAddress ?? d.targetRole ?? '',
-            status: toUiStatus(d.status) as NotificationDelivery['status'],
-            error: d.failureReason ?? undefined,
-            createdAt: d.attemptedAt ?? '',
-          }))
-          : [],
-      );
+      ).then((deliverySettled) => {
+        const deliveries: NotificationDelivery[] = deliverySettled.flatMap((r) =>
+          r.status === 'fulfilled'
+            ? r.value.deliveries.map((d) => ({
+              id: d.id,
+              notificationId: d.notificationId,
+              channel: d.channel,
+              recipient: d.recipientAddress ?? d.targetRole ?? '',
+              status: toUiStatus(d.status) as NotificationDelivery['status'],
+              error: d.failureReason ?? undefined,
+              createdAt: d.attemptedAt ?? '',
+            }))
+            : [],
+        );
+        if (deliveries.length > 0) {
+          setLiveState((prev) => ({ ...prev, notificationDeliveries: deliveries }));
+        }
+      });
 
       const settingMap = Object.fromEntries(settingsRaw.map((s) => [s.key, s.value]));
       const nextSettings: InstitutionSettings = {
@@ -1323,6 +1331,8 @@ export default function AdminDashboardPage() {
       setTtFacId((p) => p || defaultFac);
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'Unable to load admin workspace from backend.');
+    } finally {
+      setAdminLoading(false);
     }
     });
   }, [
@@ -1421,7 +1431,15 @@ export default function AdminDashboardPage() {
       setReconTxs(feeTxsRaw);
       setBackendAuditLogs(auditsRaw);
 
-      const examDetailSettled = await Promise.allSettled(
+      // Exam detail rows are secondary. Show the main screen first, then add them in the background.
+      const hydratedExams: {
+        examId: string;
+        regs: Awaited<ReturnType<typeof listExamRegistrationsApi>>;
+        eligs: Awaited<ReturnType<typeof listExamEligibilityApi>>;
+        slots: Awaited<ReturnType<typeof listExamTimetableSlotsApi>>;
+        seatings: Awaited<ReturnType<typeof listExamSeatingApi>>;
+      }[] = [];
+      void Promise.allSettled(
         examsRaw.slice(0, 5).map(async (ex) => {
           const [regs, eligs, slots, seatings] = await Promise.allSettled([
             listExamRegistrationsApi(ex.id),
@@ -1437,8 +1455,64 @@ export default function AdminDashboardPage() {
             seatings: seatings.status === 'fulfilled' ? seatings.value : [],
           };
         }),
-      );
-      const hydratedExams = examDetailSettled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+      ).then((examDetailSettled) => {
+        const details = examDetailSettled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+        if (details.length === 0) return;
+        setLiveState((prev) => ({
+          ...prev,
+          examRegistrations: details.flatMap((h) =>
+            h.regs.map((r) => ({
+              id: r.id,
+              examId: h.examId,
+              studentId: r.studentId,
+              applicationNo: r.applicationNo,
+              subjectIds: [],
+              feePaid: r.feePaid,
+              registeredAt: '',
+              status: (r.status === 'CONFIRMED' ? 'Confirmed' : 'Pending Payment') as 'Confirmed' | 'Pending Payment',
+            })),
+          ),
+          eligibilityRecords: details.flatMap((h) =>
+            h.eligs.map((el) => ({
+              id: el.id,
+              examId: h.examId,
+              studentId: el.studentId,
+              subjectId: el.subjectId,
+              attendedClasses: el.attendedClasses ?? 0,
+              conductedClasses: el.conductedClasses ?? 0,
+              attendancePct: el.attendancePct,
+              requiredPct: el.requiredPct ?? 75,
+              outstandingFeeAmount: Math.round((el.outstandingFeePaise ?? 0) / 100),
+              feeCleared: el.feeCleared,
+              status: (toUiStatus(el.status) as 'Eligible' | 'Approved Override') || 'Eligible',
+              reasonCode: el.reasonCode ?? '',
+              condonationStatus: (toUiStatus(el.condonationStatus) as 'None' | 'Requested' | 'Approved & Paid' | 'Rejected') || 'None',
+              evaluatedAt: '',
+            })),
+          ),
+          timetableSlots: details.flatMap((h) =>
+            h.slots.map((sl) => ({
+              id: sl.id,
+              examId: h.examId,
+              subjectId: sl.subjectId,
+              date: sl.date,
+              shift: sl.shift as 'Morning (09:30 - 12:30)',
+              approved: sl.approved,
+            })),
+          ),
+          seatingAllocations: details.flatMap((h) =>
+            h.seatings.map((st) => ({
+              id: st.id,
+              examId: h.examId,
+              slotId: st.slotId,
+              roomId: st.roomId,
+              studentId: st.studentId,
+              seatNumber: st.seatNumber,
+              approved: st.approved,
+            })),
+          ),
+        }));
+      });
 
       const normVersions: ClassTimetableVersion[] = ttVersionsRaw.map((v) => ({
         id: v.id,
@@ -2605,6 +2679,7 @@ export default function AdminDashboardPage() {
             <StatCard
               tag="Students"
               label="Total Enrolled Students"
+              loading={adminLoading}
               value={state.students.length}
               subtext={`${state.students.filter((s) => s.status === 'Active').length} Active - ${state.students.filter((s) => s.status === 'Passed Out').length} Passed Out`}
               progress={Math.round((state.students.filter((s) => s.status === 'Active').length / Math.max(1, state.students.length)) * 100)}
@@ -2615,6 +2690,7 @@ export default function AdminDashboardPage() {
             <StatCard
               tag="Academics"
               label="Faculty & Subjects"
+              loading={adminLoading}
               value={state.faculty.length}
               subtext={`${state.departments.length} Depts - ${state.subjects.length} Subjects`}
               progress={100}
@@ -2625,6 +2701,7 @@ export default function AdminDashboardPage() {
             <StatCard
               tag="Shortages"
               label="Attendance Shortages"
+              loading={adminLoading}
               value={shortageList.length}
               subtext={`Below ${state.settings.minAttendancePct}% threshold`}
               progress={Math.max(0, 100 - shortageList.length * 15)}
@@ -2635,6 +2712,7 @@ export default function AdminDashboardPage() {
             <StatCard
               tag="Approvals"
               label="Pending Requests"
+              loading={adminLoading}
               value={pendingCorrections.length + totalPendingApprovalsCount}
               subtext={`${pendingCorrections.length} corrections - ${totalPendingApprovalsCount} requests/escalations`}
               progress={pendingCorrections.length + totalPendingApprovalsCount === 0 ? 100 : 45}
@@ -2857,7 +2935,7 @@ export default function AdminDashboardPage() {
       {tab === 'students' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard tag="Total" label="Student Records" value={state.students.length} accent="blue" icon={<GraduationCap className="h-5 w-5" />} onClick={() => { setStuView('directory'); setStuStatusFilter('all'); setStuDirPage(1); }} />
+            <StatCard loading={adminLoading} tag="Total" label="Student Records" value={state.students.length} accent="blue" icon={<GraduationCap className="h-5 w-5" />} onClick={() => { setStuView('directory'); setStuStatusFilter('all'); setStuDirPage(1); }} />
             <StatCard tag="Active" label="Currently Enrolled" value={state.students.filter((s) => s.status === 'Active').length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} onClick={() => { setStuView('directory'); setStuStatusFilter('Active'); setStuDirPage(1); }} />
             <StatCard tag="Alumni" label="Passed Out Students" value={state.students.filter((s) => s.status === 'Passed Out').length} accent="cyan" icon={<Users className="h-5 w-5" />} onClick={() => setStuView('archive')} />
             <StatCard tag="Certs" label="Issued Certificates" value={state.certificates.length} accent="amber" icon={<FileCheck2 className="h-5 w-5" />} onClick={() => setStuView('certificates')} />

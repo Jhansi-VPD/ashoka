@@ -33,6 +33,7 @@ import {
   SectionHeader,
   StatCard,
   SubTabs,
+  DashboardSkeleton,
   TabPanelFallback,
   TableWrap,
   Toast,
@@ -628,9 +629,8 @@ export default function FacultyDashboardPage() {
   if (profileLoading) {
     return (
       <DashboardShell role="faculty" navItems={[]} activeTab={tab} onSelectTab={setTab}>
-        <div className="rounded-xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
-          Loading Faculty portal from PostgreSQL...
-        </div>
+        <DashboardSkeleton cardCount={6} />
+        <p className="-mt-4 text-center text-xs text-slate-500">Loading Faculty portal from the database…</p>
       </DashboardShell>
     );
   }
@@ -961,6 +961,7 @@ export default function FacultyDashboardPage() {
             <StatCard
               tag="Teaching"
               label="Assigned Subjects"
+              loading={profileLoading || !overviewSummary}
               value={mySubjectIds.length}
               subtext={`${myAllocations.length} active batch allocations`}
               progress={100}
@@ -971,6 +972,7 @@ export default function FacultyDashboardPage() {
             <StatCard
               tag="Attendance"
               label="Submitted Sessions"
+              loading={profileLoading || !overviewSummary}
               value={attendanceSessions.filter((s) => toUiSessionStatus(s.status) !== 'Draft').length}
               subtext="Synced to Student & Eligibility"
               progress={
@@ -985,6 +987,7 @@ export default function FacultyDashboardPage() {
             <StatCard
               tag="Corrections"
               label="Pending Correction Requests"
+              loading={profileLoading || !overviewSummary}
               value={attendanceCorrections.filter((c) => c.status === 'PENDING').length}
               subtext={`${attendanceCorrections.length} total correction logs`}
               progress={
@@ -999,6 +1002,7 @@ export default function FacultyDashboardPage() {
             <StatCard
               tag="Documents"
               label="Pending Student Reviews"
+              loading={profileLoading || !overviewSummary}
               value={pendingSubs.length}
               subtext="Submissions awaiting approval"
               progress={pendingSubs.length === 0 ? 100 : 40}
@@ -1009,6 +1013,7 @@ export default function FacultyDashboardPage() {
             <StatCard
               tag="Evaluation"
               label="Pending Evaluations"
+              loading={!overviewSummary}
               value={overviewSummary?.kpis.pendingEvaluations ?? 0}
               subtext={`${overviewSummary?.kpis.pendingScripts ?? 0} blinded scripts pending`}
               progress={overviewSummary?.kpis.pendingEvaluations ? 50 : 100}
@@ -1019,6 +1024,7 @@ export default function FacultyDashboardPage() {
             <StatCard
               tag="Exam Duties"
               label="Upcoming Invigilation"
+              loading={!overviewSummary}
               value={overviewSummary?.kpis.upcomingInvigilation ?? 0}
               subtext={`${overviewSummary?.badges.dutiesAwaitingResponse ?? 0} awaiting response`}
               progress={100}
