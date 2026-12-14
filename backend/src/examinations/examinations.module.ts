@@ -180,6 +180,10 @@ class ReassignSeatDto {
   @IsString() seatNumber!: string;
 }
 
+class ImportSeatingInfrastructureDto {
+  @IsArray() rows!: Array<Record<string, unknown>>;
+}
+
 class UpdateSlotDto {
   @IsOptional() @IsString() date?: string;
   @IsOptional() @IsString() shift?: string;
@@ -1131,6 +1135,120 @@ export class ExaminationsController {
     });
   }
 
+  /**
+   * Import room infrastructure for an examination session.
+   * The frontend parses the .xlsx workbook and posts normalised rows.
+   * All validation happens here, and every error carries sheet name and row number.
+   */
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Post('examinations/:id/seating/infrastructure/import')
+  async importSeatingInfrastructure(
+    @CurrentUser() user: AuthUser,
+    @Param('id') examId: string,
+    @Body() dto: ImportSeatingInfrastructureDto,
+  ) {
+    const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
+    if (!exam) throw new NotFoundException('Examination not found');
+    const rows = Array.isArray(dto?.rows) ? dto.rows : [];
+    if (rows.length === 0) throw new BadRequestException('No room rows supplied');
+
+    const errors: Array<{ sheet: string; row: number; message: string }> = [];
+    const seenRooms = new Map<string, number>();
+    const clean: Array<{
+      blockCode: string;
+      floor: string;
+      roomNumber: string;
+      benches: number;
+      seatsPerBench: number;
+      plannedCapacity: number | null;
+    }> = [];
+
+    for (const raw of rows) {
+      const sheet = String(raw.sheet ?? 'Room Infrastructure').trim() || 'Room Infrastructure';
+      const rowNo = Number(raw.row) || 0;
+      const blockCode = String(raw.block ?? '').trim();
+      const floor = String(raw.floor ?? '').trim();
+      const roomNumber = String(raw.roomNumber ?? '').trim().toUpperCase();
+      const benches = Number(raw.benches);
+      const seatsPerBench = Number(raw.seatsPerBench);
+      const plannedRaw = raw.plannedCapacity;
+      const plannedCapacity =
+        plannedRaw === undefined || plannedRaw === null || plannedRaw === '' ? null : Number(plannedRaw);
+      const rowErrors: string[] = [];
+
+      if (!blockCode) rowErrors.push('Block name/code is missing');
+      if (!floor) rowErrors.push('Floor is missing');
+      if (!roomNumber) rowErrors.push('Room number is missing');
+      if (!Number.isFinite(benches) || benches <= 0) rowErrors.push('Total benches must be a whole number above zero');
+      if (!Number.isFinite(seatsPerBench) || seatsPerBench <= 0)
+        rowErrors.push('Seats per bench must be a whole number above zero');
+      if (plannedCapacity !== null && (!Number.isFinite(plannedCapacity) || plannedCapacity < 0))
+        rowErrors.push('Planned allocation must be zero or more');
+
+      if (roomNumber) {
+        const key = `${blockCode.toUpperCase()}|${floor.toUpperCase()}|${roomNumber}`;
+        const firstRow = seenRooms.get(key);
+        if (firstRow) rowErrors.push(`Duplicate room ${roomNumber} in ${blockCode} / ${floor} (first seen at row ${firstRow})`);
+        else seenRooms.set(key, rowNo);
+      }
+
+      if (rowErrors.length === 0 && plannedCapacity !== null) {
+        const physical = benches * seatsPerBench;
+        if (plannedCapacity > physical)
+          rowErrors.push(`Planned allocation ${plannedCapacity} is more than physical capacity ${physical}`);
+      }
+
+      if (rowErrors.length > 0) {
+        for (const message of rowErrors) errors.push({ sheet, row: rowNo, message });
+        continue;
+      }
+      clean.push({ blockCode, floor, roomNumber, benches, seatsPerBench, plannedCapacity });
+    }
+
+    if (errors.length > 0) {
+      return { imported: 0, rooms: 0, errors };
+    }
+
+    let imported = 0;
+    await this.prisma.$transaction(async (tx) => {
+      for (const room of clean) {
+        const data = {
+          building: room.blockCode,
+          floor: room.floor,
+          blockCode: room.blockCode,
+          benchCount: room.benches,
+          seatsPerBench: room.seatsPerBench,
+          rowsCount: room.benches,
+          columnsCount: room.seatsPerBench,
+          capacity: room.benches * room.seatsPerBench,
+          plannedCapacity: room.plannedCapacity,
+          status: 'Available',
+        };
+        const existing = await tx.examRoom.findFirst({
+          where: { roomNumber: { equals: room.roomNumber, mode: 'insensitive' } },
+        });
+        if (existing) {
+          await tx.examRoom.update({ where: { id: existing.id }, data });
+        } else {
+          await tx.examRoom.create({ data: { roomNumber: room.roomNumber, ...data } });
+        }
+        imported++;
+      }
+    });
+
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: 'examination',
+      action: 'SEATING_INFRASTRUCTURE_IMPORT',
+      module: 'Examinations',
+      entityId: examId,
+      details: `Imported ${imported} room(s) from Excel infrastructure upload`,
+    }).catch(() => undefined);
+
+    return { imported, rooms: clean.length, errors: [] };
+  }
+
   // Admin maintains institutional examination rooms, capacities & unavailable seats
   @Roles(UserRole.SUPER_ADMIN)
   @Post('exam-rooms')
@@ -1320,6 +1438,23 @@ export class ExaminationsController {
       where: { examId, status: ExamRegistrationStatus.CONFIRMED },
       include: { student: true },
     });
+    // Seating must skip students blocked by attendance or fee eligibility.
+    const blockedEligibility = await this.prisma.eligibilityRecord.findMany({
+      where: {
+        examId,
+        status: {
+          in: [
+            EligibilityStatus.INELIGIBLE,
+            EligibilityStatus.ATTENDANCE_SHORTAGE,
+            EligibilityStatus.FEE_DUE,
+            EligibilityStatus.ATTENDANCE_AND_FEE_BLOCK,
+            EligibilityStatus.REVIEW_REQUIRED,
+          ],
+        },
+      },
+      select: { studentId: true, subjectId: true },
+    });
+    const blockedKeys = new Set(blockedEligibility.map((e) => `${e.studentId}:${e.subjectId}`));
     if (!slots.length || !rooms.length) throw new BadRequestException('Timetable slots and available rooms required');
 
     const policy = dto?.policy ?? 'INTERLEAVED';
@@ -1347,7 +1482,11 @@ export class ExaminationsController {
     for (const groupSlots of sessionGroups) {
       const candidates = groupSlots.flatMap((slot) =>
         regs
-          .filter((r) => r.subjectIds.includes(slot.subjectId))
+          .filter(
+            (r) =>
+              r.subjectIds.includes(slot.subjectId) &&
+              !blockedKeys.has(`${r.studentId}:${slot.subjectId}`),
+          )
           .map((r) => ({
             studentId: r.studentId,
             slotId: slot.id,
@@ -1430,6 +1569,7 @@ export class ExaminationsController {
                 seatNumber: item.seatNumber,
                 rowLabel: item.rowLabel,
                 colNumber: item.colNumber,
+                benchNumber: item.rowLabel ? `Bench ${item.rowLabel}` : null,
                 policy,
               },
             })
@@ -1518,7 +1658,13 @@ export class ExaminationsController {
 
     return this.prisma.seatingAllocation.update({
       where: { id: allocationId },
-      data: { roomId: dto.roomId, seatNumber: dto.seatNumber, rowLabel: parsed.rowLabel, colNumber: parsed.colNumber },
+      data: {
+        roomId: dto.roomId,
+        seatNumber: dto.seatNumber,
+        rowLabel: parsed.rowLabel,
+        colNumber: parsed.colNumber,
+        benchNumber: parsed.rowLabel ? `Bench ${parsed.rowLabel}` : null,
+      },
     });
   }
 
@@ -1571,11 +1717,13 @@ export class ExaminationsController {
       (s, r) => s + Math.max(0, r.capacity - (((r as { unavailableSeats?: string[] }).unavailableSeats ?? []).length)),
       0
     );
+    // Count students who hold a seat, not seat rows (one student gets one seat per paper).
+    const seatedStudentIds = new Set(allocations.map((a) => a.studentId));
     return {
       valid: conflicts.length === 0,
       adjacencyMode,
       adjacencyConflicts: conflicts,
-      allocatedCount: allocations.length,
+      allocatedCount: seatedStudentIds.size,
       confirmedRegistrations: regs.length,
       totalRoomCapacity,
     };
@@ -1678,6 +1826,22 @@ export class ExaminationsController {
       where: { examId, status: ExamRegistrationStatus.CONFIRMED },
       include: { student: true },
     });
+    const blockedEligibility = await this.prisma.eligibilityRecord.findMany({
+      where: {
+        examId,
+        status: {
+          in: [
+            EligibilityStatus.INELIGIBLE,
+            EligibilityStatus.ATTENDANCE_SHORTAGE,
+            EligibilityStatus.FEE_DUE,
+            EligibilityStatus.ATTENDANCE_AND_FEE_BLOCK,
+            EligibilityStatus.REVIEW_REQUIRED,
+          ],
+        },
+      },
+      select: { studentId: true, subjectId: true },
+    });
+    const blockedKeys = new Set(blockedEligibility.map((e) => `${e.studentId}:${e.subjectId}`));
 
     const allSlots = slotIds.length > 0
       ? await this.prisma.examTimetableSlot.findMany({ where: { examId, id: { in: slotIds } } })
@@ -1722,6 +1886,7 @@ export class ExaminationsController {
       slotSubjects.forEach((subjId) => {
         const regsForSubj = subjectMap.get(subjId) ?? [];
         regsForSubj.forEach((reg) => {
+          if (blockedKeys.has(`${reg.studentId}:${subjId}`)) return;
           (reg.subjectIds ?? []).forEach((sid: string) => {
             if (sid === subjId) {
               allCandidates.push({
@@ -2142,6 +2307,7 @@ export class ExaminationsController {
                 seatNumber: item.seatNumber,
                 rowLabel: item.rowLabel,
                 colNumber: item.colNumber,
+                benchNumber: item.rowLabel ? `Bench ${item.rowLabel}` : null,
                 policy,
               },
             })

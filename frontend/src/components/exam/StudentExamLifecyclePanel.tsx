@@ -182,7 +182,9 @@ export function StudentExamGateAndSeatingPanel({
                 <th className="px-3 py-2">Date</th>
                 <th className="px-3 py-2">Shift</th>
                 <th className="px-3 py-2">Subject</th>
+                <th className="px-3 py-2">Block / Floor</th>
                 <th className="px-3 py-2">Room / Building</th>
+                <th className="px-3 py-2">Bench</th>
                 <th className="px-3 py-2">Seat</th>
               </tr>
             </thead>
@@ -194,11 +196,13 @@ export function StudentExamGateAndSeatingPanel({
                   <td className="px-3 py-2 font-medium text-slate-900">
                     {s.slot.subject.code} — {s.slot.subject.name}
                   </td>
+                  <td className="px-3 py-2">{s.room.blockCode ?? '—'} · {s.room.floor ?? '—'}</td>
                   <td className="px-3 py-2">
                     <span className="inline-flex items-center gap-1">
                       <Building2 className="h-3.5 w-3.5 text-slate-400 shrink-0" /> {s.room.roomNumber} ({s.room.building})
                     </span>
                   </td>
+                  <td className="px-3 py-2">{s.benchNumber ?? (s.rowLabel ? `Bench ${s.rowLabel}` : '—')}</td>
                   <td className="px-3 py-2 font-mono font-bold text-[#0061F2]">{s.seatNumber}</td>
                 </tr>
               ))}

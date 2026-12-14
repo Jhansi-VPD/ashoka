@@ -261,6 +261,9 @@ export default function FacultyDashboardPage() {
   const [faculty, setFaculty] = useState<FacultyProfileApi | null>(null);
   const [myAllocations, setMyAllocations] = useState<FacultyAllocationApi[]>([]);
   const [studentsByAllocKey, setStudentsByAllocKey] = useState<Record<string, ScopedStudentApi[]>>({});
+  const [rosterLoading, setRosterLoading] = useState(false);
+  const rosterRequestsRef = useRef<Set<string>>(new Set());
+  const defaultPickDoneRef = useRef(false);
   const [attendanceSessions, setAttendanceSessions] = useState<AttendanceSessionApi[]>([]);
   const [attendanceCorrections, setAttendanceCorrections] = useState<AttendanceCorrectionApi[]>([]);
   const [editWindowHours, setEditWindowHours] = useState(48);
@@ -492,17 +495,21 @@ export default function FacultyDashboardPage() {
         setActiveAsgnId((p) => (p && facAssignments.some((a) => a.id === p) ? p : facAssignments[0].id));
       }
 
+      // Keep only pairs that really loaded. A failed pair stays out of the cache,
+      // so the attendance register can fetch it again when it opens.
       const rosterPairs = await Promise.all(
         allocs.map(async (a) => {
           try {
             const list = await getFacultySubjectStudentsApi(a.subjectId, a.batchId);
-            return [`${a.subjectId}:${a.batchId}`, list] as const;
+            return { key: `${a.subjectId}:${a.batchId}`, list, ok: true };
           } catch {
-            return [`${a.subjectId}:${a.batchId}`, [] as ScopedStudentApi[]] as const;
+            return { key: `${a.subjectId}:${a.batchId}`, list: [] as ScopedStudentApi[], ok: false };
           }
         })
       );
-      setStudentsByAllocKey(Object.fromEntries(rosterPairs));
+      const loadedPairs = rosterPairs.filter((p) => p.ok);
+      loadedPairs.forEach((p) => rosterRequestsRef.current.add(p.key));
+      setStudentsByAllocKey(Object.fromEntries(loadedPairs.map((p) => [p.key, p.list])));
     } catch {
       // Non-fatal secondary hydration
     }
@@ -527,6 +534,49 @@ export default function FacultyDashboardPage() {
     const id = window.setTimeout(() => setRegDate(new Date().toISOString().slice(0, 10)), 0);
     return () => window.clearTimeout(id);
   }, []);
+
+  // A different user must not inherit the previous user's subject, batch or roster.
+  // Run this only on a real change, so it cannot wipe the first load.
+  const prevUserIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const previous = prevUserIdRef.current;
+    prevUserIdRef.current = currentUserId;
+    if (!previous || previous === currentUserId) return;
+    setStudentsByAllocKey({});
+    rosterRequestsRef.current = new Set();
+    defaultPickDoneRef.current = false;
+    setMarksMap({});
+    setRegSubjectId('');
+    setRegBatchId('');
+  }, [currentUserId]);
+
+  // Pick the first real allocation for this faculty, and prefer one that has
+  // enrolled students, so the register opens with students on the first try.
+  useEffect(() => {
+    if (myAllocations.length === 0) return;
+    if (defaultPickDoneRef.current) return;
+    const rosterOf = (a: { subjectId: string; batchId: string }) =>
+      studentsByAllocKey[`${a.subjectId}:${a.batchId}`];
+    const valid = myAllocations.some((a) => a.subjectId === regSubjectId && a.batchId === regBatchId);
+    const currentRoster = rosterOf({ subjectId: regSubjectId, batchId: regBatchId });
+    const withStudents = myAllocations.find((a) => (rosterOf(a) ?? []).length > 0);
+    if (valid && currentRoster && currentRoster.length > 0) {
+      defaultPickDoneRef.current = true;
+      return;
+    }
+    const allLoaded = myAllocations.every((a) => rosterOf(a) !== undefined);
+    if (valid && allLoaded && !withStudents) {
+      defaultPickDoneRef.current = true;
+      return;
+    }
+    const pick =
+      withStudents ?? myAllocations.find((a) => a.subjectId === regSubjectId) ?? myAllocations[0];
+    if (pick.subjectId !== regSubjectId || pick.batchId !== regBatchId) {
+      setRegSubjectId(pick.subjectId);
+      setRegBatchId(pick.batchId);
+    }
+    if (rosterOf(pick)) defaultPickDoneRef.current = true;
+  }, [myAllocations, studentsByAllocKey, regSubjectId, regBatchId]);
 
   useEffect(() => {
     if (!currentUserId || currentUserRole !== 'faculty') return;
@@ -612,6 +662,58 @@ export default function FacultyDashboardPage() {
     () => studentsByAllocKey[`${regSubjectId}:${regBatchId}`] ?? [],
     [studentsByAllocKey, regSubjectId, regBatchId]
   );
+  const registerKey = `${regSubjectId}:${regBatchId}`;
+  const registerRosterKnown = Object.prototype.hasOwnProperty.call(studentsByAllocKey, registerKey);
+
+  // Load the enrolled students for one subject/batch pair. The register calls this
+  // on open so a late or failed first load does not leave the list empty.
+  const fetchRosterFor = useCallback(async (subjectId: string, batchId: string) => {
+    if (!subjectId || !batchId) return;
+    const key = `${subjectId}:${batchId}`;
+    if (rosterRequestsRef.current.has(key)) return;
+    rosterRequestsRef.current.add(key);
+    setRosterLoading(true);
+    try {
+      const list = await getFacultySubjectStudentsApi(subjectId, batchId);
+      setStudentsByAllocKey((prev) => ({ ...prev, [key]: Array.isArray(list) ? list : [] }));
+    } catch {
+      // Let the next attempt retry this pair.
+      rosterRequestsRef.current.delete(key);
+    } finally {
+      setRosterLoading(false);
+    }
+  }, []);
+
+  // Opening the register fills any missing roster, so the student list never
+  // depends on the earlier background load.
+  useEffect(() => {
+    if (tab !== 'attendance') return;
+    if (myAllocations.length === 0) return;
+    for (const a of myAllocations) {
+      if (studentsByAllocKey[`${a.subjectId}:${a.batchId}`] === undefined) {
+        void fetchRosterFor(a.subjectId, a.batchId);
+      }
+    }
+    if (regSubjectId && regBatchId && !registerRosterKnown) {
+      void fetchRosterFor(regSubjectId, regBatchId);
+    }
+  }, [tab, myAllocations, studentsByAllocKey, regSubjectId, regBatchId, registerRosterKnown, fetchRosterFor]);
+
+  // Students that arrive after the register is drawn still need a starting status.
+  useEffect(() => {
+    if (registerStudents.length === 0) return;
+    setMarksMap((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const st of registerStudents) {
+        if (!next[st.id]) {
+          next[st.id] = 'Present';
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [registerStudents]);
 
   const mergedNotifs = useMemo(() => {
     return backendNotifs.map((n) => ({
@@ -669,12 +771,16 @@ export default function FacultyDashboardPage() {
   ];
 
   const handleLoadOrResetRegister = (subjectId: string, batchId: string) => {
-    const enrolled = studentsByAllocKey[`${subjectId}:${batchId}`] ?? [];
+    const cached = studentsByAllocKey[`${subjectId}:${batchId}`];
+    const enrolled = cached ?? [];
     const initial: Record<string, AttendanceRecordStatus> = {};
     enrolled.forEach((s) => {
       initial[s.id] = 'Present';
     });
     setMarksMap(initial);
+    // A pair that is not in the cache yet gets fetched now, so the register is
+    // never left empty when the earlier background load missed it.
+    if (cached === undefined) void fetchRosterFor(subjectId, batchId);
   };
 
   const handleSubmitAttendance = async (mode: 'Draft' | 'Submitted') => {
@@ -1741,8 +1847,14 @@ export default function FacultyDashboardPage() {
                 <Select
                   value={regSubjectId}
                   onChange={(e) => {
-                    setRegSubjectId(e.target.value);
-                    handleLoadOrResetRegister(e.target.value, regBatchId);
+                    const nextSubject = e.target.value;
+                    // Keep a batch only when this subject is taught to it.
+                    const nextBatch = myAllocations.some((a) => a.subjectId === nextSubject && a.batchId === regBatchId)
+                      ? regBatchId
+                      : (myAllocations.find((a) => a.subjectId === nextSubject)?.batchId ?? '');
+                    setRegSubjectId(nextSubject);
+                    setRegBatchId(nextBatch);
+                    handleLoadOrResetRegister(nextSubject, nextBatch);
                   }}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                 >
@@ -1762,9 +1874,19 @@ export default function FacultyDashboardPage() {
                   }}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                 >
-                  {Array.from(new Set(myAllocations.map((a) => a.batchId))).map((bid) => {
-                    const bat = myAllocations.find((a) => a.batchId === bid)?.batch;
-                    return <option key={bid} value={bid}>{bat?.name}</option>;
+                  {Array.from(
+                    new Set(
+                      (myAllocations.some((a) => a.subjectId === regSubjectId)
+                        ? myAllocations.filter((a) => a.subjectId === regSubjectId)
+                        : myAllocations
+                      ).map((a) => a.batchId),
+                    ),
+                  ).map((bid) => {
+                    const alloc = myAllocations.find((a) => a.batchId === bid);
+                    const batchName = alloc?.batch?.name ?? 'Batch';
+                    const semester = alloc?.batch?.semester?.label ? ` · ${alloc.batch.semester.label}` : '';
+                    const branch = alloc?.batch?.branch?.code ? ` · ${alloc.batch.branch.code}` : '';
+                    return <option key={bid} value={bid}>{`${batchName}${branch}${semester}`}</option>;
                   })}
                 </Select>
               </div>
@@ -1837,7 +1959,11 @@ export default function FacultyDashboardPage() {
             }
           >
             {registerStudents.length === 0 ? (
-              <EmptyState title="No enrolled students" description="Verify your subject and batch selection matches an active allocation." />
+              rosterLoading || !registerRosterKnown ? (
+                <p className="py-6 text-center text-xs text-slate-500">Loading enrolled students…</p>
+              ) : (
+                <EmptyState title="No enrolled students" description="Verify your subject and batch selection matches an active allocation." />
+              )
             ) : (
               <TableWrap>
                 <thead className="bg-slate-50 text-xs uppercase text-slate-500">

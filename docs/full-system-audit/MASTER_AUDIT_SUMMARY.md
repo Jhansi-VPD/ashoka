@@ -172,7 +172,15 @@ Status legend is defined in section 15 of the audit request and repeated in `DAS
 
 ---
 
-## 10. Limitations of this audit
+## 10. Added audit — Excel-driven seating (2026-12-14)
+
+A separate requirement audit of the Excel-driven seating workflow is in `EXCEL_SEATING_WORKFLOW_AUDIT.md`.
+
+Result: 22 requirements COMPLETE, 6 PARTIAL, 10 NOT IMPLEMENTED. The seating engine, adjacency rule, publish guard, versioning and student privacy all work. The Excel import, bench model and block/floor entities do not exist.
+
+New defects DEF-26 to DEF-34 were added to `COMPLETE_DEFECT_REGISTER.md` and Stage 9b was added to `RECOMMENDED_FIX_ROADMAP.md`. Defect total is now 34 (10 HIGH, 13 MEDIUM, 11 LOW).
+
+## 11. Limitations of this audit
 
 - Only safe, non-destructive checks were run. No record was created, updated or deleted, and the seed was not run again.
 - Browser verification covered: login for Admin, Examination, Accounts, Faculty, Student; Admin Overview/Student Management/User & Role Mgmt; Examination Overview/Planning/Timetable Management/Configuration/Registrations/Room & Seating; Accounts Overview; Faculty duties; Student Overview/Examinations/Fees/Results. The other tabs were inspected in code only.

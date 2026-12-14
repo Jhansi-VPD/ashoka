@@ -56,6 +56,8 @@ export interface Batch {
   branchId: string;
   semesterId: string;
   academicYearId: string;
+  classInChargeFacultyId?: string | null;
+  classInCharge?: { id: string; name: string; facultyCode: string } | null;
 }
 
 export interface Subject {
@@ -480,6 +482,10 @@ export interface ExamTimetableSlot {
 }
 
 export interface ExamRoom {
+  blockCode?: string | null;
+  benchCount?: number | null;
+  seatsPerBench?: number | null;
+  plannedCapacity?: number | null;
   id: string;
   centreId?: string;
   centreCode?: string;
@@ -506,6 +512,7 @@ export interface SeatingAllocation {
   seatNumber: string;
   rowLabel?: string;
   colNumber?: number;
+  benchNumber?: string | null;
   planVersion?: number;
   policy?: SeatingPolicy;
   approved: boolean;

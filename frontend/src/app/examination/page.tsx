@@ -47,9 +47,12 @@ import {
   Select,
 } from '@/components/ui/SharedUI';
 import { roleDashboardPath, useCms } from '@/context/CmsContext';
+import { buildSeatingTemplate, parseSeatingWorkbook } from '@/lib/seatingExcel';
 import {
   ExamSettingsApi,
   ExamShiftConfigApi,
+  SeatingInfrastructureRow,
+  importSeatingInfrastructureApi,
   approveExamCondonationApi,
   approveExamSeatingApi,
   approveStudentRequestAdminApi,
@@ -433,6 +436,13 @@ export default function ExaminationDashboardPage() {
   const [eligFilter, setEligFilter] = useState<'ALL' | 'ELIGIBLE' | 'BLOCKED'>('ALL');
   const [seatingPolicy, setSeatingPolicy] = useState<SeatingPolicy>('CONSECUTIVE');
   const [seatingSlotScope, setSeatingSlotScope] = useState<string>('ALL');
+  const [importRows, setImportRows] = useState<SeatingInfrastructureRow[]>([]);
+  const [importIssues, setImportIssues] = useState<Array<{ sheet: string; row: number; message: string }>>([]);
+  const [importSummary, setImportSummary] = useState<{ sheets: string; rooms: number; seats: number } | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [seatSearch, setSeatSearch] = useState('');
+  const [seatSubjectFilter, setSeatSubjectFilter] = useState('ALL');
+  const [seatRoomFilter, setSeatRoomFilter] = useState('ALL');
   const [gridViewSlotId, setGridViewSlotId] = useState<string>('');
   const [gridViewRoomId, setGridViewRoomId] = useState<string>('');
 
@@ -1062,6 +1072,10 @@ export default function ExaminationDashboardPage() {
             roomNumber: r.roomNumber,
             building: r.building,
             floor: r.floor ?? 'Floor 1',
+            blockCode: r.blockCode ?? null,
+            benchCount: r.benchCount ?? null,
+            seatsPerBench: r.seatsPerBench ?? null,
+            plannedCapacity: r.plannedCapacity ?? null,
             rowsCount: r.rowsCount,
             columnsCount: r.columnsCount,
             capacity: r.capacity,
@@ -1192,6 +1206,17 @@ export default function ExaminationDashboardPage() {
   const examElig = state.eligibilityRecords.filter((e) => e.examId === exam?.id);
   const examSlots = state.timetableSlots.filter((t) => t.examId === exam?.id);
   const examSeating = state.seatingAllocations.filter((s) => s.examId === exam?.id);
+  const seatQuery = seatSearch.trim().toLowerCase();
+  const visibleSeating = examSeating.filter((a) => {
+    const st = state.students.find((s) => s.id === a.studentId);
+    const slot = state.timetableSlots.find((t) => t.id === a.slotId);
+    const sub = slot ? state.subjects.find((s) => s.id === slot.subjectId) : undefined;
+    const matchesSearch =
+      !seatQuery || `${st?.rollNumber ?? ''} ${st?.name ?? ''}`.toLowerCase().includes(seatQuery);
+    const matchesSubject = seatSubjectFilter === 'ALL' || (sub?.code ?? '') === seatSubjectFilter;
+    const matchesRoom = seatRoomFilter === 'ALL' || a.roomId === seatRoomFilter;
+    return matchesSearch && matchesSubject && matchesRoom;
+  });
   const examTickets = state.hallTickets.filter((h) => h.examId === exam?.id);
   const examDayRows = (state.examDayAttendance ?? []).filter((d) => d.examId === exam?.id);
   const examMarks = state.marksRecords.filter((m) => m.examId === exam?.id);
@@ -1494,6 +1519,49 @@ export default function ExaminationDashboardPage() {
       setToast(res.message ?? 'Draft timetable & seating plan generated in PostgreSQL.');
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'Failed to generate draft schedule.');
+    }
+  };
+
+  const handleWorkbookFile = async (file: File | null) => {
+    if (!file) return;
+    setImportIssues([]);
+    setImportSummary(null);
+    setImportRows([]);
+    try {
+      const buffer = await file.arrayBuffer();
+      const parsed = parseSeatingWorkbook(buffer);
+      setImportRows(parsed.rows);
+      setImportIssues(parsed.problems);
+      setImportSummary({
+        sheets: [parsed.sheetNames.infrastructure, parsed.sheetNames.allocation].filter(Boolean).join(' + '),
+        rooms: parsed.rooms,
+        seats: parsed.totalSeats,
+      });
+      if (parsed.rows.length === 0) setToast('No room rows found in this workbook.');
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Could not read the workbook.');
+    }
+  };
+
+  const handleImportInfrastructure = async () => {
+    if (!exam?.id || importRows.length === 0) return;
+    setImportBusy(true);
+    try {
+      const res = await importSeatingInfrastructureApi(exam.id, importRows);
+      if (res.errors.length > 0) {
+        setImportIssues(res.errors);
+        setToast('The workbook has errors. Fix the rows and upload again.');
+        return;
+      }
+      setToast(`Imported ${res.imported} room(s) into the examination infrastructure.`);
+      setImportRows([]);
+      setImportSummary(null);
+      setImportIssues([]);
+      await loadExamPortalData();
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Import failed.');
+    } finally {
+      setImportBusy(false);
     }
   };
 
@@ -2924,6 +2992,98 @@ export default function ExaminationDashboardPage() {
       {/* ROOM & SEATING */}
       <KeepAliveTab active={tab === 'seating'}>
         <ControllerStagesPanel examId={exam?.id} stage="seating" onToast={setToast} onUpdated={() => loadExamPortalData()} />
+
+        <Card title="Room Infrastructure from Excel" topAccent="cyan">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#0061F2] px-3 py-2 font-semibold text-white hover:bg-[#0052CC]">
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                Upload .xlsx
+                <input
+                  type="file"
+                  accept=".xlsx,.xls"
+                  className="hidden"
+                  onChange={(e) => void handleWorkbookFile(e.target.files?.[0] ?? null)}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  const url = URL.createObjectURL(buildSeatingTemplate());
+                  const link = document.createElement('a');
+                  link.href = url;
+                  link.download = 'seating-infrastructure-template.xlsx';
+                  link.click();
+                  URL.revokeObjectURL(url);
+                }}
+                className="rounded-lg border border-slate-300 px-3 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Download template
+              </button>
+              <button
+                type="button"
+                disabled={importRows.length === 0 || importBusy || importIssues.length > 0}
+                onClick={() => void handleImportInfrastructure()}
+                className="rounded-lg bg-emerald-600 px-3 py-2 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                {importBusy ? 'Importing...' : 'Import rooms'}
+              </button>
+            </div>
+            <p className="text-xs text-slate-600">
+              Sheet 1 “Room Infrastructure”: Block, Floor, Room Number, Benches, Seats per Bench. Sheet 2 “Room Allocation”:
+              Block, Floor, Room Number, Planned Allocation.
+            </p>
+            {importSummary && (
+              <p className="text-xs text-slate-700">
+                Read <strong>{importSummary.rooms}</strong> room(s) from <strong>{importSummary.sheets}</strong> · physical seats{' '}
+                <strong>{importSummary.seats}</strong>
+              </p>
+            )}
+            {importRows.length > 0 && (
+              <TableWrap>
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2">Block</th>
+                    <th className="px-4 py-2">Floor</th>
+                    <th className="px-4 py-2">Room</th>
+                    <th className="px-4 py-2 text-right">Benches</th>
+                    <th className="px-4 py-2 text-right">Seats / Bench</th>
+                    <th className="px-4 py-2 text-right">Physical Seats</th>
+                    <th className="px-4 py-2 text-right">Planned</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {importRows.slice(0, 25).map((r) => (
+                    <tr key={`${r.sheet}-${r.row}`}>
+                      <td className="px-4 py-2">{r.block || '—'}</td>
+                      <td className="px-4 py-2">{r.floor || '—'}</td>
+                      <td className="px-4 py-2 font-medium">{r.roomNumber || '—'}</td>
+                      <td className="px-4 py-2 text-right">{Number.isFinite(r.benches) ? r.benches : '—'}</td>
+                      <td className="px-4 py-2 text-right">{Number.isFinite(r.seatsPerBench) ? r.seatsPerBench : '—'}</td>
+                      <td className="px-4 py-2 text-right">
+                        {Number.isFinite(r.benches) && Number.isFinite(r.seatsPerBench) ? r.benches * r.seatsPerBench : '—'}
+                      </td>
+                      <td className="px-4 py-2 text-right">{r.plannedCapacity ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </TableWrap>
+            )}
+            {importIssues.length > 0 && (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+                <p className="font-semibold">Fix these rows before import:</p>
+                <ul className="mt-1 space-y-1">
+                  {importIssues.map((issue, index) => (
+                    <li key={`${issue.sheet}-${issue.row}-${index}`}>
+                      {issue.sheet} · row {issue.row}: {issue.message}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        </Card>
+
         <SectionHeader
           title="Room & Seating Allocation (Rows × Columns Grid)"
           description="Admin maintains rooms; Examination allocates eligible candidates per session or full exam batch with visual grid and manual adjustments."
@@ -2961,9 +3121,11 @@ export default function ExaminationDashboardPage() {
         />
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           {state.examRooms.map((r) => (
-            <Card key={r.id} title={`Room ${r.roomNumber}`} topAccent="cyan" subtitle={`${r.building} · ${r.floor ?? 'Floor 1'}`} action={<Badge tone={r.status === 'Available' ? 'green' : 'red'}>{r.status}</Badge>}>
+            <Card key={r.id} title={`Room ${r.roomNumber}`} topAccent="cyan" subtitle={`${r.blockCode && r.blockCode !== r.building ? `${r.blockCode} · ` : ''}${r.building} · ${r.floor ?? 'Floor 1'}`} action={<Badge tone={r.status === 'Available' ? 'green' : 'red'}>{r.status}</Badge>}>
               <p className="text-xs text-slate-600">
-                Grid: <strong>{r.rowsCount ?? 5}×{r.columnsCount ?? 6}</strong> ({r.capacity} seats) · Accessible: {r.accessible ? 'Yes' : 'No'}
+                Grid: <strong>{r.rowsCount ?? 5}×{r.columnsCount ?? 6}</strong> ({r.capacity} seats)
+                {r.benchCount ? ` · ${r.benchCount} benches × ${r.seatsPerBench ?? '?'} seats` : ''}
+                {r.plannedCapacity ? ` · planned ${r.plannedCapacity}` : ''} · Accessible: {r.accessible ? 'Yes' : 'No'}
                 {(r.unavailableSeats ?? []).length > 0 ? ` · Blocked: ${(r.unavailableSeats ?? []).length}` : ''}
               </p>
             </Card>
@@ -3028,7 +3190,39 @@ export default function ExaminationDashboardPage() {
           </Card>
         )}
 
-        <Card title={`Seating Allocations (${examSeating.length})`} topAccent="amber">
+        <Card title={`Seating Allocations (${visibleSeating.length} of ${examSeating.length})`} topAccent="amber">
+          <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+            <input
+              type="text"
+              value={seatSearch}
+              onChange={(e) => setSeatSearch(e.target.value)}
+              placeholder="Search roll number or name"
+              className="w-56 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-700"
+            />
+            <Select
+              value={seatSubjectFilter}
+              onChange={(e) => setSeatSubjectFilter(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-700"
+            >
+              <option value="ALL">All subjects</option>
+              {Array.from(new Set(examSeating.map((a) => {
+                const slot = state.timetableSlots.find((t) => t.id === a.slotId);
+                return slot ? state.subjects.find((s) => s.id === slot.subjectId)?.code : undefined;
+              }).filter(Boolean))) .map((code) => (
+                <option key={code as string} value={code as string}>{code}</option>
+              ))}
+            </Select>
+            <Select
+              value={seatRoomFilter}
+              onChange={(e) => setSeatRoomFilter(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-700"
+            >
+              <option value="ALL">All rooms</option>
+              {state.examRooms.map((r) => (
+                <option key={r.id} value={r.id}>{r.blockCode ? `${r.blockCode} · ` : ''}{r.roomNumber}</option>
+              ))}
+            </Select>
+          </div>
           {examSeating.length === 0 ? (
             <EmptyState title="No seats allocated yet" description="Choose scope & allocation method above and click 'Run Seating Engine' to assign rooms and unique grid seats." />
           ) : (
@@ -3037,7 +3231,9 @@ export default function ExaminationDashboardPage() {
                 <tr>
                   <th className="px-4 py-2.5">Student</th>
                   <th className="px-4 py-2.5">Subject</th>
+                  <th className="px-4 py-2.5">Block / Floor</th>
                   <th className="px-4 py-2.5">Room</th>
+                  <th className="px-4 py-2.5">Bench</th>
                   <th className="px-4 py-2.5">Seat Grid</th>
                   <th className="px-4 py-2.5">Plan / Policy</th>
                   <th className="px-4 py-2.5">Status</th>
@@ -3045,7 +3241,7 @@ export default function ExaminationDashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {examSeating.map((a) => {
+                {visibleSeating.map((a) => {
                   const st = state.students.find((s) => s.id === a.studentId);
                   const slot = state.timetableSlots.find((t) => t.id === a.slotId);
                   const sub = slot ? state.subjects.find((s) => s.id === slot.subjectId) : undefined;
@@ -3073,7 +3269,12 @@ export default function ExaminationDashboardPage() {
                     <tr key={a.id}>
                       <td className="px-4 py-2.5 font-medium">{st?.rollNumber} — {st?.name}</td>
                       <td className="px-4 py-2.5">{sub?.code}</td>
-                      <td className="px-4 py-2.5">{room?.roomNumber} ({room?.building})</td>
+                      <td className="px-4 py-2.5">{room?.blockCode ?? room?.building ?? '—'} · {room?.floor ?? '—'}</td>
+                      <td className="px-4 py-2.5">
+                        {room?.roomNumber}
+                        {room?.building && room.building !== room.blockCode ? ` (${room.building})` : ''}
+                      </td>
+                      <td className="px-4 py-2.5">{a.benchNumber ?? `Bench ${a.rowLabel ?? '—'}`}</td>
                       <td className="px-4 py-2.5 font-mono font-semibold">{a.seatNumber}</td>
                       <td className="px-4 py-2.5 text-slate-600">v{a.planVersion ?? 1} · {a.policy ?? 'CONSECUTIVE'}</td>
                       <td className="px-4 py-2.5"><Badge tone={a.approved ? 'green' : 'amber'}>{a.approved ? 'Approved' : 'Draft'}</Badge></td>

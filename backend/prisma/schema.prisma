@@ -458,14 +458,16 @@ model Semester {
 }
 
 model Batch {
-  id             String       @id @default(uuid()) @db.Uuid
-  name           String
-  branchId       String       @db.Uuid
-  semesterId     String       @db.Uuid
-  academicYearId String       @db.Uuid
-  branch         Branch       @relation(fields: [branchId], references: [id])
-  semester       Semester     @relation(fields: [semesterId], references: [id])
-  academicYear   AcademicYear @relation(fields: [academicYearId], references: [id])
+  id                      String       @id @default(uuid()) @db.Uuid
+  name                    String
+  branchId                String       @db.Uuid
+  semesterId              String       @db.Uuid
+  academicYearId          String       @db.Uuid
+  classInChargeFacultyId  String?      @db.Uuid
+  branch                  Branch       @relation(fields: [branchId], references: [id])
+  semester                Semester     @relation(fields: [semesterId], references: [id])
+  academicYear            AcademicYear @relation(fields: [academicYearId], references: [id])
+  classInCharge           Faculty?     @relation("BatchClassInCharge", fields: [classInChargeFacultyId], references: [id], onDelete: SetNull)
 
   students                  Student[]
   enrolments                AcademicEnrolment[]
@@ -776,6 +778,7 @@ model Faculty {
   department         Department @relation(fields: [departmentId], references: [id])
 
   allocations               FacultyAllocation[]
+  inChargeBatches           Batch[]                          @relation("BatchClassInCharge")
   attendanceSessions        AttendanceSession[]
   timetableEntries          ClassTimetableEntry[]
   assignments               Assignment[]
@@ -1828,6 +1831,10 @@ model ExamRoom {
   rowsCount        Int      @default(5)
   columnsCount     Int      @default(6)
   capacity         Int
+  blockCode        String? // Block name/code from the infrastructure sheet
+  benchCount       Int? // Number of benches in the room
+  seatsPerBench    Int? // Seats on each bench
+  plannedCapacity  Int? // Planned allocation for this room (Room Allocation sheet)
   unavailableSeats String[] @default([])
   blockedSeats     String[] @default([]) // Seats blocked for current examination
   accessible       Boolean  @default(true)
@@ -1870,9 +1877,10 @@ model SeatingAllocation {
   slotId     String            @db.Uuid
   roomId     String            @db.Uuid
   studentId  String            @db.Uuid
-  seatNumber String
-  rowLabel   String?
-  colNumber  Int?
+  seatNumber  String
+  rowLabel    String?
+  colNumber   Int?
+  benchNumber String? // Bench the seat belongs to (one bench = one row of seats)
   policy     String            @default("CONSECUTIVE")
   approved   Boolean           @default(false)
   exam       Examination       @relation(fields: [examId], references: [id])

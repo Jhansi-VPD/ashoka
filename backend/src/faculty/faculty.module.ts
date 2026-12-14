@@ -315,7 +315,13 @@ export class FacultyController {
     return this.prisma.facultyAllocation.findMany({
       where: { facultyId: user.facultyId, status: 'Active' },
       relationLoadStrategy: 'join',
-      include: { subject: true, batch: true, branch: true, semester: true, academicYear: true },
+      include: {
+        subject: true,
+        batch: { include: { semester: true, branch: true } },
+        branch: true,
+        semester: true,
+        academicYear: true,
+      },
     });
   }
 

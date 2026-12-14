@@ -1025,7 +1025,8 @@ export const getMyExamSeatingApi = () =>
       seatNumber: string;
       rowLabel?: string | null;
       colNumber?: number | null;
-      room: { roomNumber: string; building: string; floor: string };
+      benchNumber?: string | null;
+      room: { roomNumber: string; building: string; floor: string; blockCode?: string | null };
       exam: { id: string; name: string; type: string };
       slot: { date: string; shift: string; subject: { code: string; name: string } };
     }>
@@ -2175,7 +2176,7 @@ export const getMyFacultyAllocationsApi = () =>
       batchId: string;
       className: string;
       subject: { id: string; code: string; name: string };
-      batch: { id: string; name: string };
+      batch: { id: string; name: string; semester?: { id: string; label: string } | null; branch?: { id: string; code: string } | null };
       branch: { id: string; code: string; name: string };
       semester: { id: string; label: string };
       academicYear: { id: string; label: string };
@@ -2409,7 +2410,23 @@ export const getAttendanceRuleApi = () =>
     roundingMethod: string;
   }>('/attendance/rules');
 export const listBatchesApi = () =>
-  apiRequest<Array<{ id: string; name: string; branchId: string; semesterId: string; academicYearId: string }>>('/batches');
+  apiRequest<
+    Array<{
+      id: string;
+      name: string;
+      branchId: string;
+      semesterId: string;
+      academicYearId: string;
+      classInChargeFacultyId?: string | null;
+      classInCharge?: { id: string; name: string; facultyCode: string } | null;
+    }>
+  >('/batches');
+
+export const setBatchClassInChargeApi = (batchId: string, facultyId: string | null) =>
+  apiRequest(`/batches/${batchId}/class-in-charge`, {
+    method: 'PATCH',
+    body: JSON.stringify({ facultyId }),
+  });
 
 export const listStudentsAdminApi = (size = 100, page = 1) =>
   apiRequest<{ data: Array<StudentMeApi & { course?: { name: string }; branch?: { name: string }; semester?: { label: string }; batch?: { name: string } }>; total: number; page?: number; size?: number }>(
@@ -2978,6 +2995,10 @@ export const listExamRoomsApi = () =>
       roomNumber: string;
       building: string;
       floor?: string | null;
+      blockCode?: string | null;
+      benchCount?: number | null;
+      seatsPerBench?: number | null;
+      plannedCapacity?: number | null;
       rowsCount: number;
       columnsCount: number;
       capacity: number;
@@ -3855,12 +3876,40 @@ export const listExamSeatingApi = (examId: string) =>
       seatNumber: string;
       rowLabel?: string | null;
       colNumber?: number | null;
+      benchNumber?: string | null;
       approved: boolean;
       student?: { id: string; rollNumber: string; name: string };
-      room?: { id: string; roomNumber: string; building: string; columnsCount: number; capacity: number };
+      room?: {
+        id: string;
+        roomNumber: string;
+        building: string;
+        floor?: string | null;
+        blockCode?: string | null;
+        benchCount?: number | null;
+        seatsPerBench?: number | null;
+        columnsCount: number;
+        capacity: number;
+      };
       slot?: { id: string; date: string; shift: string; subject?: { id: string; code: string; name: string } };
     }>
   >(`/examinations/${examId}/seating`);
+
+export type SeatingInfrastructureRow = {
+  sheet: string;
+  row: number;
+  block: string;
+  floor: string;
+  roomNumber: string;
+  benches: number;
+  seatsPerBench: number;
+  plannedCapacity?: number | null;
+};
+
+export const importSeatingInfrastructureApi = (examId: string, rows: SeatingInfrastructureRow[]) =>
+  apiRequest<{ imported: number; rooms: number; errors: Array<{ sheet: string; row: number; message: string }> }>(
+    `/examinations/${examId}/seating/infrastructure/import`,
+    { method: 'POST', body: JSON.stringify({ rows }) },
+  );
 
 export const reassignExamSeatApi = (examId: string, allocationId: string, payload: { roomId: string; seatNumber: string }) =>
   apiRequest(`/examinations/${examId}/seating/allocations/${allocationId}`, { method: 'PATCH', body: JSON.stringify(payload) });

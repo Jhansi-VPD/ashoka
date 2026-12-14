@@ -622,15 +622,19 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       // Still start the load in the background so cached state stays fresh.
       void hydrateFromBackend(authRes.accessToken, role === 'admin', latestStateRef.current);
       const hydratedBackendState = latestStateRef.current;
+      // Profiles can be missing from the local cache, and a field inside a cached
+      // record can be blank. Compare with safe strings so login never throws.
+      const norm = (value: string | null | undefined) => (value ?? '').trim().toLowerCase();
+      const authName = norm(authRes.user.name);
       const linkedStu =
         role === 'student'
-          ? hydratedBackendState.students.find((s) => s.institutionalEmail.toLowerCase() === cleanEmail) ??
-            hydratedBackendState.students.find((s) => s.name.toLowerCase() === authRes.user.name.toLowerCase())
+          ? (hydratedBackendState.students ?? []).find((s) => norm(s.institutionalEmail) === cleanEmail) ??
+            (authName ? (hydratedBackendState.students ?? []).find((s) => norm(s.name) === authName) : undefined)
           : undefined;
       const linkedFac =
         role === 'faculty'
-          ? hydratedBackendState.faculty.find((f) => f.institutionalEmail.toLowerCase() === cleanEmail) ??
-            hydratedBackendState.faculty.find((f) => f.name.toLowerCase() === authRes.user.name.toLowerCase())
+          ? (hydratedBackendState.faculty ?? []).find((f) => norm(f.institutionalEmail) === cleanEmail) ??
+            (authName ? (hydratedBackendState.faculty ?? []).find((f) => norm(f.name) === authName) : undefined)
           : undefined;
       const sessionUser: UserAccount = {
         id: authRes.user.id,

@@ -1800,6 +1800,41 @@ export default function StudentDashboardPage() {
       {/* RESULTS & MARKS MEMOS */}
       <KeepAliveTab active={tab === 'results'}>
           <SectionHeader title="Results, Official Marks Memos & Revaluation" description="Only verified, Admin-published marks and SGPA memos are visible." />
+
+          <Card title="Published Results" topAccent="green">
+            {results.length === 0 ? (
+              <EmptyState
+                title="Result awaiting publication"
+                description="Your subject marks appear here after the Examination Controller verifies them and the Admin publishes the result."
+              />
+            ) : (
+              <TableWrap>
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2">Exam</th>
+                    <th className="px-4 py-2">Subject</th>
+                    <th className="px-4 py-2 text-right">Total</th>
+                    <th className="px-4 py-2">Grade</th>
+                    <th className="px-4 py-2">Result</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {results.map((r) => (
+                    <tr key={r.id}>
+                      <td className="px-4 py-2">{r.exam?.name ?? '—'}</td>
+                      <td className="px-4 py-2 font-medium">{r.subject?.code} — {r.subject?.name}</td>
+                      <td className="px-4 py-2 text-right">{r.marksObtained}/{r.maxMarks}</td>
+                      <td className="px-4 py-2 font-bold">{r.grade}</td>
+                      <td className="px-4 py-2">
+                        <Badge tone={r.passed === false ? 'red' : 'green'}>{r.passed === false ? 'Not Cleared' : 'Passed'}</Badge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </TableWrap>
+            )}
+          </Card>
+
           <StudentSgpaMemosPanel refreshKey={examRefreshKey} />
 
           {revaluations.length > 0 && (

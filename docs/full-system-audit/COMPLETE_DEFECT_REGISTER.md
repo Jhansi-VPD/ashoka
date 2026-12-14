@@ -340,12 +340,136 @@ Severity scale: CRITICAL, HIGH, MEDIUM, LOW.
 
 ---
 
+## DEF-26 — No Excel import for examination infrastructure (blocking gap)
+
+| Field | Value |
+|---|---|
+| Dashboard | Examination |
+| Module | Room & Seating |
+| File | `frontend/src/app/examination/page.tsx` (seating block, no upload input), `backend/src/examinations/examinations.module.ts` (no import route) |
+| API | none |
+| Backend | none |
+| DB | `ExamRoom` only |
+| Description | The required workflow starts with an `.xlsx` upload of room infrastructure and room allocation sheets. No upload UI, no parser, no upload API and no import validation exist. No `xlsx`/`exceljs` dependency in either package. |
+| Repro | Open Examination → Room & Seating. Look for an upload control. |
+| Expected | Upload control accepting `.xlsx` with two sheets and a row-level error report. |
+| Actual | Rooms are created one by one through a manual form / `POST /exam-rooms`. |
+| Evidence | Route inventory `API_INVENTORY.csv`, package files, screen inspection. |
+| Root cause | Feature never built; rooms were modelled manually first. |
+| Severity | HIGH |
+| Fix | Add a two-step import: parse and validate into a staging structure, show row errors, then commit inside one transaction linked to the exam session. |
+
+---
+
+## DEF-27 — No bench model and no seats-per-bench data
+
+| Field | Value |
+|---|---|
+| Module | Room & Seating, student seat view |
+| DB | `ExamRoom` (rowsCount, columnsCount, capacity), `SeatingAllocation` (seatNumber, rowLabel, colNumber) |
+| Description | Rooms are a row/column grid. There is no bench table, no bench number and no seats-per-bench field, so bench-wise views and bench-aware rules cannot be expressed as data. |
+| Evidence | Schema inspection; only occurrence of "bench" is a label in `results`. |
+| Severity | HIGH |
+| Fix | Add `ExamBench` (roomId, benchNumber, seatCount, rowLabel) and a bench/seat reference on allocations, mapped onto the existing grid so the allocator stays valid. |
+
+---
+
+## DEF-28 — Block and floor are free text, not entities
+
+| Field | Value |
+|---|---|
+| Module | Room & Seating |
+| DB | `ExamRoom.building` (string), `ExamRoom.floor` (string) |
+| Description | No `Block` or `Floor` table, no codes, no relationship validation, so block-wise and floor-wise allocation views and duplicate-room-within-floor checks cannot be enforced. |
+| Evidence | Schema; `ExamCentre` is the only parent entity. |
+| Severity | MEDIUM |
+| Fix | Add Block and Floor tables under the centre and reference them from `ExamRoom`; keep the text fields for display only during migration. |
+
+---
+
+## DEF-29 — No per-session planned room allocation
+
+| Field | Value |
+|---|---|
+| Module | Room & Seating |
+| DB | `ExamRoom.capacity` only |
+| Description | The required room allocation sheet carries a planned maximum per room per session. The system only stores physical capacity, so the "allocated capacity exceeds physical capacity" check has no field to compare against. |
+| Evidence | Schema inspection. |
+| Severity | MEDIUM |
+| Fix | Add `plannedCapacity` to the room/session link table. |
+
+---
+
+## DEF-30 — Seating candidates ignore eligibility records
+
+| Field | Value |
+|---|---|
+| Module | Room & Seating |
+| Backend | `examinations.module.ts:1319`, `:1661` |
+| Description | Generation uses confirmed registrations only. A student blocked in `EligibilityRecord` (attendance or fee) but holding a confirmed registration is still seated. |
+| Evidence | Candidate query filters `status = CONFIRMED`; eligibility is a separate precheck. |
+| Severity | MEDIUM |
+| Fix | Join eligibility and exclude blocked students, or require the registration to be fee-verified. |
+
+---
+
+## DEF-31 — No search or filter on the seating review screen
+
+| Field | Value |
+|---|---|
+| Module | Room & Seating |
+| File | `frontend/src/app/examination/page.tsx` seating block |
+| Description | Only slot and room selectors exist for the visual chart. No search by roll number or name, and no filter by subject, floor or block. |
+| Evidence | Screen code and browser inspection. |
+| Severity | MEDIUM |
+| Fix | Add a client-side search box plus subject/room filters over the loaded allocation list. |
+
+---
+
+## DEF-32 — Student seat view lacks block, floor and bench
+
+| Field | Value |
+|---|---|
+| Module | Student → Examinations |
+| File | `frontend/src/components/exam/StudentExamLifecyclePanel.tsx:177-210` |
+| API | `GET /student/seating/me` |
+| Description | The panel shows date, shift, subject, room/building and seat code. The required block, floor and bench number are missing, and the data model cannot supply them. |
+| Evidence | Component code; schema has no bench. |
+| Severity | MEDIUM |
+| Fix | Depends on DEF-27 and DEF-28; then extend the response and the table. |
+
+---
+
+## DEF-33 — No block-wise or floor-wise allocation view
+
+| Field | Value |
+|---|---|
+| Module | Room & Seating |
+| Description | The review screen is room-wise only. Block-wise and floor-wise summaries are required. |
+| Evidence | Screen inspection. |
+| Severity | LOW |
+| Fix | Group the allocation list by block and floor once DEF-28 exists. |
+
+---
+
+## DEF-34 — Excel import validation rules have no implementation
+
+| Field | Value |
+|---|---|
+| Module | Room & Seating |
+| Description | Required checks (missing columns, duplicates, negative values, zero capacity, invalid block/floor pairs, capacity overflow, missing session) have no code path because there is no importer. |
+| Evidence | DEF-26. |
+| Severity | HIGH |
+| Fix | Implement as part of DEF-26 with a row-error list carrying sheet name and row number. |
+
+---
+
 ## Defect count
 
 | Severity | Count |
 |---|---:|
 | CRITICAL | 0 |
-| HIGH | 6 (DEF-01 to DEF-05, DEF-07) |
-| MEDIUM | 9 (DEF-06, DEF-08 to DEF-10, DEF-16 to DEF-19) |
-| LOW | 10 (DEF-11 to DEF-15, DEF-20 to DEF-25) |
-| **Total** | **25** |
+| HIGH | 10 (DEF-01 to DEF-05, DEF-07, DEF-26, DEF-27, DEF-34) |
+| MEDIUM | 13 (DEF-06, DEF-08 to DEF-10, DEF-16 to DEF-19, DEF-28 to DEF-32) |
+| LOW | 11 (DEF-11 to DEF-15, DEF-20 to DEF-25, DEF-33) |
+| **Total** | **34** |

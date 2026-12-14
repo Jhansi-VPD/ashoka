@@ -158,13 +158,18 @@ export function DashboardShell({
     );
   }
 
+  // Cached records can have a blank email or name. Compare safe strings so the
+  // dashboard never crashes while it looks for the linked profile.
+  const normText = (value: string | null | undefined) => (value ?? '').trim().toLowerCase();
+  const myEmail = normText(currentUser.email);
+  const myName = normText(currentUser.name);
   const linkedStudent =
     role === 'student'
       ? state.students.find(
           (s) =>
             s.id === currentUser.refId ||
-            s.institutionalEmail.toLowerCase() === currentUser.email.toLowerCase() ||
-            (currentUser.name ? s.name.toLowerCase() === currentUser.name.toLowerCase() : false),
+            (myEmail !== '' && normText(s.institutionalEmail) === myEmail) ||
+            (myName !== '' && normText(s.name) === myName),
         )
       : undefined;
   const linkedFaculty =
@@ -172,8 +177,8 @@ export function DashboardShell({
       ? state.faculty.find(
           (f) =>
             f.id === currentUser.refId ||
-            f.institutionalEmail.toLowerCase() === currentUser.email.toLowerCase() ||
-            (currentUser.name ? f.name.toLowerCase() === currentUser.name.toLowerCase() : false),
+            (myEmail !== '' && normText(f.institutionalEmail) === myEmail) ||
+            (myName !== '' && normText(f.name) === myName),
         )
       : undefined;
   // PRD §4: circulars are scoped to respective students/faculty (semester, branch, course, admission date).

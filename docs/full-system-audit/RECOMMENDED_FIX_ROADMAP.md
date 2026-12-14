@@ -90,6 +90,21 @@ Dependency: 7.1 needs merchant credentials (blocked today).
 
 Dependency: Stage 2 step 2.1.
 
+### Stage 9b — Excel-driven infrastructure and bench seating (new requirement)
+
+| Step | Defect | Note |
+|---|---|---|
+| 9b.1 | DEF-28 add Block and Floor entities under the exam centre | Needed before any grouping view |
+| 9b.2 | DEF-27 add bench and seats-per-bench, mapped onto the existing row/column grid | Keeps the working allocator |
+| 9b.3 | DEF-29 add planned capacity per room per session | Enables the overflow check |
+| 9b.4 | DEF-26 / DEF-34 build the `.xlsx` import: upload, parse, validate with sheet and row errors, preview, then commit | Largest single piece |
+| 9b.5 | DEF-30 exclude eligibility-blocked students from seating | Data correctness |
+| 9b.6 | DEF-31 add search and filters to the review screen | Daily use |
+| 9b.7 | DEF-33 add block-wise and floor-wise views | Review requirement |
+| 9b.8 | DEF-32 show block, floor and bench on the student seat card | Last, because it needs 9b.1 and 9b.2 |
+
+Dependency: 9b.4 needs 9b.1 to 9b.3. The existing adjacency rule, publish guard and versioning stay as they are and must not be rewritten.
+
 ## Stage 10 — Marks and results
 
 | Step | Defect |

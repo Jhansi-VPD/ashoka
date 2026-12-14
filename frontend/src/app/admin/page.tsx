@@ -80,6 +80,7 @@ import {
   listAuditLogsApi,
   listBackendExaminationsApi,
   listBatchesApi,
+  setBatchClassInChargeApi,
   listClassTimetableVersionsApi,
   listCurriculumStructuresApi,
   listDepartmentsApi,
@@ -388,6 +389,8 @@ export default function AdminDashboardPage() {
   const lastAdminSecondaryKeyRef = useRef<string | null>(null);
   const currentUserId = currentUser?.id ?? null;
   const [stuTotal, setStuTotal] = useState(0);
+  // Changes after every save so lists reload with fresh data, never a stale in-flight load.
+  const adminReloadNonceRef = useRef(0);
   const [stuQuery, setStuQuery] = useState('');
   const [stuDeptFilter, setStuDeptFilter] = useState('');
   const [stuBranchFilter, setStuBranchFilter] = useState('');
@@ -970,7 +973,7 @@ export default function AdminDashboardPage() {
 
   const loadAdminCore = useCallback(async () => {
     setAdminLoading(true);
-    return dedupePortalLoad(`admin-core:${stuPage}`, async () => {
+    return dedupePortalLoad(`admin-core:${stuPage}:${adminReloadNonceRef.current}`, async () => {
     try {
       const [
         masterRes,
@@ -1376,7 +1379,7 @@ export default function AdminDashboardPage() {
   ]);
 
   const loadAdminSecondary = useCallback(async () => {
-    return dedupePortalLoad('admin-secondary', async () => {
+    return dedupePortalLoad(`admin-secondary:${adminReloadNonceRef.current}`, async () => {
     try {
       const [
         currRes,
@@ -1837,7 +1840,38 @@ export default function AdminDashboardPage() {
     setTtVersionId,
   ]);
 
+  const [cicBatchId, setCicBatchId] = useState('');
+  const [cicFacultyId, setCicFacultyId] = useState('');
+  const [cicSaving, setCicSaving] = useState(false);
+
+  const handleSetClassInCharge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cicBatchId) {
+      setToast('Select a class / batch first.');
+      return;
+    }
+    setCicSaving(true);
+    try {
+      await setBatchClassInChargeApi(cicBatchId, cicFacultyId || null);
+      await reloadAdminData();
+      const fac = state.faculty.find((f) => f.id === cicFacultyId);
+      const batch = state.batches.find((b) => b.id === cicBatchId);
+      setToast(
+        fac
+          ? `${fac.name} is now class in-charge of ${batch?.name ?? 'the selected class'}.`
+          : `Class in-charge cleared for ${batch?.name ?? 'the selected class'}.`,
+      );
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Could not save the class in-charge.');
+    } finally {
+      setCicSaving(false);
+    }
+  };
+
   const reloadAdminData = useCallback(async () => {
+    // Bump the nonce so a reload never reuses an in-flight load that started
+    // before this save. Without it the directory stayed on the old list.
+    adminReloadNonceRef.current += 1;
     await Promise.all([loadAdminCore(), loadAdminSecondary()]);
   }, [loadAdminCore, loadAdminSecondary]);
 
@@ -6249,6 +6283,54 @@ export default function AdminDashboardPage() {
               </Select>
               <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">Save Allocation</button>
             </form>
+          </Card>
+
+          <Card title="Class In-charge" topAccent="cyan" subtitle="One faculty member is in charge of each class / section.">
+            <form onSubmit={handleSetClassInCharge} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <Select value={cicBatchId} onChange={(e) => setCicBatchId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+                <option value="">Select class / batch...</option>
+                {state.batches.map((b) => {
+                  const branch = state.branches.find((br) => br.id === b.branchId);
+                  const sem = state.semesters.find((s) => s.id === b.semesterId);
+                  return (
+                    <option key={b.id} value={b.id}>
+                      {b.name} · {branch?.code ?? 'Branch'} · {sem?.label ?? 'Semester'}{b.classInCharge ? ` — ${b.classInCharge.name}` : ''}
+                    </option>
+                  );
+                })}
+              </Select>
+              <Select value={cicFacultyId} onChange={(e) => setCicFacultyId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+                <option value="">No class in-charge (clear)</option>
+                {state.faculty.filter((f) => f.status === 'Active').map((f) => (
+                  <option key={f.id} value={f.id}>{f.name} ({f.facultyCode})</option>
+                ))}
+              </Select>
+              <button type="submit" disabled={cicSaving || !cicBatchId} className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
+                {cicSaving ? 'Saving...' : 'Save Class In-charge'}
+              </button>
+            </form>
+            <div className="mt-4">
+              <TableWrap>
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2.5">Class / Batch</th>
+                    <th className="px-4 py-2.5">Class In-charge</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {state.batches.map((b) => {
+                    const branch = state.branches.find((br) => br.id === b.branchId);
+                    const sem = state.semesters.find((s) => s.id === b.semesterId);
+                    return (
+                      <tr key={b.id}>
+                        <td className="px-4 py-2.5 font-medium">{b.name} · {branch?.code ?? ''} · {sem?.label ?? ''}</td>
+                        <td className="px-4 py-2.5">{b.classInCharge ? `${b.classInCharge.name} (${b.classInCharge.facultyCode})` : 'Not set'}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </TableWrap>
+            </div>
           </Card>
 
           <Card title="Active Teaching Allocations" topAccent="amber">

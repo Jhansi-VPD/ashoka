@@ -685,21 +685,32 @@ async function main() {
     data: { versionId: publishedTimetableVersion.id },
   });
 
-  // Seating in A-101 for slotDbms, slotOs & slotCn
+  // Seating in A-101 for slotDbms, slotOs & slotCn.
+  // Seat only students who hold a confirmed registration for this examination.
   const roomA101 = roomsByNum['A-101'];
   const roomA102 = roomsByNum['A-102'];
+  const confirmedRegs = await prisma.examRegistration.findMany({
+    where: { examId: examSem3.id, status: ExamRegistrationStatus.CONFIRMED },
+    select: { studentId: true, subjectIds: true },
+  });
+  const registeredStudentIds = confirmedRegs.map((r) => r.studentId);
+  // Remove seats that belong to students without a confirmed registration.
+  await prisma.seatingAllocation.deleteMany({
+    where: { examId: examSem3.id, studentId: { notIn: registeredStudentIds } },
+  });
   for (const slot of [slotDbms, slotOs, slotCn]) {
-    for (let i = 0; i < allBatchStudents.length; i++) {
-      const stu = allBatchStudents[i];
+    const seatedForSlot = confirmedRegs.filter((r) => (r.subjectIds ?? []).includes(slot.subjectId));
+    for (let i = 0; i < seatedForSlot.length; i++) {
+      const studentId = seatedForSlot[i].studentId;
       const seat = `A101-R1C${i + 1}`;
       await prisma.seatingAllocation.upsert({
-        where: { slotId_studentId: { slotId: slot.id, studentId: stu.id } },
+        where: { slotId_studentId: { slotId: slot.id, studentId } },
         update: {},
         create: {
           examId: examSem3.id,
           slotId: slot.id,
           roomId: roomA101.id,
-          studentId: stu.id,
+          studentId,
           seatNumber: seat,
           rowLabel: 'R1',
           colNumber: i + 1,

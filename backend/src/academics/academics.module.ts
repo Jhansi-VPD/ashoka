@@ -17,7 +17,7 @@ import { StudentStatus, UserRole } from '@prisma/client';
 import { IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
-import { getOrLoadSharedCache } from '../common/ttl-cache';
+import { getOrLoadSharedCache, invalidateSharedCache } from '../common/ttl-cache';
 import {
   findBlockingLinksMessage,
   validateAcademicCodeAndName,
@@ -97,6 +97,10 @@ class UpdateBatchDto {
   @IsOptional() @IsString() branchId?: string;
   @IsOptional() @IsString() semesterId?: string;
   @IsOptional() @IsString() academicYearId?: string;
+}
+
+class SetClassInChargeDto {
+  @IsOptional() @IsString() facultyId?: string | null;
 }
 
 class CreateSubjectDto {
@@ -773,7 +777,12 @@ export class AcademicsController {
     return getOrLoadSharedCache('academics:batches', 180_000, () =>
       this.prisma.batch.findMany({
         relationLoadStrategy: 'join',
-        include: { branch: true, semester: true, academicYear: true },
+        include: {
+          branch: true,
+          semester: true,
+          academicYear: true,
+          classInCharge: { select: { id: true, name: true, facultyCode: true } },
+        },
         orderBy: { name: 'asc' },
       }),
     );
@@ -902,6 +911,47 @@ export class AcademicsController {
       oldValue: existing.name,
       newValue: updated.name,
       details: `Updated section / batch ${updated.name}`,
+    });
+    return updated;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Patch('batches/:id/class-in-charge')
+  async setBatchClassInCharge(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: SetClassInChargeDto,
+  ) {
+    const batch = await this.prisma.batch.findUnique({ where: { id } });
+    if (!batch) throw new NotFoundException('Section / batch not found.');
+
+    const facultyId = dto.facultyId ? dto.facultyId : null;
+    if (facultyId) {
+      const faculty = await this.prisma.faculty.findUnique({ where: { id: facultyId } });
+      if (!faculty) throw new NotFoundException('Faculty not found.');
+      if (faculty.status !== 'Active') throw new BadRequestException('Selected faculty is not active.');
+    }
+
+    const updated = await this.prisma.batch.update({
+      where: { id },
+      data: { classInChargeFacultyId: facultyId },
+      include: {
+        branch: true,
+        semester: true,
+        academicYear: true,
+        classInCharge: { select: { id: true, name: true, facultyCode: true } },
+      },
+    });
+    invalidateSharedCache('academics:');
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'SET_CLASS_IN_CHARGE',
+      module: 'Academics',
+      entityId: id,
+      newValue: updated.classInCharge?.name ?? 'none',
+      details: `Class in-charge for ${updated.name}: ${updated.classInCharge?.name ?? 'cleared'}`,
     });
     return updated;
   }

@@ -15,6 +15,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import {
   CondonationStatus,
   EligibilityStatus,
@@ -711,6 +712,8 @@ export class FeesController {
    * matching order through the shared settlement path.
    */
   @Public()
+  // Gateway retries are bursty, so the webhook limit only stops abuse.
+  @Throttle({ default: { limit: 600, ttl: 60_000 } })
   @Post('fees/razorpay/webhook')
   async razorpayWebhook(
     @Headers('x-razorpay-signature') sig: string | undefined,
@@ -851,6 +854,7 @@ export class FeesController {
   }
 
   @Public()
+  @Throttle({ default: { limit: 600, ttl: 60_000 } })
   @Post('fees/payments/webhook')
   async gatewayWebhook(
     @Headers('x-webhook-signature') sig: string | undefined,
