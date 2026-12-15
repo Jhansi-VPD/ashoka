@@ -226,11 +226,13 @@ export function AdminResultApprovalPanel({ onToast }: { onToast: (msg: string) =
 
   return (
     <Card
-      title="Admin Final Result Approval & Publication Authority (Stages 5–6)"
+      title="Final Result Approval & Publication Authority"
       topAccent="green"
       subtitle="Examination Controller verifies & submits → Admin reviews SGPA and holds final approval & publication authority"
       action={
         <Select
+          id="admin-final-res-exam"
+          aria-label="Select examination for final result approval"
           value={selectedExamId}
           onChange={(e) => setSelectedExamId(e.target.value)}
           className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700"
@@ -240,7 +242,7 @@ export function AdminResultApprovalPanel({ onToast }: { onToast: (msg: string) =
           ) : (
             exams.map((ex) => (
               <option key={ex.id} value={ex.id}>
-                {ex.name}
+                {ex.name.replace(/\b(Semester\s+\d+)\s+\1\b/gi, '$1')}
               </option>
             ))
           )}

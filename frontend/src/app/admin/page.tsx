@@ -107,7 +107,7 @@ import {
   listFeeTransactionsAdminApi,
   listInternshipsAdminApi,
   listMajorProjectsAdminApi,
-  listNotificationDeliveriesApi,
+  listBatchNotificationDeliveriesApi,
   listRollConfigsApi,
   listStudentDocumentsAdminApi,
   listStudentFeesAdminApi,
@@ -137,6 +137,7 @@ import {
   updateAdminUserApi,
   updateClassTimetableEntryApi,
   updateFacultyAdminApi,
+  updateFacultyAllocationAdminApi,
   updateStudentAdminApi,
   updateStudentLifecycleStatusApi,
   upsertRollConfigApi,
@@ -969,8 +970,24 @@ export default function AdminDashboardPage() {
   const [allocFacId, setAllocFacId] = useState('');
   const [allocSubId, setAllocSubId] = useState('');
   const [allocBatchId, setAllocBatchId] = useState('');
+  const [allocEffectiveFrom, setAllocEffectiveFrom] = useState('');
+  const [allocAllowCoTeaching, setAllocAllowCoTeaching] = useState(false);
   const [allocSearch, setAllocSearch] = useState('');
   const [allocStatusFilter, setAllocStatusFilter] = useState<'ALL' | 'Active' | 'Inactive'>('ALL');
+  const [allocBranchFilter, setAllocBranchFilter] = useState('');
+  const [allocPage, setAllocPage] = useState(1);
+  const [allocPageSize, setAllocPageSize] = useState(10);
+  const [allocConfirmDeactivateId, setAllocConfirmDeactivateId] = useState<string | null>(null);
+  const [editingAllocId, setEditingAllocId] = useState<string | null>(null);
+  const [editAllocFacultyId, setEditAllocFacultyId] = useState('');
+  const [editAllocEffectiveFrom, setEditAllocEffectiveFrom] = useState('');
+  const [editAllocSubmitting, setEditAllocSubmitting] = useState(false);
+  const [cicSearch, setCicSearch] = useState('');
+  const [cicPage, setCicPage] = useState(1);
+  const [cicPageSize, setCicPageSize] = useState(10);
+  const [cicBatchId, setCicBatchId] = useState('');
+  const [cicFacultyId, setCicFacultyId] = useState('');
+  const [cicSaving, setCicSaving] = useState(false);
   const [editingSlotId, setEditingSlotId] = useState<string | null>(null);
   const [editSlotDay, setEditSlotDay] = useState<ClassTimetableEntry['dayOfWeek']>('Monday');
   const [editSlotSubId, setEditSlotSubId] = useState('');
@@ -1015,6 +1032,8 @@ export default function AdminDashboardPage() {
   const [adjustFeeReason, setAdjustFeeReason] = useState('');
   const [userSearch, setUserSearch] = useState('');
   const [userRoleFilter, setUserRoleFilter] = useState('ALL');
+  const [userPage, setUserPage] = useState(1);
+  const [userPageSize, setUserPageSize] = useState(10);
   const [newUserName, setNewUserName] = useState('');
   const [newUserEmail, setNewUserEmail] = useState('');
   const [newUserPassword, setNewUserPassword] = useState('');
@@ -1035,6 +1054,8 @@ export default function AdminDashboardPage() {
   const [auditModuleFilter, setAuditModuleFilter] = useState('ALL');
   const [auditFromDate, setAuditFromDate] = useState('');
   const [auditToDate, setAuditToDate] = useState('');
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditPageSize, setAuditPageSize] = useState(10);
 
   // Attendance monitoring filters & rules form
   const [attBatchFilter, setAttBatchFilter] = useState('all');
@@ -1081,6 +1102,8 @@ export default function AdminDashboardPage() {
   const [circBranchId, setCircBranchId] = useState('all');
   const [circSemesterId, setCircSemesterId] = useState('all');
   const [circBatchId, setCircBatchId] = useState('all');
+  const [deliveriesLoading, setDeliveriesLoading] = useState(true);
+  const [expandedDeliveryNotifId, setExpandedDeliveryNotifId] = useState<string | null>(null);
 
   const loadAdminCore = useCallback(async (force = false, syncSettings = force) => {
     setAdminLoading(true);
@@ -1183,28 +1206,32 @@ export default function AdminDashboardPage() {
       setPendingFeeExtCount(feeExtPending);
       setAdminQueries(queriesRaw);
 
-      // Delivery details are secondary. Load them after the main screen shows.
-      const hydratedDeliveries: NotificationDelivery[] = [];
-      void Promise.allSettled(
-        notifsRaw.slice(0, 8).map((n) => listNotificationDeliveriesApi(n.id)),
-      ).then((deliverySettled) => {
-        const deliveries: NotificationDelivery[] = deliverySettled.flatMap((r) =>
-          r.status === 'fulfilled'
-            ? r.value.deliveries.map((d) => ({
+      // Delivery details are secondary. Load them in one batch call after the main screen shows.
+      const topNotifIds = notifsRaw.slice(0, 8).map((n) => n.id);
+      if (topNotifIds.length === 0) {
+        setDeliveriesLoading(false);
+      } else {
+        setDeliveriesLoading(true);
+        void listBatchNotificationDeliveriesApi(topNotifIds)
+          .then((rows) => {
+            const deliveries: NotificationDelivery[] = rows.map((d) => ({
               id: d.id,
               notificationId: d.notificationId,
               channel: d.channel,
-              recipient: d.recipientAddress ?? d.targetRole ?? '',
+              recipient: d.recipient ?? d.recipientAddress ?? d.targetRole ?? '',
               status: toUiStatus(d.status) as NotificationDelivery['status'],
-              error: d.failureReason ?? undefined,
-              createdAt: d.attemptedAt ?? '',
-            }))
-            : [],
-        );
-        if (deliveries.length > 0) {
-          setLiveState((prev) => ({ ...prev, notificationDeliveries: deliveries }));
-        }
-      });
+              error: d.error ?? d.failureReason ?? undefined,
+              createdAt: d.sentAt ?? d.createdAt ?? d.attemptedAt ?? '',
+            }));
+            setLiveState((prev) => ({ ...prev, notificationDeliveries: deliveries }));
+          })
+          .catch(() => {
+            // Keep prior delivery state on transient ledger failure
+          })
+          .finally(() => {
+            setDeliveriesLoading(false);
+          });
+      }
 
       const settingMap = Object.fromEntries(settingsRaw.map((s) => [s.key, s.value]));
       const nextSettings: InstitutionSettings = {
@@ -1240,6 +1267,7 @@ export default function AdminDashboardPage() {
         institutionalEmail: s.institutionalEmail,
         personalEmail: s.personalEmail ?? '',
         mobile: s.mobile,
+        guardianName: s.guardianName ?? undefined,
         emergencyContactName: s.emergencyContactName,
         emergencyContactRelation: s.emergencyContactRelation,
         emergencyContactNumber: s.emergencyContactNumber,
@@ -1335,14 +1363,14 @@ export default function AdminDashboardPage() {
           id: a.id,
           facultyId: a.facultyId,
           subjectId: a.subjectId,
-          courseId: '',
+          courseId: a.courseId ?? '',
           branchId: a.branchId,
-          academicYearId: '',
+          academicYearId: a.academicYearId ?? '',
           semesterId: a.semesterId,
           batchId: a.batchId,
           className: a.className,
           status: (toUiStatus(a.status) as 'Active' | 'Inactive') || 'Active',
-          effectiveFrom: a.effectiveFrom ?? '2026-07-01',
+          effectiveFrom: a.effectiveFrom ? String(a.effectiveFrom).slice(0, 10) : '2026-07-01',
         })),
         electiveGroups: normElectiveGroups,
         electiveOptions: normElectiveOptions,
@@ -1438,7 +1466,7 @@ export default function AdminDashboardPage() {
           createdAt: n.createdAt.slice(0, 16).replace('T', ' '),
           readBy: n.read && currentUserId ? [currentUserId] : [],
         })),
-        notificationDeliveries: hydratedDeliveries,
+        notificationDeliveries: [],
       }));
 
       if (syncSettings) {
@@ -1466,8 +1494,15 @@ export default function AdminDashboardPage() {
       const defaultStu = normStudents[0]?.id ?? '';
       const defaultSem = master?.semesters[0]?.id ?? '';
       const defaultBatch = batches[0]?.id ?? '';
-      const defaultSub = master?.subjects[0]?.id ?? '';
-      const defaultFac = facultyRaw[0]?.id ?? '';
+      const defaultSubObj = master?.subjects[0];
+      const defaultSub = defaultSubObj?.id ?? '';
+      const defaultFac = facultyRaw.find((f) => toUiStatus(f.status) === 'Active')?.id ?? facultyRaw[0]?.id ?? '';
+      const defaultAllocBatchId =
+        batches.find(
+          (b) =>
+            (!defaultSubObj?.branchId || b.branchId === defaultSubObj.branchId) &&
+            (!defaultSubObj?.semesterId || b.semesterId === defaultSubObj.semesterId),
+        )?.id ?? defaultBatch;
       const firstStuObj = normStudents[0];
       const defaultEnrolSemId = firstStuObj?.semesterId || defaultSem;
       const defaultEnrolBatchId =
@@ -1478,7 +1513,13 @@ export default function AdminDashboardPage() {
       setCertStudentId((p) => p || defaultStu);
       setAllocFacId((p) => p || defaultFac);
       setAllocSubId((p) => p || defaultSub);
-      setAllocBatchId((p) => p || defaultBatch);
+      setAllocBatchId((p) => p || defaultAllocBatchId);
+      setAllocEffectiveFrom((p) => p || new Date().toISOString().slice(0, 10));
+      const firstBatch = batches[0];
+      setCicBatchId((p) => p || firstBatch?.id || '');
+      if (firstBatch?.classInCharge?.id) {
+        setCicFacultyId((cur) => cur || firstBatch.classInCharge!.id);
+      }
       setTtBatchId((p) => p || defaultBatch);
       setTtSubId((p) => p || defaultSub);
       setTtFacId((p) => p || defaultFac);
@@ -2029,10 +2070,6 @@ export default function AdminDashboardPage() {
     setReconTxs,
     setTtVersionId,
   ]);
-
-  const [cicBatchId, setCicBatchId] = useState('');
-  const [cicFacultyId, setCicFacultyId] = useState('');
-  const [cicSaving, setCicSaving] = useState(false);
 
   const handleSetClassInCharge = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2850,8 +2887,11 @@ export default function AdminDashboardPage() {
     const fac = state.faculty.find((f) => f.id === allocFacId && f.status === 'Active');
     const batch = state.batches.find((b) => b.id === allocBatchId);
     const sub = state.subjects.find((s) => s.id === allocSubId);
-    const br = state.branches.find((b) => b.id === (sub?.branchId || batch?.branchId));
-    const ay = state.academicYears.find((a) => a.isCurrent) ?? state.academicYears[0];
+    const br = state.branches.find((b) => b.id === (batch?.branchId || sub?.branchId));
+    const ay =
+      state.academicYears.find((a) => a.id === batch?.academicYearId) ??
+      state.academicYears.find((a) => a.isCurrent) ??
+      state.academicYears[0];
     if (!fac || !sub || !batch || !br || !ay) {
       setToast('Select a valid Active faculty member, subject, and section batch.');
       return;
@@ -2865,16 +2905,64 @@ export default function AdminDashboardPage() {
         courseId: br.courseId,
         branchId: br.id,
         academicYearId: ay.id,
-        semesterId: sub.semesterId || batch.semesterId,
+        semesterId: batch.semesterId || sub.semesterId,
         batchId: batch.id,
         className: batch.name,
+        effectiveFrom: allocEffectiveFrom || undefined,
+        allowCoTeaching: allocAllowCoTeaching,
       });
+      setAllocAllowCoTeaching(false);
       await reloadAdminData();
-      setToast('Faculty allocated successfully. Faculty Dashboard updated.');
+      setToast(`Allocated ${fac.name} to ${sub.code} (${batch.name}).`);
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'Failed to allocate faculty.');
     } finally {
       setActionBusy(false);
+    }
+  };
+
+  const handleSaveReassignAllocation = async (allocId: string) => {
+    if (!editAllocFacultyId || editAllocSubmitting) return;
+    setEditAllocSubmitting(true);
+    try {
+      await updateFacultyAllocationAdminApi(allocId, {
+        facultyId: editAllocFacultyId,
+        effectiveFrom: editAllocEffectiveFrom || undefined,
+        status: 'Active',
+      });
+      setEditingAllocId(null);
+      await reloadAdminData();
+      const targetFac = state.faculty.find((f) => f.id === editAllocFacultyId);
+      setToast(`Allocation reassigned${targetFac ? ` to ${targetFac.name}` : ''}.`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to update allocation.');
+    } finally {
+      setEditAllocSubmitting(false);
+    }
+  };
+
+  const handleToggleAllocationStatus = async (allocId: string, nextStatus: 'Active' | 'Inactive') => {
+    if (editAllocSubmitting) return;
+    setEditAllocSubmitting(true);
+    try {
+      if (nextStatus === 'Inactive') {
+        const res = await deleteFacultyAllocationAdminApi(allocId);
+        setAllocConfirmDeactivateId(null);
+        await reloadAdminData();
+        setToast(
+          res.activeTimetableEntries && res.activeTimetableEntries > 0
+            ? `Deactivated allocation (${res.activeTimetableEntries} published timetable slot(s) still reference this pair).`
+            : 'Deactivated teaching allocation.',
+        );
+      } else {
+        await updateFacultyAllocationAdminApi(allocId, { status: 'Active' });
+        await reloadAdminData();
+        setToast('Reactivated teaching allocation.');
+      }
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to update allocation status.');
+    } finally {
+      setEditAllocSubmitting(false);
     }
   };
 
@@ -2980,10 +3068,10 @@ export default function AdminDashboardPage() {
             />
             <StatCard
               tag="Academics"
-              label="Faculty & Subjects"
+              label="Faculty Members"
               loading={adminLoading}
               value={state.faculty.length}
-              subtext={`${state.departments.length} Depts - ${state.subjects.length} Subjects`}
+              subtext={`${state.departments.length} Depts · ${state.subjects.length} Subjects`}
               progress={100}
               icon={<Users className="h-5 w-5" />}
               accent="amber"
@@ -3005,8 +3093,8 @@ export default function AdminDashboardPage() {
               label="Pending Requests"
               loading={adminLoading}
               value={pendingCorrections.length + totalPendingApprovalsCount}
-              subtext={`${pendingCorrections.length} corrections - ${totalPendingApprovalsCount} requests/escalations`}
-              progress={pendingCorrections.length + totalPendingApprovalsCount === 0 ? 100 : 45}
+              subtext={`${pendingCorrections.length} corrections · ${totalPendingApprovalsCount} requests`}
+              progress={pendingCorrections.length + totalPendingApprovalsCount === 0 ? 100 : Math.max(15, 100 - (pendingCorrections.length + totalPendingApprovalsCount) * 10)}
               icon={<Inbox className="h-5 w-5" />}
               accent="cyan"
               onClick={() => setTab('requests')}
@@ -3021,10 +3109,11 @@ export default function AdminDashboardPage() {
             onCtaClick={() => setTab('requests')}
           />
 
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3 items-stretch">
             <Card
               title="Administrative Attention"
               topAccent="coral"
+              className="h-full"
               action={
                 <button type="button" onClick={() => setTab('attendance')} className="text-xs font-semibold text-[#0061F2] hover:underline">
                   View All
@@ -3050,21 +3139,34 @@ export default function AdminDashboardPage() {
                   <span className="font-semibold text-slate-700">Outstanding Dues (Accounts)</span>
                   <span className="font-bold text-slate-900">{formatCurrency(totalOutstandingFees)}</span>
                 </div>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-700">Fee Extension Queue</span>
+                  <button type="button" onClick={() => setTab('requests')} className="font-bold text-[#0061F2] hover:underline">
+                    {pendingFeeExtCount} pending
+                  </button>
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-700">Timetable Change Requests</span>
+                  <button type="button" onClick={() => setTab('timetables')} className="font-bold text-[#0061F2] hover:underline">
+                    {pendingTtRequests.length} pending
+                  </button>
+                </div>
               </div>
             </Card>
 
-            <div className="space-y-3">
+            <div className="space-y-3 flex flex-col justify-between">
               <div className="flex items-center justify-between px-1">
                 <h3 className="text-sm font-bold text-slate-900">Institution Shortcuts</h3>
                 <span className="text-[11px] text-slate-500">Admin workflows</span>
               </div>
               <ActionTile tone="blue" icon={<GraduationCap className="h-5 w-5" />} title="Student Directory & Certs" subtitle="Register students & issue certificates" onClick={() => setTab('students')} />
-              <ActionTile tone="amber" icon={<UserCheck className="h-5 w-5" />} title="Faculty Allocation" subtitle={`${state.facultyAllocations.length} active assignments`} onClick={() => setTab('allocations')} />
+              <ActionTile tone="amber" icon={<UserCheck className="h-5 w-5" />} title="Faculty Allocation" subtitle={`${state.facultyAllocations.filter((a) => a.status === 'Active').length} active assignments`} onClick={() => setTab('allocations')} />
               <ActionTile tone="coral" icon={<BookOpen className="h-5 w-5" />} title="Academic Configuration" subtitle="Courses, branches, semesters & subjects" onClick={() => setTab('academic')} />
               <ActionTile tone="cyan" icon={<Shield className="h-5 w-5" />} title="Users, Roles & Settings" subtitle="Manage accounts, roles & policies" onClick={() => setTab('users')} />
             </div>
 
             <NotificationTimeline
+              className="h-full"
               items={state.notifications}
               userId={currentUser?.id ?? ''}
               onMarkRead={async (notifId) => {
@@ -3075,21 +3177,26 @@ export default function AdminDashboardPage() {
                   setToast(err instanceof Error ? err.message : 'Unable to mark notification read.');
                 }
               }}
-              onViewAll={() => setTab('calendar')}
+              onViewAll={() => {
+                if (typeof document !== 'undefined') {
+                  document.getElementById('circular-delivery-ledger')?.scrollIntoView({ behavior: 'smooth' });
+                }
+              }}
             />
           </div>
 
-          <Card title="Publish Circular / Notice (PRD §4)" subtitle="Target by role and narrow the student audience by course, branch, semester, or batch" topAccent="coral">
+          <div id="circular-delivery-ledger">
+          <Card title="Publish Circular / Notice" subtitle="Target by role and narrow the student audience by course, branch, semester, or batch" topAccent="coral">
             <form onSubmit={handlePublishCircular} className="grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
               <div className="lg:col-span-2 space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="sm:col-span-2">
-                    <label className="block font-semibold text-slate-600 mb-1">Title</label>
-                    <input value={circTitle} onChange={(e) => setCircTitle(e.target.value)} placeholder="Mid-Semester Examination Timetable Released" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                    <label htmlFor="circ-title" className="block font-semibold text-slate-600 mb-1">Title</label>
+                    <input id="circ-title" name="circTitle" value={circTitle} onChange={(e) => setCircTitle(e.target.value)} placeholder="Mid-Semester Examination Timetable Released" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                   </div>
                   <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Type</label>
-                    <Select value={circType} onChange={(e) => setCircType(e.target.value as NotificationItem['type'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <label htmlFor="circ-type" className="block font-semibold text-slate-600 mb-1">Type</label>
+                    <Select id="circ-type" name="circType" value={circType} onChange={(e) => setCircType(e.target.value as NotificationItem['type'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       <option>General</option>
                       <option>Exam</option>
                       <option>Fee</option>
@@ -3100,72 +3207,145 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Message</label>
-                  <textarea rows={3} value={circMessage} onChange={(e) => setCircMessage(e.target.value)} placeholder="Circular body displayed in every recipient's notification bell…" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  <label htmlFor="circ-message" className="block font-semibold text-slate-600 mb-1">Message</label>
+                  <textarea id="circ-message" name="circMessage" rows={3} value={circMessage} onChange={(e) => setCircMessage(e.target.value)} placeholder="Circular body displayed in every recipient's notification bell…" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Target Roles</label>
-                  <div className="flex flex-wrap gap-3">
-                    {(['student', 'faculty', 'exam', 'accounts', 'admin'] as Role[]).map((r) => (
-                      <label key={r} className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-700">
+                  <span className="block font-semibold text-slate-600 mb-1">Target Roles</span>
+                  <div className="flex flex-wrap gap-2">
+                    {(
+                      [
+                        ['student', 'Students'],
+                        ['faculty', 'Faculty'],
+                        ['exam', 'Examination'],
+                        ['accounts', 'Accounts'],
+                        ['admin', 'Admin'],
+                      ] as Array<[Role, string]>
+                    ).map(([r, label]) => (
+                      <label key={r} className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-700 cursor-pointer">
                         <input
                           type="checkbox"
+                          name={`targetRole-${r}`}
                           checked={circRoles.includes(r)}
                           onChange={(e) =>
                             setCircRoles((prev) => (e.target.checked ? [...prev, r] : prev.filter((x) => x !== r)))
                           }
                         />
-                        {r}
+                        {label}
                       </label>
                     ))}
                   </div>
                 </div>
               </div>
+              {(() => {
+                const scopedBranches = circCourseId === 'all'
+                  ? state.branches
+                  : state.branches.filter((b) => b.courseId === circCourseId);
+                const effectiveCircBranchId =
+                  circBranchId === 'all' || scopedBranches.some((b) => b.id === circBranchId) ? circBranchId : 'all';
+                const scopedBatches = state.batches.filter((b) => {
+                  const brOk =
+                    effectiveCircBranchId !== 'all'
+                      ? b.branchId === effectiveCircBranchId
+                      : circCourseId === 'all' || scopedBranches.some((sb) => sb.id === b.branchId);
+                  const semOk = circSemesterId === 'all' || b.semesterId === circSemesterId;
+                  return brOk && semOk;
+                });
+                const effectiveCircBatchId =
+                  circBatchId === 'all' || scopedBatches.some((b) => b.id === circBatchId) ? circBatchId : 'all';
+                return (
               <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                <p className="font-semibold text-slate-700">Student Audience Scope</p>
-                <p className="text-[11px] text-slate-500">Staff roles always see every circular; scope filters only narrow student recipients.</p>
+                <p className="font-semibold text-slate-700">Audience Scope</p>
+                <p className="text-[11px] text-slate-500">Narrows Student &amp; matching Faculty (Branch/Semester) recipients; Exam, Accounts &amp; Admin see all circulars.</p>
                 <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Course</label>
-                  <Select value={circCourseId} onChange={(e) => setCircCourseId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  <label htmlFor="circ-course" className="block font-semibold text-slate-600 mb-1">Course</label>
+                  <Select
+                    id="circ-course"
+                    name="circCourseId"
+                    value={circCourseId}
+                    onChange={(e) => {
+                      const nextCrs = e.target.value;
+                      setCircCourseId(nextCrs);
+                      if (nextCrs !== 'all') {
+                        const validBranch = state.branches.some((b) => b.id === circBranchId && b.courseId === nextCrs);
+                        if (!validBranch) {
+                          setCircBranchId('all');
+                          setCircBatchId('all');
+                        }
+                      }
+                    }}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                  >
                     <option value="all">All Courses</option>
                     {state.courses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </Select>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Branch</label>
-                  <Select value={circBranchId} onChange={(e) => setCircBranchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  <label htmlFor="circ-branch" className="block font-semibold text-slate-600 mb-1">Branch</label>
+                  <Select
+                    id="circ-branch"
+                    name="circBranchId"
+                    value={effectiveCircBranchId}
+                    onChange={(e) => {
+                      const nextBr = e.target.value;
+                      setCircBranchId(nextBr);
+                      if (nextBr !== 'all') {
+                        const validBatch = state.batches.some((b) => b.id === circBatchId && b.branchId === nextBr);
+                        if (!validBatch) setCircBatchId('all');
+                      }
+                    }}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                  >
                     <option value="all">All Branches</option>
-                    {state.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                    {scopedBranches.map((b) => <option key={b.id} value={b.id}>{b.code} - {b.name}</option>)}
                   </Select>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Semester</label>
-                  <Select value={circSemesterId} onChange={(e) => setCircSemesterId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  <label htmlFor="circ-semester" className="block font-semibold text-slate-600 mb-1">Semester</label>
+                  <Select
+                    id="circ-semester"
+                    name="circSemesterId"
+                    value={circSemesterId}
+                    onChange={(e) => {
+                      const nextSem = e.target.value;
+                      setCircSemesterId(nextSem);
+                      if (nextSem !== 'all') {
+                        const validBatch = state.batches.some((b) => b.id === circBatchId && b.semesterId === nextSem);
+                        if (!validBatch) setCircBatchId('all');
+                      }
+                    }}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                  >
                     <option value="all">All Semesters</option>
                     {state.semesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
                   </Select>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Batch</label>
-                  <Select value={circBatchId} onChange={(e) => setCircBatchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  <label htmlFor="circ-batch" className="block font-semibold text-slate-600 mb-1">Batch</label>
+                  <Select id="circ-batch" name="circBatchId" value={effectiveCircBatchId} onChange={(e) => setCircBatchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                     <option value="all">All Batches</option>
-                    {state.batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                    {scopedBatches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                   </Select>
                 </div>
-                <button type="submit" className="w-full rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
-                  Publish Circular
+                <button type="submit" disabled={actionBusy} className="w-full rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
+                  {actionBusy ? 'Publishing...' : 'Publish Circular'}
                 </button>
               </div>
+                );
+              })()}
             </form>
 
             <div className="mt-5 border-t border-slate-200 pt-4">
-              <p className="mb-1 text-xs font-bold uppercase tracking-wide text-slate-500">Channel Delivery Ledger (§4 / §8)</p>
-              <p className="mb-2 text-[11px] text-slate-500">IN_APP rows record Delivered on dispatch; EMAIL/SMS/PUSH rows record Skipped with reasons until external providers are enabled in settings.</p>
+              <p className="mb-1 text-xs font-bold uppercase tracking-wide text-slate-500">Circular Delivery Ledger</p>
+              <p className="mb-2 text-[11px] text-slate-500">In-portal notifications are marked delivered on dispatch; optional external channels are skipped unless a delivery gateway is configured.</p>
               {(() => {
                 const deliveries = state.notificationDeliveries ?? [];
                 const recent = state.notifications.slice(0, 8);
                 if (recent.length === 0) {
                   return <p className="text-xs text-slate-400">No notifications published yet - dispatch rows appear here after publishing a circular.</p>;
+                }
+                if (deliveriesLoading && deliveries.length === 0) {
+                  return <p className="text-xs text-slate-500">Checking channel delivery ledger...</p>;
                 }
                 return (
                   <div className="space-y-2">
@@ -3173,6 +3353,7 @@ export default function AdminDashboardPage() {
                       const mine = deliveries.filter((d) => d.notificationId === n.id);
                       const delivered = mine.filter((d) => d.status === 'Delivered').length;
                       const skipped = mine.filter((d) => d.status === 'Skipped').length;
+                      const isExpanded = expandedDeliveryNotifId === n.id;
                       const channelParts: string[] = [];
                       for (const ch of ['IN_APP', 'EMAIL', 'SMS', 'PUSH'] as const) {
                         const cd = mine.filter((d) => d.channel === ch);
@@ -3181,35 +3362,71 @@ export default function AdminDashboardPage() {
                         }
                       }
                       return (
-                        <div key={n.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-semibold text-slate-700">{n.title}</p>
-                            <p className="text-[11px] text-slate-500">
-                              {mine.length === 0
-                                ? 'No dispatch recorded yet.'
-                                : `${mine.length} delivery row(s) - ${delivered} delivered, ${skipped} skipped${channelParts.length > 0 ? ` - ${channelParts.join(' - ')}` : ''}`}
-                            </p>
+                        <div key={n.id} className="rounded-lg border border-slate-200 bg-white px-3 py-2 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-xs font-semibold text-slate-700">{n.title}</p>
+                              <p className="text-[11px] text-slate-500">
+                                {mine.length === 0
+                                  ? 'No dispatch recorded yet.'
+                                  : `${mine.length} delivery row(s) - ${delivered} delivered, ${skipped} skipped${channelParts.length > 0 ? ` - ${channelParts.join(' - ')}` : ''}`}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              {mine.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedDeliveryNotifId(isExpanded ? null : n.id)}
+                                  className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                                >
+                                  {isExpanded ? 'Hide Details' : 'Details'}
+                                </button>
+                              )}
+                              {mine.length === 0 ? (
+                                <button
+                                  type="button"
+                                  disabled={actionBusy}
+                                  onClick={async () => {
+                                    if (actionBusy) return;
+                                    setActionBusy(true);
+                                    try {
+                                      const res = await dispatchNotificationApi(n.id);
+                                      await reloadAdminData();
+                                      setToast(
+                                        res.idempotent
+                                          ? 'Delivery ledger was already recorded for this notification.'
+                                          : `Dispatched (${res.delivered} delivered, ${res.skipped} skipped).`
+                                      );
+                                    } catch (err) {
+                                      setToast(err instanceof Error ? err.message : 'Dispatch failed.');
+                                    } finally {
+                                      setActionBusy(false);
+                                    }
+                                  }}
+                                  className="rounded-lg bg-[#14233C] px-3 py-1.5 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                                >
+                                  Record Dispatch
+                                </button>
+                              ) : (
+                                <Badge tone={delivered > 0 ? 'green' : 'amber'}>
+                                  {delivered > 0 ? 'Dispatched' : 'All channels skipped'}
+                                </Badge>
+                              )}
+                            </div>
                           </div>
-                          {mine.length === 0 ? (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                try {
-                                  const res = await dispatchNotificationApi(n.id);
-                                  await reloadAdminData();
-                                  setToast(`Dispatched (${res.delivered} delivered, ${res.skipped} skipped).`);
-                                } catch (err) {
-                                  setToast(err instanceof Error ? err.message : 'Dispatch failed.');
-                                }
-                              }}
-                              className="rounded-lg bg-[#14233C] px-3 py-1.5 text-[11px] font-semibold text-white hover:opacity-90"
-                            >
-                              Record Dispatch
-                            </button>
-                          ) : (
-                            <Badge tone={delivered > 0 ? 'green' : 'amber'}>
-                              {delivered > 0 ? 'Dispatched' : 'All channels skipped'}
-                            </Badge>
+                          {isExpanded && mine.length > 0 && (
+                            <div className="max-h-48 overflow-y-auto rounded border border-slate-100 bg-slate-50 p-2 text-[11px] divide-y divide-slate-200/70">
+                              {mine.map((row) => (
+                                <div key={row.id} className="py-1 flex flex-wrap items-center justify-between gap-2">
+                                  <span className="font-mono text-slate-700">
+                                    <strong>{row.channel}</strong> · {row.recipient || '-'}
+                                  </span>
+                                  <span className={row.status === 'Delivered' ? 'text-emerald-700 font-semibold' : 'text-amber-700'}>
+                                    {row.status}{row.error ? ` — ${row.error}` : ''}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
                           )}
                         </div>
                       );
@@ -3219,6 +3436,7 @@ export default function AdminDashboardPage() {
               })()}
             </div>
           </Card>
+          </div>
         </div>
       )}
 
@@ -3581,7 +3799,7 @@ export default function AdminDashboardPage() {
                                     setEditStuName(s.name);
                                     setEditStuEmail(s.institutionalEmail);
                                     setEditStuMobile(s.mobile);
-                                    setEditStuGuardian(s.guardianName ?? '');
+                                    setEditStuGuardian(s.guardianName || s.emergencyContactName || '');
                                     setEditStuBranchId(s.branchId);
                                     setEditStuSemId(s.semesterId);
                                     setEditStuBatchId(s.batchId);
@@ -4075,7 +4293,9 @@ export default function AdminDashboardPage() {
                         </label>
                         <input
                           id="stu-email"
+                          name="new-student-email"
                           type="email"
+                          autoComplete="off"
                           value={newStuEmail}
                           onChange={(e) => {
                             setNewStuEmail(e.target.value);
@@ -4246,7 +4466,9 @@ export default function AdminDashboardPage() {
                         <div className="relative">
                           <input
                             id="stu-pwd"
+                            name="new-student-password"
                             type={showNewStuPwd ? 'text' : 'password'}
+                            autoComplete="new-password"
                             value={newStuPassword}
                             onChange={(e) => {
                               setNewStuPassword(e.target.value);
@@ -5182,6 +5404,7 @@ export default function AdminDashboardPage() {
                         mode={certMethod}
                         uploadedFileName={certFileName}
                         uploadedFileSizeBytes={certFileSizeBytes}
+                        institutionName={state.settings.institutionName}
                         compact
                       />
                     </div>
@@ -5206,13 +5429,13 @@ export default function AdminDashboardPage() {
                     <TableWrap>
                       <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                         <tr>
-                          <th className="px-4 py-2.5">Certificate No</th>
-                          <th className="px-4 py-2.5">Student</th>
-                          <th className="px-4 py-2.5">Title &amp; Type</th>
-                          <th className="px-4 py-2.5">Source</th>
-                          <th className="px-4 py-2.5">File</th>
-                          <th className="px-4 py-2.5">Issued Date</th>
-                          <th className="px-4 py-2.5 text-right">Actions</th>
+                          <th className="px-3 py-2.5 whitespace-nowrap">Certificate No</th>
+                          <th className="px-3 py-2.5">Student</th>
+                          <th className="px-3 py-2.5">Title &amp; Type</th>
+                          <th className="px-3 py-2.5">Source</th>
+                          <th className="px-3 py-2.5">File</th>
+                          <th className="px-3 py-2.5 whitespace-nowrap">Issued Date</th>
+                          <th className="px-3 py-2.5 text-right">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-xs">
@@ -5220,16 +5443,16 @@ export default function AdminDashboardPage() {
                           const stu = state.students.find((s) => s.id === c.studentId);
                           return (
                             <tr key={c.id}>
-                              <td className="px-4 py-2.5 font-mono font-semibold text-[#0052CC] whitespace-nowrap">{c.certificateNo}</td>
-                              <td className="px-4 py-2.5">
+                              <td className="px-3 py-2.5 font-mono font-semibold text-[#0052CC] whitespace-nowrap">{c.certificateNo}</td>
+                              <td className="px-3 py-2.5 whitespace-nowrap">
                                 <div className="font-semibold text-slate-800">{stu?.name ?? c.studentId}</div>
                                 <div className="text-[11px] font-mono text-slate-500">{stu?.rollNumber ?? '-'}</div>
                               </td>
-                              <td className="px-4 py-2.5">
+                              <td className="px-3 py-2.5">
                                 <div className="font-medium text-slate-900">{c.title}</div>
                                 <div className="text-[11px] text-slate-500">{c.type}</div>
                               </td>
-                              <td className="px-4 py-2.5">
+                              <td className="px-3 py-2.5 whitespace-nowrap">
                                 <div className="flex flex-wrap items-center gap-1">
                                   <Badge tone={c.source === 'Uploaded' ? 'blue' : 'green'}>{c.source}</Badge>
                                   {(c.status === 'Revoked' || c.status === 'Replaced') ? (
@@ -5239,9 +5462,11 @@ export default function AdminDashboardPage() {
                                   )}
                                 </div>
                               </td>
-                              <td className="px-4 py-2.5 font-mono text-[11px] text-slate-600">{c.fileName}</td>
-                              <td className="px-4 py-2.5 whitespace-nowrap">{new Date(c.issuedAt).toLocaleDateString()}</td>
-                              <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                              <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600">
+                                <span className="block max-w-[165px] truncate" title={c.fileName}>{c.fileName}</span>
+                              </td>
+                              <td className="px-3 py-2.5 whitespace-nowrap">{new Date(c.issuedAt).toLocaleDateString()}</td>
+                              <td className="px-3 py-2.5 text-right whitespace-nowrap">
                                 <div className="inline-flex items-center gap-1.5">
                                   <button
                                     type="button"
@@ -5500,14 +5725,13 @@ export default function AdminDashboardPage() {
                     <TableWrap>
                       <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                         <tr>
-                          <th className="px-4 py-2.5">Code</th>
-                          <th className="px-4 py-2.5">Name</th>
-                          <th className="px-4 py-2.5">Email</th>
-                          <th className="px-4 py-2.5">Mobile</th>
-                          <th className="px-4 py-2.5">Designation</th>
-                          <th className="px-4 py-2.5">Department</th>
-                          <th className="px-4 py-2.5">Status</th>
-                          <th className="px-4 py-2.5 text-right">Actions</th>
+                          <th className="px-3 py-2.5">Code</th>
+                          <th className="px-3 py-2.5">Name</th>
+                          <th className="px-3 py-2.5">Contact</th>
+                          <th className="px-3 py-2.5">Designation</th>
+                          <th className="px-3 py-2.5">Dept</th>
+                          <th className="px-3 py-2.5">Status</th>
+                          <th className="px-3 py-2.5 text-right">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-xs">
@@ -5515,19 +5739,21 @@ export default function AdminDashboardPage() {
                           const dept = state.departments.find((d) => d.id === f.departmentId);
                           return (
                             <tr key={f.id}>
-                              <td className="px-4 py-2.5 font-mono font-semibold whitespace-nowrap">{f.facultyCode}</td>
-                              <td className="px-4 py-2.5 font-medium text-slate-900 whitespace-nowrap">
+                              <td className="px-3 py-2.5 font-mono font-semibold whitespace-nowrap">{f.facultyCode}</td>
+                              <td className="px-3 py-2.5 font-medium text-slate-900 whitespace-nowrap">
                                 {f.name}
                                 {f.isDepartmentHead && (
-                                  <span className="ml-2 rounded bg-blue-50 border border-blue-200 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
+                                  <span className="ml-1.5 rounded bg-blue-50 border border-blue-200 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
                                     HOD
                                   </span>
                                 )}
                               </td>
-                              <td className="px-4 py-2.5 text-slate-600 whitespace-nowrap">{f.institutionalEmail}</td>
-                              <td className="px-4 py-2.5 text-slate-600 whitespace-nowrap">{f.mobile}</td>
-                              <td className="px-4 py-2.5 whitespace-nowrap">{f.designation}</td>
-                              <td className="px-4 py-2.5 whitespace-nowrap">
+                              <td className="px-3 py-2.5 whitespace-nowrap">
+                                <div className="text-slate-700">{f.institutionalEmail}</div>
+                                <div className="text-[11px] font-mono text-slate-500">{f.mobile}</div>
+                              </td>
+                              <td className="px-3 py-2.5 whitespace-nowrap">{f.designation}</td>
+                              <td className="px-3 py-2.5 whitespace-nowrap">
                                 <span
                                   title={dept?.name ?? ''}
                                   className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 cursor-help"
@@ -5535,8 +5761,8 @@ export default function AdminDashboardPage() {
                                   {dept?.code ?? dept?.name ?? '-'}
                                 </span>
                               </td>
-                              <td className="px-4 py-2.5"><Badge>{f.status}</Badge></td>
-                              <td className="px-4 py-2.5 text-right whitespace-nowrap space-x-3">
+                              <td className="px-3 py-2.5 whitespace-nowrap"><Badge>{f.status}</Badge></td>
+                              <td className="px-3 py-2.5 text-right whitespace-nowrap space-x-2.5">
                                 <button
                                   type="button"
                                   onClick={() => openEditFacultyModal(f)}
@@ -5547,9 +5773,10 @@ export default function AdminDashboardPage() {
                                 <button
                                   type="button"
                                   onClick={() => setFacActionConfirm({ type: 'resetPassword', faculty: f })}
+                                  title="Reset Password"
                                   className="font-semibold text-amber-700 hover:text-amber-900 hover:underline"
                                 >
-                                  Reset Password
+                                  Reset Pwd
                                 </button>
                                 <button
                                   type="button"
@@ -5944,7 +6171,9 @@ export default function AdminDashboardPage() {
                     </label>
                     <input
                       id="fac-email"
+                      name="new-faculty-email"
                       type="email"
+                      autoComplete="off"
                       value={newFacEmail}
                       onChange={(e) => {
                         setNewFacEmail(e.target.value);
@@ -6024,7 +6253,9 @@ export default function AdminDashboardPage() {
                       </label>
                       <input
                         id="fac-password"
+                        name="new-faculty-password"
                         type="password"
+                        autoComplete="new-password"
                         minLength={6}
                         value={newFacPassword}
                         onChange={(e) => setNewFacPassword(e.target.value)}
@@ -6502,14 +6733,23 @@ export default function AdminDashboardPage() {
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <input type="date" value={ttEffectiveFrom} onChange={(e) => setTtEffectiveFrom(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1 text-xs" title="Effective From" />
-                  <input type="date" value={ttEffectiveTo} onChange={(e) => setTtEffectiveTo(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1 text-xs" title="Effective To" />
-                  <Select value={ttBatchId} onChange={(e) => setTtBatchId(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs">
-                    {state.batches.map((b) => (
-                      <option key={b.id} value={b.id}>{b.name}</option>
-                    ))}
-                  </Select>
+                <div className="flex flex-wrap items-end gap-2.5">
+                  <div className="space-y-1">
+                    <label htmlFor="tt-effective-from" className="block text-[11px] font-semibold uppercase text-slate-500">Effective From</label>
+                    <input id="tt-effective-from" name="ttEffectiveFrom" type="date" value={ttEffectiveFrom} onChange={(e) => setTtEffectiveFrom(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs" />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="tt-effective-to" className="block text-[11px] font-semibold uppercase text-slate-500">Effective To</label>
+                    <input id="tt-effective-to" name="ttEffectiveTo" type="date" value={ttEffectiveTo} onChange={(e) => setTtEffectiveTo(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs" />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="tt-batch" className="block text-[11px] font-semibold uppercase text-slate-500">Section / Batch</label>
+                    <Select id="tt-batch" value={ttBatchId} onChange={(e) => setTtBatchId(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs">
+                      {state.batches.map((b) => (
+                        <option key={b.id} value={b.id}>{b.name}</option>
+                      ))}
+                    </Select>
+                  </div>
                   <button type="button" onClick={() => handleCreateVersion('MANUAL')} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
                     + Manual Draft
                   </button>
@@ -6535,63 +6775,67 @@ export default function AdminDashboardPage() {
               </div>
 
               {activeVer && (
-                <form onSubmit={handleAddManualSlot} className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-6 text-xs">
-                  <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Day</label>
-                    <Select value={ttDay} onChange={(e) => setTtDay(e.target.value as ClassTimetableEntry['dayOfWeek'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
-                      {days.map((d) => <option key={d} value={d}>{d}</option>)}
-                    </Select>
+                <form onSubmit={handleAddManualSlot} className="mt-4 space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                    <div>
+                      <label htmlFor="tt-slot-day" className="block font-semibold text-slate-600 mb-1">Day</label>
+                      <Select id="tt-slot-day" value={ttDay} onChange={(e) => setTtDay(e.target.value as ClassTimetableEntry['dayOfWeek'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                        {days.map((d) => <option key={d} value={d}>{d}</option>)}
+                      </Select>
+                    </div>
+                    <div>
+                      <label htmlFor="tt-slot-subject" className="block font-semibold text-slate-600 mb-1">Subject</label>
+                      <Select id="tt-slot-subject" value={ttSubId} onChange={(e) => setTtSubId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                        {state.subjects.map((s) => <option key={s.id} value={s.id}>{s.code} - {s.name}</option>)}
+                      </Select>
+                    </div>
+                    <div>
+                      <label htmlFor="tt-slot-faculty" className="block font-semibold text-slate-600 mb-1">Faculty</label>
+                      <Select id="tt-slot-faculty" value={ttFacId} onChange={(e) => setTtFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                        {state.faculty.filter((f) => f.status === 'Active').map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                      </Select>
+                    </div>
+                    <div>
+                      <label htmlFor="tt-slot-room" className="block font-semibold text-slate-600 mb-1">Room / Lab</label>
+                      <input id="tt-slot-room" name="ttRoom" value={ttRoom} onChange={(e) => setTtRoom(e.target.value)} placeholder="A-204 / CSE-Lab-1" className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2" />
+                    </div>
+                    <div>
+                      <label htmlFor="tt-slot-type" className="block font-semibold text-slate-600 mb-1">Class Type</label>
+                      <Select id="tt-slot-type" value={ttClassType} onChange={(e) => setTtClassType(e.target.value as ClassTimetableEntry['classType'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                        <option value="THEORY">Theory</option>
+                        <option value="LAB">Lab (Consecutive)</option>
+                        <option value="PRACTICAL">Practical (Consecutive)</option>
+                        <option value="TUTORIAL">Tutorial</option>
+                      </Select>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Subject</label>
-                    <Select value={ttSubId} onChange={(e) => setTtSubId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
-                      {state.subjects.map((s) => <option key={s.id} value={s.id}>{s.code} - {s.name}</option>)}
-                    </Select>
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Faculty</label>
-                    <Select value={ttFacId} onChange={(e) => setTtFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
-                      {state.faculty.filter((f) => f.status === 'Active').map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-                    </Select>
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Room / Lab</label>
-                    <input value={ttRoom} onChange={(e) => setTtRoom(e.target.value)} placeholder="A-204 / CSE-Lab-1" className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2" />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Class Type</label>
-                    <Select value={ttClassType} onChange={(e) => setTtClassType(e.target.value as ClassTimetableEntry['classType'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
-                      <option value="THEORY">Theory</option>
-                      <option value="LAB">Lab (Consecutive)</option>
-                      <option value="PRACTICAL">Practical (Consecutive)</option>
-                      <option value="TUTORIAL">Tutorial</option>
-                    </Select>
-                  </div>
-                  <div className="flex flex-col justify-end">
-                    <button type="submit" disabled={activeVer.status === 'Published'} className="w-full rounded-lg bg-[#0061F2] px-3 py-2 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-slate-600">Select Period(s):</span>
+                      {classPeriods.map((p) => {
+                        const active = ttPeriods.includes(p.periodNumber);
+                        const timeLabel = `${p.startTime}-${p.endTime}`;
+                        const pillLabel = p.name.includes(p.startTime) ? p.name : `${p.name} (${timeLabel})`;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() =>
+                              setTtPeriods((prev) =>
+                                prev.includes(p.periodNumber) ? prev.filter((x) => x !== p.periodNumber) : [...prev, p.periodNumber]
+                              )
+                            }
+                            className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${active ? 'border-[#0061F2] bg-[#0061F2] text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                              }`}
+                          >
+                            {pillLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <button type="submit" disabled={activeVer.status === 'Published'} className="shrink-0 whitespace-nowrap rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
                       + Add Slot
                     </button>
-                  </div>
-                  <div className="sm:col-span-6 flex flex-wrap items-center gap-2 pt-1">
-                    <span className="font-semibold text-slate-600">Select Period(s):</span>
-                    {classPeriods.map((p) => {
-                      const active = ttPeriods.includes(p.periodNumber);
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() =>
-                            setTtPeriods((prev) =>
-                              prev.includes(p.periodNumber) ? prev.filter((x) => x !== p.periodNumber) : [...prev, p.periodNumber]
-                            )
-                          }
-                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${active ? 'border-[#0061F2] bg-[#0061F2] text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                            }`}
-                        >
-                          {p.name} ({p.startTime}-{p.endTime})
-                        </button>
-                      );
-                    })}
                   </div>
                 </form>
               )}
@@ -6822,16 +7066,31 @@ export default function AdminDashboardPage() {
                     setActionBusy(false);
                   }
                 }}
-                className="mt-3 grid grid-cols-1 sm:grid-cols-6 gap-2 text-xs"
+                className="mt-3 grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 items-end text-xs"
               >
-                <input type="number" min={1} max={15} disabled={editingPeriodNo !== null} value={newPeriodNo} onChange={(e) => setNewPeriodNo(Number(e.target.value))} placeholder="Period #" className="rounded-lg border border-slate-300 px-3 py-1.5 disabled:bg-slate-100" />
-                <input value={newPeriodName} onChange={(e) => setNewPeriodName(e.target.value)} placeholder="Label (e.g. Period 1)" className="rounded-lg border border-slate-300 px-3 py-1.5" />
-                <input type="time" value={newPeriodStart} onChange={(e) => setNewPeriodStart(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5" />
-                <input type="time" value={newPeriodEnd} onChange={(e) => setNewPeriodEnd(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5" />
-                <Select value={newPeriodType} onChange={(e) => setNewPeriodType(e.target.value as 'CLASS' | 'BREAK')} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
-                  <option value="CLASS">CLASS</option>
-                  <option value="BREAK">BREAK</option>
-                </Select>
+                <div className="space-y-1">
+                  <label htmlFor="bell-period-no" className="block text-[11px] font-semibold text-slate-600">Period #</label>
+                  <input id="bell-period-no" name="newPeriodNo" type="number" min={1} max={15} disabled={editingPeriodNo !== null} value={newPeriodNo} onChange={(e) => setNewPeriodNo(Number(e.target.value))} placeholder="Period #" className="w-full rounded-lg border border-slate-300 px-3 py-1.5 disabled:bg-slate-100" />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="bell-period-name" className="block text-[11px] font-semibold text-slate-600">Label</label>
+                  <input id="bell-period-name" name="newPeriodName" value={newPeriodName} onChange={(e) => setNewPeriodName(e.target.value)} placeholder="e.g. Period 1" className="w-full rounded-lg border border-slate-300 px-3 py-1.5" />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="bell-period-start" className="block text-[11px] font-semibold text-slate-600">Start Time</label>
+                  <input id="bell-period-start" name="newPeriodStart" type="time" value={newPeriodStart} onChange={(e) => setNewPeriodStart(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-1.5" />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="bell-period-end" className="block text-[11px] font-semibold text-slate-600">End Time</label>
+                  <input id="bell-period-end" name="newPeriodEnd" type="time" value={newPeriodEnd} onChange={(e) => setNewPeriodEnd(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-1.5" />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="bell-period-type" className="block text-[11px] font-semibold text-slate-600">Type</label>
+                  <Select id="bell-period-type" value={newPeriodType} onChange={(e) => setNewPeriodType(e.target.value as 'CLASS' | 'BREAK')} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
+                    <option value="CLASS">CLASS</option>
+                    <option value="BREAK">BREAK</option>
+                  </Select>
+                </div>
                 <div className="flex items-center gap-1.5">
                   <button type="submit" disabled={actionBusy} className="flex-1 rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
                     {editingPeriodNo ? `Update P${editingPeriodNo}` : 'Save Period'}
@@ -7034,167 +7293,503 @@ export default function AdminDashboardPage() {
       })()}
 
       {/* FACULTY ALLOCATION */}
-      {tab === 'allocations' && (
-        <div className="space-y-6">
-          <SectionHeader title="Faculty Allocation" description="Assign faculty to subjects, classes, and batches with duplicate conflict checking." />
-          <Card title="Assign Faculty to Subject & Batch" topAccent="blue">
-            <form onSubmit={handleAllocateFaculty} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-              <Select value={allocFacId} onChange={(e) => setAllocFacId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
-                {state.faculty.filter((f) => f.status === 'Active').map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-              </Select>
-              <Select value={allocSubId} onChange={(e) => setAllocSubId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
-                {state.subjects.map((s) => <option key={s.id} value={s.id}>{s.code} - {s.name}</option>)}
-              </Select>
-              <Select value={allocBatchId} onChange={(e) => setAllocBatchId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
-                {state.batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-              </Select>
-              <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">Save Allocation</button>
-            </form>
-          </Card>
+      {tab === 'allocations' && (() => {
+        const activeFaculty = state.faculty.filter((f) => f.status === 'Active');
+        const activeAllocations = state.facultyAllocations.filter((a) => a.status === 'Active');
+        const coveredFacultyIds = new Set(activeAllocations.map((a) => a.facultyId));
+        const coveredSubjectIds = new Set(activeAllocations.map((a) => a.subjectId));
+        const assignedCicCount = state.batches.filter((b) => Boolean(b.classInCharge)).length;
 
-          <Card title="Class In-charge" topAccent="cyan" subtitle="One faculty member is in charge of each class / section.">
-            <form onSubmit={handleSetClassInCharge} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <Select value={cicBatchId} onChange={(e) => setCicBatchId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
-                <option value="">Select class / batch...</option>
-                {state.batches.map((b) => {
-                  const branch = state.branches.find((br) => br.id === b.branchId);
-                  const sem = state.semesters.find((s) => s.id === b.semesterId);
-                  return (
-                    <option key={b.id} value={b.id}>
-                      {b.name} · {branch?.code ?? 'Branch'} · {sem?.label ?? 'Semester'}{b.classInCharge ? ` — ${b.classInCharge.name}` : ''}
-                    </option>
-                  );
-                })}
-              </Select>
-              <Select value={cicFacultyId} onChange={(e) => setCicFacultyId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
-                <option value="">No class in-charge (clear)</option>
-                {state.faculty.filter((f) => f.status === 'Active').map((f) => (
-                  <option key={f.id} value={f.id}>{f.name} ({f.facultyCode})</option>
-                ))}
-              </Select>
-              <button type="submit" disabled={cicSaving || !cicBatchId} className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
-                {cicSaving ? 'Saving...' : 'Save Class In-charge'}
-              </button>
-            </form>
-            <div className="mt-4">
-              <TableWrap>
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                  <tr>
-                    <th className="px-4 py-2.5">Class / Batch</th>
-                    <th className="px-4 py-2.5">Class In-charge</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
+        const selectedAllocSub = state.subjects.find((s) => s.id === allocSubId);
+        const matchingAllocBatches = selectedAllocSub
+          ? state.batches.filter(
+              (b) => b.branchId === selectedAllocSub.branchId && b.semesterId === selectedAllocSub.semesterId,
+            )
+          : state.batches;
+        const displayedAllocBatches = matchingAllocBatches.length > 0 ? matchingAllocBatches : state.batches;
+
+        const cq = cicSearch.trim().toLowerCase();
+        const filteredCicBatches = state.batches.filter((b) => {
+          const branch = state.branches.find((br) => br.id === b.branchId);
+          const sem = state.semesters.find((s) => s.id === b.semesterId);
+          return (
+            !cq ||
+            b.name.toLowerCase().includes(cq) ||
+            (branch?.code ?? '').toLowerCase().includes(cq) ||
+            (sem?.label ?? '').toLowerCase().includes(cq) ||
+            (b.classInCharge?.name ?? '').toLowerCase().includes(cq)
+          );
+        });
+        const totalCicPages = Math.max(1, Math.ceil(filteredCicBatches.length / cicPageSize));
+        const safeCicPage = Math.min(cicPage, totalCicPages);
+        const paginatedCicBatches = filteredCicBatches.slice((safeCicPage - 1) * cicPageSize, safeCicPage * cicPageSize);
+
+        const q = allocSearch.trim().toLowerCase();
+        const visibleAllocs = state.facultyAllocations.filter((a) => {
+          const fac = state.faculty.find((f) => f.id === a.facultyId);
+          const sub = state.subjects.find((s) => s.id === a.subjectId);
+          const bat = state.batches.find((b) => b.id === a.batchId);
+          const matchS = allocStatusFilter === 'ALL' || a.status === allocStatusFilter;
+          const matchB = !allocBranchFilter || a.branchId === allocBranchFilter;
+          const matchQ =
+            !q ||
+            (fac?.name ?? '').toLowerCase().includes(q) ||
+            (fac?.facultyCode ?? '').toLowerCase().includes(q) ||
+            (sub?.code ?? '').toLowerCase().includes(q) ||
+            (sub?.name ?? '').toLowerCase().includes(q) ||
+            (bat?.name ?? '').toLowerCase().includes(q) ||
+            a.className.toLowerCase().includes(q);
+          return matchS && matchB && matchQ;
+        });
+        const totalAllocPages = Math.max(1, Math.ceil(visibleAllocs.length / allocPageSize));
+        const safeAllocPage = Math.min(allocPage, totalAllocPages);
+        const paginatedAllocs = visibleAllocs.slice((safeAllocPage - 1) * allocPageSize, safeAllocPage * allocPageSize);
+
+        return (
+          <div className="space-y-6">
+            <SectionHeader title="Faculty Allocation" description="Assign faculty to subjects, classes, and batches with duplicate and co-teaching conflict checking." />
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <StatCard loading={adminLoading} tag="Active" label="Active Allocations" value={activeAllocations.length} subtext={`${state.facultyAllocations.length - activeAllocations.length} inactive history`} accent="amber" icon={<UserCheck className="h-5 w-5" />} />
+              <StatCard loading={adminLoading} tag="Faculty" label="Allocated Faculty" value={coveredFacultyIds.size} subtext={`of ${activeFaculty.length} active faculty`} accent="blue" icon={<Users className="h-5 w-5" />} />
+              <StatCard loading={adminLoading} tag="Subjects" label="Subjects Covered" value={coveredSubjectIds.size} subtext={`of ${state.subjects.length} curriculum subjects`} accent="green" icon={<BookOpen className="h-5 w-5" />} />
+              <StatCard loading={adminLoading} tag="Batches" label="Class In-charges" value={assignedCicCount} subtext={`of ${state.batches.length} total sections`} accent="cyan" icon={<ClipboardCheck className="h-5 w-5" />} />
+            </div>
+
+            <Card title="Assign Faculty to Subject & Batch" topAccent="blue">
+              <form onSubmit={handleAllocateFaculty} className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="space-y-1">
+                    <label htmlFor="alloc-faculty" className="block text-xs font-semibold text-slate-600">Faculty Member (Active)</label>
+                    <Select
+                      id="alloc-faculty"
+                      value={allocFacId}
+                      onChange={(e) => setAllocFacId(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                    >
+                      {activeFaculty.map((f) => {
+                        const dept = state.departments.find((d) => d.id === f.departmentId);
+                        return (
+                          <option key={f.id} value={f.id}>
+                            {f.name} ({dept?.code ?? 'GEN'} · {f.facultyCode})
+                          </option>
+                        );
+                      })}
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="alloc-subject" className="block text-xs font-semibold text-slate-600">Subject</label>
+                    <Select
+                      id="alloc-subject"
+                      value={allocSubId}
+                      onChange={(e) => {
+                        const nextSubId = e.target.value;
+                        setAllocSubId(nextSubId);
+                        const subObj = state.subjects.find((s) => s.id === nextSubId);
+                        if (subObj) {
+                          const matched = state.batches.filter(
+                            (b) => b.branchId === subObj.branchId && b.semesterId === subObj.semesterId,
+                          );
+                          if (matched.length > 0 && !matched.some((b) => b.id === allocBatchId)) {
+                            setAllocBatchId(matched[0].id);
+                          }
+                        }
+                      }}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                    >
+                      {state.subjects.map((s) => {
+                        const br = state.branches.find((b) => b.id === s.branchId);
+                        const sem = state.semesters.find((sm) => sm.id === s.semesterId);
+                        return (
+                          <option key={s.id} value={s.id}>
+                            {s.code} - {s.name} ({br?.code ?? '-'} · {sem?.label ?? '-'})
+                          </option>
+                        );
+                      })}
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="alloc-batch" className="block text-xs font-semibold text-slate-600">
+                      Matched Section / Batch
+                      {matchingAllocBatches.length === 0 && (
+                        <span className="ml-1 font-normal text-amber-600">(Showing all batches)</span>
+                      )}
+                    </label>
+                    <Select
+                      id="alloc-batch"
+                      value={allocBatchId}
+                      onChange={(e) => setAllocBatchId(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                    >
+                      {displayedAllocBatches.map((b) => {
+                        const br = state.branches.find((x) => x.id === b.branchId);
+                        const sem = state.semesters.find((x) => x.id === b.semesterId);
+                        const ay = state.academicYears.find((x) => x.id === b.academicYearId);
+                        return (
+                          <option key={b.id} value={b.id}>
+                            {b.name} ({br?.code ?? '-'} · {sem?.label ?? '-'}{ay ? ` · ${ay.label}` : ''})
+                          </option>
+                        );
+                      })}
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="alloc-effective-from" className="block text-xs font-semibold text-slate-600">Effective From</label>
+                    <input
+                      id="alloc-effective-from"
+                      type="date"
+                      value={allocEffectiveFrom}
+                      onChange={(e) => setAllocEffectiveFrom(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <label htmlFor="alloc-coteach" className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+                    <input
+                      id="alloc-coteach"
+                      type="checkbox"
+                      checked={allocAllowCoTeaching}
+                      onChange={(e) => setAllocAllowCoTeaching(e.target.checked)}
+                      className="rounded border-slate-300 text-[#0061F2]"
+                    />
+                    Allow co-teaching if another active faculty already teaches this subject &amp; batch
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={actionBusy}
+                    className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50"
+                  >
+                    {actionBusy ? 'Saving...' : 'Save Allocation'}
+                  </button>
+                </div>
+              </form>
+            </Card>
+
+            <Card
+              title="Class In-charge"
+              topAccent="cyan"
+              subtitle="One active faculty member is in charge of each class / section."
+              action={
+                <input
+                  id="cic-search"
+                  aria-label="Search class in-charge batches"
+                  value={cicSearch}
+                  onChange={(e) => {
+                    setCicSearch(e.target.value);
+                    setCicPage(1);
+                  }}
+                  placeholder="Filter class, branch, or faculty..."
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs w-full sm:w-56"
+                />
+              }
+            >
+              <form onSubmit={handleSetClassInCharge} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <Select
+                  id="cic-batch-select"
+                  aria-label="Class or batch"
+                  value={cicBatchId}
+                  onChange={(e) => {
+                    const nextBatchId = e.target.value;
+                    setCicBatchId(nextBatchId);
+                    const batchObj = state.batches.find((b) => b.id === nextBatchId);
+                    setCicFacultyId(batchObj?.classInCharge?.id ?? '');
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                >
+                  <option value="">Select class / batch...</option>
                   {state.batches.map((b) => {
                     const branch = state.branches.find((br) => br.id === b.branchId);
                     const sem = state.semesters.find((s) => s.id === b.semesterId);
                     return (
-                      <tr key={b.id}>
-                        <td className="px-4 py-2.5 font-medium">{b.name} · {branch?.code ?? ''} · {sem?.label ?? ''}</td>
-                        <td className="px-4 py-2.5">{b.classInCharge ? `${b.classInCharge.name} (${b.classInCharge.facultyCode})` : 'Not set'}</td>
-                      </tr>
+                      <option key={b.id} value={b.id}>
+                        {b.name} · {branch?.code ?? 'Branch'} · {sem?.label ?? 'Semester'}{b.classInCharge ? ` — ${b.classInCharge.name}` : ''}
+                      </option>
                     );
                   })}
-                </tbody>
-              </TableWrap>
-            </div>
-          </Card>
-
-          <Card
-            title="Active Teaching Allocations"
-            topAccent="amber"
-            action={
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <Select
-                  value={allocStatusFilter}
-                  onChange={(e) => setAllocStatusFilter(e.target.value as 'ALL' | 'Active' | 'Inactive')}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
-                >
-                  <option value="ALL">All Status</option>
-                  <option value="Active">Active</option>
-                  <option value="Inactive">Inactive</option>
                 </Select>
-                <input
-                  value={allocSearch}
-                  onChange={(e) => setAllocSearch(e.target.value)}
-                  placeholder="Search faculty, subject, batch..."
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5"
-                />
-              </div>
-            }
-          >
-            {(() => {
-              const q = allocSearch.trim().toLowerCase();
-              const visibleAllocs = state.facultyAllocations.filter((a) => {
-                const fac = state.faculty.find((f) => f.id === a.facultyId);
-                const sub = state.subjects.find((s) => s.id === a.subjectId);
-                const bat = state.batches.find((b) => b.id === a.batchId);
-                const matchS = allocStatusFilter === 'ALL' || a.status === allocStatusFilter;
-                const matchQ =
-                  !q ||
-                  (fac?.name ?? '').toLowerCase().includes(q) ||
-                  (sub?.code ?? '').toLowerCase().includes(q) ||
-                  (sub?.name ?? '').toLowerCase().includes(q) ||
-                  (bat?.name ?? '').toLowerCase().includes(q) ||
-                  a.className.toLowerCase().includes(q);
-                return matchS && matchQ;
-              });
-              if (visibleAllocs.length === 0) {
-                return <EmptyState title="No teaching allocations match" description="Allocate faculty above or clear active filters." />;
-              }
-              return (
+                <Select
+                  id="cic-faculty-select"
+                  aria-label="Class in-charge faculty"
+                  value={cicFacultyId}
+                  onChange={(e) => setCicFacultyId(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                >
+                  <option value="">No class in-charge (clear)</option>
+                  {activeFaculty.map((f) => (
+                    <option key={f.id} value={f.id}>{f.name} ({f.facultyCode})</option>
+                  ))}
+                </Select>
+                <button type="submit" disabled={cicSaving || !cicBatchId} className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
+                  {cicSaving ? 'Saving...' : 'Save Class In-charge'}
+                </button>
+              </form>
+              <div className="mt-4 space-y-3">
                 <TableWrap>
                   <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                     <tr>
-                      <th className="px-4 py-2.5">Faculty</th>
-                      <th className="px-4 py-2.5">Subject</th>
                       <th className="px-4 py-2.5">Class / Batch</th>
-                      <th className="px-4 py-2.5">Effective From</th>
-                      <th className="px-4 py-2.5">Status</th>
-                      <th className="px-4 py-2.5 text-right">Action</th>
+                      <th className="px-4 py-2.5">Class In-charge</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
-                    {visibleAllocs.map((a) => {
-                      const fac = state.faculty.find((f) => f.id === a.facultyId);
-                      const sub = state.subjects.find((s) => s.id === a.subjectId);
-                      const bat = state.batches.find((b) => b.id === a.batchId);
+                    {paginatedCicBatches.map((b) => {
+                      const branch = state.branches.find((br) => br.id === b.branchId);
+                      const sem = state.semesters.find((s) => s.id === b.semesterId);
                       return (
-                        <tr key={a.id}>
-                          <td className="px-4 py-2.5 font-medium">{fac?.name}</td>
-                          <td className="px-4 py-2.5">{sub?.code} - {sub?.name}</td>
-                          <td className="px-4 py-2.5">{a.className} ({bat?.name})</td>
-                          <td className="px-4 py-2.5">{a.effectiveFrom}</td>
-                          <td className="px-4 py-2.5"><Badge tone={a.status === 'Active' ? 'green' : 'slate'}>{a.status}</Badge></td>
-                          <td className="px-4 py-2.5 text-right">
-                            {a.status === 'Active' && (
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  try {
-                                    await deleteFacultyAllocationAdminApi(a.id);
-                                    await reloadAdminData();
-                                    setToast('Deactivated teaching allocation.');
-                                  } catch (err) {
-                                    setToast(err instanceof Error ? err.message : 'Failed to deactivate allocation.');
-                                  }
-                                }}
-                                className="rounded border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
-                              >
-                                Deactivate
-                              </button>
-                            )}
-                          </td>
+                        <tr key={b.id}>
+                          <td className="px-4 py-2.5 font-medium">{b.name} · {branch?.code ?? ''} · {sem?.label ?? ''}</td>
+                          <td className="px-4 py-2.5">{b.classInCharge ? `${b.classInCharge.name} (${b.classInCharge.facultyCode})` : 'Not set'}</td>
                         </tr>
                       );
                     })}
                   </tbody>
                 </TableWrap>
-              );
-            })()}
-          </Card>
-        </div>
-      )}
+                <PaginationBar
+                  page={safeCicPage}
+                  pageSize={cicPageSize}
+                  total={filteredCicBatches.length}
+                  itemLabel="batches"
+                  onPageChange={setCicPage}
+                  onPageSizeChange={(nextSize) => {
+                    setCicPageSize(nextSize);
+                    setCicPage(1);
+                  }}
+                />
+              </div>
+            </Card>
+
+            <Card
+              title="Teaching Allocations"
+              subtitle={`${visibleAllocs.length} matching allocation(s) · ${activeAllocations.length} active`}
+              topAccent="amber"
+              action={
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <Select
+                    aria-label="Filter allocations by branch"
+                    value={allocBranchFilter}
+                    onChange={(e) => {
+                      setAllocBranchFilter(e.target.value);
+                      setAllocPage(1);
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                  >
+                    <option value="">All Branches</option>
+                    {state.branches.map((br) => (
+                      <option key={br.id} value={br.id}>{br.code} - {br.name}</option>
+                    ))}
+                  </Select>
+                  <Select
+                    aria-label="Filter allocations by status"
+                    value={allocStatusFilter}
+                    onChange={(e) => {
+                      setAllocStatusFilter(e.target.value as 'ALL' | 'Active' | 'Inactive');
+                      setAllocPage(1);
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                  >
+                    <option value="ALL">All Status</option>
+                    <option value="Active">Active</option>
+                    <option value="Inactive">Inactive</option>
+                  </Select>
+                  <input
+                    id="alloc-search"
+                    name="allocSearch"
+                    aria-label="Search teaching allocations"
+                    value={allocSearch}
+                    onChange={(e) => {
+                      setAllocSearch(e.target.value);
+                      setAllocPage(1);
+                    }}
+                    placeholder="Search faculty, subject, or batch..."
+                    className="w-full sm:w-64 rounded-lg border border-slate-300 bg-white px-3 py-1.5"
+                  />
+                </div>
+              }
+            >
+              {visibleAllocs.length === 0 ? (
+                <EmptyState title="No teaching allocations match" description="Allocate faculty above or clear active filters." />
+              ) : (
+                <div className="space-y-3">
+                  <TableWrap>
+                    <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                      <tr>
+                        <th className="px-3 py-2.5">Faculty</th>
+                        <th className="px-3 py-2.5">Subject</th>
+                        <th className="px-3 py-2.5">Class / Batch</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">Effective From</th>
+                        <th className="px-3 py-2.5">Status</th>
+                        <th className="px-3 py-2.5 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs">
+                      {paginatedAllocs.map((a) => {
+                        const fac = state.faculty.find((f) => f.id === a.facultyId);
+                        const sub = state.subjects.find((s) => s.id === a.subjectId);
+                        const bat = state.batches.find((b) => b.id === a.batchId);
+                        const br = state.branches.find((b) => b.id === (a.branchId || bat?.branchId));
+                        const sem = state.semesters.find((sm) => sm.id === (a.semesterId || bat?.semesterId));
+                        const isReassigning = editingAllocId === a.id;
+                        const isConfirmingDeactivate = allocConfirmDeactivateId === a.id;
+                        return (
+                          <tr key={a.id}>
+                            <td className="px-3 py-2.5">
+                              {isReassigning ? (
+                                <Select
+                                  aria-label="Reassign faculty"
+                                  value={editAllocFacultyId}
+                                  onChange={(e) => setEditAllocFacultyId(e.target.value)}
+                                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                                >
+                                  {activeFaculty.map((f) => (
+                                    <option key={f.id} value={f.id}>{f.name} ({f.facultyCode})</option>
+                                  ))}
+                                </Select>
+                              ) : (
+                                <div className="font-medium text-slate-900">
+                                  {fac?.name ?? a.facultyId}
+                                  {fac && (
+                                    <span className="ml-1.5 font-mono text-[11px] font-normal text-slate-500">
+                                      ({fac.facultyCode})
+                                    </span>
+                                  )}
+                                  {fac?.status === 'Inactive' && (
+                                    <span className="ml-1.5 rounded bg-rose-50 border border-rose-200 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">
+                                      Inactive
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <span className="font-mono font-semibold text-slate-800">{sub?.code ?? '-'}</span>
+                              {sub?.name ? ` - ${sub.name}` : ''}
+                            </td>
+                            <td className="px-3 py-2.5 whitespace-nowrap">
+                              <span className="font-medium">{bat?.name ?? a.className}</span>
+                              {(br || sem) && (
+                                <span className="ml-1.5 text-[11px] text-slate-500">
+                                  ({br?.code ?? '-'} · {sem?.label ?? '-'})
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 font-mono whitespace-nowrap">
+                              {isReassigning ? (
+                                <input
+                                  aria-label="Effective from date"
+                                  type="date"
+                                  value={editAllocEffectiveFrom}
+                                  onChange={(e) => setEditAllocEffectiveFrom(e.target.value)}
+                                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                                />
+                              ) : (
+                                a.effectiveFrom
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 whitespace-nowrap">
+                              <Badge tone={a.status === 'Active' ? 'green' : 'slate'}>{a.status}</Badge>
+                            </td>
+                            <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                              {isReassigning ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={editAllocSubmitting}
+                                    onClick={() => void handleSaveReassignAllocation(a.id)}
+                                    className="rounded bg-[#0061F2] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50"
+                                  >
+                                    {editAllocSubmitting ? 'Saving...' : 'Save'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={editAllocSubmitting}
+                                    onClick={() => setEditingAllocId(null)}
+                                    className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : isConfirmingDeactivate ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={editAllocSubmitting}
+                                    onClick={() => void handleToggleAllocationStatus(a.id, 'Inactive')}
+                                    className="rounded bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                                  >
+                                    Confirm
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={editAllocSubmitting}
+                                    onClick={() => setAllocConfirmDeactivateId(null)}
+                                    className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : a.status === 'Active' ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setAllocConfirmDeactivateId(null);
+                                      setEditingAllocId(a.id);
+                                      setEditAllocFacultyId(
+                                        activeFaculty.some((f) => f.id === a.facultyId)
+                                          ? a.facultyId
+                                          : activeFaculty[0]?.id ?? '',
+                                      );
+                                      setEditAllocEffectiveFrom(a.effectiveFrom || new Date().toISOString().slice(0, 10));
+                                    }}
+                                    className="rounded border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-[#0052CC] hover:bg-blue-100"
+                                  >
+                                    Reassign
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingAllocId(null);
+                                      setAllocConfirmDeactivateId(a.id);
+                                    }}
+                                    className="rounded border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                                  >
+                                    Deactivate
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={editAllocSubmitting}
+                                  onClick={() => void handleToggleAllocationStatus(a.id, 'Active')}
+                                  className="rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+                                >
+                                  Reactivate
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </TableWrap>
+                  <PaginationBar
+                    page={safeAllocPage}
+                    pageSize={allocPageSize}
+                    total={visibleAllocs.length}
+                    itemLabel="allocations"
+                    onPageChange={setAllocPage}
+                    onPageSizeChange={(nextSize) => {
+                      setAllocPageSize(nextSize);
+                      setAllocPage(1);
+                    }}
+                  />
+                </div>
+              )}
+            </Card>
+          </div>
+        );
+      })()}
 
       {/* ATTENDANCE MONITORING */}
       {tab === 'attendance' && (
@@ -7514,23 +8109,38 @@ export default function AdminDashboardPage() {
                   setActionBusy(false);
                 }
               }}
-              className="grid grid-cols-1 sm:grid-cols-5 gap-2 mb-4 text-xs"
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end mb-4 text-xs"
             >
-              <input required value={docReqTitle} onChange={(e) => setDocReqTitle(e.target.value)} placeholder="Request Title (e.g. Scholarship Verification)" className="rounded-lg border border-slate-300 px-3 py-1.5" />
-              <input required value={docReqDesc} onChange={(e) => setDocReqDesc(e.target.value)} placeholder="Description / instructions" className="rounded-lg border border-slate-300 px-3 py-1.5" />
-              <Select value={docReqCat} onChange={(e) => setDocReqCat(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
-                <option value="Identity">Identity</option>
-                <option value="Academic">Academic</option>
-                <option value="Scholarship">Scholarship</option>
-                <option value="Medical">Medical</option>
-              </Select>
-              <Select value={docReqBatchId} onChange={(e) => setDocReqBatchId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
-                <option value="">All Batches</option>
-                {state.batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-              </Select>
-              <div className="flex gap-2">
-                <input type="date" value={docReqDeadline} onChange={(e) => setDocReqDeadline(e.target.value)} className="flex-1 rounded-lg border border-slate-300 px-2 py-1.5" />
-                <button type="submit" disabled={actionBusy} className="rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
+              <div className="lg:col-span-3 space-y-1">
+                <label htmlFor="doc-req-title" className="block text-[11px] font-semibold text-slate-600">Request Title</label>
+                <input id="doc-req-title" name="docReqTitle" required value={docReqTitle} onChange={(e) => setDocReqTitle(e.target.value)} placeholder="e.g. Scholarship Verification" className="w-full rounded-lg border border-slate-300 px-3 py-1.5" />
+              </div>
+              <div className="lg:col-span-2 space-y-1">
+                <label htmlFor="doc-req-desc" className="block text-[11px] font-semibold text-slate-600">Instructions</label>
+                <input id="doc-req-desc" name="docReqDesc" required value={docReqDesc} onChange={(e) => setDocReqDesc(e.target.value)} placeholder="Description / instructions" className="w-full rounded-lg border border-slate-300 px-3 py-1.5" />
+              </div>
+              <div className="lg:col-span-2 space-y-1">
+                <label htmlFor="doc-req-cat" className="block text-[11px] font-semibold text-slate-600">Category</label>
+                <Select id="doc-req-cat" value={docReqCat} onChange={(e) => setDocReqCat(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
+                  <option value="Identity">Identity</option>
+                  <option value="Academic">Academic</option>
+                  <option value="Scholarship">Scholarship</option>
+                  <option value="Medical">Medical</option>
+                </Select>
+              </div>
+              <div className="lg:col-span-2 space-y-1">
+                <label htmlFor="doc-req-batch" className="block text-[11px] font-semibold text-slate-600">Target Batch</label>
+                <Select id="doc-req-batch" value={docReqBatchId} onChange={(e) => setDocReqBatchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
+                  <option value="">All Batches</option>
+                  {state.batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </Select>
+              </div>
+              <div className="lg:col-span-3 flex items-end gap-2">
+                <div className="flex-1 min-w-[140px] space-y-1">
+                  <label htmlFor="doc-req-deadline" className="block text-[11px] font-semibold text-slate-600">Deadline</label>
+                  <input id="doc-req-deadline" name="docReqDeadline" type="date" value={docReqDeadline} onChange={(e) => setDocReqDeadline(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5" />
+                </div>
+                <button type="submit" disabled={actionBusy} className="shrink-0 rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
                   {actionBusy ? 'Saving...' : 'Publish'}
                 </button>
               </div>
@@ -7663,7 +8273,7 @@ export default function AdminDashboardPage() {
                         {q.escalatedNote && <p className="text-[11px] text-rose-700">Escalation Note: {q.escalatedNote}</p>}
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <Badge tone={q.status === 'ESCALATED' ? 'red' : q.status === 'RESOLVED' ? 'green' : 'amber'}>{q.status}</Badge>
+                        <Badge tone={q.status === 'ESCALATED' ? 'red' : q.status === 'RESOLVED' ? 'green' : 'amber'}>{toUiStatus(q.status)}</Badge>
                         {q.status !== 'IN_PROGRESS' && q.status !== 'RESOLVED' && (
                           <button
                             type="button"
@@ -7704,7 +8314,7 @@ export default function AdminDashboardPage() {
                       <div className="space-y-1 border-t border-slate-200 pt-2">
                         {q.replies.map((rep) => (
                           <div key={rep.id} className="rounded bg-white px-2.5 py-1.5 text-[11px] text-slate-700 border border-slate-100">
-                            <span className="font-semibold text-slate-900">{rep.senderName} ({rep.senderRole}): </span>
+                            <span className="font-semibold text-slate-900">{rep.senderName} ({rep.senderRole.replaceAll('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase()).replace(/\B\w+/g, (c) => c.toLowerCase())}): </span>
                             <span>{rep.message}</span>
                           </div>
                         ))}
@@ -7713,6 +8323,9 @@ export default function AdminDashboardPage() {
                     {q.status !== 'RESOLVED' && (
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         <input
+                          id={`query-reply-${q.id}`}
+                          name={`queryReply_${q.id}`}
+                          aria-label="Official reply to student query"
                           value={queryReplyText[q.id] ?? ''}
                           onChange={(e) => setQueryReplyText((p) => ({ ...p, [q.id]: e.target.value }))}
                           placeholder="Write an institutional reply..."
@@ -7774,8 +8387,8 @@ export default function AdminDashboardPage() {
                     <tr key={fs.id}>
                       <td className="px-3 py-2 font-medium text-slate-900">{fs.name}</td>
                       <td className="px-3 py-2">{fs.category}</td>
-                      <td className="px-3 py-2 text-right">{formatCurrency(fs.amount)}</td>
-                      <td className="px-3 py-2">{fs.dueDate}</td>
+                      <td className="px-3 py-2 text-right whitespace-nowrap">{formatCurrency(fs.amount)}</td>
+                      <td className="px-3 py-2 whitespace-nowrap font-mono">{fs.dueDate}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -7808,24 +8421,34 @@ export default function AdminDashboardPage() {
                 }}
                 className="space-y-2 text-xs"
               >
-                <Select
-                  value={adjustFeeId}
-                  onChange={(e) => {
-                    const f = state.studentFeeRecords.find((x) => x.id === e.target.value);
-                    setAdjustFeeId(e.target.value);
-                    if (f) setAdjustFeeAmt(f.assignedAmount);
-                  }}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
-                >
-                  <option value="">Select Student Fee Record...</option>
-                  {state.studentFeeRecords.map((f) => {
-                    const st = state.students.find((s) => s.id === f.studentId);
-                    return <option key={f.id} value={f.id}>{st?.rollNumber} - {f.feeName} (Due: {formatCurrency(f.outstandingAmount)})</option>;
-                  })}
-                </Select>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <input type="number" min={0} value={adjustFeeAmt} onChange={(e) => setAdjustFeeAmt(Number(e.target.value))} placeholder="Revised Assigned Amount (₹)" className="rounded-lg border border-slate-300 px-3 py-2" />
-                  <input required value={adjustFeeReason} onChange={(e) => setAdjustFeeReason(e.target.value)} placeholder="Mandatory concession / adjustment reason" className="rounded-lg border border-slate-300 px-3 py-2" />
+                <div className="space-y-1">
+                  <label htmlFor="fee-adjust-record" className="block text-[11px] font-semibold text-slate-600">Student Fee Record</label>
+                  <Select
+                    id="fee-adjust-record"
+                    value={adjustFeeId}
+                    onChange={(e) => {
+                      const f = state.studentFeeRecords.find((x) => x.id === e.target.value);
+                      setAdjustFeeId(e.target.value);
+                      if (f) setAdjustFeeAmt(f.assignedAmount);
+                    }}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                  >
+                    <option value="">Select Student Fee Record...</option>
+                    {state.studentFeeRecords.map((f) => {
+                      const st = state.students.find((s) => s.id === f.studentId);
+                      return <option key={f.id} value={f.id}>{st?.rollNumber} - {f.feeName} (Due: {formatCurrency(f.outstandingAmount)})</option>;
+                    })}
+                  </Select>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label htmlFor="fee-adjust-amt" className="block text-[11px] font-semibold text-slate-600">Revised Assigned Amount (₹)</label>
+                    <input id="fee-adjust-amt" name="adjustFeeAmt" type="number" min={0} value={adjustFeeAmt} onChange={(e) => setAdjustFeeAmt(Number(e.target.value))} placeholder="Revised amount (₹)" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="fee-adjust-reason" className="block text-[11px] font-semibold text-slate-600">Adjustment Reason</label>
+                    <input id="fee-adjust-reason" name="adjustFeeReason" required value={adjustFeeReason} onChange={(e) => setAdjustFeeReason(e.target.value)} placeholder="Concession / adjustment reason" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  </div>
                 </div>
                 <button type="submit" className="rounded-lg bg-amber-600 px-4 py-2 font-semibold text-white hover:bg-amber-700">
                   Apply Authorized Adjustment
@@ -7954,9 +8577,9 @@ export default function AdminDashboardPage() {
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
                 <tr><td className="px-4 py-2.5 font-semibold">Students</td><td className="px-4 py-2.5">{state.students.length} total ({state.students.filter((s) => s.status === 'Active').length} Active)</td></tr>
-                <tr><td className="px-4 py-2.5 font-semibold">Faculty & Allocations</td><td className="px-4 py-2.5">{state.faculty.length} faculty - {state.facultyAllocations.length} active allocations</td></tr>
+                <tr><td className="px-4 py-2.5 font-semibold">Faculty & Allocations</td><td className="px-4 py-2.5">{state.faculty.length} faculty - {state.facultyAllocations.filter((a) => a.status === 'Active').length} active allocations</td></tr>
                 <tr><td className="px-4 py-2.5 font-semibold">Attendance</td><td className="px-4 py-2.5">{state.attendanceSessions.length} sessions - {shortageList.length} shortage flags</td></tr>
-                <tr><td className="px-4 py-2.5 font-semibold">Examinations</td><td className="px-4 py-2.5">{state.examinations.length} configured - {state.examRegistrations.length} registrations</td></tr>
+                <tr><td className="px-4 py-2.5 font-semibold">Examinations</td><td className="px-4 py-2.5">{state.examinations.length} configured - {state.examRegistrations.length} {state.examRegistrations.length === 1 ? 'registration' : 'registrations'}</td></tr>
                 <tr><td className="px-4 py-2.5 font-semibold">Accounts</td><td className="px-4 py-2.5">{formatCurrency(totalCollectedFees)} collected / {formatCurrency(totalAssignedFees)} assigned</td></tr>
               </tbody>
             </TableWrap>
@@ -7972,14 +8595,14 @@ export default function AdminDashboardPage() {
                   { label: 'Branches', sub: `${state.branches.length} branches - enrolments`, path: '/reports/branches', file: 'report_branches.csv' },
                   { label: 'Batches', sub: `${state.batches.length} batches`, path: '/reports/batches', file: 'report_batches.csv' },
                   { label: 'Semesters', sub: `${state.semesters.length} semesters`, path: '/reports/semesters', file: 'report_semesters.csv' },
-                  { label: 'Class Timetable', sub: `${state.classTimetableEntries.length} slots`, path: '/reports/class-timetable', file: 'report_class_timetable.csv' },
-                  { label: 'Exam Rooms', sub: `${state.examRooms.length} rooms`, path: '/reports/rooms', file: 'report_exam_rooms.csv' },
-                  { label: 'Exam Registrations', sub: `${state.examRegistrations.length} registrations`, path: '/reports/exam-registrations', file: 'report_exam_registrations.csv' },
+                  { label: 'Class Timetable', sub: `${state.classTimetableEntries.length} ${state.classTimetableEntries.length === 1 ? 'slot' : 'slots'}`, path: '/reports/class-timetable', file: 'report_class_timetable.csv' },
+                  { label: 'Exam Rooms', sub: `${state.examRooms.length} ${state.examRooms.length === 1 ? 'room' : 'rooms'}`, path: '/reports/rooms', file: 'report_exam_rooms.csv' },
+                  { label: 'Exam Registrations', sub: `${state.examRegistrations.length} ${state.examRegistrations.length === 1 ? 'registration' : 'registrations'}`, path: '/reports/exam-registrations', file: 'report_exam_registrations.csv' },
                   { label: 'Hall Ticket Eligibility', sub: `${state.eligibilityRecords.length} eligibility rows`, path: '/reports/hall-ticket-eligibility', file: 'report_eligibility.csv' },
                   { label: 'Seating Allocations', sub: `${state.seatingAllocations.length} seatings`, path: '/reports/seating-allocations', file: 'report_seating_allocations.csv' },
                   { label: 'Examination Results', sub: 'Marks & grades export', path: '/reports/results', file: 'report_results.csv' },
-                  { label: 'Supplementary Exams', sub: `${state.examinations.filter((e) => e.type === 'Supplementary').length} supplementary exam(s)`, path: '/reports/supplementary', file: 'report_supplementary_exams.csv' },
-                  { label: 'Attendance Sessions', sub: `${state.attendanceSessions.length} recorded session(s)`, path: '/reports/attendance', file: 'report_attendance_sessions.csv' },
+                  { label: 'Supplementary Exams', sub: (() => { const n = state.examinations.filter((e) => e.type === 'Supplementary').length; return `${n} ${n === 1 ? 'supplementary exam' : 'supplementary exams'}`; })(), path: '/reports/supplementary', file: 'report_supplementary_exams.csv' },
+                  { label: 'Attendance Sessions', sub: `${state.attendanceSessions.length} ${state.attendanceSessions.length === 1 ? 'recorded session' : 'recorded sessions'}`, path: '/reports/attendance', file: 'report_attendance_sessions.csv' },
                   { label: 'Fee Collections', sub: `${state.studentFeeRecords.length} fee records`, path: '/reports/fee-collections', file: 'report_fee_collections.csv' },
                 ] as const
               ).map((rep) => (
@@ -8065,27 +8688,44 @@ export default function AdminDashboardPage() {
               }}
               className="space-y-3 text-xs"
             >
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
-                <input required value={newUserName} onChange={(e) => setNewUserName(e.target.value)} placeholder="Full Name" className="rounded-lg border border-slate-300 px-3 py-2" />
-                <input required type="email" value={newUserEmail} onChange={(e) => setNewUserEmail(e.target.value)} placeholder="Email" className="rounded-lg border border-slate-300 px-3 py-2" />
-                <input required minLength={6} type="password" value={newUserPassword} onChange={(e) => setNewUserPassword(e.target.value)} placeholder="Initial Password (min 6)" className="rounded-lg border border-slate-300 px-3 py-2" />
-                <Select value={newUserRole} onChange={(e) => setNewUserRole(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2">
-                  <option value="STUDENT">STUDENT</option>
-                  <option value="FACULTY">FACULTY</option>
-                  <option value="EXAMINATION">EXAMINATION</option>
-                  <option value="ACCOUNTS">ACCOUNTS</option>
-                  {(currentUser?.permissions?.includes('user.manage') || currentUser?.role === 'admin') && (
-                    <option value="SUPER_ADMIN">SUPER_ADMIN</option>
-                  )}
-                </Select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 items-end">
+                <div className="space-y-1">
+                  <label htmlFor="prov-user-name" className="block text-[11px] font-semibold text-slate-600">Full Name</label>
+                  <input id="prov-user-name" name="newUserName" required value={newUserName} onChange={(e) => setNewUserName(e.target.value)} placeholder="Full Name" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="prov-user-email" className="block text-[11px] font-semibold text-slate-600">Email</label>
+                  <input id="prov-user-email" name="new-user-email" autoComplete="off" required type="email" value={newUserEmail} onChange={(e) => setNewUserEmail(e.target.value)} placeholder="Email" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="prov-user-password" className="block text-[11px] font-semibold text-slate-600">Initial Password (min 6)</label>
+                  <input id="prov-user-password" name="new-user-password" autoComplete="new-password" required minLength={6} type="password" value={newUserPassword} onChange={(e) => setNewUserPassword(e.target.value)} placeholder="Initial Password (min 6)" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="prov-user-role" className="block text-[11px] font-semibold text-slate-600">Role</label>
+                  <Select id="prov-user-role" value={newUserRole} onChange={(e) => setNewUserRole(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <option value="STUDENT">STUDENT</option>
+                    <option value="FACULTY">FACULTY</option>
+                    <option value="EXAMINATION">EXAMINATION</option>
+                    <option value="ACCOUNTS">ACCOUNTS</option>
+                    {(currentUser?.permissions?.includes('user.manage') || currentUser?.role === 'admin') && (
+                      <option value="SUPER_ADMIN">SUPER_ADMIN</option>
+                    )}
+                  </Select>
+                </div>
                 {newUserRole === 'STUDENT' ? (
-                  <input
-                    required
-                    value={newUserRollNo}
-                    onChange={(e) => setNewUserRollNo(e.target.value)}
-                    placeholder="Roll Number *"
-                    className="rounded-lg border border-slate-300 px-3 py-2 font-mono"
-                  />
+                  <div className="space-y-1">
+                    <label htmlFor="prov-user-roll" className="block text-[11px] font-semibold text-slate-600">Roll Number *</label>
+                    <input
+                      id="prov-user-roll"
+                      name="newUserRollNo"
+                      required
+                      value={newUserRollNo}
+                      onChange={(e) => setNewUserRollNo(e.target.value)}
+                      placeholder="Roll Number *"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                    />
+                  </div>
                 ) : (
                   <button type="submit" disabled={actionBusy} className="min-h-[38px] rounded-lg bg-[#0061F2] px-3 py-2 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
                     {actionBusy ? 'Creating...' : '+ Create User'}
@@ -8094,44 +8734,56 @@ export default function AdminDashboardPage() {
               </div>
               {newUserRole === 'STUDENT' && (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <Select
-                    value={newUserBranchId}
-                    onChange={(e) => {
-                      setNewUserBranchId(e.target.value);
-                      setNewUserBatchId('');
-                    }}
-                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-2"
-                  >
-                    <option value="">Default Branch (Auto)</option>
-                    {state.branches.map((b) => (
-                      <option key={b.id} value={b.id}>{b.code} — {b.name}</option>
-                    ))}
-                  </Select>
-                  <Select
-                    value={newUserSemId}
-                    onChange={(e) => {
-                      setNewUserSemId(e.target.value);
-                      setNewUserBatchId('');
-                    }}
-                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-2"
-                  >
-                    <option value="">Default Semester (Sem 1)</option>
-                    {state.semesters.map((s) => (
-                      <option key={s.id} value={s.id}>{s.label}</option>
-                    ))}
-                  </Select>
-                  <Select
-                    value={newUserBatchId}
-                    onChange={(e) => setNewUserBatchId(e.target.value)}
-                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-2"
-                  >
-                    <option value="">Default Batch (Auto Match)</option>
-                    {state.batches
-                      .filter((bt) => (!newUserBranchId || bt.branchId === newUserBranchId) && (!newUserSemId || bt.semesterId === newUserSemId))
-                      .map((bt) => (
-                        <option key={bt.id} value={bt.id}>{bt.name}</option>
+                  <div className="space-y-1">
+                    <label htmlFor="prov-user-branch" className="block text-[11px] font-semibold text-slate-600">Branch</label>
+                    <Select
+                      id="prov-user-branch"
+                      value={newUserBranchId}
+                      onChange={(e) => {
+                        setNewUserBranchId(e.target.value);
+                        setNewUserBatchId('');
+                      }}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                    >
+                      <option value="">Default Branch (Auto)</option>
+                      {state.branches.map((b) => (
+                        <option key={b.id} value={b.id}>{b.code} — {b.name}</option>
                       ))}
-                  </Select>
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="prov-user-sem" className="block text-[11px] font-semibold text-slate-600">Semester</label>
+                    <Select
+                      id="prov-user-sem"
+                      value={newUserSemId}
+                      onChange={(e) => {
+                        setNewUserSemId(e.target.value);
+                        setNewUserBatchId('');
+                      }}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                    >
+                      <option value="">Default Semester (Sem 1)</option>
+                      {state.semesters.map((s) => (
+                        <option key={s.id} value={s.id}>{s.label}</option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="prov-user-batch" className="block text-[11px] font-semibold text-slate-600">Batch</label>
+                    <Select
+                      id="prov-user-batch"
+                      value={newUserBatchId}
+                      onChange={(e) => setNewUserBatchId(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                    >
+                      <option value="">Default Batch (Auto Match)</option>
+                      {state.batches
+                        .filter((bt) => (!newUserBranchId || bt.branchId === newUserBranchId) && (!newUserSemId || bt.semesterId === newUserSemId))
+                        .map((bt) => (
+                          <option key={bt.id} value={bt.id}>{bt.name}</option>
+                        ))}
+                    </Select>
+                  </div>
                 </div>
               )}
               <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 space-y-2">
@@ -8185,7 +8837,16 @@ export default function AdminDashboardPage() {
             topAccent="blue"
             action={
               <div className="flex flex-wrap gap-2">
-                <Select value={userRoleFilter} onChange={(e) => setUserRoleFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                <Select
+                  id="user-role-filter"
+                  aria-label="Filter users by role"
+                  value={userRoleFilter}
+                  onChange={(e) => {
+                    setUserRoleFilter(e.target.value);
+                    setUserPage(1);
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                >
                   <option value="ALL">All Roles</option>
                   <option value="STUDENT">STUDENT</option>
                   <option value="FACULTY">FACULTY</option>
@@ -8193,183 +8854,208 @@ export default function AdminDashboardPage() {
                   <option value="ACCOUNTS">ACCOUNTS</option>
                   <option value="SUPER_ADMIN">SUPER_ADMIN</option>
                 </Select>
-                <input value={userSearch} onChange={(e) => setUserSearch(e.target.value)} placeholder="Search user name/email..." className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs" />
+                <input
+                  id="user-search-input"
+                  name="userSearch"
+                  aria-label="Search users by name or email"
+                  value={userSearch}
+                  onChange={(e) => {
+                    setUserSearch(e.target.value);
+                    setUserPage(1);
+                  }}
+                  placeholder="Search user name or email..."
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs w-full sm:w-56"
+                />
               </div>
             }
           >
-            <TableWrap>
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                <tr>
-                  <th className="px-4 py-2.5">User</th>
-                  <th className="px-4 py-2.5">Email</th>
-                  <th className="px-4 py-2.5">Role</th>
-                  <th className="px-4 py-2.5">Permissions</th>
-                  <th className="px-4 py-2.5">Status</th>
-                  <th className="px-4 py-2.5 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {state.users.filter((u) => {
-                  const q = userSearch.trim().toLowerCase();
-                  const matchQ = !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
-                  const matchR = userRoleFilter === 'ALL' || u.password === userRoleFilter;
-                  return matchQ && matchR;
-                }).length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
-                      No user accounts match your search or role filter.
-                    </td>
-                  </tr>
-                ) : (
-                state.users
-                  .filter((u) => {
-                    const q = userSearch.trim().toLowerCase();
-                    const matchQ = !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
-                    const matchR = userRoleFilter === 'ALL' || u.password === userRoleFilter;
-                    return matchQ && matchR;
-                  })
-                  .map((u) => {
-                    const backendRole = u.password || toBackendRole(u.role);
-                    const isEditing = editUserId === u.id;
-                    return (
-                      <tr key={u.id}>
-                        <td className="px-4 py-2.5 font-medium text-slate-900">{u.name}</td>
-                        <td className="px-4 py-2.5 font-mono">{u.email}</td>
-                        <td className="px-4 py-2.5 uppercase font-semibold text-[#0052CC]">
-                          {isEditing ? (
-                            <Select value={editUserRole} onChange={(e) => setEditUserRole(e.target.value)} className="rounded border border-slate-300 bg-white px-2 py-1 text-xs">
-                              <option value="STUDENT">STUDENT</option>
-                              <option value="FACULTY">FACULTY</option>
-                              <option value="EXAMINATION">EXAMINATION</option>
-                              <option value="ACCOUNTS">ACCOUNTS</option>
-                              <option value="SUPER_ADMIN">SUPER_ADMIN</option>
-                            </Select>
-                          ) : (
-                            backendRole
-                          )}
-                        </td>
-                        <td className="px-4 py-2.5 text-slate-500">
-                          {isEditing ? (
-                            <div className="space-y-1.5">
-                              <input value={editUserPerms} onChange={(e) => setEditUserPerms(e.target.value)} placeholder="student.sensitive.read, ..." className="w-full rounded border border-slate-300 px-2 py-1 text-xs font-mono" />
-                              <div className="flex flex-wrap gap-1">
-                                {['user.manage', 'system.manage', 'results.approve', 'results.publish', 'exam.configure', 'fee.configure', 'student.sensitive.read'].map((perm) => {
-                                  const cur = editUserPerms.split(',').map((x) => x.trim()).filter(Boolean);
-                                  const has = cur.includes(perm);
-                                  return (
-                                    <button
-                                      key={perm}
-                                      type="button"
-                                      onClick={() =>
-                                        setEditUserPerms(
-                                          (has ? cur.filter((x) => x !== perm) : [...cur, perm]).join(', '),
-                                        )
-                                      }
-                                      className={`rounded px-1.5 py-0.5 text-[10px] font-mono border ${has ? 'border-[#0061F2] bg-blue-50 text-[#0052CC]' : 'border-slate-200 bg-white text-slate-500'}`}
-                                    >
-                                      {has ? '✓ ' : '+ '}
-                                      {perm}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          ) : (
-                            <>
-                              {u.permissions.slice(0, 3).join(', ')}
-                              {u.permissions.length > 3 ? ` +${u.permissions.length - 3}` : ''}
-                            </>
-                          )}
-                        </td>
-                        <td className="px-4 py-2.5"><Badge tone={u.active ? 'green' : 'red'}>{u.active ? 'Active' : 'Inactive'}</Badge></td>
-                        <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                          {u.id !== currentUser?.id && (
-                            <div className="inline-flex flex-wrap items-center justify-end gap-2">
+            {(() => {
+              const filteredUsers = state.users.filter((u) => {
+                const q = userSearch.trim().toLowerCase();
+                const matchQ = !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
+                const matchR = userRoleFilter === 'ALL' || u.password === userRoleFilter;
+                return matchQ && matchR;
+              });
+              const totalUserPages = Math.max(1, Math.ceil(filteredUsers.length / userPageSize));
+              const safeUserPage = Math.min(userPage, totalUserPages);
+              const paginatedUsers = filteredUsers.slice((safeUserPage - 1) * userPageSize, safeUserPage * userPageSize);
+              return (
+                <div className="space-y-3">
+                  <TableWrap>
+                    <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                      <tr>
+                        <th className="px-4 py-2.5">User</th>
+                        <th className="px-4 py-2.5">Email</th>
+                        <th className="px-4 py-2.5">Role</th>
+                        <th className="px-4 py-2.5">Permissions</th>
+                        <th className="px-4 py-2.5">Status</th>
+                        <th className="px-4 py-2.5 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs">
+                      {filteredUsers.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
+                            No user accounts match your search or role filter.
+                          </td>
+                        </tr>
+                      ) : (
+                      paginatedUsers.map((u) => {
+                        const backendRole = u.password || toBackendRole(u.role);
+                        const isEditing = editUserId === u.id;
+                        return (
+                          <tr key={u.id}>
+                            <td className="px-4 py-2.5 font-medium text-slate-900">{u.name}</td>
+                            <td className="px-4 py-2.5 font-mono">{u.email}</td>
+                            <td className="px-4 py-2.5 uppercase font-semibold text-[#0052CC]">
                               {isEditing ? (
+                                <Select id={`edit-user-role-${u.id}`} aria-label={`Role for ${u.name}`} value={editUserRole} onChange={(e) => setEditUserRole(e.target.value)} className="rounded border border-slate-300 bg-white px-2 py-1 text-xs">
+                                  <option value="STUDENT">STUDENT</option>
+                                  <option value="FACULTY">FACULTY</option>
+                                  <option value="EXAMINATION">EXAMINATION</option>
+                                  <option value="ACCOUNTS">ACCOUNTS</option>
+                                  <option value="SUPER_ADMIN">SUPER_ADMIN</option>
+                                </Select>
+                              ) : (
+                                backendRole
+                              )}
+                            </td>
+                            <td className="px-4 py-2.5 text-slate-500">
+                              {isEditing ? (
+                                <div className="space-y-1.5">
+                                  <input id={`edit-user-perms-${u.id}`} name={`editUserPerms_${u.id}`} aria-label={`Permissions for ${u.name}`} value={editUserPerms} onChange={(e) => setEditUserPerms(e.target.value)} placeholder="student.sensitive.read, ..." className="w-full rounded border border-slate-300 px-2 py-1 text-xs font-mono" />
+                                  <div className="flex flex-wrap gap-1">
+                                    {['user.manage', 'system.manage', 'results.approve', 'results.publish', 'exam.configure', 'fee.configure', 'student.sensitive.read'].map((perm) => {
+                                      const cur = editUserPerms.split(',').map((x) => x.trim()).filter(Boolean);
+                                      const has = cur.includes(perm);
+                                      return (
+                                        <button
+                                          key={perm}
+                                          type="button"
+                                          onClick={() =>
+                                            setEditUserPerms(
+                                              (has ? cur.filter((x) => x !== perm) : [...cur, perm]).join(', '),
+                                            )
+                                          }
+                                          className={`rounded px-1.5 py-0.5 text-[10px] font-mono border ${has ? 'border-[#0061F2] bg-blue-50 text-[#0052CC]' : 'border-slate-200 bg-white text-slate-500'}`}
+                                        >
+                                          {has ? '✓ ' : '+ '}
+                                          {perm}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              ) : (
                                 <>
+                                  {u.permissions.slice(0, 3).join(', ')}
+                                  {u.permissions.length > 3 ? ` +${u.permissions.length - 3}` : ''}
+                                </>
+                              )}
+                            </td>
+                            <td className="px-4 py-2.5"><Badge tone={u.active ? 'green' : 'red'}>{u.active ? 'Active' : 'Inactive'}</Badge></td>
+                            <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                              {u.id !== currentUser?.id && (
+                                <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                                  {isEditing ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          try {
+                                            await updateAdminUserApi(u.id, {
+                                              role: editUserRole,
+                                              permissions: editUserPerms.split(',').map((p) => p.trim()).filter(Boolean),
+                                            });
+                                            setEditUserId(null);
+                                            await reloadAdminData();
+                                            setToast(`Updated role/permissions for ${u.email}.`);
+                                          } catch (err) {
+                                            setToast(err instanceof Error ? err.message : 'Failed to update user access.');
+                                          }
+                                        }}
+                                        className="rounded bg-emerald-600 px-2 py-1 font-semibold text-white"
+                                      >
+                                        Save
+                                      </button>
+                                      <button type="button" onClick={() => setEditUserId(null)} className="text-slate-500 hover:underline">Cancel</button>
+                                    </>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditUserId(u.id);
+                                        setEditUserRole(backendRole);
+                                        setEditUserPerms(u.permissions.join(', '));
+                                      }}
+                                      className="text-slate-700 font-semibold hover:underline"
+                                    >
+                                      Edit Role/Perms
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setResetPwdUser({ id: u.id, email: u.email, name: u.name });
+                                      setResetPwdValue('');
+                                    }}
+                                    className="text-amber-700 font-semibold hover:underline"
+                                  >
+                                    Reset Password
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={async () => {
                                       try {
-                                        await updateAdminUserApi(u.id, {
-                                          role: editUserRole,
-                                          permissions: editUserPerms.split(',').map((p) => p.trim()).filter(Boolean),
-                                        });
-                                        setEditUserId(null);
+                                        await updateAdminUserApi(u.id, { active: !u.active });
                                         await reloadAdminData();
-                                        setToast(`Updated role/permissions for ${u.email}.`);
+                                        setToast(`Updated active status for ${u.email} in PostgreSQL.`);
                                       } catch (err) {
-                                        setToast(err instanceof Error ? err.message : 'Failed to update user access.');
+                                        setToast(err instanceof Error ? err.message : 'Failed to update user.');
                                       }
                                     }}
-                                    className="rounded bg-emerald-600 px-2 py-1 font-semibold text-white"
+                                    className="text-[#0061F2] font-semibold hover:underline"
                                   >
-                                    Save
+                                    {u.active ? 'Deactivate' : 'Activate'}
                                   </button>
-                                  <button type="button" onClick={() => setEditUserId(null)} className="text-slate-500 hover:underline">Cancel</button>
-                                </>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditUserId(u.id);
-                                    setEditUserRole(backendRole);
-                                    setEditUserPerms(u.permissions.join(', '));
-                                  }}
-                                  className="text-slate-700 font-semibold hover:underline"
-                                >
-                                  Edit Role/Perms
-                                </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      try {
+                                        await deleteAdminUserApi(u.id);
+                                        await reloadAdminData();
+                                        setToast(`Deleted user account ${u.email}.`);
+                                      } catch (err) {
+                                        setToast(err instanceof Error ? err.message : 'Cannot delete user.');
+                                      }
+                                    }}
+                                    className="text-rose-600 font-semibold hover:underline"
+                                  >
+                                    Delete
+                                  </button>
+                                </div>
                               )}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setResetPwdUser({ id: u.id, email: u.email, name: u.name });
-                                  setResetPwdValue('');
-                                }}
-                                className="text-amber-700 font-semibold hover:underline"
-                              >
-                                Reset Password
-                              </button>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  try {
-                                    await updateAdminUserApi(u.id, { active: !u.active });
-                                    await reloadAdminData();
-                                    setToast(`Updated active status for ${u.email} in PostgreSQL.`);
-                                  } catch (err) {
-                                    setToast(err instanceof Error ? err.message : 'Failed to update user.');
-                                  }
-                                }}
-                                className="text-[#0061F2] font-semibold hover:underline"
-                              >
-                                {u.active ? 'Deactivate' : 'Activate'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  try {
-                                    await deleteAdminUserApi(u.id);
-                                    await reloadAdminData();
-                                    setToast(`Deleted user account ${u.email}.`);
-                                  } catch (err) {
-                                    setToast(err instanceof Error ? err.message : 'Cannot delete user.');
-                                  }
-                                }}
-                                className="text-rose-600 font-semibold hover:underline"
-                              >
-                                Delete
-                              </button>
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </TableWrap>
+                            </td>
+                          </tr>
+                        );
+                      })
+                      )}
+                    </tbody>
+                  </TableWrap>
+                  <PaginationBar
+                    page={safeUserPage}
+                    pageSize={userPageSize}
+                    total={filteredUsers.length}
+                    itemLabel="users"
+                    onPageChange={setUserPage}
+                    onPageSizeChange={(nextSize) => {
+                      setUserPageSize(nextSize);
+                      setUserPage(1);
+                    }}
+                  />
+                </div>
+              );
+            })()}
           </Card>
 
           <Modal
@@ -8502,65 +9188,67 @@ export default function AdminDashboardPage() {
                 className="space-y-3 text-xs"
               >
                 <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Institution Name</label>
-                  <input value={instName} onChange={(e) => setInstName(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  <label htmlFor="set-inst-name" className="block font-semibold text-slate-600 mb-1">Institution Name</label>
+                  <input id="set-inst-name" name="instName" value={instName} onChange={(e) => setInstName(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Min Attendance %</label>
-                    <input type="number" value={minAtt} onChange={(e) => setMinAtt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                    <label htmlFor="set-min-att" className="block font-semibold text-slate-600 mb-1">Min Attendance %</label>
+                    <input id="set-min-att" name="minAtt" type="number" value={minAtt} onChange={(e) => setMinAtt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                   </div>
                   <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Condonation Min %</label>
-                    <input type="number" value={condPct} onChange={(e) => setCondPct(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                    <label htmlFor="set-cond-pct" className="block font-semibold text-slate-600 mb-1">Condonation Min %</label>
+                    <input id="set-cond-pct" name="condPct" type="number" value={condPct} onChange={(e) => setCondPct(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                   </div>
                   <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Faculty Correction Window (hrs)</label>
-                    <input type="number" min={1} max={720} value={editWinHours} onChange={(e) => setEditWinHours(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                    <label htmlFor="set-edit-win" className="block font-semibold text-slate-600 mb-1">Correction Window (hrs)</label>
+                    <input id="set-edit-win" name="editWinHours" type="number" min={1} max={720} value={editWinHours} onChange={(e) => setEditWinHours(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                   </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Rounding Method</label>
-                    <Select value={rounding} onChange={(e) => setRounding(e.target.value as InstitutionSettings['roundingMethod'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <label htmlFor="set-rounding" className="block font-semibold text-slate-600 mb-1">Rounding Method</label>
+                    <Select id="set-rounding" value={rounding} onChange={(e) => setRounding(e.target.value as InstitutionSettings['roundingMethod'])} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       <option value="Round Nearest">Round Nearest</option>
                       <option value="Floor">Floor</option>
                       <option value="Ceil">Ceil</option>
                     </Select>
                   </div>
                   <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Overall Calculation</label>
-                    <Select value={overallCalc} onChange={(e) => setOverallCalc(e.target.value as 'WEIGHTED' | 'SIMPLE_AVERAGE')} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    <label htmlFor="set-overall-calc" className="block font-semibold text-slate-600 mb-1">Overall Calculation</label>
+                    <Select id="set-overall-calc" value={overallCalc} onChange={(e) => setOverallCalc(e.target.value as 'WEIGHTED' | 'SIMPLE_AVERAGE')} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       <option value="WEIGHTED">Weighted (Recommended)</option>
                       <option value="SIMPLE_AVERAGE">Simple Subject Average</option>
                     </Select>
                   </div>
-                  <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Lab / Practical Counting</label>
-                    <Select value={practicalMode} onChange={(e) => setPracticalMode(e.target.value as 'PERIOD_WISE' | 'SESSION_WISE')} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  <div className="sm:col-span-2">
+                    <label htmlFor="set-practical-mode" className="block font-semibold text-slate-600 mb-1">Lab / Practical Counting</label>
+                    <Select id="set-practical-mode" value={practicalMode} onChange={(e) => setPracticalMode(e.target.value as 'PERIOD_WISE' | 'SESSION_WISE')} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                       <option value="PERIOD_WISE">Period-Wise Weight</option>
                       <option value="SESSION_WISE">1 Count Per Session</option>
                     </Select>
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <label className="flex items-center gap-2 text-slate-700 font-medium">
-                    <input type="checkbox" checked={autoLockOn} onChange={(e) => setAutoLockOn(e.target.checked)} />
+                  <label htmlFor="set-auto-lock-on" className="flex items-center gap-2 text-slate-700 font-medium cursor-pointer">
+                    <input id="set-auto-lock-on" name="autoLockOn" type="checkbox" checked={autoLockOn} onChange={(e) => setAutoLockOn(e.target.checked)} />
                     Enable Auto-Lock After Deadline
                   </label>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-slate-600">Deadline (hrs):</span>
-                    <input type="number" min={1} max={720} value={autoLockHrs} onChange={(e) => setAutoLockHrs(Number(e.target.value))} className="w-20 rounded border border-slate-300 px-2 py-1" />
+                    <label htmlFor="set-auto-lock-hrs" className="text-slate-600">Deadline (hrs):</label>
+                    <input id="set-auto-lock-hrs" name="autoLockHrs" type="number" min={1} max={720} value={autoLockHrs} onChange={(e) => setAutoLockHrs(Number(e.target.value))} className="w-20 rounded border border-slate-300 px-2 py-1" />
                   </div>
                 </div>
                 <div className="rounded-lg border border-slate-200 p-3 space-y-2">
                   <p className="font-semibold text-slate-700">Attendance Status Counting Policy</p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {statusConfigs.map((cfg) => (
-                      <label key={cfg.code} className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-100 bg-slate-50 px-2.5 py-1.5">
+                      <label key={cfg.code} htmlFor={`set-att-cfg-${cfg.code}`} className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-100 bg-slate-50 px-2.5 py-1.5">
                         <span className="font-medium text-slate-700">{cfg.label}</span>
                         <span className="inline-flex items-center gap-2">
                           <input
+                            id={`set-att-cfg-${cfg.code}`}
+                            name={`attCfg_${cfg.code}`}
                             type="checkbox"
                             disabled={cfg.code === 'Present' || cfg.code === 'Absent'}
                             checked={cfg.countsAsAttended}
@@ -8579,31 +9267,33 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
                 <div className="rounded-lg border border-slate-200 p-3 space-y-2">
-                  <p className="font-semibold text-slate-700">Examination Fees &amp; Grade Bands (PRD §8)</p>
+                  <p className="font-semibold text-slate-700">Examination Fees &amp; Grade Bands</p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div>
-                      <label className="block font-semibold text-slate-600 mb-1">Exam Fee (₹)</label>
-                      <input type="number" min={0} value={examFeeAmt} onChange={(e) => setExamFeeAmt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                      <label htmlFor="set-exam-fee" className="block font-semibold text-slate-600 mb-1">Exam Fee (₹)</label>
+                      <input id="set-exam-fee" name="examFeeAmt" type="number" min={0} value={examFeeAmt} onChange={(e) => setExamFeeAmt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                     </div>
                     <div>
-                      <label className="block font-semibold text-slate-600 mb-1">Condonation Fee (₹)</label>
-                      <input type="number" min={0} value={condFeeAmt} onChange={(e) => setCondFeeAmt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                      <label htmlFor="set-cond-fee" className="block font-semibold text-slate-600 mb-1">Condonation Fee (₹)</label>
+                      <input id="set-cond-fee" name="condFeeAmt" type="number" min={0} value={condFeeAmt} onChange={(e) => setCondFeeAmt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                     </div>
                     <div>
-                      <label className="block font-semibold text-slate-600 mb-1">Revaluation Fee (₹)</label>
-                      <input type="number" min={0} value={revalFeeAmt} onChange={(e) => setRevalFeeAmt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                      <label htmlFor="set-reval-fee" className="block font-semibold text-slate-600 mb-1">Revaluation Fee (₹)</label>
+                      <input id="set-reval-fee" name="revalFeeAmt" type="number" min={0} value={revalFeeAmt} onChange={(e) => setRevalFeeAmt(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                     </div>
                     <div>
-                      <label className="block font-semibold text-slate-600 mb-1">Revaluation Window (days)</label>
-                      <input type="number" min={1} value={revalWindowDays} onChange={(e) => setRevalWindowDays(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                      <label htmlFor="set-reval-win" className="block font-semibold text-slate-600 mb-1">Revaluation Window (days)</label>
+                      <input id="set-reval-win" name="revalWindowDays" type="number" min={1} value={revalWindowDays} onChange={(e) => setRevalWindowDays(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                     </div>
                     <div>
-                      <label className="block font-semibold text-slate-600 mb-1">Revaluation Diff Alert Threshold (marks)</label>
-                      <input type="number" min={1} value={revalDiffThreshold} onChange={(e) => setRevalDiffThreshold(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                      <label htmlFor="set-reval-diff" className="block font-semibold text-slate-600 mb-1">Revaluation Diff Alert Threshold (marks)</label>
+                      <input id="set-reval-diff" name="revalDiffThreshold" type="number" min={1} value={revalDiffThreshold} onChange={(e) => setRevalDiffThreshold(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                     </div>
                   </div>
-                  <label className="flex items-center gap-2 pt-1 text-slate-700 font-medium">
+                  <label htmlFor="set-res-approval" className="flex items-center gap-2 pt-1 text-slate-700 font-medium cursor-pointer">
                     <input
+                      id="set-res-approval"
+                      name="resultApprovalReq"
                       type="checkbox"
                       checked={resultApprovalReq}
                       onChange={(e) => setResultApprovalReq(e.target.checked)}
@@ -8611,25 +9301,31 @@ export default function AdminDashboardPage() {
                     Require Principal / Admin Result Approval Before Publication
                   </label>
                   <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Notification Channels (§4/§8 - in-portal delivery)</label>
+                    <p className="block font-semibold text-slate-600 mb-1">Notification Channels (In-Portal Delivery)</p>
                     <div className="flex flex-wrap gap-3 pt-1">
-                      {(['IN_APP', 'EMAIL', 'SMS', 'PUSH'] as const).map((ch) => (
-                        <label key={ch} className="inline-flex items-center gap-1.5 text-slate-600">
-                          <input
-                            type="checkbox"
-                            checked={channelCfg[ch]}
-                            onChange={(e) => setChannelCfg({ ...channelCfg, [ch]: e.target.checked })}
-                            className="h-3.5 w-3.5"
-                          />
-                          <span className="font-semibold">{ch}</span>
-                          {ch !== 'IN_APP' && <span className="text-[10px] text-slate-400">(no external provider)</span>}
-                        </label>
-                      ))}
+                      {(['IN_APP', 'EMAIL', 'SMS', 'PUSH'] as const).map((ch) => {
+                        const channelLabels = { IN_APP: 'In-App', EMAIL: 'Email', SMS: 'SMS', PUSH: 'Push' } as const;
+                        return (
+                          <label key={ch} htmlFor={`set-ch-${ch}`} className="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer">
+                            <input
+                              id={`set-ch-${ch}`}
+                              name={`channel_${ch}`}
+                              type="checkbox"
+                              checked={channelCfg[ch]}
+                              onChange={(e) => setChannelCfg({ ...channelCfg, [ch]: e.target.checked })}
+                              className="h-3.5 w-3.5"
+                            />
+                            <span className="font-semibold">{channelLabels[ch]}</span>
+                          </label>
+                        );
+                      })}
                     </div>
                   </div>
                   <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Grade Bands (JSON - minPct / grade / passed)</label>
+                    <label htmlFor="set-bands-json" className="block font-semibold text-slate-600 mb-1">Grade Bands (JSON - minPct / grade / passed)</label>
                     <textarea
+                      id="set-bands-json"
+                      name="bandsText"
                       rows={6}
                       value={bandsText}
                       onChange={(e) => setBandsText(e.target.value)}
@@ -8637,8 +9333,8 @@ export default function AdminDashboardPage() {
                     />
                   </div>
                 </div>
-                <label className="flex items-center gap-2 text-slate-700">
-                  <input type="checkbox" checked={directCorr} onChange={(e) => setDirectCorr(e.target.checked)} />
+                <label htmlFor="set-direct-corr" className="flex items-center gap-2 text-slate-700 cursor-pointer">
+                  <input id="set-direct-corr" name="directCorr" type="checkbox" checked={directCorr} onChange={(e) => setDirectCorr(e.target.checked)} />
                   Allow Faculty Direct Attendance Correction without Admin approval
                 </label>
                 <button type="submit" disabled={actionBusy} className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
@@ -8696,48 +9392,116 @@ export default function AdminDashboardPage() {
                 </div>
               }
             >
-              <div className="mb-3 flex flex-wrap gap-2 text-xs">
-                <Select value={auditModuleFilter} onChange={(e) => setAuditModuleFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
-                  <option value="ALL">All Modules</option>
-                  {Array.from(new Set(backendAuditLogs.map((a) => a.module))).map((m) => (
-                    <option key={m} value={m}>{m}</option>
-                  ))}
-                </Select>
-                <input value={auditSearch} onChange={(e) => setAuditSearch(e.target.value)} placeholder="Filter action, actor, or details..." className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-1.5" />
-                <input type="date" aria-label="Audit from date" value={auditFromDate} onChange={(e) => setAuditFromDate(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-1.5" />
-                <input type="date" aria-label="Audit to date" value={auditToDate} onChange={(e) => setAuditToDate(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-1.5" />
+              <div className="mb-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs items-end">
+                <div className="space-y-1">
+                  <label htmlFor="audit-module-filter" className="block text-[11px] font-semibold text-slate-600">Module</label>
+                  <Select
+                    id="audit-module-filter"
+                    value={auditModuleFilter}
+                    onChange={(e) => {
+                      setAuditModuleFilter(e.target.value);
+                      setAuditPage(1);
+                    }}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                  >
+                    <option value="ALL">All Modules</option>
+                    {Array.from(new Set(backendAuditLogs.map((a) => a.module))).map((m) => (
+                      <option key={m} value={m}>{m}</option>
+                    ))}
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="audit-search-input" className="block text-[11px] font-semibold text-slate-600">Search</label>
+                  <input
+                    id="audit-search-input"
+                    name="auditSearch"
+                    value={auditSearch}
+                    onChange={(e) => {
+                      setAuditSearch(e.target.value);
+                      setAuditPage(1);
+                    }}
+                    placeholder="Filter action or actor..."
+                    className="w-full min-w-0 rounded-lg border border-slate-300 px-3 py-1.5"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="audit-from-date" className="block text-[11px] font-semibold text-slate-600">From</label>
+                  <input
+                    id="audit-from-date"
+                    name="auditFromDate"
+                    type="date"
+                    value={auditFromDate}
+                    onChange={(e) => {
+                      setAuditFromDate(e.target.value);
+                      setAuditPage(1);
+                    }}
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="audit-to-date" className="block text-[11px] font-semibold text-slate-600">To</label>
+                  <input
+                    id="audit-to-date"
+                    name="auditToDate"
+                    type="date"
+                    value={auditToDate}
+                    onChange={(e) => {
+                      setAuditToDate(e.target.value);
+                      setAuditPage(1);
+                    }}
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5"
+                  />
+                </div>
               </div>
-              <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 text-xs">
-                {(() => {
-                  const visibleLogs = backendAuditLogs.filter((a) => {
-                    const q = auditSearch.trim().toLowerCase();
-                    const tsDay = String(a.timestamp).slice(0, 10);
-                    const matchM = auditModuleFilter === 'ALL' || a.module === auditModuleFilter;
-                    const matchQ = !q || a.action.toLowerCase().includes(q) || a.actorName.toLowerCase().includes(q) || a.details.toLowerCase().includes(q);
-                    const matchFrom = !auditFromDate || tsDay >= auditFromDate;
-                    const matchTo = !auditToDate || tsDay <= auditToDate;
-                    return matchM && matchQ && matchFrom && matchTo;
-                  });
-                  if (visibleLogs.length === 0) {
-                    return <EmptyState title="No matching audit entries" description="Adjust filters or click Query Server to search historical logs." />;
-                  }
-                  return visibleLogs.map((a) => (
-                    <div key={a.id} className="py-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-[#0061F2]">{a.action}</span>
-                        <span className="text-[11px] text-slate-400 font-mono">{String(a.timestamp).slice(0, 19).replace('T', ' ')}</span>
-                      </div>
-                      <p className="text-slate-700">{a.details}</p>
-                      {(a.oldValue || a.newValue) && (
-                        <p className="text-[11px] font-mono text-amber-700">
-                          {a.oldValue ?? '-'} → {a.newValue ?? '-'}
-                        </p>
-                      )}
-                      <p className="text-[11px] text-slate-400">{a.actorName} ({a.module}){a.ipAddress ? ` - IP ${a.ipAddress}` : ''}</p>
+              {(() => {
+                const visibleLogs = backendAuditLogs.filter((a) => {
+                  const q = auditSearch.trim().toLowerCase();
+                  const tsDay = String(a.timestamp).slice(0, 10);
+                  const matchM = auditModuleFilter === 'ALL' || a.module === auditModuleFilter;
+                  const matchQ = !q || a.action.toLowerCase().includes(q) || a.actorName.toLowerCase().includes(q) || a.details.toLowerCase().includes(q);
+                  const matchFrom = !auditFromDate || tsDay >= auditFromDate;
+                  const matchTo = !auditToDate || tsDay <= auditToDate;
+                  return matchM && matchQ && matchFrom && matchTo;
+                });
+                const totalAuditPages = Math.max(1, Math.ceil(visibleLogs.length / auditPageSize));
+                const safeAuditPage = Math.min(auditPage, totalAuditPages);
+                const pagedLogs = visibleLogs.slice((safeAuditPage - 1) * auditPageSize, safeAuditPage * auditPageSize);
+                if (visibleLogs.length === 0) {
+                  return <EmptyState title="No matching audit entries" description="Adjust filters or click Query Server to search historical logs." />;
+                }
+                return (
+                  <div className="space-y-3">
+                    <div className="max-h-96 overflow-y-auto divide-y divide-slate-100 text-xs pr-1">
+                      {pagedLogs.map((a) => (
+                        <div key={a.id} className="py-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-[#0061F2]">{a.action}</span>
+                            <span className="text-[11px] text-slate-400 font-mono">{String(a.timestamp).slice(0, 19).replace('T', ' ')}</span>
+                          </div>
+                          <p className="text-slate-700">{a.details}</p>
+                          {(a.oldValue || a.newValue) && (
+                            <p className="text-[11px] font-mono text-amber-700">
+                              {a.oldValue ?? '-'} → {a.newValue ?? '-'}
+                            </p>
+                          )}
+                          <p className="text-[11px] text-slate-400">{a.actorName} ({a.module}){a.ipAddress ? ` - IP ${a.ipAddress}` : ''}</p>
+                        </div>
+                      ))}
                     </div>
-                  ));
-                })()}
-              </div>
+                    <PaginationBar
+                      page={safeAuditPage}
+                      pageSize={auditPageSize}
+                      total={visibleLogs.length}
+                      itemLabel="audit entries"
+                      onPageChange={setAuditPage}
+                      onPageSizeChange={(nextSize) => {
+                        setAuditPageSize(nextSize);
+                        setAuditPage(1);
+                      }}
+                    />
+                  </div>
+                );
+              })()}
             </Card>
           </div>
       </KeepAliveTab>
@@ -8756,7 +9520,7 @@ export default function AdminDashboardPage() {
                 <div><span className="text-slate-500">Email:</span> <strong>{stu.institutionalEmail}</strong></div>
                 <div><span className="text-slate-500">Current Status:</span> <Badge>{stu.status}</Badge></div>
                 <div><span className="text-slate-500">Guardian:</span> <strong>{stu.guardianName ?? stu.emergencyContactName}</strong></div>
-                <div><span className="text-slate-500">Emergency:</span> <strong>{stu.emergencyContactName} ({stu.emergencyContactRelation}) - {stu.emergencyContactNumber}</strong></div>
+                <div><span className="text-slate-500">Emergency:</span> <strong>{stu.emergencyContactName} ({stu.emergencyContactRelation}) - <span className="whitespace-nowrap">{stu.emergencyContactNumber}</span></strong></div>
                 <div><span className="text-slate-500">Certificates / Docs:</span> <strong>{certs.length} certs - {docs.length} docs</strong></div>
                 <div className="flex items-center justify-end">
                   <button
@@ -8818,53 +9582,78 @@ export default function AdminDashboardPage() {
                 </div>
               )}
 
-              <form noValidate onSubmit={handleAdminEditStudentDetails} className="space-y-2 rounded-lg border border-blue-200 bg-blue-50/40 p-3">
+              <form noValidate onSubmit={handleAdminEditStudentDetails} className="space-y-2.5 rounded-lg border border-blue-200 bg-blue-50/40 p-3">
                 <p className="font-semibold text-slate-800">Admin Authority: Modify Student Details (Semester, Branch &amp; Profile)</p>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <input value={editStuName} onChange={(e) => { setEditStuName(e.target.value); setEditStuError(null); }} placeholder="Full Name" className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
-                  <input type="email" value={editStuEmail} onChange={(e) => { setEditStuEmail(e.target.value); setEditStuError(null); }} placeholder="Institutional Email" className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
-                  <input value={editStuMobile} onChange={(e) => { setEditStuMobile(e.target.value); setEditStuError(null); }} placeholder="Mobile" className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
-                  <input value={editStuGuardian} onChange={(e) => { setEditStuGuardian(e.target.value); setEditStuError(null); }} placeholder="Guardian Name" className="rounded border border-slate-300 bg-white px-2.5 py-1.5" />
-                  <Select
-                    value={editStuBranchId}
-                    onChange={(e) => {
-                      const nextBranchId = e.target.value;
-                      setEditStuBranchId(nextBranchId);
-                      const matched = state.batches.filter((bt) => bt.branchId === nextBranchId && bt.semesterId === editStuSemId);
-                      if (matched.length > 0 && !matched.some((b) => b.id === editStuBatchId)) {
-                        setEditStuBatchId(matched[0].id);
-                      }
-                    }}
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
-                  >
-                    {state.branches.map((b) => <option key={b.id} value={b.id}>{b.code} - {b.name}</option>)}
-                  </Select>
-                  <Select
-                    value={editStuSemId}
-                    onChange={(e) => {
-                      const nextSemId = e.target.value;
-                      setEditStuSemId(nextSemId);
-                      const matched = state.batches.filter((bt) => bt.branchId === editStuBranchId && bt.semesterId === nextSemId);
-                      if (matched.length > 0 && !matched.some((b) => b.id === editStuBatchId)) {
-                        setEditStuBatchId(matched[0].id);
-                      }
-                    }}
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
-                  >
-                    {state.semesters.map((sm) => <option key={sm.id} value={sm.id}>{sm.label}</option>)}
-                  </Select>
-                  <Select value={editStuBatchId} onChange={(e) => setEditStuBatchId(e.target.value)} className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5">
-                    {(() => {
-                      const matchedBatches = state.batches.filter(
-                        (bt) => (!editStuBranchId || bt.branchId === editStuBranchId) && (!editStuSemId || bt.semesterId === editStuSemId),
-                      );
-                      const list = matchedBatches.length > 0 ? matchedBatches : state.batches;
-                      return list.map((bt) => <option key={bt.id} value={bt.id}>{bt.name}</option>);
-                    })()}
-                  </Select>
-                  <button type="submit" disabled={stuModalSubmitting} className="rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
-                    {stuModalSubmitting ? 'Saving...' : 'Save Modifications'}
-                  </button>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="space-y-1">
+                    <label htmlFor="inspect-stu-name" className="block text-[11px] font-semibold text-slate-600">Full Name</label>
+                    <input id="inspect-stu-name" name="inspectStuName" value={editStuName} onChange={(e) => { setEditStuName(e.target.value); setEditStuError(null); }} placeholder="Full Name" className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5" />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="inspect-stu-email" className="block text-[11px] font-semibold text-slate-600">Institutional Email</label>
+                    <input id="inspect-stu-email" name="inspectStuEmail" type="email" value={editStuEmail} onChange={(e) => { setEditStuEmail(e.target.value); setEditStuError(null); }} placeholder="Institutional Email" className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5" />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="inspect-stu-mobile" className="block text-[11px] font-semibold text-slate-600">Mobile Number</label>
+                    <input id="inspect-stu-mobile" name="inspectStuMobile" type="tel" value={editStuMobile} onChange={(e) => { setEditStuMobile(e.target.value); setEditStuError(null); }} placeholder="Mobile" className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5" />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="inspect-stu-guardian" className="block text-[11px] font-semibold text-slate-600">Guardian Name</label>
+                    <input id="inspect-stu-guardian" name="inspectStuGuardian" value={editStuGuardian} onChange={(e) => { setEditStuGuardian(e.target.value); setEditStuError(null); }} placeholder="Guardian Name" className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5" />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="inspect-stu-branch" className="block text-[11px] font-semibold text-slate-600">Branch</label>
+                    <Select
+                      id="inspect-stu-branch"
+                      value={editStuBranchId}
+                      onChange={(e) => {
+                        const nextBranchId = e.target.value;
+                        setEditStuBranchId(nextBranchId);
+                        const matched = state.batches.filter((bt) => bt.branchId === nextBranchId && bt.semesterId === editStuSemId);
+                        if (matched.length > 0 && !matched.some((b) => b.id === editStuBatchId)) {
+                          setEditStuBatchId(matched[0].id);
+                        }
+                      }}
+                      className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                    >
+                      {state.branches.map((b) => <option key={b.id} value={b.id}>{b.code} - {b.name}</option>)}
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="inspect-stu-sem" className="block text-[11px] font-semibold text-slate-600">Semester</label>
+                    <Select
+                      id="inspect-stu-sem"
+                      value={editStuSemId}
+                      onChange={(e) => {
+                        const nextSemId = e.target.value;
+                        setEditStuSemId(nextSemId);
+                        const matched = state.batches.filter((bt) => bt.branchId === editStuBranchId && bt.semesterId === nextSemId);
+                        if (matched.length > 0 && !matched.some((b) => b.id === editStuBatchId)) {
+                          setEditStuBatchId(matched[0].id);
+                        }
+                      }}
+                      className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                    >
+                      {state.semesters.map((sm) => <option key={sm.id} value={sm.id}>{sm.label}</option>)}
+                    </Select>
+                  </div>
+                  <div className="sm:col-span-2 space-y-1">
+                    <label htmlFor="inspect-stu-batch" className="block text-[11px] font-semibold text-slate-600">Batch / Section</label>
+                    <Select id="inspect-stu-batch" value={editStuBatchId} onChange={(e) => setEditStuBatchId(e.target.value)} className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5">
+                      {(() => {
+                        const matchedBatches = state.batches.filter(
+                          (bt) => (!editStuBranchId || bt.branchId === editStuBranchId) && (!editStuSemId || bt.semesterId === editStuSemId),
+                        );
+                        const list = matchedBatches.length > 0 ? matchedBatches : state.batches;
+                        return list.map((bt) => <option key={bt.id} value={bt.id}>{bt.name}</option>);
+                      })()}
+                    </Select>
+                  </div>
+                  <div className="flex items-end">
+                    <button type="submit" disabled={stuModalSubmitting} className="w-full rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
+                      {stuModalSubmitting ? 'Saving...' : 'Save Modifications'}
+                    </button>
+                  </div>
                 </div>
               </form>
 
@@ -8977,6 +9766,7 @@ export default function AdminDashboardPage() {
                 authorizedBy={currentUser?.name ?? 'Academic Administrator'}
                 mode={previewAdminCert.source}
                 uploadedFileName={previewAdminCert.fileName}
+                institutionName={state.settings.institutionName}
               />
               <div className="flex items-center justify-end gap-2">
                 <button

@@ -88,6 +88,26 @@ function isCalendarSubmittedStatus(status: string): boolean {
   return status === 'SUBMITTED' || status === 'PENDING_APPROVAL';
 }
 
+function formatOversightStatus(status: string): string {
+  const map: Record<string, string> = {
+    DRAFT: 'Draft',
+    UNDER_REVIEW: 'Under Review',
+    PENDING_APPROVAL: 'Pending Approval',
+    APPROVED: 'Approved',
+    PUBLISHED: 'Published',
+    REJECTED: 'Rejected',
+    REVISION_REQUIRED: 'Revision Required',
+    MODIFICATION_REQUESTED: 'Modification Requested',
+    CANCELLED: 'Cancelled',
+  };
+  return map[status] ?? status.replaceAll('_', ' ');
+}
+
+function dedupeConsecutiveExamTitle(title: string): string {
+  // Collapses accidental duplicated prefixes such as "Semester 1 Semester 1" -> "Semester 1".
+  return title.replace(/\b(Semester\s+\d+)\s+\1\b/gi, '$1').trim();
+}
+
 export function AdminCalendarOversightPanel({
   onToast,
   institutionName,
@@ -105,6 +125,7 @@ export function AdminCalendarOversightPanel({
   const [calendars, setCalendars] = useState<AcademicCalendarApi[]>([]);
   const [oversightExams, setOversightExams] = useState<PlannedExaminationApi[]>([]);
   const [approvalQueue, setApprovalQueue] = useState<TimetableVersionApi[]>([]);
+  const [oversightLoading, setOversightLoading] = useState(true);
   const [busyCalId, setBusyCalId] = useState<string | null>(null);
 
   const [selectedCalId, setSelectedCalId] = useState<string>('');
@@ -182,6 +203,8 @@ export function AdminCalendarOversightPanel({
       setSelectedCalId((prev) => (cals.some((c) => c.id === prev) ? prev : cals[0]?.id || ''));
     } catch (e) {
       setErrorMsg((e as Error).message || 'Failed to load backend Academic Calendar data');
+    } finally {
+      setOversightLoading(false);
     }
   }, [apiToken, isAdminMode]);
 
@@ -431,6 +454,7 @@ export function AdminCalendarOversightPanel({
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-4 no-print">
         <StatCard
+          loading={oversightLoading}
           tag="Calendars"
           label="Published Academic Calendars"
           value={calendars.filter((c) => c.status === 'PUBLISHED').length}
@@ -439,6 +463,7 @@ export function AdminCalendarOversightPanel({
           icon={<CalendarIcon className="h-5 w-5" />}
         />
         <StatCard
+          loading={oversightLoading}
           tag="Submitted"
           label="Calendars Awaiting Approval"
           value={calendars.filter((c) => isCalendarSubmittedStatus(c.status)).length}
@@ -450,6 +475,7 @@ export function AdminCalendarOversightPanel({
         {isAdminMode ? (
           <>
             <StatCard
+              loading={oversightLoading}
               tag="Approvals"
               label="Pending Timetable Approvals"
               value={pendingApprovalsCount}
@@ -459,6 +485,7 @@ export function AdminCalendarOversightPanel({
               onClick={() => setSubView('approvals')}
             />
             <StatCard
+              loading={oversightLoading}
               tag="Alerts"
               label="Calendar Revision Flags"
               value={oversightExams.filter((e) => e.calendarRevisionFlagged).length}
@@ -474,6 +501,7 @@ export function AdminCalendarOversightPanel({
         ) : (
           <>
             <StatCard
+              loading={oversightLoading}
               tag="Approved"
               label="Approved Exam Windows"
               value={calendars.filter((c) => c.status === 'APPROVED' || c.status === 'PUBLISHED').reduce((acc, c) => acc + c.events.filter((e) => e.eventType === 'INTERNAL_ASSESSMENT' || e.eventType === 'SEMESTER_END_EXAMINATION' || e.eventType === 'PRACTICAL_EXAMINATION').length, 0)}
@@ -482,6 +510,7 @@ export function AdminCalendarOversightPanel({
               icon={<ShieldCheck className="h-5 w-5" />}
             />
             <StatCard
+              loading={oversightLoading}
               tag="Drafts"
               label="Editable Drafts"
               value={calendars.filter((c) => isCalendarEditableStatus(c.status)).length}
@@ -563,8 +592,10 @@ export function AdminCalendarOversightPanel({
             <Card title="Quick Create Calendar Shell" subtitle="Or use the full Structured Academic Calendar Builder above for 1st–4th year schedules, holidays & exam windows." topAccent="blue">
               <form onSubmit={handleCreateCalendar} className="space-y-3 text-xs">
                 <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Calendar Name</label>
+                  <label htmlFor="quick-cal-name" className="block font-semibold text-slate-600 mb-1">Calendar Name</label>
                   <input
+                    id="quick-cal-name"
+                    name="calName"
                     required
                     value={calName}
                     onChange={(e) => setCalName(e.target.value)}
@@ -574,10 +605,11 @@ export function AdminCalendarOversightPanel({
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Academic Year</label>
+                    <label htmlFor="quick-cal-ay" className="block font-semibold text-slate-600 mb-1">Academic Year</label>
                     <Select
+                      id="quick-cal-ay"
                       aria-label="Academic Year"
-                      value={calAyId}
+                      value={calAyId || refs?.academicYears.find((y) => y.isCurrent)?.id || refs?.academicYears[0]?.id || ''}
                       onChange={(e) => {
                         const nextId = e.target.value;
                         setCalAyId(nextId);
@@ -587,14 +619,18 @@ export function AdminCalendarOversightPanel({
                       }}
                       className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
                     >
+                      {(!refs || refs.academicYears.length === 0) && (
+                        <option value="">Loading academic years...</option>
+                      )}
                       {(refs?.academicYears ?? []).map((y) => (
                         <option key={y.id} value={y.id}>{y.label}</option>
                       ))}
                     </Select>
                   </div>
                   <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Course</label>
+                    <label htmlFor="quick-cal-course" className="block font-semibold text-slate-600 mb-1">Course</label>
                     <Select
+                      id="quick-cal-course"
                       aria-label="Course"
                       value={calCourseId}
                       onChange={(e) => setCalCourseId(e.target.value)}
@@ -609,8 +645,9 @@ export function AdminCalendarOversightPanel({
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Branch Scope</label>
+                    <label htmlFor="quick-cal-branch" className="block font-semibold text-slate-600 mb-1">Branch Scope</label>
                     <Select
+                      id="quick-cal-branch"
                       aria-label="Branch Scope"
                       value={calBranchId}
                       onChange={(e) => setCalBranchId(e.target.value)}
@@ -623,8 +660,9 @@ export function AdminCalendarOversightPanel({
                     </Select>
                   </div>
                   <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Semester Scope</label>
+                    <label htmlFor="quick-cal-sem" className="block font-semibold text-slate-600 mb-1">Semester Scope</label>
                     <Select
+                      id="quick-cal-sem"
                       aria-label="Semester Scope"
                       value={calSemId}
                       onChange={(e) => setCalSemId(e.target.value)}
@@ -639,17 +677,17 @@ export function AdminCalendarOversightPanel({
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Start Date</label>
-                    <input type="date" value={calStart} onChange={(e) => setCalStart(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
+                    <label htmlFor="quick-cal-start" className="block font-semibold text-slate-600 mb-1">Start Date</label>
+                    <input id="quick-cal-start" name="calStart" type="date" value={calStart} onChange={(e) => setCalStart(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
                   </div>
                   <div>
-                    <label className="block font-semibold text-slate-600 mb-1">End Date</label>
-                    <input type="date" value={calEnd} onChange={(e) => setCalEnd(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
+                    <label htmlFor="quick-cal-end" className="block font-semibold text-slate-600 mb-1">End Date</label>
+                    <input id="quick-cal-end" name="calEnd" type="date" value={calEnd} onChange={(e) => setCalEnd(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
                   </div>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Description</label>
-                  <textarea rows={2} value={calDesc} onChange={(e) => setCalDesc(e.target.value)} placeholder="Academic term dates, exam windows, and policy notes..." className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  <label htmlFor="quick-cal-desc" className="block font-semibold text-slate-600 mb-1">Description</label>
+                  <textarea id="quick-cal-desc" name="calDesc" rows={2} value={calDesc} onChange={(e) => setCalDesc(e.target.value)} placeholder="Academic term dates, exam windows, and policy notes..." className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                 </div>
                 <button type="submit" className="w-full rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]">
                   Save Calendar as Draft
@@ -675,7 +713,12 @@ export function AdminCalendarOversightPanel({
                   </Select>
                 }
               >
-                {filteredCalendars.length === 0 ? (
+                {oversightLoading && calendars.length === 0 ? (
+                  <div className="space-y-3 py-4">
+                    <div className="h-16 rounded-xl bg-slate-100 animate-pulse" />
+                    <div className="h-16 rounded-xl bg-slate-100 animate-pulse" />
+                  </div>
+                ) : filteredCalendars.length === 0 ? (
                   <EmptyState title="No Academic Calendars" description="Use Generate Academic Calendar above to generate a Two-Mid + Semester Examination schedule." />
                 ) : (
                   <div className="space-y-3">
@@ -928,54 +971,86 @@ export function AdminCalendarOversightPanel({
                     topAccent="blue"
                   >
                     {selectedEditable ? (
-                      <form onSubmit={handleAddEvent} className="grid grid-cols-1 sm:grid-cols-6 gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs mb-4">
-                        <input
-                          required
-                          value={evTitle}
-                          onChange={(e) => setEvTitle(e.target.value)}
-                          placeholder="Event title (e.g. Sem 5 Mid-1 Examination)"
-                          className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5"
-                        />
-                        <Select
-                          aria-label="Event Type"
-                          value={evType}
-                          onChange={(e) => setEvType(e.target.value as CalendarEventTypeApi)}
-                          className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5"
-                        >
-                          {EVENT_TYPE_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value}>{opt.label}</option>
-                          ))}
-                        </Select>
-                        <input type="date" aria-label="Event Start Date" value={evStart} onChange={(e) => setEvStart(e.target.value)} className="rounded border border-slate-300 bg-white px-2 py-1.5" />
-                        <input type="date" aria-label="Event End Date" value={evEnd} onChange={(e) => setEvEnd(e.target.value)} className="rounded border border-slate-300 bg-white px-2 py-1.5" />
-
-                        <Select aria-label="Event Branch" value={evBranchId} onChange={(e) => setEvBranchId(e.target.value)} className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5">
-                          <option value="">Default Calendar Branch</option>
-                          {(refs?.branches ?? []).map((b) => (
-                            <option key={b.id} value={b.id}>{b.code} — {b.name}</option>
-                          ))}
-                        </Select>
-                        <Select aria-label="Event Semester" value={evSemId} onChange={(e) => setEvSemId(e.target.value)} className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5">
-                          <option value="">Default Calendar Semester</option>
-                          {(refs?.semesters ?? []).map((s) => (
-                            <option key={s.id} value={s.id}>{s.label}</option>
-                          ))}
-                        </Select>
-                        <input
-                          value={evDesc}
-                          onChange={(e) => setEvDesc(e.target.value)}
-                          placeholder="Description / rules..."
-                          className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5"
-                        />
-                        <input
-                          value={evInstructions}
-                          onChange={(e) => setEvInstructions(e.target.value)}
-                          placeholder="Optional student/exam instructions..."
-                          className="sm:col-span-4 rounded border border-slate-300 bg-white px-2.5 py-1.5"
-                        />
-                        <button type="submit" className="sm:col-span-2 inline-flex items-center justify-center gap-1 rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC]">
-                          <Plus className="h-3.5 w-3.5" /> Add Event
-                        </button>
+                      <form onSubmit={handleAddEvent} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs mb-4">
+                        <div className="lg:col-span-2 space-y-1">
+                          <label htmlFor="ev-title" className="block text-[11px] font-semibold text-slate-600">Event Title</label>
+                          <input
+                            id="ev-title"
+                            name="evTitle"
+                            required
+                            value={evTitle}
+                            onChange={(e) => setEvTitle(e.target.value)}
+                            placeholder="Event title (e.g. Sem 5 Mid-1 Examination)"
+                            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                          />
+                        </div>
+                        <div className="lg:col-span-2 space-y-1">
+                          <label htmlFor="ev-type" className="block text-[11px] font-semibold text-slate-600">Event Category</label>
+                          <Select
+                            id="ev-type"
+                            aria-label="Event Type"
+                            value={evType}
+                            onChange={(e) => setEvType(e.target.value as CalendarEventTypeApi)}
+                            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                          >
+                            {EVENT_TYPE_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>{opt.label}</option>
+                            ))}
+                          </Select>
+                        </div>
+                        <div className="space-y-1">
+                          <label htmlFor="ev-start-date" className="block text-[11px] font-semibold text-slate-600">Start Date</label>
+                          <input id="ev-start-date" name="evStart" type="date" aria-label="Event Start Date" value={evStart} onChange={(e) => setEvStart(e.target.value)} className="w-full min-w-[140px] rounded border border-slate-300 bg-white px-2.5 py-1.5" />
+                        </div>
+                        <div className="space-y-1">
+                          <label htmlFor="ev-end-date" className="block text-[11px] font-semibold text-slate-600">End Date</label>
+                          <input id="ev-end-date" name="evEnd" type="date" aria-label="Event End Date" value={evEnd} onChange={(e) => setEvEnd(e.target.value)} className="w-full min-w-[140px] rounded border border-slate-300 bg-white px-2.5 py-1.5" />
+                        </div>
+                        <div className="space-y-1">
+                          <label htmlFor="ev-branch" className="block text-[11px] font-semibold text-slate-600">Branch Scope</label>
+                          <Select id="ev-branch" aria-label="Event Branch" value={evBranchId} onChange={(e) => setEvBranchId(e.target.value)} className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5">
+                            <option value="">Default Calendar Branch</option>
+                            {(refs?.branches ?? []).map((b) => (
+                              <option key={b.id} value={b.id}>{b.code} — {b.name}</option>
+                            ))}
+                          </Select>
+                        </div>
+                        <div className="space-y-1">
+                          <label htmlFor="ev-sem" className="block text-[11px] font-semibold text-slate-600">Semester Scope</label>
+                          <Select id="ev-sem" aria-label="Event Semester" value={evSemId} onChange={(e) => setEvSemId(e.target.value)} className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5">
+                            <option value="">Default Calendar Semester</option>
+                            {(refs?.semesters ?? []).map((s) => (
+                              <option key={s.id} value={s.id}>{s.label}</option>
+                            ))}
+                          </Select>
+                        </div>
+                        <div className="space-y-1">
+                          <label htmlFor="ev-desc" className="block text-[11px] font-semibold text-slate-600">Description / Rules</label>
+                          <input
+                            id="ev-desc"
+                            name="evDesc"
+                            value={evDesc}
+                            onChange={(e) => setEvDesc(e.target.value)}
+                            placeholder="Description / rules..."
+                            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                          />
+                        </div>
+                        <div className="lg:col-span-2 space-y-1">
+                          <label htmlFor="ev-instructions" className="block text-[11px] font-semibold text-slate-600">Instructions</label>
+                          <input
+                            id="ev-instructions"
+                            name="evInstructions"
+                            value={evInstructions}
+                            onChange={(e) => setEvInstructions(e.target.value)}
+                            placeholder="Optional student/exam instructions..."
+                            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                          />
+                        </div>
+                        <div className="flex items-end">
+                          <button type="submit" className="w-full inline-flex items-center justify-center gap-1 rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC]">
+                            <Plus className="h-3.5 w-3.5" /> Add Event
+                          </button>
+                        </div>
                       </form>
                     ) : (
                       <div className="mb-4 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
@@ -1014,7 +1089,7 @@ export function AdminCalendarOversightPanel({
                               <td className="px-3 py-2 text-[11px] text-slate-600">
                                 {ev.branch?.code ?? 'All'} · {ev.semester?.label ?? 'All Sem'}
                               </td>
-                              <td className="px-3 py-2 font-mono text-[11px]">{ev.startDate} → {ev.endDate}</td>
+                              <td className="px-3 py-2 font-mono text-[11px] whitespace-nowrap">{ev.startDate} → {ev.endDate}</td>
                               <td className="px-3 py-2"><Badge tone={statusTone(ev.status)}>{ev.status}</Badge></td>
                               <td className="px-3 py-2 text-right space-x-2">
                                 {selectedEditable ? (
@@ -1089,7 +1164,7 @@ export function AdminCalendarOversightPanel({
                 {approvalQueue.map((ver) => (
                   <tr key={ver.id}>
                     <td className="px-3 py-2.5 font-semibold text-slate-900">
-                      <p>{ver.examination?.name ?? ver.examinationId}</p>
+                      <p>{dedupeConsecutiveExamTitle(ver.examination?.name ?? ver.examinationId)}</p>
                       {ver.revisionReason && <p className="text-[11px] text-amber-700 font-normal">Revision: {ver.revisionReason}</p>}
                     </td>
                     <td className="px-3 py-2.5 text-slate-600">
@@ -1098,7 +1173,7 @@ export function AdminCalendarOversightPanel({
                     <td className="px-3 py-2.5 font-mono">v{ver.versionNumber}</td>
                     <td className="px-3 py-2.5">{ver.sessions.length} subject(s)</td>
                     <td className="px-3 py-2.5">{ver.submittedByName ?? '—'}</td>
-                    <td className="px-3 py-2.5"><Badge tone={statusTone(ver.status)}>{ver.status}</Badge></td>
+                    <td className="px-3 py-2.5"><Badge tone={statusTone(ver.status)}>{formatOversightStatus(ver.status)}</Badge></td>
                     <td className="px-3 py-2.5 text-right space-x-2">
                       <button
                         type="button"
@@ -1144,6 +1219,9 @@ export function AdminCalendarOversightPanel({
         >
           <div className="flex flex-wrap gap-3 mb-4">
             <input
+              id="oversight-exam-search"
+              name="examSearch"
+              aria-label="Search examination, code, or branch"
               value={examSearch}
               onChange={(e) => setExamSearch(e.target.value)}
               placeholder="Search examination, code, or branch..."
@@ -1189,7 +1267,7 @@ export function AdminCalendarOversightPanel({
                 return (
                   <tr key={ex.id}>
                     <td className="px-3 py-2.5">
-                      <p className="font-semibold text-slate-900">{ex.name}</p>
+                      <p className="font-semibold text-slate-900">{dedupeConsecutiveExamTitle(ex.name)}</p>
                       <p className="text-[11px] text-slate-500">
                         {ex.type} · {ex.branch?.code} · {ex.semester?.label}
                         {ex.examinationCode ? ` · ${ex.examinationCode}` : ''}
@@ -1201,23 +1279,23 @@ export function AdminCalendarOversightPanel({
                     <td className="px-3 py-2.5 text-[11px] text-slate-600">
                       {ex.calendarEvent ? `${ex.calendarEvent.title} (${ex.calendarEvent.startDate} → ${ex.calendarEvent.endDate})` : 'Direct / Unlinked'}
                     </td>
-                    <td className="px-3 py-2.5 font-mono text-[11px]">{ex.examStart} → {ex.examEnd}</td>
+                    <td className="px-3 py-2.5 font-mono text-[11px] whitespace-nowrap">{ex.examStart} → {ex.examEnd}</td>
                     <td className="px-3 py-2.5">{ex.subjects?.length ?? 0}</td>
-                    <td className="px-3 py-2.5">
+                    <td className="px-3 py-2.5 whitespace-nowrap">
                       {latestVer ? (
                         <div className="flex items-center gap-1.5">
                           <span className="font-mono text-[11px]">v{latestVer.versionNumber}</span>
-                          <Badge tone={statusTone(latestVer.status)}>{latestVer.status}</Badge>
+                          <Badge tone={statusTone(latestVer.status)}>{formatOversightStatus(latestVer.status)}</Badge>
                         </div>
                       ) : (
-                        <Badge tone="slate">NO TIMETABLE YET</Badge>
+                        <Badge tone="slate">No Timetable Yet</Badge>
                       )}
                     </td>
-                <td className="px-3 py-2.5 text-right">
+                <td className="px-3 py-2.5 text-right whitespace-nowrap">
                       <button
                         type="button"
                         onClick={() => setPreviewExam(ex)}
-                        className="rounded border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-[#0052CC] hover:bg-blue-100"
+                        className="whitespace-nowrap rounded border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-[#0052CC] hover:bg-blue-100"
                       >
                         Details & Timetable
                       </button>
@@ -1727,7 +1805,7 @@ export function AdminCalendarOversightPanel({
       <Modal
         open={!!previewExam}
         onClose={() => setPreviewExam(null)}
-        title={previewExam?.name ?? 'Examination Oversight'}
+        title={previewExam ? dedupeConsecutiveExamTitle(previewExam.name) : 'Examination Oversight'}
         maxWidth="max-w-3xl"
       >
         {previewExam && (
@@ -1741,7 +1819,7 @@ export function AdminCalendarOversightPanel({
               <div key={v.id} className="rounded-lg border border-slate-200 p-3 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-slate-900">Version v{v.versionNumber}</span>
-                  <Badge tone={statusTone(v.status)}>{v.status}</Badge>
+                  <Badge tone={statusTone(v.status)}>{formatOversightStatus(v.status)}</Badge>
                 </div>
                 {v.revisionReason && <p className="text-amber-700">Revision: {v.revisionReason}</p>}
                 <TableWrap>
@@ -1754,14 +1832,22 @@ export function AdminCalendarOversightPanel({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {v.sessions.map((s) => (
-                      <tr key={s.id}>
-                        <td className="px-2.5 py-1.5 font-mono">{s.examinationDate}</td>
-                        <td className="px-2.5 py-1.5">{s.subject?.code} — {s.subject?.name}</td>
-                        <td className="px-2.5 py-1.5">{s.startTime} – {s.endTime}</td>
-                        <td className="px-2.5 py-1.5">{s.sessionName}</td>
+                    {v.sessions.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="px-3 py-5 text-center text-slate-500">
+                          No timetable sessions scheduled yet for this version.
+                        </td>
                       </tr>
-                    ))}
+                    ) : (
+                      v.sessions.map((s) => (
+                        <tr key={s.id}>
+                          <td className="px-2.5 py-1.5 font-mono">{s.examinationDate}</td>
+                          <td className="px-2.5 py-1.5">{s.subject?.code} — {s.subject?.name}</td>
+                          <td className="px-2.5 py-1.5">{s.startTime} – {s.endTime}</td>
+                          <td className="px-2.5 py-1.5">{s.sessionName}</td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </TableWrap>
               </div>

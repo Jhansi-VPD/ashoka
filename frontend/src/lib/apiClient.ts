@@ -1734,6 +1734,7 @@ export interface StudentMeApi {
   institutionalEmail: string;
   personalEmail?: string | null;
   mobile: string;
+  guardianName?: string | null;
   emergencyContactName: string;
   emergencyContactRelation: string;
   emergencyContactNumber: string;
@@ -2772,23 +2773,43 @@ export const bulkCreateFacultyAdminApi = (
     errors: Array<{ rowNumber: number; email: string; message: string }>;
   }>('/faculty/bulk', { method: 'POST', body: JSON.stringify({ rows }) });
 
-export const listFacultyAllocationsAdminApi = () =>
-  apiRequest<
+export const listFacultyAllocationsAdminApi = (filters?: {
+  facultyId?: string;
+  subjectId?: string;
+  batchId?: string;
+  branchId?: string;
+  semesterId?: string;
+  status?: 'Active' | 'Inactive';
+}) => {
+  const params = new URLSearchParams();
+  if (filters?.facultyId) params.set('facultyId', filters.facultyId);
+  if (filters?.subjectId) params.set('subjectId', filters.subjectId);
+  if (filters?.batchId) params.set('batchId', filters.batchId);
+  if (filters?.branchId) params.set('branchId', filters.branchId);
+  if (filters?.semesterId) params.set('semesterId', filters.semesterId);
+  if (filters?.status) params.set('status', filters.status);
+  const qs = params.toString();
+  return apiRequest<
     Array<{
       id: string;
       facultyId: string;
       subjectId: string;
+      courseId?: string;
+      academicYearId?: string;
       batchId: string;
       branchId: string;
       semesterId: string;
       className: string;
       status?: string;
       effectiveFrom?: string;
-      faculty?: { name: string };
-      subject?: { code: string; name: string };
-      batch?: { name: string };
+      faculty?: { id?: string; name: string; facultyCode?: string; status?: string };
+      subject?: { id?: string; code: string; name: string };
+      batch?: { id?: string; name: string };
+      branch?: { id?: string; code: string; name: string };
+      semester?: { id?: string; number?: number; label: string };
     }>
-  >('/faculty-allocations');
+  >(`/faculty-allocations${qs ? `?${qs}` : ''}`);
+};
 
 export const createFacultyAllocationAdminApi = (payload: {
   facultyId: string;
@@ -2799,11 +2820,26 @@ export const createFacultyAllocationAdminApi = (payload: {
   semesterId: string;
   batchId: string;
   className: string;
+  effectiveFrom?: string;
+  allowCoTeaching?: boolean;
 }) =>
   apiRequest('/faculty-allocations', { method: 'POST', body: JSON.stringify(payload) });
 
+export const updateFacultyAllocationAdminApi = (
+  id: string,
+  payload: {
+    facultyId?: string;
+    effectiveFrom?: string;
+    status?: 'Active' | 'Inactive';
+    allowCoTeaching?: boolean;
+  },
+) =>
+  apiRequest(`/faculty-allocations/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
 export const deleteFacultyAllocationAdminApi = (id: string) =>
-  apiRequest<{ id: string; status: string }>(`/faculty-allocations/${id}`, { method: 'DELETE' });
+  apiRequest<{ id: string; status: string; activeTimetableEntries?: number }>(`/faculty-allocations/${id}`, {
+    method: 'DELETE',
+  });
 
 export const listTimetablePeriodsApi = () =>
   apiRequest<Array<{ id: string; periodNumber: number; name: string; label?: string; startTime: string; endTime: string; periodType: string }>>('/timetables/periods');
@@ -3624,7 +3660,7 @@ export const getAdminAssignmentsOverviewApi = () =>
   >('/admin/assignments/overview');
 
 export const dispatchNotificationApi = (id: string) =>
-  apiRequest<{ delivered: number; skipped: number }>(`/notifications/${id}/dispatch`, {
+  apiRequest<{ notificationId: string; recipients: number; delivered: number; skipped: number; idempotent?: boolean }>(`/notifications/${id}/dispatch`, {
     method: 'POST',
     body: JSON.stringify({}),
   });
@@ -4615,11 +4651,34 @@ export const listStudentDocumentsAdminApi = () =>
     }>
   >('/student-documents');
 
+export type NotificationDeliveryRowApi = {
+  id: string;
+  notificationId: string;
+  channel: 'IN_APP' | 'EMAIL' | 'SMS' | 'PUSH';
+  status: string;
+  recipient?: string | null;
+  error?: string | null;
+  sentAt?: string | null;
+  createdAt?: string | null;
+  targetRole?: string | null;
+  recipientAddress?: string | null;
+  failureReason?: string | null;
+  attemptedAt?: string;
+};
+
 export const listNotificationDeliveriesApi = (notificationId: string) =>
   apiRequest<{
     notificationId: string;
-    deliveries: Array<{ id: string; notificationId: string; channel: 'IN_APP' | 'EMAIL' | 'SMS' | 'PUSH'; status: string; targetRole?: string | null; recipientAddress?: string | null; failureReason?: string | null; attemptedAt?: string }>;
+    deliveries: NotificationDeliveryRowApi[];
   }>(`/notifications/${notificationId}/deliveries`);
+
+export const listBatchNotificationDeliveriesApi = (notificationIds: string[]) => {
+  const clean = notificationIds.filter(Boolean).slice(0, 20);
+  if (clean.length === 0) return Promise.resolve([] as NotificationDeliveryRowApi[]);
+  return apiRequest<NotificationDeliveryRowApi[]>(
+    `/notifications/deliveries/batch?ids=${encodeURIComponent(clean.join(','))}`,
+  );
+};
 
 export const deleteRollConfigApi = (id: string) =>
   apiRequest<{ deleted: boolean }>(`/students/roll-config/${id}`, { method: 'DELETE' });

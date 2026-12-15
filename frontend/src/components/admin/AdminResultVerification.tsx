@@ -165,6 +165,8 @@ export function AdminResultVerification({ onToast, compact = false }: { onToast:
             action={
               compact && (
                 <Select
+                  id="res-verif-dept-filter"
+                  aria-label="Filter verification queue by department"
                   value={deptFilter}
                   onChange={(e) => setDeptFilter(e.target.value)}
                   className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
@@ -194,8 +196,8 @@ export function AdminResultVerification({ onToast, compact = false }: { onToast:
                             <span className="font-bold text-sm text-slate-900">
                               {item.subjectCode} — {item.subjectName}
                             </span>
-                            <Badge tone="blue">{item.targetType}</Badge>
-                            <Badge>{item.status}</Badge>
+                            <Badge tone="blue">{item.targetType === 'EXAM' ? 'Exam' : 'Internal'}</Badge>
+                            <Badge>{item.status.replaceAll('_', ' ').replace(/\b\w/g, (m) => m.toUpperCase()).replace(/\B\w+/g, (m) => m.toLowerCase())}</Badge>
                           </div>
                           <p className="text-slate-600 mt-0.5">
                             {item.title} · Batch: {item.batchName} · Submitted by: <strong>{item.facultyName}</strong>
@@ -213,48 +215,54 @@ export function AdminResultVerification({ onToast, compact = false }: { onToast:
                           >
                             Inspect Rows
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDecisionModal({ item, action: 'VERIFIED' });
-                              setComment('');
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC]"
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5" /> Verify
-                          </button>
-                          {(item.targetType !== 'EXAM' || currentUser?.role === 'admin') && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setDecisionModal({ item, action: 'APPROVED' });
-                                setComment('');
-                              }}
-                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700"
-                            >
-                              <ShieldCheck className="h-3.5 w-3.5" /> Approve
-                            </button>
+                          {item.status !== 'APPROVED' && item.status !== 'REJECTED' && (
+                            <>
+                              {item.status !== 'VERIFIED' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDecisionModal({ item, action: 'VERIFIED' });
+                                    setComment('');
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC]"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" /> Verify
+                                </button>
+                              )}
+                              {(item.targetType !== 'EXAM' || currentUser?.role === 'admin') && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDecisionModal({ item, action: 'APPROVED' });
+                                    setComment('');
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700"
+                                >
+                                  <ShieldCheck className="h-3.5 w-3.5" /> Approve
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDecisionModal({ item, action: 'SENT_BACK' });
+                                  setComment('');
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 font-semibold text-amber-800 hover:bg-amber-100"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" /> Send Back
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDecisionModal({ item, action: 'REJECTED' });
+                                  setComment('');
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 font-semibold text-rose-700 hover:bg-rose-100"
+                              >
+                                <XCircle className="h-3.5 w-3.5" /> Reject
+                              </button>
+                            </>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDecisionModal({ item, action: 'SENT_BACK' });
-                              setComment('');
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 font-semibold text-amber-800 hover:bg-amber-100"
-                          >
-                            <RotateCcw className="h-3.5 w-3.5" /> Send Back
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDecisionModal({ item, action: 'REJECTED' });
-                              setComment('');
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 font-semibold text-rose-700 hover:bg-rose-100"
-                          >
-                            <XCircle className="h-3.5 w-3.5" /> Reject
-                          </button>
                         </div>
                       </div>
 
@@ -288,7 +296,7 @@ export function AdminResultVerification({ onToast, compact = false }: { onToast:
                       </p>
                     </div>
                     <div className="text-right shrink-0">
-                      <Badge tone={h.action === 'APPROVED' || h.action === 'VERIFIED' ? 'green' : 'red'}>{h.action}</Badge>
+                      <Badge tone={h.action === 'APPROVED' || h.action === 'VERIFIED' ? 'green' : 'red'}>{h.action.replaceAll('_', ' ').replace(/\b\w/g, (m) => m.toUpperCase()).replace(/\B\w+/g, (m) => m.toLowerCase())}</Badge>
                       <p className="text-[10px] font-mono text-slate-400 mt-0.5">{String(h.decidedAt).slice(0, 16).replace('T', ' ')}</p>
                     </div>
                   </div>

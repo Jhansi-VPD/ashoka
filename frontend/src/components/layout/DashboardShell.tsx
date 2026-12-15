@@ -63,6 +63,7 @@ export function DashboardShell({
   const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [notifLoading, setNotifLoading] = useState(false);
   const [backendNotifs, setBackendNotifs] = useState<Array<{
     id: string;
     title: string;
@@ -137,13 +138,19 @@ export function DashboardShell({
     if (sameUser && (!notifOpen || recentlyFetched)) return;
 
     let cancelled = false;
-    lastNotifFetchRef.current = { userId: currentUserId, at: Date.now() };
+    setNotifLoading(true);
     fetchBackendNotificationsApi()
       .then((items) => {
-        if (!cancelled) setBackendNotifs(items);
+        if (!cancelled) {
+          lastNotifFetchRef.current = { userId: currentUserId, at: Date.now() };
+          setBackendNotifs(items);
+        }
       })
       .catch(() => {
         // Ignore transient network errors
+      })
+      .finally(() => {
+        if (!cancelled) setNotifLoading(false);
       });
     return () => {
       cancelled = true;
@@ -248,7 +255,7 @@ export function DashboardShell({
 
       {/* Dark Navy Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-64 shrink-0 flex flex-col bg-[#14233C] text-slate-300 transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:self-start lg:translate-x-0 no-print ${
+        className={`fixed inset-y-0 left-0 z-40 w-72 lg:w-64 shrink-0 flex flex-col bg-[#14233C] text-slate-300 transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:self-start lg:translate-x-0 no-print ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -279,7 +286,7 @@ export function DashboardShell({
         </div>
 
         <nav
-          className="min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar px-3 py-4 space-y-1.5"
+          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar px-3 pt-4 pb-6 space-y-1"
           style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
         >
           {navItems.map((item) => {
@@ -368,6 +375,9 @@ export function DashboardShell({
             <div ref={navSearchRef} className="relative hidden md:block w-56 lg:w-64">
               <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
               <input
+                id="module-jump-search"
+                name="moduleSearch"
+                aria-label="Jump to module"
                 value={navSearch}
                 onChange={(e) => setNavSearch(e.target.value)}
                 placeholder="Jump to module..."
@@ -426,7 +436,9 @@ export function DashboardShell({
                     </button>
                   </div>
                   <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
-                    {myNotifs.length === 0 ? (
+                    {notifLoading && myNotifs.length === 0 ? (
+                      <p className="p-4 text-xs text-slate-500 text-center">Loading notifications...</p>
+                    ) : myNotifs.length === 0 ? (
                       <p className="p-4 text-xs text-slate-500 text-center">No notifications yet.</p>
                     ) : (
                       myNotifs.slice(0, 10).map((n) => {
@@ -525,10 +537,12 @@ export function DashboardShell({
                       </span>
                     </div>
                   </div>
-                  <div className="py-2.5 space-y-1 text-xs text-slate-600">
-                    <div className="flex justify-between">
-                      <span>Profile Ref ID</span>
-                      <span className="font-mono font-semibold text-slate-800">{currentUser.refId}</span>
+                  <div className="py-2.5 space-y-1.5 text-xs text-slate-600">
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="shrink-0 text-slate-500">Profile Ref ID</span>
+                      <span className="font-mono text-[11px] font-semibold text-slate-800 break-all text-right">
+                        {currentUser.refId}
+                      </span>
                     </div>
                   </div>
                   <div className="pt-2 border-t border-slate-100 space-y-2">

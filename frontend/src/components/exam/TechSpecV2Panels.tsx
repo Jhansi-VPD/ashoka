@@ -372,12 +372,12 @@ export function PassedOutArchiveSearchPanel({ onToast }: { onToast: (msg: string
             <tbody className="divide-y divide-slate-100 text-xs">
               {rows.map((s) => (
                 <tr key={s.id}>
-                  <td className="px-3 py-2 font-mono">{s.rollNumber}</td>
-                  <td className="px-3 py-2 font-medium text-slate-900">{s.name}</td>
+                  <td className="px-3 py-2 font-mono whitespace-nowrap">{s.rollNumber}</td>
+                  <td className="px-3 py-2 font-medium text-slate-900 whitespace-nowrap">{s.name}</td>
                   <td className="px-3 py-2">{s.course?.name ?? '-'} · {s.branch?.name ?? '-'}</td>
-                  <td className="px-3 py-2 font-mono text-slate-500">{s.aadhaarMasked}</td>
-                  <td className="px-3 py-2">
-                    <button type="button" onClick={() => inspectArchive(s.id)} className="inline-flex items-center gap-1 text-xs font-semibold text-[#0061F2] hover:underline">
+                  <td className="px-3 py-2 font-mono text-slate-500 whitespace-nowrap">{s.aadhaarMasked}</td>
+                  <td className="px-3 py-2 whitespace-nowrap">
+                    <button type="button" onClick={() => inspectArchive(s.id)} className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-[#0061F2] hover:underline">
                       <Archive className="h-3.5 w-3.5" /> View Historical Archive
                     </button>
                   </td>
@@ -492,16 +492,17 @@ export function PendingPolicyConfigPanel({ onToast }: { onToast: (msg: string) =
 
   return (
     <Card
-      title="Configurable Client Policy Decisions (Tech Spec §18)"
+      title="Examination & Attendance Policy Decisions"
       topAccent="amber"
-      subtitle="Stored in InstitutionSetting — never hardcoded so institutional confirmations apply dynamically"
+      subtitle="Saved dynamically to institutional settings across all portals"
     >
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3 text-xs">
         <div className="rounded-lg border border-slate-200 p-3 space-y-1.5">
-          <p className="inline-flex items-center gap-1 font-semibold text-slate-900">
+          <label htmlFor="policy-d1-select" className="inline-flex items-center gap-1 font-semibold text-slate-900">
             <Sliders className="h-3.5 w-3.5 text-amber-600" /> D1: Subject Shortage vs Hall Ticket
-          </p>
+          </label>
           <Select
+            id="policy-d1-select"
             value={htPolicy}
             onChange={(e) => {
               const v = e.target.value as 'BLOCK_ALL' | 'PARTIAL_ELIGIBLE_SUBJECTS';
@@ -516,10 +517,11 @@ export function PendingPolicyConfigPanel({ onToast }: { onToast: (msg: string) =
         </div>
 
         <div className="rounded-lg border border-slate-200 p-3 space-y-1.5">
-          <p className="inline-flex items-center gap-1 font-semibold text-slate-900">
+          <label htmlFor="policy-d2-select" className="inline-flex items-center gap-1 font-semibold text-slate-900">
             <Clock className="h-3.5 w-3.5 text-amber-600" /> D2: Elective Change Attendance
-          </p>
+          </label>
           <Select
+            id="policy-d2-select"
             value={electiveAtt}
             onChange={(e) => {
               const v = e.target.value as 'SEPARATE_HISTORY' | 'CARRY_FORWARD';
@@ -534,10 +536,11 @@ export function PendingPolicyConfigPanel({ onToast }: { onToast: (msg: string) =
         </div>
 
         <div className="rounded-lg border border-slate-200 p-3 space-y-1.5">
-          <p className="inline-flex items-center gap-1 font-semibold text-slate-900">
+          <label htmlFor="policy-d3-select" className="inline-flex items-center gap-1 font-semibold text-slate-900">
             <ShieldAlert className="h-3.5 w-3.5 text-amber-600" /> D3: Seating Non-Adjacency Axis
-          </p>
+          </label>
           <Select
+            id="policy-d3-select"
             value={adjMode}
             onChange={(e) => {
               const v = e.target.value as 'HORIZONTAL' | 'CHECKERBOARD_2D';
