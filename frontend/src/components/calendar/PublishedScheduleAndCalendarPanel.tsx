@@ -18,7 +18,7 @@ import {
 export function PublishedScheduleAndCalendarPanel({
   persona,
 }: {
-  persona: 'faculty' | 'student' | 'accounts';
+  persona: 'faculty' | 'student' | 'accounts' | 'examination';
 }) {
   const { apiToken, focusedCalendarId, setFocusedCalendarId } = useCms();
   const retriedFocusIdRef = useRef<string | null>(null);

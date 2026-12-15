@@ -22,6 +22,7 @@ import { AuthUser, CurrentUser, Permissions, Roles } from '../auth/decorators';
 import { invalidateJwtUserCache } from '../auth/jwt.strategy';
 import { AuditService } from '../common/audit.module';
 import { decryptSensitive, encryptSensitive, maskAadhaar } from '../common/crypto.util';
+import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
 import {
   DEFAULT_INITIAL_PASSWORD,
   formatRollNumber,
@@ -428,8 +429,22 @@ export async function registerStudentInTx(
 export class StudentsController {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly audit: AuditService
+    private readonly audit: AuditService,
+    private readonly notifier?: NotificationDispatchService
   ) {}
+
+  private async notifyNewStudent(student: { id: string; name: string }) {
+    if (!this.notifier) return;
+    try {
+      await this.notifier.notifyNewUserAboutPublishedCalendar({
+        role: UserRole.STUDENT,
+        studentId: student.id,
+        displayName: student.name,
+      });
+    } catch {
+      // Calendar notification must not block student registration.
+    }
+  }
 
   @Roles(UserRole.STUDENT)
   @Get('me')
@@ -564,6 +579,49 @@ export class StudentsController {
       where: { studentId: user.studentId },
       include: { subject: true },
       orderBy: { effectiveFrom: 'desc' },
+    });
+  }
+
+  @Roles(UserRole.STUDENT)
+  @Get('me/syllabus')
+  async getMySyllabus(@CurrentUser() user: AuthUser) {
+    if (!user.studentId) throw new NotFoundException('Student profile not linked');
+    const student = await this.prisma.student.findUnique({
+      where: { id: user.studentId },
+      select: { batchId: true },
+    });
+    if (!student) throw new NotFoundException('Student not found');
+    const enrolments = await this.prisma.studentSubjectEnrolment.findMany({
+      where: { studentId: user.studentId, active: true },
+      include: { subject: true },
+    });
+    const subjectIds = enrolments.map((e) => e.subjectId);
+    const [units, allocations] = await Promise.all([
+      this.prisma.syllabusUnit.findMany({
+        where: { subjectId: { in: subjectIds } },
+        include: { topics: { orderBy: { sortOrder: 'asc' } } },
+        orderBy: { unitNumber: 'asc' },
+      }),
+      this.prisma.facultyAllocation.findMany({
+        where: { subjectId: { in: subjectIds }, batchId: student.batchId, status: 'Active' },
+        include: { faculty: { select: { id: true, name: true, facultyCode: true } } },
+      }),
+    ]);
+    return enrolments.map((e) => {
+      const subjectUnits = units.filter((u) => u.subjectId === e.subjectId);
+      const allocation = allocations.find((a) => a.subjectId === e.subjectId);
+      const totalTopics = subjectUnits.reduce((n, u) => n + u.topics.length, 0);
+      const completedTopics = subjectUnits.reduce((n, u) => n + u.topics.filter((t) => t.completed).length, 0);
+      return {
+        subjectId: e.subjectId,
+        code: e.subject.code,
+        name: e.subject.name,
+        faculty: allocation?.faculty ?? null,
+        units: subjectUnits,
+        totalTopics,
+        completedTopics,
+        progressPct: totalTopics ? Math.round((completedTopics / totalTopics) * 100) : 0,
+      };
     });
   }
 
@@ -865,13 +923,15 @@ export class StudentsController {
 
     let importedCount = 0;
     const runtimeErrors: Array<{ rowNumber: number; field: string; message: string }> = [];
+    const createdStudents: Array<{ id: string; name: string }> = [];
 
     for (let i = 0; i < dto.rows.length; i++) {
       try {
-        await this.prisma.$transaction((tx) => this.registerStudentTx(tx, dto.rows[i], user.name), {
+        const created = await this.prisma.$transaction((tx) => this.registerStudentTx(tx, dto.rows[i], user.name), {
           maxWait: 10000,
           timeout: 30000,
         });
+        createdStudents.push({ id: created.id, name: created.name });
         importedCount++;
       } catch (err) {
         runtimeErrors.push({
@@ -880,6 +940,9 @@ export class StudentsController {
           message: err instanceof Error ? err.message : 'Registration failed',
         });
       }
+    }
+    for (const student of createdStudents) {
+      await this.notifyNewStudent(student);
     }
 
     const updated = await this.prisma.studentImportBatch.update({
@@ -922,6 +985,8 @@ export class StudentsController {
       entityId: created.id,
       details: `Registered ${created.name} (${created.rollNumber})`,
     });
+
+    await this.notifyNewStudent({ id: created.id, name: created.name });
 
     const { aadhaarEncrypted: _, ...safe } = created;
     void _;
@@ -1448,5 +1513,5 @@ export class StudentsController {
   }
 }
 
-@Module({ controllers: [StudentsController] })
+@Module({ imports: [NotificationsModule], controllers: [StudentsController] })
 export class StudentsModule {}

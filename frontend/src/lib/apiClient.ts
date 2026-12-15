@@ -1803,6 +1803,38 @@ export interface StudentClassTimetableResponseApi {
 export const getMyClassTimetableApi = () =>
   apiRequest<StudentClassTimetableResponseApi>('/students/me/class-timetable');
 
+export interface StudentSyllabusTopicApi {
+  id: string;
+  title: string;
+  completed: boolean;
+  plannedDate?: string | null;
+  actualDate?: string | null;
+  sortOrder: number;
+}
+
+export interface StudentSyllabusUnitApi {
+  id: string;
+  unitNumber: number;
+  title: string;
+  plannedDate?: string | null;
+  actualDate?: string | null;
+  topics: StudentSyllabusTopicApi[];
+}
+
+export interface StudentSubjectSyllabusApi {
+  subjectId: string;
+  code: string;
+  name: string;
+  faculty: { id: string; name: string; facultyCode?: string } | null;
+  units: StudentSyllabusUnitApi[];
+  totalTopics: number;
+  completedTopics: number;
+  progressPct: number;
+}
+
+export const getMySyllabusApi = () =>
+  apiRequest<StudentSubjectSyllabusApi[]>('/students/me/syllabus');
+
 export interface StudentAttendanceSummaryApi {
   studentId: string;
   thresholdPct: number;

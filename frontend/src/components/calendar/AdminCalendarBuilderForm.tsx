@@ -22,8 +22,8 @@ import {
   YearScheduleSlotPayload,
   addRegulationApi,
   createAcademicCalendarApi,
+  publishCalendarApi,
   saveCalendarDraftApi,
-  submitCalendarApi,
   validateCalendarApi,
 } from '@/lib/apiClient';
 
@@ -584,10 +584,10 @@ export function AdminCalendarBuilderForm({
         onToast(msgs[0] || 'Calendar failed backend validation.');
         return;
       }
-      const submitted = await submitCalendarApi(saved.id);
+      const published = await publishCalendarApi(saved.id);
       setConfirmPublishOpen(false);
-      onToast(`Validated and submitted "${submitted.name}" for institutional approval.`);
-      await onSaved(submitted);
+      onToast(`Validated and published "${published.name}" to all dashboards.`);
+      await onSaved(published);
     } catch (err) {
       const msg = (err as Error).message || 'Submission failed validation checks';
       setFieldErrors([msg]);
@@ -1372,7 +1372,7 @@ export function AdminCalendarBuilderForm({
             className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50"
           >
             <Send className="h-4 w-4" />
-            Validate &amp; Submit for Approval
+            Validate &amp; Publish Calendar
           </button>
         </div>
       </div>

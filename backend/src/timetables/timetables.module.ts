@@ -287,32 +287,66 @@ export class TimetablesController {
     ];
     const occupiedSlotKeys = new Set<string>();
 
+    // Keep new slots free of faculty, room and batch clashes with published timetables.
+    const publishedEntries = await this.prisma.classTimetableEntry.findMany({
+      where: { version: { status: 'PUBLISHED', id: { not: versionId } } },
+      select: { batchId: true, facultyId: true, roomLabel: true, dayOfWeek: true, periodNumbers: true },
+    });
+    for (const entry of publishedEntries) {
+      const roomKey = entry.roomLabel.trim().toLowerCase();
+      for (const p of entry.periodNumbers) {
+        occupiedSlotKeys.add(`b:${entry.batchId}:${entry.dayOfWeek}:${p}`);
+        occupiedSlotKeys.add(`f:${entry.facultyId}:${entry.dayOfWeek}:${p}`);
+        occupiedSlotKeys.add(`r:${roomKey}:${entry.dayOfWeek}:${p}`);
+      }
+    }
+
     for (let idx = 0; idx < allocs.length; idx++) {
       const alloc = allocs[idx];
-      let chosenDay = DAYS[idx % 5];
-      let chosenSlot = slotTimes[idx % slotTimes.length];
-      let chosenRoom = rooms[idx % Math.max(1, rooms.length)];
+      const wantsLab = alloc.subject.isElective;
+      let chosenDay = '';
+      let chosenPeriods: number[] = [];
+      let chosenRoom: (typeof rooms)[number] | null = rooms[0] ?? null;
+      let chosenStart = '';
+      let chosenEnd = '';
       let found = false;
-      for (let dOff = 0; dOff < 5 && !found; dOff++) {
+      for (let dOff = 0; dOff < DAYS.length && !found; dOff++) {
+        const candDay = DAYS[(idx + dOff) % DAYS.length];
         for (let sOff = 0; sOff < slotTimes.length && !found; sOff++) {
-          const candDay = DAYS[(idx + dOff) % 5];
           const candSlot = slotTimes[(idx + sOff) % slotTimes.length];
-          const needConsec = alloc.subject.isElective && candSlot.p < 5;
+          const needConsec = wantsLab && candSlot.p < 5;
           const pList = needConsec ? [candSlot.p, candSlot.p + 1] : [candSlot.p];
-          const batchBusy = pList.some((p) => occupiedSlotKeys.has(`b:${candDay}:${p}`) || occupiedSlotKeys.has(`f:${alloc.facultyId}:${candDay}:${p}`));
-          if (!batchBusy) {
+          const endTime = needConsec ? slotTimes[candSlot.p].end : candSlot.end;
+          for (const room of rooms.length > 0 ? rooms : [null]) {
+            const roomLabel = room?.roomNumber ?? `Room ${101 + idx}`;
+            const roomKey = roomLabel.trim().toLowerCase();
+            const clash = pList.some(
+              (p) =>
+                occupiedSlotKeys.has(`b:${ver.batchId}:${candDay}:${p}`) ||
+                occupiedSlotKeys.has(`f:${alloc.facultyId}:${candDay}:${p}`) ||
+                occupiedSlotKeys.has(`r:${roomKey}:${candDay}:${p}`)
+            );
+            if (clash) continue;
             chosenDay = candDay;
-            chosenSlot = candSlot;
-            chosenRoom = rooms[(idx + dOff + sOff) % Math.max(1, rooms.length)];
+            chosenPeriods = pList;
+            chosenRoom = room;
+            chosenStart = candSlot.start;
+            chosenEnd = endTime;
             for (const p of pList) {
-              occupiedSlotKeys.add(`b:${chosenDay}:${p}`);
-              occupiedSlotKeys.add(`f:${alloc.facultyId}:${chosenDay}:${p}`);
+              occupiedSlotKeys.add(`b:${ver.batchId}:${candDay}:${p}`);
+              occupiedSlotKeys.add(`f:${alloc.facultyId}:${candDay}:${p}`);
+              occupiedSlotKeys.add(`r:${roomKey}:${candDay}:${p}`);
             }
             found = true;
+            break;
           }
         }
       }
-      const needConsec = alloc.subject.isElective && chosenSlot.p < 5;
+      if (!found) {
+        throw new BadRequestException(
+          `No free slot is available for ${alloc.subject.code}. Free a period, room, or faculty slot and try again.`
+        );
+      }
       const entry = await this.prisma.classTimetableEntry.create({
         data: {
           versionId,
@@ -322,10 +356,10 @@ export class TimetablesController {
           roomId: chosenRoom?.id,
           roomLabel: chosenRoom?.roomNumber ?? `Room ${101 + idx}`,
           dayOfWeek: chosenDay,
-          classType: alloc.subject.isElective ? 'LAB' : 'THEORY',
-          periodNumbers: needConsec ? [chosenSlot.p, chosenSlot.p + 1] : [chosenSlot.p],
-          startTime: chosenSlot.start,
-          endTime: needConsec ? slotTimes[chosenSlot.p].end : chosenSlot.end,
+          classType: wantsLab ? 'LAB' : 'THEORY',
+          periodNumbers: chosenPeriods,
+          startTime: chosenStart,
+          endTime: chosenEnd,
         },
       });
       created.push(entry);

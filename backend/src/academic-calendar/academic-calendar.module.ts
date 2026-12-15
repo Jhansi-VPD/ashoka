@@ -14,6 +14,7 @@ import {
   Post,
   Put,
   Query,
+  Res,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import {
@@ -38,7 +39,13 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import type { Response } from 'express';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
+import {
+  academicCalendarPdfFileName,
+  buildAcademicCalendarPdf,
+  type CalendarPdfInput,
+} from '../common/academic-calendar-pdf.util';
 import { AuditService } from '../common/audit.module';
 import { getOrLoadSharedCache, invalidateSharedCache } from '../common/ttl-cache';
 import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
@@ -603,6 +610,16 @@ export class AcademicCalendarService {
       holidays,
       examWindows,
     };
+  }
+
+  async getCalendarPdfPayload(id: string, user: AuthUser) {
+    const cal = await this.getCalendarForUser(id, user);
+    let institutionName = 'Ashoka Institute of Technology & Management';
+    if ((this.prisma as unknown as { institutionSetting?: { findUnique: Function } }).institutionSetting?.findUnique) {
+      const inst = await this.prisma.institutionSetting.findUnique({ where: { key: 'institutionName' } });
+      if (inst?.value) institutionName = String(inst.value);
+    }
+    return { cal, institutionName };
   }
 
   private assertCalendarEditable(status: AcademicCalendarStatus) {
@@ -2180,6 +2197,31 @@ export class AcademicCalendarController {
     return this.service.getPrintCalendar(id, user);
   }
 
+  @Get(':id/pdf')
+  async downloadPdf(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Query('year') year: string | undefined,
+    @Res() res: Response,
+  ) {
+    const hasYear = year !== undefined && String(year).trim() !== '';
+    const parsedYear = hasYear ? Number(year) : undefined;
+    if (hasYear && (!Number.isInteger(parsedYear) || (parsedYear as number) < 1 || (parsedYear as number) > 8)) {
+      throw new BadRequestException('year must be an integer between 1 and 8');
+    }
+    const yearNumber = hasYear ? (parsedYear as number) : undefined;
+    const { cal, institutionName } = await this.service.getCalendarPdfPayload(id, user);
+    const pdf = buildAcademicCalendarPdf(cal as unknown as CalendarPdfInput, {
+      institutionName,
+      year: yearNumber,
+    });
+    const filename = academicCalendarPdfFileName(cal as unknown as CalendarPdfInput, yearNumber);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', String(pdf.length));
+    res.end(pdf);
+  }
+
   @Get(':id')
   getOne(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.getCalendarForUser(id, user);
@@ -2192,25 +2234,25 @@ export class AcademicCalendarController {
     return cal.history;
   }
 
-  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('generate/preview')
   previewGenerate(@Body() dto: GenerateCalendarDto) {
     return this.service.previewGeneratedCalendar(dto);
   }
 
-  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post('generate')
   generateNew(@CurrentUser() user: AuthUser, @Body() dto: GenerateCalendarDto) {
     return this.service.generateAndSaveCalendar(user, dto);
   }
 
-  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post(':id/generate')
   regenerateExisting(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: GenerateCalendarDto) {
     return this.service.generateAndSaveCalendar(user, dto, id);
   }
 
-  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post(':id/validate')
   validate(@Param('id') id: string) {
     return this.service.validateCalendarById(id);
@@ -2226,7 +2268,7 @@ export class AcademicCalendarController {
     return this.service.reviewCalendar(user, id, dto);
   }
 
-  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Roles(UserRole.SUPER_ADMIN)
   @Post()
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateCalendarDto) {
     return this.service.createCalendar(user, dto);

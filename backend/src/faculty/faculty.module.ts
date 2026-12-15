@@ -26,6 +26,7 @@ import { invalidateJwtUserCache } from '../auth/jwt.strategy';
 import { AuditService } from '../common/audit.module';
 import { DEFAULT_INITIAL_PASSWORD } from '../common/domain.util';
 import { getGradeBands, getMinAttendancePct } from '../common/settings.util';
+import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
 
 class CreateSyllabusUnitDto {
@@ -288,8 +289,22 @@ export async function provisionFacultyInTx(
 export class FacultyController {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly audit: AuditService
+    private readonly audit: AuditService,
+    private readonly notifier?: NotificationDispatchService
   ) {}
+
+  private async notifyNewFaculty(faculty: { id: string; name: string }) {
+    if (!this.notifier) return;
+    try {
+      await this.notifier.notifyNewUserAboutPublishedCalendar({
+        role: UserRole.FACULTY,
+        facultyId: faculty.id,
+        displayName: faculty.name,
+      });
+    } catch {
+      // Calendar notification must not block faculty creation.
+    }
+  }
 
   @Roles(UserRole.FACULTY)
   @Get('faculty/me')
@@ -390,19 +405,21 @@ export class FacultyController {
   @Roles(UserRole.SUPER_ADMIN)
   @Post('faculty')
   async createFaculty(@CurrentUser() user: AuthUser, @Body() dto: CreateFacultyDto) {
-    return this.prisma.$transaction(async (tx) => {
-      const created = await provisionFacultyInTx(tx, dto);
+    const created = await this.prisma.$transaction(async (tx) => {
+      const record = await provisionFacultyInTx(tx, dto);
       await this.audit.log({
         actorId: user.id,
         actorName: user.name,
         role: user.role,
         action: 'CREATE_FACULTY',
         module: 'Faculty',
-        entityId: created.id,
-        details: `${created.facultyCode} (${created.name}) with provisioned faculty credentials`,
+        entityId: record.id,
+        details: `${record.facultyCode} (${record.name}) with provisioned faculty credentials`,
       }, tx);
-      return created;
+      return record;
     });
+    await this.notifyNewFaculty({ id: created.id, name: created.name });
+    return created;
   }
 
   @Roles(UserRole.SUPER_ADMIN)
@@ -441,6 +458,9 @@ export class FacultyController {
         entityId: created[0].id,
         details: `Bulk created ${created.length} faculty member(s) (${errors.length} failed)`,
       });
+      for (const record of created) {
+        await this.notifyNewFaculty({ id: record.id, name: record.name });
+      }
     }
 
     return {
@@ -1099,5 +1119,5 @@ export class FacultyController {
   }
 }
 
-@Module({ controllers: [FacultyController] })
+@Module({ imports: [NotificationsModule], controllers: [FacultyController] })
 export class FacultyModule {}

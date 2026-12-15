@@ -788,11 +788,11 @@ export function AdminCalendarOversightPanel({
                                       const v = await validateCalendarApi(cal.id);
                                       setValidationMap((prev) => ({ ...prev, [cal.id]: v }));
                                       if (!v.valid) {
-                                        onToast(`Cannot submit: fix ${v.errors.length} validation error(s) first.`);
+                                        onToast(`Cannot publish: fix ${v.errors.length} validation error(s) first.`);
                                         return;
                                       }
-                                      await submitCalendarApi(cal.id);
-                                      onToast(`Submitted "${cal.name}" for approval.`);
+                                      await publishCalendarApi(cal.id);
+                                      onToast(`Published "${cal.name}" to all dashboards.`);
                                       await loadAll();
                                     } catch (err) {
                                       onToast((err as Error).message);
@@ -800,9 +800,9 @@ export function AdminCalendarOversightPanel({
                                       setBusyCalId(null);
                                     }
                                   }}
-                                  className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                                  className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
                                 >
-                                  <Send className="h-3 w-3" /> {busyCalId === cal.id ? 'Submitting...' : 'Submit'}
+                                  <Send className="h-3 w-3" /> {busyCalId === cal.id ? 'Publishing...' : 'Publish'}
                                 </button>
                               )}
                               {submitted && (

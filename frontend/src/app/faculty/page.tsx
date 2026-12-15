@@ -1982,14 +1982,14 @@ export default function FacultyDashboardPage() {
                         <td className="px-4 py-2.5 font-medium text-slate-900">{st.name}</td>
                         <td className="px-4 py-2.5">
                           <div className="inline-flex flex-wrap rounded-lg border border-slate-200 p-0.5 bg-slate-50 gap-0.5">
-                            {(['Present', 'Absent', 'Late', 'On Duty', 'Medical Leave'] as const).map((status) => (
+                            {(['Present', 'Absent', 'Late', 'Medical Leave'] as const).map((status) => (
                               <button
                                 key={status}
                                 type="button"
                                 onClick={() => setMarksMap((p) => ({ ...p, [st.id]: status }))}
                                 className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                                   val === status
-                                    ? status === 'Present' || status === 'On Duty'
+                                    ? status === 'Present'
                                       ? 'bg-emerald-600 text-white'
                                       : status === 'Late'
                                       ? 'bg-amber-600 text-white'
@@ -2038,7 +2038,7 @@ export default function FacultyDashboardPage() {
                   Upload .xlsx / .csv File
                   <input type="file" accept=".csv,.xlsx" onChange={handleUploadSpreadsheetFile} className="hidden" />
                 </label>
-                <span className="text-slate-500">Supports Present (P), Absent (A), Late (L), On Duty (OD), Medical Leave (ML)</span>
+                <span className="text-slate-500">Supports Present (P), Absent (A), Late (L), Medical Leave (ML)</span>
               </div>
               <textarea
                 rows={4}
@@ -2189,7 +2189,6 @@ export default function FacultyDashboardPage() {
                     <option value="Present">Present</option>
                     <option value="Absent">Absent</option>
                     <option value="Late">Late</option>
-                    <option value="On Duty">On Duty</option>
                     <option value="Medical Leave">Medical Leave</option>
                   </Select>
                 </div>
@@ -3024,7 +3023,7 @@ export default function FacultyDashboardPage() {
                         <td className="px-3 py-2 text-right">
                           {!isLocked && (
                             <div className="inline-flex flex-wrap gap-1 justify-end">
-                              {(['Present', 'Absent', 'Late', 'On Duty', 'Medical Leave'] as const).map((nextSt) => (
+                              {(['Present', 'Absent', 'Late', 'Medical Leave'] as const).map((nextSt) => (
                                 <button
                                   key={nextSt}
                                   type="button"

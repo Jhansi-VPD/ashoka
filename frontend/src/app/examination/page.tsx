@@ -132,8 +132,8 @@ const ExamPlanningTimetablePanel = dynamic(
   () => import('@/components/calendar/ExamPlanningTimetablePanel').then((m) => m.ExamPlanningTimetablePanel),
   { loading: () => <TabPanelFallback /> },
 );
-const AdminCalendarOversightPanel = dynamic(
-  () => import('@/components/calendar/AdminCalendarOversightPanel').then((m) => m.AdminCalendarOversightPanel),
+const PublishedScheduleAndCalendarPanel = dynamic(
+  () => import('@/components/calendar/PublishedScheduleAndCalendarPanel').then((m) => m.PublishedScheduleAndCalendarPanel),
   { loading: () => <TabPanelFallback /> },
 );
 const ControllerStagesPanel = dynamic(
@@ -2043,9 +2043,9 @@ export default function ExaminationDashboardPage() {
         </div>
       )}
 
-      {/* ACADEMIC CALENDAR MANAGEMENT */}
+      {/* ACADEMIC CALENDAR (READ-ONLY PUBLISHED VIEW & PRINT) */}
       <KeepAliveTab active={tab === 'calendar'}>
-        <AdminCalendarOversightPanel mode="exam" onToast={setToast} />
+        <PublishedScheduleAndCalendarPanel persona="examination" />
       </KeepAliveTab>
 
       {/* EXAMINATION PLANNING & TIMETABLE VERSIONING */}

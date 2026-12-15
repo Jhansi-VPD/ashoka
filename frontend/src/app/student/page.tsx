@@ -66,6 +66,7 @@ import {
   getMySem8StatusApi,
   getMyStudentProfileApi,
   getMySupplementaryExamsApi,
+  getMySyllabusApi,
   getStudentArchiveApi,
   getStudentExamScheduleApi,
   listBackendExaminationsApi,
@@ -91,6 +92,7 @@ import {
   StudentFeeDueApi,
   StudentMeApi,
   StudentSem8OverviewApi,
+  StudentSubjectSyllabusApi,
   submitDocumentApi,
   submitElectiveChangeRequestApi,
   submitElectiveSelectionApi,
@@ -177,6 +179,7 @@ export default function StudentDashboardPage() {
   const [profile, setProfile] = useState<StudentMeApi | null>(null);
   const [attendance, setAttendance] = useState<StudentAttendanceSummaryApi | null>(null);
   const [timetable, setTimetable] = useState<StudentClassTimetableResponseApi | null>(null);
+  const [syllabus, setSyllabus] = useState<StudentSubjectSyllabusApi[]>([]);
   const [electives, setElectives] = useState<AvailableElectivesResponseApi | null>(null);
   const [sem8, setSem8] = useState<StudentSem8OverviewApi | null>(null);
   const [assignments, setAssignments] = useState<StudentAssignmentItemApi[]>([]);
@@ -352,6 +355,7 @@ export default function StudentDashboardPage() {
         listMyRevaluationsApi(),
         listCircularsApi(),
         meId ? getStudentArchiveApi(meId) : Promise.resolve(null),
+        getMySyllabusApi(),
       ]);
 
       const pick = <T,>(idx: number, fallback: T): T =>
@@ -375,6 +379,7 @@ export default function StudentDashboardPage() {
       setRevaluations(pick(14, []));
       setCirculars(pick(15, []));
       setArchiveData(pick(16, null));
+      setSyllabus(pick(17, []));
     } catch {
       // Non-fatal secondary hydration
     }
@@ -1226,6 +1231,52 @@ export default function StudentDashboardPage() {
                   ))}
                 </tbody>
               </TableWrap>
+            )}
+          </Card>
+
+          <Card title="Subject Syllabus" subtitle="Units and topics added by your subject faculty" topAccent="blue">
+            {syllabus.length === 0 ? (
+              <EmptyState title="No syllabus available" description="Your faculty will add the syllabus for each subject here." />
+            ) : (
+              <div className="space-y-4">
+                {syllabus.map((sub) => (
+                  <div key={sub.subjectId} className="rounded-lg border border-slate-200 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-bold text-slate-900">{sub.code} — {sub.name}</p>
+                        <p className="text-[11px] text-slate-500">
+                          Faculty: {sub.faculty ? sub.faculty.name : 'Not allocated'}
+                        </p>
+                      </div>
+                      <Badge tone={sub.units.length === 0 ? 'slate' : sub.progressPct === 100 ? 'green' : 'blue'}>
+                        {sub.units.length === 0 ? 'No syllabus yet' : `${sub.units.length} units · ${sub.completedTopics}/${sub.totalTopics} topics done`}
+                      </Badge>
+                    </div>
+                    {sub.units.length > 0 && (
+                      <div className="mt-3 space-y-3 text-xs">
+                        {sub.units.map((unit) => (
+                          <div key={unit.id}>
+                            <p className="font-semibold text-slate-800">
+                              Unit {unit.unitNumber}: {unit.title}
+                              {unit.plannedDate ? <span className="ml-2 font-normal text-slate-500">Planned: {unit.plannedDate}</span> : null}
+                            </p>
+                            {unit.topics.length > 0 && (
+                              <ul className="mt-1 list-disc pl-5 text-slate-600 space-y-0.5">
+                                {unit.topics.map((topic) => (
+                                  <li key={topic.id}>
+                                    {topic.title}
+                                    {topic.completed ? <span className="ml-1 text-emerald-600">(Done)</span> : null}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
             )}
           </Card>
 

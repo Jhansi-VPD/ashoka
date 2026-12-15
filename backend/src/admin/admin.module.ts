@@ -11,6 +11,7 @@ import { getOrLoadSharedCache } from '../common/ttl-cache';
 import { DEFAULT_INITIAL_PASSWORD, toCsv } from '../common/domain.util';
 import { syncActiveExamEligibilityForScope } from '../examinations/eligibility-sync.util';
 import { provisionFacultyInTx } from '../faculty/faculty.module';
+import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { registerStudentInTx } from '../students/students.module';
 
@@ -87,8 +88,42 @@ const ALLOWED_SETTING_KEYS = new Set<string>([
 export class AdminController {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly audit: AuditService
+    private readonly audit: AuditService,
+    private readonly notifier?: NotificationDispatchService
   ) {}
+
+  private async notifyProvisionedUser(account: { id: string; name: string; role: UserRole }) {
+    if (!this.notifier) return;
+    try {
+      if (account.role === UserRole.STUDENT) {
+        const student = await this.prisma.student.findUnique({
+          where: { userId: account.id },
+          select: { id: true, name: true },
+        });
+        if (student) {
+          await this.notifier.notifyNewUserAboutPublishedCalendar({
+            role: UserRole.STUDENT,
+            studentId: student.id,
+            displayName: student.name,
+          });
+        }
+      } else if (account.role === UserRole.FACULTY) {
+        const faculty = await this.prisma.faculty.findUnique({
+          where: { userId: account.id },
+          select: { id: true, name: true },
+        });
+        if (faculty) {
+          await this.notifier.notifyNewUserAboutPublishedCalendar({
+            role: UserRole.FACULTY,
+            facultyId: faculty.id,
+            displayName: faculty.name,
+          });
+        }
+      }
+    } catch {
+      // Calendar notification must not block user creation.
+    }
+  }
 
   @Roles(UserRole.SUPER_ADMIN)
   @Get('dashboard')
@@ -276,6 +311,7 @@ export class AdminController {
       return account;
     });
 
+    await this.notifyProvisionedUser(created);
     return created;
   }
 
@@ -604,5 +640,5 @@ export class AdminController {
   }
 }
 
-@Module({ controllers: [AdminController] })
+@Module({ imports: [NotificationsModule], controllers: [AdminController] })
 export class AdminModule {}

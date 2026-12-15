@@ -62,19 +62,60 @@ select {
 @media print {
   @page {
     size: A4 portrait;
-    margin: 12mm;
+    margin: 12mm 11mm 14mm 11mm;
   }
   .no-print {
     display: none !important;
   }
+  html,
   body {
     background: #ffffff !important;
     color: #000000 !important;
+  }
+  body {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
   .print-calendar-sheet {
     border: none !important;
     box-shadow: none !important;
     padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+  }
+  .print-calendar-sheet .print-calendar-page {
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    break-after: page;
+    page-break-after: always;
+  }
+  .print-calendar-sheet .print-calendar-page:last-of-type {
+    break-after: auto;
+    page-break-after: auto;
+  }
+  .print-calendar-sheet .print-hide {
+    display: none !important;
+  }
+  .print-calendar-sheet thead {
+    display: table-header-group;
+  }
+  .print-calendar-sheet tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .print-calendar-sheet .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .print-calendar-sheet h1,
+  .print-calendar-sheet h2,
+  .print-calendar-sheet h3,
+  .print-calendar-sheet h4 {
+    break-after: avoid;
+    page-break-after: avoid;
   }
 }
 

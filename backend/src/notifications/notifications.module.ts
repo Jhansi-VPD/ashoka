@@ -182,6 +182,102 @@ export class NotificationDispatchService {
     return { notification: created, delivery, deduplicated: false };
   }
 
+  /**
+   * Sends a personal notification about the latest published academic calendar
+   * that applies to a newly created student or faculty member.
+   */
+  async notifyNewUserAboutPublishedCalendar(params: {
+    role: 'STUDENT' | 'FACULTY';
+    studentId?: string;
+    facultyId?: string;
+    displayName: string;
+  }): Promise<{ notificationId: string } | null> {
+    const calendars = await this.prisma.academicCalendar.findMany({
+      where: { status: 'PUBLISHED' },
+      include: { academicYear: true, applicabilities: true },
+      orderBy: [{ publishedAt: 'desc' }, { createdAt: 'desc' }],
+    });
+    if (calendars.length === 0) return null;
+
+    let match: (typeof calendars)[number] | undefined;
+    if (params.role === UserRole.STUDENT && params.studentId) {
+      const student = await this.prisma.student.findUnique({
+        where: { id: params.studentId },
+        select: { courseId: true, branchId: true, semesterId: true, departmentId: true },
+      });
+      if (!student) return null;
+      match = calendars.find((cal) => {
+        if (cal.branchId && cal.branchId !== student.branchId) return false;
+        if (cal.semesterId && cal.semesterId !== student.semesterId) return false;
+        if (cal.applicabilities.length > 0) {
+          return cal.applicabilities.some(
+            (app) =>
+              app.courseId === student.courseId &&
+              (!app.departmentId || app.departmentId === student.departmentId)
+          );
+        }
+        return !cal.courseId || cal.courseId === student.courseId;
+      });
+    } else if (params.role === UserRole.FACULTY && params.facultyId) {
+      const faculty = await this.prisma.faculty.findUnique({
+        where: { id: params.facultyId },
+        select: {
+          departmentId: true,
+          allocations: { where: { status: 'Active' }, select: { branchId: true, semesterId: true } },
+        },
+      });
+      if (!faculty) return null;
+      const branches = await this.prisma.branch.findMany({
+        select: { id: true, courseId: true, departmentId: true },
+      });
+      const courseIds = new Set(
+        branches.filter((b) => b.departmentId === faculty.departmentId).map((b) => b.courseId)
+      );
+      const allocBranchIds = new Set(faculty.allocations.map((a) => a.branchId));
+      for (const a of faculty.allocations) {
+        const br = branches.find((b) => b.id === a.branchId);
+        if (br) courseIds.add(br.courseId);
+      }
+      const allocSemesterIds = new Set(faculty.allocations.map((a) => a.semesterId));
+      match = calendars.find((cal) => {
+        if (cal.branchId && !allocBranchIds.has(cal.branchId)) {
+          const br = branches.find((b) => b.id === cal.branchId);
+          if (!br || br.departmentId !== faculty.departmentId) return false;
+        }
+        if (cal.semesterId && !allocSemesterIds.has(cal.semesterId)) {
+          if (faculty.allocations.length > 0) return false;
+        }
+        if (cal.applicabilities.length > 0) {
+          return cal.applicabilities.some(
+            (app) =>
+              courseIds.has(app.courseId) &&
+              (!app.departmentId || app.departmentId === faculty.departmentId)
+          );
+        }
+        return !cal.courseId || courseIds.has(cal.courseId);
+      });
+    }
+    if (!match) return null;
+
+    const publishedDate = (match.publishedAt ?? match.createdAt).toISOString().slice(0, 10);
+    const ayLabel = match.academicYear?.label ? `Academic Year ${match.academicYear.label}` : match.name;
+    const { notification } = await this.createAndDispatch({
+      title: `Academic Calendar Published: ${match.name}`,
+      message: `Welcome ${params.displayName}. Academic Calendar for ${ayLabel} (${match.name}) was published on ${publishedDate} (${match.startDate} to ${match.endDate}). Click to review the official academic schedule.`,
+      type: NotificationType.GENERAL,
+      targetRoles: [params.role],
+      targetStudentId: params.role === UserRole.STUDENT ? params.studentId : undefined,
+      targetFacultyIds: params.role === UserRole.FACULTY && params.facultyId ? [params.facultyId] : [],
+      targetCalendarId: match.id,
+      targetCourseId: match.courseId ?? undefined,
+      targetBranchId: match.branchId ?? undefined,
+      targetSemesterId: match.semesterId ?? undefined,
+      createdBy: 'System',
+      dedupeSeconds: 0,
+    });
+    return { notificationId: notification.id };
+  }
+
   // Mirrors myNotifications recipient scoping: role list + student & faculty scope narrowing.
   private async resolveRecipients(notification: DispatchableNotification) {
     const users = await this.prisma.user.findMany({

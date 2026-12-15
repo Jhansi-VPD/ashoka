@@ -1082,7 +1082,7 @@ export function computeWeightedSgpa(
 const ACADEMIC_CODE_REGEX = /^[A-Z0-9][A-Z0-9_-]{0,14}[A-Z0-9]$/;
 const ACADEMIC_TITLE_REGEX = /^[\p{L}][\p{L}0-9\s&.,'()+/:_-]{1,119}$/u;
 const SUBJECT_TITLE_REGEX = /^[\p{L}0-9][\p{L}0-9\s&.,'()+/:_-]{1,119}$/u;
-const SECTION_NAME_REGEX = /^[A-Za-z0-9][A-Za-z0-9\s._/-]{0,38}[A-Za-z0-9]$|^[A-Za-z0-9]$/;
+const SECTION_NAME_REGEX = /^[A-Za-z0-9][A-Za-z0-9\s._/()\-]{0,38}[A-Za-z0-9)]$|^[A-Za-z0-9]$/;
 
 /**
  * Validates and normalizes short academic code + display name across Departments,
@@ -1184,7 +1184,7 @@ export function validateSectionNamesInput(rawList: string[]): {
     if (name.length > 40 || !SECTION_NAME_REGEX.test(name)) {
       return {
         valid: false,
-        message: `Invalid section / batch name "${name}". Use 1–40 letters, digits, spaces, ".", "-", "_", or "/".`,
+        message: `Invalid section / batch name "${name}". Use 1–40 letters, digits, spaces, ".", "-", "_", "/", or parentheses.`,
       };
     }
     const key = name.toUpperCase();

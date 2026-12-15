@@ -1,0 +1,1403 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R 7 0 R 9 0 R 11 0 R 13 0 R] /Count 5 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>
+endobj
+6 0 obj
+<< /Length 14926 >>
+stream
+BT /F2 16 Tf 1 0 0 1 50.00 786.00 Tm (New Faculty and Student Details) Tj ET
+BT /F1 11 Tf 1 0 0 1 50.00 766.00 Tm (B.Tech Semester 1 - Academic Year 2026-2027) Tj ET
+0.6 w 50 750.00 m 545.00 750.00 l S
+BT /F2 9.5 Tf 1 0 0 1 50.00 736.00 Tm (Generated on) Tj ET
+BT /F1 9.5 Tf 1 0 0 1 200.00 736.00 Tm (2026-12-15) Tj ET
+BT /F2 9.5 Tf 1 0 0 1 50.00 722.00 Tm (New faculty) Tj ET
+BT /F1 9.5 Tf 1 0 0 1 200.00 722.00 Tm (24) Tj ET
+BT /F2 9.5 Tf 1 0 0 1 50.00 708.00 Tm (New students) Tj ET
+BT /F1 9.5 Tf 1 0 0 1 200.00 708.00 Tm (117) Tj ET
+BT /F2 9.5 Tf 1 0 0 1 50.00 694.00 Tm (Faculty subject allocations) Tj ET
+BT /F1 9.5 Tf 1 0 0 1 200.00 694.00 Tm (24 subject-branch groups \(48 batch allocations\)) Tj ET
+BT /F2 9.5 Tf 1 0 0 1 50.00 680.00 Tm (Students per branch) Tj ET
+BT /F1 9.5 Tf 1 0 0 1 200.00 680.00 Tm (CAI: 19 students \(CAI 1, CAI 2\); CIVIL: 20 students \(Batch A \(Sem 1\), Batch B \(Sem 1\)\); CSE: 18 students \(Batch A \(Sem 1\), Batch B \(Sem 1\)\); ECE: 20 students \(Sec-A, Sec-B\); EEE: 20 students \(Batch A \(Sem 1\), Batch B \(Sem 1\)\); MECH: 20 students \(Batch A \(Sem 1\), Batch B \(Sem 1\)\)) Tj ET
+BT /F2 11.5 Tf 1 0 0 1 50.00 652.00 Tm (1. New Faculty Details) Tj ET
+0.92 0.94 0.97 rg 50.00 624.00 495.00 16.00 re f 0 0 0 rg
+BT /F2 8.5 Tf 1 0 0 1 54.00 626.00 Tm (Faculty Code) Tj ET
+BT /F2 8.5 Tf 1 0 0 1 112.81 626.00 Tm (Name) Tj ET
+BT /F2 8.5 Tf 1 0 0 1 220.63 626.00 Tm (Designation) Tj ET
+BT /F2 8.5 Tf 1 0 0 1 313.75 626.00 Tm (Email) Tj ET
+BT /F2 8.5 Tf 1 0 0 1 455.88 626.00 Tm (Mobile) Tj ET
+BT /F2 8.5 Tf 1 0 0 1 524.50 626.00 Tm (Dept) Tj ET
+0.6 w 50 624.00 m 545.00 624.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 610.00 Tm (FAC-CAI-01) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 610.00 Tm (Dr. Pooja Reddy) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 610.00 Tm (Associate Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 610.00 Tm (pooja.reddy@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 610.00 Tm (+91 9813703710) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 610.00 Tm (CAI) Tj ET
+0.6 w 50 609.00 m 545.00 609.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 594.00 Tm (FAC-CAI-02) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 594.00 Tm (Dr. Karthik Raman) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 594.00 Tm (Assistant Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 594.00 Tm (karthik.raman@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 594.00 Tm (+91 9813827167) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 594.00 Tm (CAI) Tj ET
+0.6 w 50 593.00 m 545.00 593.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 578.00 Tm (FAC-CAI-03) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 578.00 Tm (Dr. Divya Pillai) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 578.00 Tm (Assistant Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 578.00 Tm (divya.pillai@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 578.00 Tm (+91 9813950624) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 578.00 Tm (CAI) Tj ET
+0.6 w 50 577.00 m 545.00 577.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 562.00 Tm (FAC-CAI-04) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 562.00 Tm (Dr. Manish Tiwari) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 562.00 Tm (Assistant Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 562.00 Tm (manish.tiwari@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 562.00 Tm (+91 9814074081) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 562.00 Tm (CAI) Tj ET
+0.6 w 50 561.00 m 545.00 561.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 546.00 Tm (FAC-CIV-01) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 546.00 Tm (Dr. Ravi Shankar) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 546.00 Tm (Associate Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 546.00 Tm (ravi.shankar@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 546.00 Tm (+91 9812839511) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 546.00 Tm (CIVIL) Tj ET
+0.6 w 50 545.00 m 545.00 545.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 530.00 Tm (FAC-CIV-02) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 530.00 Tm (Dr. Lakshmi Narayanan) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 530.00 Tm (Assistant Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 530.00 Tm (lakshmi.narayanan@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 530.00 Tm (+91 9812962968) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 530.00 Tm (CIVIL) Tj ET
+0.6 w 50 529.00 m 545.00 529.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 514.00 Tm (FAC-CIV-03) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 514.00 Tm (Dr. Sunil Kumar) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 514.00 Tm (Assistant Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 514.00 Tm (sunil.kumar@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 514.00 Tm (+91 9813086425) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 514.00 Tm (CIVIL) Tj ET
+0.6 w 50 513.00 m 545.00 513.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 498.00 Tm (FAC-CIV-04) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 498.00 Tm (Dr. Anjali Verma) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 498.00 Tm (Assistant Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 498.00 Tm (anjali.verma@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 498.00 Tm (+91 9813209882) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 498.00 Tm (CIVIL) Tj ET
+0.6 w 50 497.00 m 545.00 497.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 482.00 Tm (FAC-CSE-11) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 482.00 Tm (Dr. Kavita Menon) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 482.00 Tm (Associate Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 482.00 Tm (kavita.menon@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 482.00 Tm (+91 9811234570) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 482.00 Tm (CSE) Tj ET
+0.6 w 50 481.00 m 545.00 481.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 466.00 Tm (FAC-CSE-12) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 466.00 Tm (Dr. Suresh Iyer) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 466.00 Tm (Assistant Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 466.00 Tm (suresh.iyer@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 466.00 Tm (+91 9811358027) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 466.00 Tm (CSE) Tj ET
+0.6 w 50 465.00 m 545.00 465.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 450.00 Tm (FAC-CSE-13) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 450.00 Tm (Dr. Neha Kulkarni) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 450.00 Tm (Assistant Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 450.00 Tm (neha.kulkarni@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 450.00 Tm (+91 9811481484) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 450.00 Tm (CSE) Tj ET
+0.6 w 50 449.00 m 545.00 449.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 434.00 Tm (FAC-CSE-14) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 434.00 Tm (Dr. Amit Deshpande) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 434.00 Tm (Assistant Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 434.00 Tm (amit.deshpande@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 434.00 Tm (+91 9811604941) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 434.00 Tm (CSE) Tj ET
+0.6 w 50 433.00 m 545.00 433.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 418.00 Tm (FAC-ECE-01) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 418.00 Tm (Dr. Ramesh Babu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 418.00 Tm (Associate Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 418.00 Tm (ramesh.babu@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 418.00 Tm (+91 9811234570) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 418.00 Tm (ECE) Tj ET
+0.6 w 50 417.00 m 545.00 417.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 402.00 Tm (FAC-ECE-02) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 402.00 Tm (Dr. Shalini Gupta) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 402.00 Tm (Assistant Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 402.00 Tm (shalini.gupta@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 402.00 Tm (+91 9811358027) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 402.00 Tm (ECE) Tj ET
+0.6 w 50 401.00 m 545.00 401.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 386.00 Tm (FAC-ECE-03) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 386.00 Tm (Dr. Vivek Sharma) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 386.00 Tm (Assistant Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 386.00 Tm (vivek.sharma@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 386.00 Tm (+91 9811481484) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 386.00 Tm (ECE) Tj ET
+0.6 w 50 385.00 m 545.00 385.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 370.00 Tm (FAC-ECE-04) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 370.00 Tm (Dr. Meenakshi Sundaram) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 370.00 Tm (Assistant Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 370.00 Tm (meenakshi.sundaram@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 370.00 Tm (+91 9811604941) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 370.00 Tm (ECE) Tj ET
+0.6 w 50 369.00 m 545.00 369.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 354.00 Tm (FAC-EEE-01) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 354.00 Tm (Dr. Mohan Raj) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 354.00 Tm (Associate Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 354.00 Tm (mohan.raj@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 354.00 Tm (+91 9818765447) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 354.00 Tm (EEE) Tj ET
+0.6 w 50 353.00 m 545.00 353.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 338.00 Tm (FAC-EEE-02) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 338.00 Tm (Dr. Swati Joshi) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 338.00 Tm (Assistant Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 338.00 Tm (swati.joshi@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 338.00 Tm (+91 9818888904) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 338.00 Tm (EEE) Tj ET
+0.6 w 50 337.00 m 545.00 337.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 322.00 Tm (FAC-EEE-03) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 322.00 Tm (Dr. Prakash Rao) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 322.00 Tm (Assistant Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 322.00 Tm (prakash.rao@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 322.00 Tm (+91 9819012361) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 322.00 Tm (EEE) Tj ET
+0.6 w 50 321.00 m 545.00 321.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 306.00 Tm (FAC-EEE-04) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 306.00 Tm (Dr. Bhavana Singh) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 306.00 Tm (Assistant Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 306.00 Tm (bhavana.singh@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 306.00 Tm (+91 9819135818) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 306.00 Tm (EEE) Tj ET
+0.6 w 50 305.00 m 545.00 305.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 290.00 Tm (FAC-MEC-01) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 290.00 Tm (Dr. Suresh Chandra) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 290.00 Tm (Associate Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 290.00 Tm (suresh.chandra@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 290.00 Tm (+91 9815802479) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 290.00 Tm (MECH) Tj ET
+0.6 w 50 289.00 m 545.00 289.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 274.00 Tm (FAC-MEC-02) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 274.00 Tm (Dr. Naveen Prasad) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 274.00 Tm (Assistant Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 274.00 Tm (naveen.prasad@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 274.00 Tm (+91 9815925936) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 274.00 Tm (MECH) Tj ET
+0.6 w 50 273.00 m 545.00 273.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 258.00 Tm (FAC-MEC-03) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 258.00 Tm (Dr. Harish Patel) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 258.00 Tm (Assistant Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 258.00 Tm (harish.patel@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 258.00 Tm (+91 9816049393) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 258.00 Tm (MECH) Tj ET
+0.6 w 50 257.00 m 545.00 257.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 242.00 Tm (FAC-MEC-04) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 112.81 242.00 Tm (Dr. Rekha Nair) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 220.63 242.00 Tm (Assistant Professor) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 313.75 242.00 Tm (rekha.nair@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 455.88 242.00 Tm (+91 9816172850) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 524.50 242.00 Tm (MECH) Tj ET
+0.6 w 50 241.00 m 545.00 241.00 l S
+0.5 w 50.00 236.00 495.00 0.50 re S
+BT /F2 11.5 Tf 1 0 0 1 50.00 218.00 Tm (2. Faculty Subject, Branch and Batch Allocations) Tj ET
+0.92 0.94 0.97 rg 50.00 190.00 495.00 16.00 re f 0 0 0 rg
+BT /F2 8.5 Tf 1 0 0 1 54.00 192.00 Tm (Faculty Code) Tj ET
+BT /F2 8.5 Tf 1 0 0 1 108.00 192.00 Tm (Branch) Tj ET
+BT /F2 8.5 Tf 1 0 0 1 135.00 192.00 Tm (Subject Code) Tj ET
+BT /F2 8.5 Tf 1 0 0 1 189.00 192.00 Tm (Subject Name) Tj ET
+BT /F2 8.5 Tf 1 0 0 1 360.00 192.00 Tm (Batch\(es\)) Tj ET
+BT /F2 8.5 Tf 1 0 0 1 504.00 192.00 Tm (Semester) Tj ET
+0.6 w 50 190.00 m 545.00 190.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 176.00 Tm (FAC-CAI-01) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 176.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 176.00 Tm (AI101) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 176.00 Tm (Foundations of Artificial Intelligence) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 176.00 Tm (CAI 1, CAI 2) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 176.00 Tm (Semester 1) Tj ET
+0.6 w 50 175.00 m 545.00 175.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 160.00 Tm (FAC-CAI-02) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 160.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 160.00 Tm (AI102) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 160.00 Tm (Programming with Python) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 160.00 Tm (CAI 1, CAI 2) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 160.00 Tm (Semester 1) Tj ET
+0.6 w 50 159.00 m 545.00 159.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 144.00 Tm (FAC-CAI-03) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 144.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 144.00 Tm (AI103) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 144.00 Tm (Engineering Mathematics I) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 144.00 Tm (CAI 1, CAI 2) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 144.00 Tm (Semester 1) Tj ET
+0.6 w 50 143.00 m 545.00 143.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 128.00 Tm (FAC-CAI-04) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 128.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 128.00 Tm (AI104) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 128.00 Tm (Discrete Structures) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 128.00 Tm (CAI 1, CAI 2) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 128.00 Tm (Semester 1) Tj ET
+0.6 w 50 127.00 m 545.00 127.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 112.00 Tm (FAC-CIV-01) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 112.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 112.00 Tm (CE101) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 112.00 Tm (Engineering Mechanics) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 112.00 Tm (Batch A \(Sem 1\), Batch B \(Sem 1\)) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 112.00 Tm (Semester 1) Tj ET
+0.6 w 50 111.00 m 545.00 111.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 96.00 Tm (FAC-CIV-02) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 96.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 96.00 Tm (CE102) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 96.00 Tm (Surveying Fundamentals) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 96.00 Tm (Batch A \(Sem 1\), Batch B \(Sem 1\)) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 96.00 Tm (Semester 1) Tj ET
+0.6 w 50 95.00 m 545.00 95.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 80.00 Tm (FAC-CIV-03) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 80.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 80.00 Tm (CE103) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 80.00 Tm (Building Materials) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 80.00 Tm (Batch A \(Sem 1\), Batch B \(Sem 1\)) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 80.00 Tm (Semester 1) Tj ET
+0.6 w 50 79.00 m 545.00 79.00 l S
+BT /F1 8 Tf 1 0 0 1 50.00 32.00 Tm (Ashoka CMS - System Generated Document) Tj ET
+BT /F1 8 Tf 1 0 0 1 485.00 32.00 Tm (Page 1 of 5) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 8 0 R >>
+endobj
+8 0 obj
+<< /Length 18552 >>
+stream
+BT /F1 8.5 Tf 1 0 0 1 54.00 776.00 Tm (FAC-CIV-04) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 776.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 776.00 Tm (CE104) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 776.00 Tm (Engineering Mathematics I) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 776.00 Tm (Batch A \(Sem 1\), Batch B \(Sem 1\)) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 776.00 Tm (Semester 1) Tj ET
+0.6 w 50 775.00 m 545.00 775.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 760.00 Tm (FAC-CSE-11) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 760.00 Tm (CSE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 760.00 Tm (CS101) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 760.00 Tm (Programming for Problem Solving) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 760.00 Tm (Batch A \(Sem 1\), Batch B \(Sem 1\)) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 760.00 Tm (Semester 1) Tj ET
+0.6 w 50 759.00 m 545.00 759.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 744.00 Tm (FAC-CSE-12) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 744.00 Tm (CSE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 744.00 Tm (MA101) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 744.00 Tm (Engineering Mathematics I) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 744.00 Tm (Batch A \(Sem 1\), Batch B \(Sem 1\)) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 744.00 Tm (Semester 1) Tj ET
+0.6 w 50 743.00 m 545.00 743.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 728.00 Tm (FAC-CSE-13) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 728.00 Tm (CSE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 728.00 Tm (CS102) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 728.00 Tm (Digital Logic Design) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 728.00 Tm (Batch A \(Sem 1\), Batch B \(Sem 1\)) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 728.00 Tm (Semester 1) Tj ET
+0.6 w 50 727.00 m 545.00 727.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 712.00 Tm (FAC-CSE-14) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 712.00 Tm (CSE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 712.00 Tm (CS103) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 712.00 Tm (Engineering Physics) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 712.00 Tm (Batch A \(Sem 1\), Batch B \(Sem 1\)) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 712.00 Tm (Semester 1) Tj ET
+0.6 w 50 711.00 m 545.00 711.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 696.00 Tm (FAC-ECE-01) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 696.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 696.00 Tm (EC101) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 696.00 Tm (Basic Electronics) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 696.00 Tm (Sec-A, Sec-B) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 696.00 Tm (Semester 1) Tj ET
+0.6 w 50 695.00 m 545.00 695.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 680.00 Tm (FAC-ECE-02) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 680.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 680.00 Tm (EC102) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 680.00 Tm (Digital Electronics) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 680.00 Tm (Sec-A, Sec-B) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 680.00 Tm (Semester 1) Tj ET
+0.6 w 50 679.00 m 545.00 679.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 664.00 Tm (FAC-ECE-03) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 664.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 664.00 Tm (EC103) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 664.00 Tm (Signals and Systems) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 664.00 Tm (Sec-A, Sec-B) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 664.00 Tm (Semester 1) Tj ET
+0.6 w 50 663.00 m 545.00 663.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 648.00 Tm (FAC-ECE-04) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 648.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 648.00 Tm (EC104) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 648.00 Tm (Engineering Mathematics I) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 648.00 Tm (Sec-A, Sec-B) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 648.00 Tm (Semester 1) Tj ET
+0.6 w 50 647.00 m 545.00 647.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 632.00 Tm (FAC-EEE-01) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 632.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 632.00 Tm (EE101) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 632.00 Tm (Circuit Theory) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 632.00 Tm (Batch A \(Sem 1\), Batch B \(Sem 1\)) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 632.00 Tm (Semester 1) Tj ET
+0.6 w 50 631.00 m 545.00 631.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 616.00 Tm (FAC-EEE-02) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 616.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 616.00 Tm (EE102) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 616.00 Tm (Electrical Machines I) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 616.00 Tm (Batch A \(Sem 1\), Batch B \(Sem 1\)) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 616.00 Tm (Semester 1) Tj ET
+0.6 w 50 615.00 m 545.00 615.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 600.00 Tm (FAC-EEE-03) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 600.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 600.00 Tm (EE103) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 600.00 Tm (Electromagnetic Fields) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 600.00 Tm (Batch A \(Sem 1\), Batch B \(Sem 1\)) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 600.00 Tm (Semester 1) Tj ET
+0.6 w 50 599.00 m 545.00 599.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 584.00 Tm (FAC-EEE-04) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 584.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 584.00 Tm (EE104) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 584.00 Tm (Engineering Mathematics I) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 584.00 Tm (Batch A \(Sem 1\), Batch B \(Sem 1\)) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 584.00 Tm (Semester 1) Tj ET
+0.6 w 50 583.00 m 545.00 583.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 568.00 Tm (FAC-MEC-01) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 568.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 568.00 Tm (ME101) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 568.00 Tm (Engineering Thermodynamics) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 568.00 Tm (Batch A \(Sem 1\), Batch B \(Sem 1\)) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 568.00 Tm (Semester 1) Tj ET
+0.6 w 50 567.00 m 545.00 567.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 552.00 Tm (FAC-MEC-02) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 552.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 552.00 Tm (ME102) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 552.00 Tm (Engineering Mechanics) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 552.00 Tm (Batch A \(Sem 1\), Batch B \(Sem 1\)) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 552.00 Tm (Semester 1) Tj ET
+0.6 w 50 551.00 m 545.00 551.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 536.00 Tm (FAC-MEC-03) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 536.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 536.00 Tm (ME103) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 536.00 Tm (Manufacturing Processes) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 536.00 Tm (Batch A \(Sem 1\), Batch B \(Sem 1\)) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 536.00 Tm (Semester 1) Tj ET
+0.6 w 50 535.00 m 545.00 535.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 520.00 Tm (FAC-MEC-04) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 108.00 520.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 135.00 520.00 Tm (ME104) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 189.00 520.00 Tm (Engineering Mathematics I) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 360.00 520.00 Tm (Batch A \(Sem 1\), Batch B \(Sem 1\)) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 504.00 520.00 Tm (Semester 1) Tj ET
+0.6 w 50 519.00 m 545.00 519.00 l S
+0.5 w 50.00 514.00 495.00 0.50 re S
+BT /F2 11.5 Tf 1 0 0 1 50.00 496.00 Tm (3. New Student Details \(Semester 1, Academic Year 2026-2027\)) Tj ET
+0.92 0.94 0.97 rg 50.00 468.00 495.00 16.00 re f 0 0 0 rg
+BT /F2 8.5 Tf 1 0 0 1 54.00 470.00 Tm (Roll Number) Tj ET
+BT /F2 8.5 Tf 1 0 0 1 104.89 470.00 Tm (Name) Tj ET
+BT /F2 8.5 Tf 1 0 0 1 178.91 470.00 Tm (Email) Tj ET
+BT /F2 8.5 Tf 1 0 0 1 359.33 470.00 Tm (Mobile) Tj ET
+BT /F2 8.5 Tf 1 0 0 1 424.09 470.00 Tm (Gender) Tj ET
+BT /F2 8.5 Tf 1 0 0 1 451.85 470.00 Tm (Branch) Tj ET
+BT /F2 8.5 Tf 1 0 0 1 479.61 470.00 Tm (Batch) Tj ET
+0.6 w 50 468.00 m 545.00 468.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 454.00 Tm (26CAI1A02) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 454.00 Tm (Sowmya Shetty) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 454.00 Tm (sowmya.shetty.26cai1a02@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 454.00 Tm (+91 9714197538) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 454.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 454.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 454.00 Tm (CAI 1) Tj ET
+0.6 w 50 453.00 m 545.00 453.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 438.00 Tm (26CAI1A03) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 438.00 Tm (Vikram Iyer) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 438.00 Tm (vikram.iyer.26cai1a03@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 438.00 Tm (+91 9714320995) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 438.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 438.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 438.00 Tm (CAI 1) Tj ET
+0.6 w 50 437.00 m 545.00 437.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 422.00 Tm (26CAI1A04) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 422.00 Tm (Ananya Rao) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 422.00 Tm (ananya.rao.26cai1a04@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 422.00 Tm (+91 9714444452) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 422.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 422.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 422.00 Tm (CAI 1) Tj ET
+0.6 w 50 421.00 m 545.00 421.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 406.00 Tm (26CAI1A05) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 406.00 Tm (Farhan Desai) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 406.00 Tm (farhan.desai.26cai1a05@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 406.00 Tm (+91 9714567909) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 406.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 406.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 406.00 Tm (CAI 1) Tj ET
+0.6 w 50 405.00 m 545.00 405.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 390.00 Tm (26CAI1A06) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 390.00 Tm (Kiran Patel) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 390.00 Tm (kiran.patel.26cai1a06@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 390.00 Tm (+91 9714691366) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 390.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 390.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 390.00 Tm (CAI 1) Tj ET
+0.6 w 50 389.00 m 545.00 389.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 374.00 Tm (26CAI1A07) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 374.00 Tm (Nikhil Agarwal) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 374.00 Tm (nikhil.agarwal.26cai1a07@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 374.00 Tm (+91 9714814823) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 374.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 374.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 374.00 Tm (CAI 1) Tj ET
+0.6 w 50 373.00 m 545.00 373.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 358.00 Tm (26CAI1A08) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 358.00 Tm (Aadhya Agarwal) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 358.00 Tm (aadhya.agarwal.26cai1a08@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 358.00 Tm (+91 9711234570) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 358.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 358.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 358.00 Tm (CAI 1) Tj ET
+0.6 w 50 357.00 m 545.00 357.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 342.00 Tm (26CAI1A09) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 342.00 Tm (Chetan Mehta) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 342.00 Tm (chetan.mehta.26cai1a09@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 342.00 Tm (+91 9711358027) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 342.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 342.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 342.00 Tm (CAI 1) Tj ET
+0.6 w 50 341.00 m 545.00 341.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 326.00 Tm (26CAI1A10) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 326.00 Tm (Ishaan Tiwari) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 326.00 Tm (ishaan.tiwari.26cai1a10@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 326.00 Tm (+91 9711481484) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 326.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 326.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 326.00 Tm (CAI 1) Tj ET
+0.6 w 50 325.00 m 545.00 325.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 310.00 Tm (26CAI1B01) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 310.00 Tm (Madhav Kulkarni) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 310.00 Tm (madhav.kulkarni.26cai1b01@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 310.00 Tm (+91 9711604941) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 310.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 310.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 310.00 Tm (CAI 2) Tj ET
+0.6 w 50 309.00 m 545.00 309.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 294.00 Tm (26CAI1B02) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 294.00 Tm (Pallavi Sharma) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 294.00 Tm (pallavi.sharma.26cai1b02@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 294.00 Tm (+91 9711728398) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 294.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 294.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 294.00 Tm (CAI 2) Tj ET
+0.6 w 50 293.00 m 545.00 293.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 278.00 Tm (26CAI1B03) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 278.00 Tm (Sai Hegde) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 278.00 Tm (sai.hegde.26cai1b03@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 278.00 Tm (+91 9711851855) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 278.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 278.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 278.00 Tm (CAI 2) Tj ET
+0.6 w 50 277.00 m 545.00 277.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 262.00 Tm (26CAI1B04) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 262.00 Tm (Tanvi Prasad) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 262.00 Tm (tanvi.prasad.26cai1b04@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 262.00 Tm (+91 9711975312) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 262.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 262.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 262.00 Tm (CAI 2) Tj ET
+0.6 w 50 261.00 m 545.00 261.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 246.00 Tm (26CAI1B05) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 246.00 Tm (Yash Chandran) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 246.00 Tm (yash.chandran.26cai1b05@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 246.00 Tm (+91 9712098769) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 246.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 246.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 246.00 Tm (CAI 2) Tj ET
+0.6 w 50 245.00 m 545.00 245.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 230.00 Tm (26CAI1B06) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 230.00 Tm (Bhavya Nair) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 230.00 Tm (bhavya.nair.26cai1b06@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 230.00 Tm (+91 9712222226) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 230.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 230.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 230.00 Tm (CAI 2) Tj ET
+0.6 w 50 229.00 m 545.00 229.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 214.00 Tm (26CAI1B07) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 214.00 Tm (Harini Verma) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 214.00 Tm (harini.verma.26cai1b07@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 214.00 Tm (+91 9712345683) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 214.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 214.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 214.00 Tm (CAI 2) Tj ET
+0.6 w 50 213.00 m 545.00 213.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 198.00 Tm (26CAI1B08) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 198.00 Tm (Lavanya Menon) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 198.00 Tm (lavanya.menon.26cai1b08@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 198.00 Tm (+91 9712469140) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 198.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 198.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 198.00 Tm (CAI 2) Tj ET
+0.6 w 50 197.00 m 545.00 197.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 182.00 Tm (26CAI1B09) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 182.00 Tm (Om Singh) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 182.00 Tm (om.singh.26cai1b09@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 182.00 Tm (+91 9712592597) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 182.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 182.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 182.00 Tm (CAI 2) Tj ET
+0.6 w 50 181.00 m 545.00 181.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 166.00 Tm (26CAI1B10) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 166.00 Tm (Sahana Joshi) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 166.00 Tm (sahana.joshi.26cai1b10@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 166.00 Tm (+91 9712716054) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 166.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 166.00 Tm (CAI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 166.00 Tm (CAI 2) Tj ET
+0.6 w 50 165.00 m 545.00 165.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 150.00 Tm (26CIVIL1A01) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 150.00 Tm (Suhas Reddy) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 150.00 Tm (suhas.reddy.26civil1a01@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 150.00 Tm (+91 9713333339) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 150.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 150.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 150.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 149.00 m 545.00 149.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 134.00 Tm (26CIVIL1A02) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 134.00 Tm (Yamini Gowda) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 134.00 Tm (yamini.gowda.26civil1a02@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 134.00 Tm (+91 9713456796) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 134.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 134.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 134.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 133.00 m 545.00 133.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 118.00 Tm (26CIVIL1A03) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 118.00 Tm (Arjun Pillai) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 118.00 Tm (arjun.pillai.26civil1a03@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 118.00 Tm (+91 9713580253) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 118.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 118.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 118.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 117.00 m 545.00 117.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 102.00 Tm (26CIVIL1A04) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 102.00 Tm (Gayatri Bhat) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 102.00 Tm (gayatri.bhat.26civil1a04@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 102.00 Tm (+91 9713703710) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 102.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 102.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 102.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 101.00 m 545.00 101.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 86.00 Tm (26CIVIL1A05) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 86.00 Tm (Krishna Naidu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 86.00 Tm (krishna.naidu.26civil1a05@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 86.00 Tm (+91 9713827167) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 86.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 86.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 86.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 85.00 m 545.00 85.00 l S
+BT /F1 8 Tf 1 0 0 1 50.00 32.00 Tm (Ashoka CMS - System Generated Document) Tj ET
+BT /F1 8 Tf 1 0 0 1 485.00 32.00 Tm (Page 2 of 5) Tj ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 10 0 R >>
+endobj
+10 0 obj
+<< /Length 20426 >>
+stream
+BT /F1 8.5 Tf 1 0 0 1 54.00 776.00 Tm (26CIVIL1A06) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 776.00 Tm (Nisha Varma) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 776.00 Tm (nisha.varma.26civil1a06@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 776.00 Tm (+91 9713950624) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 776.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 776.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 776.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 775.00 m 545.00 775.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 760.00 Tm (26CIVIL1A07) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 760.00 Tm (Rohit Kumar) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 760.00 Tm (rohit.kumar.26civil1a07@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 760.00 Tm (+91 9714074081) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 760.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 760.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 760.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 759.00 m 545.00 759.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 744.00 Tm (26CIVIL1A08) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 744.00 Tm (Sowmya Shetty) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 744.00 Tm (sowmya.shetty.26civil1a08@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 744.00 Tm (+91 9714197538) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 744.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 744.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 744.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 743.00 m 545.00 743.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 728.00 Tm (26CIVIL1A09) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 728.00 Tm (Vikram Iyer) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 728.00 Tm (vikram.iyer.26civil1a09@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 728.00 Tm (+91 9714320995) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 728.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 728.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 728.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 727.00 m 545.00 727.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 712.00 Tm (26CIVIL1A10) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 712.00 Tm (Ananya Rao) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 712.00 Tm (ananya.rao.26civil1a10@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 712.00 Tm (+91 9714444452) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 712.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 712.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 712.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 711.00 m 545.00 711.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 696.00 Tm (26CIVIL1B01) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 696.00 Tm (Farhan Desai) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 696.00 Tm (farhan.desai.26civil1b01@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 696.00 Tm (+91 9714567909) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 696.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 696.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 696.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 695.00 m 545.00 695.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 680.00 Tm (26CIVIL1B02) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 680.00 Tm (Kiran Patel) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 680.00 Tm (kiran.patel.26civil1b02@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 680.00 Tm (+91 9714691366) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 680.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 680.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 680.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 679.00 m 545.00 679.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 664.00 Tm (26CIVIL1B03) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 664.00 Tm (Nikhil Agarwal) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 664.00 Tm (nikhil.agarwal.26civil1b03@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 664.00 Tm (+91 9714814823) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 664.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 664.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 664.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 663.00 m 545.00 663.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 648.00 Tm (26CIVIL1B04) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 648.00 Tm (Riya Mehta) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 648.00 Tm (riya.mehta.26civil1b04@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 648.00 Tm (+91 9714938280) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 648.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 648.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 648.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 647.00 m 545.00 647.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 632.00 Tm (26CIVIL1B05) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 632.00 Tm (Sneha Tiwari) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 632.00 Tm (sneha.tiwari.26civil1b05@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 632.00 Tm (+91 9715061737) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 632.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 632.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 632.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 631.00 m 545.00 631.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 616.00 Tm (26CIVIL1B06) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 616.00 Tm (Vidya Kulkarni) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 616.00 Tm (vidya.kulkarni.26civil1b06@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 616.00 Tm (+91 9715185194) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 616.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 616.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 616.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 615.00 m 545.00 615.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 600.00 Tm (26CIVIL1B07) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 600.00 Tm (Akash Sharma) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 600.00 Tm (akash.sharma.26civil1b07@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 600.00 Tm (+91 9715308651) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 600.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 600.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 600.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 599.00 m 545.00 599.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 584.00 Tm (26CIVIL1B08) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 584.00 Tm (Esha Hegde) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 584.00 Tm (esha.hegde.26civil1b08@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 584.00 Tm (+91 9715432108) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 584.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 584.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 584.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 583.00 m 545.00 583.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 568.00 Tm (26CIVIL1B09) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 568.00 Tm (Janani Prasad) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 568.00 Tm (janani.prasad.26civil1b09@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 568.00 Tm (+91 9715555565) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 568.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 568.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 568.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 567.00 m 545.00 567.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 552.00 Tm (26CIVIL1B10) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 552.00 Tm (Nandini Chandran) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 552.00 Tm (nandini.chandran.26civil1b10@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 552.00 Tm (+91 9715679022) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 552.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 552.00 Tm (CIVIL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 552.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 551.00 m 545.00 551.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 536.00 Tm (26CSE1A03) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 536.00 Tm (Aadhya Agarwal) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 536.00 Tm (aadhya.agarwal.1000@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 536.00 Tm (+91 9711728398) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 536.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 536.00 Tm (CSE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 536.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 535.00 m 545.00 535.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 520.00 Tm (26CSE1A04) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 520.00 Tm (Chetan Mehta) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 520.00 Tm (chetan.mehta.1001@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 520.00 Tm (+91 9711851855) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 520.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 520.00 Tm (CSE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 520.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 519.00 m 545.00 519.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 504.00 Tm (26CSE1A05) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 504.00 Tm (Ishaan Tiwari) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 504.00 Tm (ishaan.tiwari.1002@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 504.00 Tm (+91 9711975312) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 504.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 504.00 Tm (CSE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 504.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 503.00 m 545.00 503.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 488.00 Tm (26CSE1A06) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 488.00 Tm (Madhav Kulkarni) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 488.00 Tm (madhav.kulkarni.1003@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 488.00 Tm (+91 9712098769) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 488.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 488.00 Tm (CSE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 488.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 487.00 m 545.00 487.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 472.00 Tm (26CSE1A07) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 472.00 Tm (Pallavi Sharma) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 472.00 Tm (pallavi.sharma.1004@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 472.00 Tm (+91 9712222226) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 472.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 472.00 Tm (CSE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 472.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 471.00 m 545.00 471.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 456.00 Tm (26CSE1A08) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 456.00 Tm (Sai Hegde) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 456.00 Tm (sai.hegde.1005@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 456.00 Tm (+91 9712345683) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 456.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 456.00 Tm (CSE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 456.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 455.00 m 545.00 455.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 440.00 Tm (26CSE1A09) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 440.00 Tm (Tanvi Prasad) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 440.00 Tm (tanvi.prasad.1006@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 440.00 Tm (+91 9712469140) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 440.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 440.00 Tm (CSE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 440.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 439.00 m 545.00 439.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 424.00 Tm (26CSE1A10) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 424.00 Tm (Yash Chandran) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 424.00 Tm (yash.chandran.1007@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 424.00 Tm (+91 9712592597) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 424.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 424.00 Tm (CSE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 424.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 423.00 m 545.00 423.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 408.00 Tm (26CSE1B01) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 408.00 Tm (Bhavya Nair) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 408.00 Tm (bhavya.nair.1008@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 408.00 Tm (+91 9712716054) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 408.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 408.00 Tm (CSE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 408.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 407.00 m 545.00 407.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 392.00 Tm (26CSE1B02) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 392.00 Tm (Harini Verma) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 392.00 Tm (harini.verma.1009@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 392.00 Tm (+91 9712839511) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 392.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 392.00 Tm (CSE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 392.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 391.00 m 545.00 391.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 376.00 Tm (26CSE1B03) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 376.00 Tm (Lavanya Menon) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 376.00 Tm (lavanya.menon.1010@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 376.00 Tm (+91 9712962968) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 376.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 376.00 Tm (CSE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 376.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 375.00 m 545.00 375.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 360.00 Tm (26CSE1B04) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 360.00 Tm (Om Singh) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 360.00 Tm (om.singh.1011@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 360.00 Tm (+91 9713086425) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 360.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 360.00 Tm (CSE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 360.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 359.00 m 545.00 359.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 344.00 Tm (26CSE1B05) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 344.00 Tm (Sahana Joshi) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 344.00 Tm (sahana.joshi.1012@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 344.00 Tm (+91 9713209882) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 344.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 344.00 Tm (CSE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 344.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 343.00 m 545.00 343.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 328.00 Tm (26CSE1B06) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 328.00 Tm (Suhas Reddy) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 328.00 Tm (suhas.reddy.1013@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 328.00 Tm (+91 9713333339) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 328.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 328.00 Tm (CSE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 328.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 327.00 m 545.00 327.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 312.00 Tm (26CSE1B07) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 312.00 Tm (Yamini Gowda) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 312.00 Tm (yamini.gowda.1014@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 312.00 Tm (+91 9713456796) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 312.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 312.00 Tm (CSE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 312.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 311.00 m 545.00 311.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 296.00 Tm (26CSE1B08) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 296.00 Tm (Arjun Pillai) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 296.00 Tm (arjun.pillai.1015@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 296.00 Tm (+91 9713580253) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 296.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 296.00 Tm (CSE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 296.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 295.00 m 545.00 295.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 280.00 Tm (26CSE1B09) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 280.00 Tm (Gayatri Bhat) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 280.00 Tm (gayatri.bhat.1016@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 280.00 Tm (+91 9713703710) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 280.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 280.00 Tm (CSE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 280.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 279.00 m 545.00 279.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 264.00 Tm (26CSE1B10) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 264.00 Tm (Krishna Naidu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 264.00 Tm (krishna.naidu.1017@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 264.00 Tm (+91 9713827167) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 264.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 264.00 Tm (CSE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 264.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 263.00 m 545.00 263.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 248.00 Tm (26ECE1A01) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 248.00 Tm (Aadhya Agarwal) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 248.00 Tm (aadhya.agarwal.26ece1a01@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 248.00 Tm (+91 9711234570) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 248.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 248.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 248.00 Tm (Sec-A) Tj ET
+0.6 w 50 247.00 m 545.00 247.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 232.00 Tm (26ECE1A02) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 232.00 Tm (Chetan Mehta) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 232.00 Tm (chetan.mehta.26ece1a02@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 232.00 Tm (+91 9711358027) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 232.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 232.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 232.00 Tm (Sec-A) Tj ET
+0.6 w 50 231.00 m 545.00 231.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 216.00 Tm (26ECE1A03) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 216.00 Tm (Ishaan Tiwari) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 216.00 Tm (ishaan.tiwari.26ece1a03@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 216.00 Tm (+91 9711481484) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 216.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 216.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 216.00 Tm (Sec-A) Tj ET
+0.6 w 50 215.00 m 545.00 215.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 200.00 Tm (26ECE1A04) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 200.00 Tm (Madhav Kulkarni) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 200.00 Tm (madhav.kulkarni.26ece1a04@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 200.00 Tm (+91 9711604941) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 200.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 200.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 200.00 Tm (Sec-A) Tj ET
+0.6 w 50 199.00 m 545.00 199.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 184.00 Tm (26ECE1A05) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 184.00 Tm (Pallavi Sharma) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 184.00 Tm (pallavi.sharma.26ece1a05@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 184.00 Tm (+91 9711728398) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 184.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 184.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 184.00 Tm (Sec-A) Tj ET
+0.6 w 50 183.00 m 545.00 183.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 168.00 Tm (26ECE1A06) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 168.00 Tm (Sai Hegde) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 168.00 Tm (sai.hegde.26ece1a06@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 168.00 Tm (+91 9711851855) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 168.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 168.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 168.00 Tm (Sec-A) Tj ET
+0.6 w 50 167.00 m 545.00 167.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 152.00 Tm (26ECE1A07) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 152.00 Tm (Tanvi Prasad) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 152.00 Tm (tanvi.prasad.26ece1a07@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 152.00 Tm (+91 9711975312) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 152.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 152.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 152.00 Tm (Sec-A) Tj ET
+0.6 w 50 151.00 m 545.00 151.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 136.00 Tm (26ECE1A08) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 136.00 Tm (Yash Chandran) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 136.00 Tm (yash.chandran.26ece1a08@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 136.00 Tm (+91 9712098769) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 136.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 136.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 136.00 Tm (Sec-A) Tj ET
+0.6 w 50 135.00 m 545.00 135.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 120.00 Tm (26ECE1A09) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 120.00 Tm (Bhavya Nair) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 120.00 Tm (bhavya.nair.26ece1a09@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 120.00 Tm (+91 9712222226) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 120.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 120.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 120.00 Tm (Sec-A) Tj ET
+0.6 w 50 119.00 m 545.00 119.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 104.00 Tm (26ECE1A10) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 104.00 Tm (Harini Verma) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 104.00 Tm (harini.verma.26ece1a10@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 104.00 Tm (+91 9712345683) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 104.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 104.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 104.00 Tm (Sec-A) Tj ET
+0.6 w 50 103.00 m 545.00 103.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 88.00 Tm (26ECE1B01) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 88.00 Tm (Lavanya Menon) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 88.00 Tm (lavanya.menon.26ece1b01@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 88.00 Tm (+91 9712469140) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 88.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 88.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 88.00 Tm (Sec-B) Tj ET
+0.6 w 50 87.00 m 545.00 87.00 l S
+BT /F1 8 Tf 1 0 0 1 50.00 32.00 Tm (Ashoka CMS - System Generated Document) Tj ET
+BT /F1 8 Tf 1 0 0 1 485.00 32.00 Tm (Page 3 of 5) Tj ET
+endstream
+endobj
+11 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 12 0 R >>
+endobj
+12 0 obj
+<< /Length 20447 >>
+stream
+BT /F1 8.5 Tf 1 0 0 1 54.00 776.00 Tm (26ECE1B02) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 776.00 Tm (Om Singh) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 776.00 Tm (om.singh.26ece1b02@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 776.00 Tm (+91 9712592597) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 776.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 776.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 776.00 Tm (Sec-B) Tj ET
+0.6 w 50 775.00 m 545.00 775.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 760.00 Tm (26ECE1B03) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 760.00 Tm (Sahana Joshi) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 760.00 Tm (sahana.joshi.26ece1b03@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 760.00 Tm (+91 9712716054) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 760.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 760.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 760.00 Tm (Sec-B) Tj ET
+0.6 w 50 759.00 m 545.00 759.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 744.00 Tm (26ECE1B04) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 744.00 Tm (Suhas Reddy) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 744.00 Tm (suhas.reddy.26ece1b04@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 744.00 Tm (+91 9712839511) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 744.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 744.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 744.00 Tm (Sec-B) Tj ET
+0.6 w 50 743.00 m 545.00 743.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 728.00 Tm (26ECE1B05) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 728.00 Tm (Yamini Gowda) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 728.00 Tm (yamini.gowda.26ece1b05@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 728.00 Tm (+91 9712962968) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 728.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 728.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 728.00 Tm (Sec-B) Tj ET
+0.6 w 50 727.00 m 545.00 727.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 712.00 Tm (26ECE1B06) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 712.00 Tm (Arjun Pillai) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 712.00 Tm (arjun.pillai.26ece1b06@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 712.00 Tm (+91 9713086425) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 712.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 712.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 712.00 Tm (Sec-B) Tj ET
+0.6 w 50 711.00 m 545.00 711.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 696.00 Tm (26ECE1B07) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 696.00 Tm (Gayatri Bhat) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 696.00 Tm (gayatri.bhat.26ece1b07@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 696.00 Tm (+91 9713209882) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 696.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 696.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 696.00 Tm (Sec-B) Tj ET
+0.6 w 50 695.00 m 545.00 695.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 680.00 Tm (26ECE1B08) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 680.00 Tm (Krishna Naidu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 680.00 Tm (krishna.naidu.26ece1b08@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 680.00 Tm (+91 9713333339) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 680.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 680.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 680.00 Tm (Sec-B) Tj ET
+0.6 w 50 679.00 m 545.00 679.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 664.00 Tm (26ECE1B09) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 664.00 Tm (Nisha Varma) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 664.00 Tm (nisha.varma.26ece1b09@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 664.00 Tm (+91 9713456796) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 664.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 664.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 664.00 Tm (Sec-B) Tj ET
+0.6 w 50 663.00 m 545.00 663.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 648.00 Tm (26ECE1B10) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 648.00 Tm (Rohit Kumar) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 648.00 Tm (rohit.kumar.26ece1b10@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 648.00 Tm (+91 9713580253) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 648.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 648.00 Tm (ECE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 648.00 Tm (Sec-B) Tj ET
+0.6 w 50 647.00 m 545.00 647.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 632.00 Tm (26EEE1A01) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 632.00 Tm (Madhav Kulkarni) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 632.00 Tm (madhav.kulkarni.26eee1a01@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 632.00 Tm (+91 9719259275) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 632.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 632.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 632.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 631.00 m 545.00 631.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 616.00 Tm (26EEE1A02) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 616.00 Tm (Pallavi Sharma) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 616.00 Tm (pallavi.sharma.26eee1a02@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 616.00 Tm (+91 9719382732) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 616.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 616.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 616.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 615.00 m 545.00 615.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 600.00 Tm (26EEE1A03) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 600.00 Tm (Sai Hegde) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 600.00 Tm (sai.hegde.26eee1a03@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 600.00 Tm (+91 9719506189) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 600.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 600.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 600.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 599.00 m 545.00 599.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 584.00 Tm (26EEE1A04) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 584.00 Tm (Tanvi Prasad) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 584.00 Tm (tanvi.prasad.26eee1a04@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 584.00 Tm (+91 9719629646) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 584.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 584.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 584.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 583.00 m 545.00 583.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 568.00 Tm (26EEE1A05) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 568.00 Tm (Yash Chandran) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 568.00 Tm (yash.chandran.26eee1a05@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 568.00 Tm (+91 9719753103) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 568.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 568.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 568.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 567.00 m 545.00 567.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 552.00 Tm (26EEE1A06) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 552.00 Tm (Bhavya Nair) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 552.00 Tm (bhavya.nair.26eee1a06@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 552.00 Tm (+91 9719876560) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 552.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 552.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 552.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 551.00 m 545.00 551.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 536.00 Tm (26EEE1A07) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 536.00 Tm (Harini Verma) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 536.00 Tm (harini.verma.26eee1a07@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 536.00 Tm (+91 9720000017) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 536.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 536.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 536.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 535.00 m 545.00 535.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 520.00 Tm (26EEE1A08) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 520.00 Tm (Lavanya Menon) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 520.00 Tm (lavanya.menon.26eee1a08@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 520.00 Tm (+91 9720123474) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 520.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 520.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 520.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 519.00 m 545.00 519.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 504.00 Tm (26EEE1A09) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 504.00 Tm (Om Singh) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 504.00 Tm (om.singh.26eee1a09@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 504.00 Tm (+91 9720246931) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 504.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 504.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 504.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 503.00 m 545.00 503.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 488.00 Tm (26EEE1A10) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 488.00 Tm (Sahana Joshi) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 488.00 Tm (sahana.joshi.26eee1a10@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 488.00 Tm (+91 9720370388) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 488.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 488.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 488.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 487.00 m 545.00 487.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 472.00 Tm (26EEE1B01) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 472.00 Tm (Suhas Reddy) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 472.00 Tm (suhas.reddy.26eee1b01@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 472.00 Tm (+91 9720493845) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 472.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 472.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 472.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 471.00 m 545.00 471.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 456.00 Tm (26EEE1B02) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 456.00 Tm (Yamini Gowda) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 456.00 Tm (yamini.gowda.26eee1b02@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 456.00 Tm (+91 9720617302) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 456.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 456.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 456.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 455.00 m 545.00 455.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 440.00 Tm (26EEE1B03) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 440.00 Tm (Arjun Pillai) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 440.00 Tm (arjun.pillai.26eee1b03@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 440.00 Tm (+91 9720740759) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 440.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 440.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 440.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 439.00 m 545.00 439.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 424.00 Tm (26EEE1B04) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 424.00 Tm (Gayatri Bhat) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 424.00 Tm (gayatri.bhat.26eee1b04@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 424.00 Tm (+91 9720864216) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 424.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 424.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 424.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 423.00 m 545.00 423.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 408.00 Tm (26EEE1B05) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 408.00 Tm (Krishna Naidu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 408.00 Tm (krishna.naidu.26eee1b05@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 408.00 Tm (+91 9720987673) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 408.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 408.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 408.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 407.00 m 545.00 407.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 392.00 Tm (26EEE1B06) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 392.00 Tm (Nisha Varma) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 392.00 Tm (nisha.varma.26eee1b06@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 392.00 Tm (+91 9721111130) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 392.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 392.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 392.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 391.00 m 545.00 391.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 376.00 Tm (26EEE1B07) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 376.00 Tm (Rohit Kumar) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 376.00 Tm (rohit.kumar.26eee1b07@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 376.00 Tm (+91 9721234587) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 376.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 376.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 376.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 375.00 m 545.00 375.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 360.00 Tm (26EEE1B08) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 360.00 Tm (Sowmya Shetty) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 360.00 Tm (sowmya.shetty.26eee1b08@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 360.00 Tm (+91 9721358044) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 360.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 360.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 360.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 359.00 m 545.00 359.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 344.00 Tm (26EEE1B09) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 344.00 Tm (Vikram Iyer) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 344.00 Tm (vikram.iyer.26eee1b09@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 344.00 Tm (+91 9721481501) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 344.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 344.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 344.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 343.00 m 545.00 343.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 328.00 Tm (26EEE1B10) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 328.00 Tm (Ananya Rao) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 328.00 Tm (ananya.rao.26eee1b10@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 328.00 Tm (+91 9721604958) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 328.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 328.00 Tm (EEE) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 328.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 327.00 m 545.00 327.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 312.00 Tm (26MECH1A01) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 312.00 Tm (Rahul Nair) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 312.00 Tm (rahul.nair.26mech1a01@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 312.00 Tm (+91 9716296307) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 312.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 312.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 312.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 311.00 m 545.00 311.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 296.00 Tm (26MECH1A02) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 296.00 Tm (Siddharth Verma) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 296.00 Tm (siddharth.verma.26mech1a02@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 296.00 Tm (+91 9716419764) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 296.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 296.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 296.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 295.00 m 545.00 295.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 280.00 Tm (26MECH1A03) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 280.00 Tm (Varun Menon) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 280.00 Tm (varun.menon.26mech1a03@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 280.00 Tm (+91 9716543221) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 280.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 280.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 280.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 279.00 m 545.00 279.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 264.00 Tm (26MECH1A04) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 264.00 Tm (Advika Singh) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 264.00 Tm (advika.singh.26mech1a04@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 264.00 Tm (+91 9716666678) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 264.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 264.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 264.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 263.00 m 545.00 263.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 248.00 Tm (26MECH1A05) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 248.00 Tm (Dhruv Joshi) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 248.00 Tm (dhruv.joshi.26mech1a05@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 248.00 Tm (+91 9716790135) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 248.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 248.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 248.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 247.00 m 545.00 247.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 232.00 Tm (26MECH1A06) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 232.00 Tm (Jagan Reddy) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 232.00 Tm (jagan.reddy.26mech1a06@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 232.00 Tm (+91 9716913592) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 232.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 232.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 232.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 231.00 m 545.00 231.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 216.00 Tm (26MECH1A07) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 216.00 Tm (Mihir Gowda) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 216.00 Tm (mihir.gowda.26mech1a07@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 216.00 Tm (+91 9717037049) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 216.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 216.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 216.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 215.00 m 545.00 215.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 200.00 Tm (26MECH1A08) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 200.00 Tm (Priyanka Pillai) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 200.00 Tm (priyanka.pillai.26mech1a08@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 200.00 Tm (+91 9717160506) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 200.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 200.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 200.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 199.00 m 545.00 199.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 184.00 Tm (26MECH1A09) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 184.00 Tm (Shreya Bhat) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 184.00 Tm (shreya.bhat.26mech1a09@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 184.00 Tm (+91 9717283963) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 184.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 184.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 184.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 183.00 m 545.00 183.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 168.00 Tm (26MECH1A10) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 168.00 Tm (Uma Naidu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 168.00 Tm (uma.naidu.26mech1a10@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 168.00 Tm (+91 9717407420) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 168.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 168.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 168.00 Tm (Batch A \(Sem 1\)) Tj ET
+0.6 w 50 167.00 m 545.00 167.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 152.00 Tm (26MECH1B01) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 152.00 Tm (Aarav Varma) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 152.00 Tm (aarav.varma.26mech1b01@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 152.00 Tm (+91 9717530877) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 152.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 152.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 152.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 151.00 m 545.00 151.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 136.00 Tm (26MECH1B02) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 136.00 Tm (Deepika Kumar) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 136.00 Tm (deepika.kumar.26mech1b02@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 136.00 Tm (+91 9717654334) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 136.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 136.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 136.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 135.00 m 545.00 135.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 120.00 Tm (26MECH1B03) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 120.00 Tm (Ishita Shetty) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 120.00 Tm (ishita.shetty.26mech1b03@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 120.00 Tm (+91 9717777791) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 120.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 120.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 120.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 119.00 m 545.00 119.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 104.00 Tm (26MECH1B04) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 104.00 Tm (Meera Iyer) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 104.00 Tm (meera.iyer.26mech1b04@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 104.00 Tm (+91 9717901248) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 104.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 104.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 104.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 103.00 m 545.00 103.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 88.00 Tm (26MECH1B05) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 88.00 Tm (Pranav Rao) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 88.00 Tm (pranav.rao.26mech1b05@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 88.00 Tm (+91 9718024705) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 88.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 88.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 88.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 87.00 m 545.00 87.00 l S
+BT /F1 8 Tf 1 0 0 1 50.00 32.00 Tm (Ashoka CMS - System Generated Document) Tj ET
+BT /F1 8 Tf 1 0 0 1 485.00 32.00 Tm (Page 4 of 5) Tj ET
+endstream
+endobj
+13 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 14 0 R >>
+endobj
+14 0 obj
+<< /Length 2727 >>
+stream
+BT /F1 8.5 Tf 1 0 0 1 54.00 776.00 Tm (26MECH1B06) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 776.00 Tm (Sanjana Desai) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 776.00 Tm (sanjana.desai.26mech1b06@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 776.00 Tm (+91 9718148162) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 776.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 776.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 776.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 775.00 m 545.00 775.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 760.00 Tm (26MECH1B07) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 760.00 Tm (Tejas Patel) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 760.00 Tm (tejas.patel.26mech1b07@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 760.00 Tm (+91 9718271619) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 760.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 760.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 760.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 759.00 m 545.00 759.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 744.00 Tm (26MECH1B08) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 744.00 Tm (Aadhya Agarwal) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 744.00 Tm (aadhya.agarwal.26mech1b08@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 744.00 Tm (+91 9718395076) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 744.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 744.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 744.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 743.00 m 545.00 743.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 728.00 Tm (26MECH1B09) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 728.00 Tm (Chetan Mehta) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 728.00 Tm (chetan.mehta.26mech1b09@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 728.00 Tm (+91 9718518533) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 728.00 Tm (Female) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 728.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 728.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 727.00 m 545.00 727.00 l S
+BT /F1 8.5 Tf 1 0 0 1 54.00 712.00 Tm (26MECH1B10) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 104.89 712.00 Tm (Ishaan Tiwari) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 178.91 712.00 Tm (ishaan.tiwari.26mech1b10@ashoka.edu) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 359.33 712.00 Tm (+91 9718641990) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 424.09 712.00 Tm (Male) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 451.85 712.00 Tm (MECH) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 479.61 712.00 Tm (Batch B \(Sem 1\)) Tj ET
+0.6 w 50 711.00 m 545.00 711.00 l S
+0.5 w 50.00 706.00 495.00 0.50 re S
+BT /F1 8.5 Tf 1 0 0 1 50.00 694.00 Tm (Source: Ashoka CMS database. This list includes only the faculty and students created during the B.Tech) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 50.00 683.00 Tm (Semester 1 setup.) Tj ET
+BT /F1 8 Tf 1 0 0 1 50.00 32.00 Tm (Ashoka CMS - System Generated Document) Tj ET
+BT /F1 8 Tf 1 0 0 1 485.00 32.00 Tm (Page 5 of 5) Tj ET
+endstream
+endobj
+xref
+0 15
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000141 00000 n 
+0000000238 00000 n 
+0000000340 00000 n 
+0000000476 00000 n 
+0000015455 00000 n 
+0000015591 00000 n 
+0000034196 00000 n 
+0000034333 00000 n 
+0000054813 00000 n 
+0000054951 00000 n 
+0000075452 00000 n 
+0000075590 00000 n 
+trailer
+<< /Size 15 /Root 1 0 R >>
+startxref
+78370
+%%EOF
