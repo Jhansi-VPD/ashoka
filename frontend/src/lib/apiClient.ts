@@ -496,6 +496,23 @@ export interface AcademicCalendarApi {
   applicableBatchIds?: string[];
   templateConfig?: Record<string, unknown> | null;
   applicabilities?: AcademicCalendarApplicabilityApi[];
+  monthlyWorkingDays?: Array<{
+    semesterLabel: string;
+    months: Array<{
+      monthLabel: string;
+      totalDays: number;
+      holidays: number;
+      workingDays: number;
+      secondSaturdays: number;
+    }>;
+  }> | null;
+  generalNotes?: string[];
+  annualActivities?: Array<{
+    sNo?: number;
+    activity: string;
+    indicativePeriod: string;
+  }> | null;
+  rejectedReason?: string | null;
   createdBy: string;
   updatedBy?: string | null;
   submittedBy?: string | null;

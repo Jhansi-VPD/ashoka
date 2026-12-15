@@ -635,6 +635,106 @@ export function PublishedCalendarDetailView({
           </Card>
         )}
 
+        {/* JNTUA-Style Month-wise Working Days & Instructional Days */}
+        {(calendar.monthlyWorkingDays ?? []).map((semSummary, idx) => {
+          const totalDays = semSummary.months.reduce((a, m) => a + m.totalDays, 0);
+          const totalHolidays = semSummary.months.reduce((a, m) => a + m.holidays, 0);
+          const totalWorking = semSummary.months.reduce((a, m) => a + m.workingDays, 0);
+          const totalSecondSat = semSummary.months.reduce((a, m) => a + m.secondSaturdays, 0);
+          const extraHourDays = Math.round((totalWorking + totalSecondSat) / 6);
+          const totalInstructional = totalWorking + totalSecondSat + extraHourDays;
+          return (
+            <div key={`${semSummary.semesterLabel}-${idx}`} className="overflow-x-auto rounded border border-slate-400">
+              <div className="bg-slate-100 border-b border-slate-400 px-3 py-1.5 text-center text-xs font-bold text-slate-900">
+                Month-wise Working Days for {semSummary.semesterLabel}
+              </div>
+              <table className="w-full border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 text-slate-800">
+                    <th className="border border-slate-300 px-2.5 py-1.5 text-left">Month</th>
+                    {semSummary.months.map((m) => (
+                      <th key={m.monthLabel} className="border border-slate-300 px-2 py-1.5 text-center">{m.monthLabel}</th>
+                    ))}
+                    <th className="border border-slate-300 px-2.5 py-1.5 text-center font-bold">Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td className="border border-slate-300 px-2.5 py-1.5">Total Days</td>
+                    {semSummary.months.map((m) => <td key={m.monthLabel} className="border border-slate-300 px-2 py-1.5 text-center">{m.totalDays}</td>)}
+                    <td className="border border-slate-300 px-2.5 py-1.5 text-center font-bold">{totalDays}</td>
+                  </tr>
+                  <tr>
+                    <td className="border border-slate-300 px-2.5 py-1.5">Number of Holidays</td>
+                    {semSummary.months.map((m) => <td key={m.monthLabel} className="border border-slate-300 px-2 py-1.5 text-center">{m.holidays}</td>)}
+                    <td className="border border-slate-300 px-2.5 py-1.5 text-center font-bold">{totalHolidays}</td>
+                  </tr>
+                  <tr>
+                    <td className="border border-slate-300 px-2.5 py-1.5">Number of Working Days</td>
+                    {semSummary.months.map((m) => <td key={m.monthLabel} className="border border-slate-300 px-2 py-1.5 text-center">{m.workingDays}</td>)}
+                    <td className="border border-slate-300 px-2.5 py-1.5 text-center font-bold">{totalWorking}</td>
+                  </tr>
+                  <tr>
+                    <td className="border border-slate-300 px-2.5 py-1.5">Second Saturdays as Working Days</td>
+                    {semSummary.months.map((m) => <td key={m.monthLabel} className="border border-slate-300 px-2 py-1.5 text-center">{m.secondSaturdays}</td>)}
+                    <td className="border border-slate-300 px-2.5 py-1.5 text-center font-bold">{totalSecondSat}</td>
+                  </tr>
+                  <tr>
+                    <td colSpan={semSummary.months.length + 1} className="border border-slate-300 px-2.5 py-1.5 text-center">
+                      Add one hour per day (6 hours = 1 instructional day): ({totalWorking}+{totalSecondSat})/6 = {extraHourDays}
+                    </td>
+                  </tr>
+                  <tr className="bg-slate-50 font-bold">
+                    <td colSpan={semSummary.months.length + 1} className="border border-slate-300 px-2.5 py-1.5 text-center">
+                      Total Instructional Days (Working Days + Second Saturdays + Extra-hour Days)
+                    </td>
+                    <td className="border border-slate-300 px-2.5 py-1.5 text-center">{totalInstructional}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          );
+        })}
+
+        {/* General Notes */}
+        {(calendar.generalNotes ?? []).length > 0 && (
+          <div className="space-y-1.5 text-xs text-slate-800">
+            <p className="font-bold">Note:</p>
+            <ol className="list-decimal pl-5 space-y-1">
+              {(calendar.generalNotes ?? []).map((note, idx) => (
+                <li key={idx}>{note}</li>
+              ))}
+            </ol>
+          </div>
+        )}
+
+        {/* Annual Activities */}
+        {(calendar.annualActivities ?? []).length > 0 && (
+          <div className="overflow-x-auto rounded border border-slate-400">
+            <div className="bg-slate-100 border-b border-slate-400 px-3 py-1.5 text-center text-xs font-bold text-slate-900">
+              Annual Academic &amp; Co-Curricular Activities
+            </div>
+            <table className="w-full border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50">
+                  <th className="border border-slate-300 px-2.5 py-1.5 text-center w-14">S.No.</th>
+                  <th className="border border-slate-300 px-2.5 py-1.5 text-left">Activity</th>
+                  <th className="border border-slate-300 px-2.5 py-1.5 text-left">Indicative date / period</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(calendar.annualActivities ?? []).map((act, idx) => (
+                  <tr key={idx}>
+                    <td className="border border-slate-300 px-2.5 py-1.5 text-center font-semibold">{act.sNo ?? idx + 1}.</td>
+                    <td className="border border-slate-300 px-2.5 py-1.5">{act.activity}</td>
+                    <td className="border border-slate-300 px-2.5 py-1.5">{act.indicativePeriod}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
         {/* Print Footer */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-300 pt-3 text-[11px] text-slate-500">
           <span>

@@ -2923,6 +2923,10 @@ model AcademicCalendar {
   templateConfig          Json?
   approvedSnapshot        Json?
   publishedSnapshot       Json?
+  monthlyWorkingDays      Json?
+  generalNotes            String[]               @default([])
+  annualActivities        Json?
+  rejectedReason          String?
   createdBy             String
   updatedBy             String?
   submittedBy           String?

@@ -130,6 +130,10 @@ class SaveStructuredCalendarDto {
   @Type(() => HolidayEntryDto)
   holidays?: HolidayEntryDto[];
 
+  @IsOptional() monthlyWorkingDays?: unknown;
+  @IsOptional() @IsArray() @IsString({ each: true }) generalNotes?: string[];
+  @IsOptional() @IsArray() annualActivities?: unknown[];
+
   @IsOptional()
   @IsArray()
   @ValidateNested({ each: true })
@@ -1302,6 +1306,9 @@ export class AcademicCalendarService {
             name: dto.name.trim(),
             academicYearId: dto.academicYearId,
             courseId: primaryCourseId,
+            ...(dto.monthlyWorkingDays !== undefined ? { monthlyWorkingDays: dto.monthlyWorkingDays as Prisma.InputJsonValue } : {}),
+            ...(dto.generalNotes !== undefined ? { generalNotes: dto.generalNotes } : {}),
+            ...(dto.annualActivities !== undefined ? { annualActivities: dto.annualActivities as Prisma.InputJsonValue } : {}),
             branchId: dto.branchId !== undefined ? dto.branchId || null : existing.branchId,
             semesterId: dto.semesterId !== undefined ? dto.semesterId || null : existing.semesterId,
             startDate: dto.startDate,
@@ -1568,6 +1575,45 @@ export class AcademicCalendarService {
       },
     });
     return this.getCalendar(existing.academicCalendarId);
+  }
+
+  async reviewCalendar(
+    user: AuthUser,
+    id: string,
+    dto: { decision: 'APPROVED' | 'REVISION_REQUIRED'; comments?: string },
+  ) {
+    const cal = await this.prisma.academicCalendar.findUnique({ where: { id } });
+    if (!cal) throw new NotFoundException('Academic calendar not found');
+    if (dto.decision === 'REVISION_REQUIRED' && !dto.comments?.trim()) {
+      throw new BadRequestException('Mandatory comments are required when returning a calendar for revision');
+    }
+    const nextStatus =
+      dto.decision === 'APPROVED'
+        ? AcademicCalendarStatus.PENDING_APPROVAL
+        : AcademicCalendarStatus.REVISION_REQUIRED;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.academicCalendar.update({
+        where: { id },
+        data: {
+          status: nextStatus,
+          ...(dto.decision === 'APPROVED'
+            ? { approvedBy: user.name, approvedAt: new Date(), rejectedReason: null }
+            : { rejectedReason: dto.comments?.trim() }),
+        },
+      });
+      await tx.academicCalendarHistory.create({
+        data: {
+          academicCalendarId: id,
+          action: dto.decision === 'APPROVED' ? 'APPROVE_CALENDAR' : 'RETURN_CALENDAR',
+          actorId: user.id,
+          actorName: user.name,
+          previousStatus: cal.status,
+          newStatus: nextStatus,
+          notes: dto.comments?.trim() || `Calendar ${nextStatus}`,
+        },
+      });
+    });
+    return this.getCalendar(id);
   }
 
   async submitForApproval(user: AuthUser, id: string) {
@@ -2168,6 +2214,16 @@ export class AcademicCalendarController {
   @Post(':id/validate')
   validate(@Param('id') id: string) {
     return this.service.validateCalendarById(id);
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Post(':id/review')
+  review(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: { decision: 'APPROVED' | 'REVISION_REQUIRED'; comments?: string },
+  ) {
+    return this.service.reviewCalendar(user, id, dto);
   }
 
   @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
