@@ -345,30 +345,53 @@ export function AcademicCalendarGeneratorModal({
             </div>
             <div>
               <label className="block font-semibold text-slate-700 mb-1">Academic Year *</label>
-              <Select
-                value={academicYearId}
-                onChange={(e) => handleAcademicYearChange(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
-              >
-                <option value="">Select Academic Year</option>
-                {refs.academicYears.map((y) => (
-                  <option key={y.id} value={y.id}>
-                    {y.label} {y.isCurrent ? '(Current)' : ''}
-                  </option>
-                ))}
-              </Select>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800">
+                {startDate && endDate
+                  ? `${startDate.slice(0, 4)}-${endDate.slice(0, 4)} (${startDate} → ${endDate})`
+                  : activeAy?.label
+                    ? `${activeAy.label}${activeAy.isCurrent ? ' (Current)' : ''}`
+                    : 'Select Start & End Dates'}
+              </div>
               {activeAy?.startDate && activeAy?.endDate && (
-                <p className="text-[10px] text-slate-500 mt-0.5">AY bounds: {activeAy.startDate} to {activeAy.endDate}</p>
+                <p className="text-[10px] text-slate-500 mt-0.5">Matched AY: {activeAy.label}</p>
               )}
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Start Date *</label>
-                <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5" />
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => {
+                    const nextStart = e.target.value;
+                    setStartDate(nextStart);
+                    if (nextStart && endDate) {
+                      const span = `${nextStart.slice(0, 4)}-${endDate.slice(0, 4)}`;
+                      const matched = refs.academicYears.find((y) => y.label.includes(span));
+                      if (matched) setAcademicYearId(matched.id);
+                      setName(`Academic Calendar ${span}`);
+                    }
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+                />
               </div>
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">End Date *</label>
-                <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5" />
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => {
+                    const nextEnd = e.target.value;
+                    setEndDate(nextEnd);
+                    if (startDate && nextEnd) {
+                      const span = `${startDate.slice(0, 4)}-${nextEnd.slice(0, 4)}`;
+                      const matched = refs.academicYears.find((y) => y.label.includes(span));
+                      if (matched) setAcademicYearId(matched.id);
+                      setName(`Academic Calendar ${span}`);
+                    }
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+                />
               </div>
             </div>
           </div>

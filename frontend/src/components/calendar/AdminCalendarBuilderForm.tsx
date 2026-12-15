@@ -675,24 +675,14 @@ export function AdminCalendarBuilderForm({
             <label className="block font-semibold text-slate-700 mb-1">
               Academic Year <span className="text-rose-600">*</span>
             </label>
-            <Select
-              aria-label="Academic Year"
-              value={academicYearId}
-              onChange={(e) => {
-                const nextId = e.target.value;
-                setAcademicYearId(nextId);
-                const ay = refs.academicYears.find((y) => y.id === nextId);
-                if (ay?.startDate) setStartDate(ay.startDate);
-                if (ay?.endDate) setEndDate(ay.endDate);
-              }}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900"
-            >
-              {refs.academicYears.map((ay) => (
-                <option key={ay.id} value={ay.id}>
-                  {ay.label} {ay.isCurrent ? '(Current)' : ''}
-                </option>
-              ))}
-            </Select>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900">
+              {startDate && endDate
+                ? `${startDate.slice(0, 4)}-${endDate.slice(0, 4)} (${startDate} → ${endDate})`
+                : (() => {
+                    const ay = refs.academicYears.find((y) => y.id === academicYearId);
+                    return ay ? `${ay.label}${ay.isCurrent ? ' (Current)' : ''}` : 'Select Start & End Dates';
+                  })()}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -704,7 +694,16 @@ export function AdminCalendarBuilderForm({
                 type="date"
                 aria-label="Academic Start Date"
                 value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
+                onChange={(e) => {
+                  const nextStart = e.target.value;
+                  setStartDate(nextStart);
+                  if (nextStart && endDate) {
+                    const span = `${nextStart.slice(0, 4)}-${endDate.slice(0, 4)}`;
+                    const matched = refs.academicYears.find((y) => y.label.includes(span));
+                    if (matched) setAcademicYearId(matched.id);
+                    setName(`Academic Calendar ${span}`);
+                  }
+                }}
                 className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
               />
             </div>
@@ -716,7 +715,16 @@ export function AdminCalendarBuilderForm({
                 type="date"
                 aria-label="Academic End Date"
                 value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
+                onChange={(e) => {
+                  const nextEnd = e.target.value;
+                  setEndDate(nextEnd);
+                  if (startDate && nextEnd) {
+                    const span = `${startDate.slice(0, 4)}-${nextEnd.slice(0, 4)}`;
+                    const matched = refs.academicYears.find((y) => y.label.includes(span));
+                    if (matched) setAcademicYearId(matched.id);
+                    setName(`Academic Calendar ${span}`);
+                  }
+                }}
                 className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
               />
             </div>
