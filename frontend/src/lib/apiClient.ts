@@ -299,21 +299,64 @@ export async function apiRequest<T>(
 }
 
 export async function downloadBackendFile(path: string, filename: string, emailHint?: string) {
-  await ensureBackendSession(emailHint);
-  const token = getStoredJwt();
+  return downloadBackendBinary(path, filename, { method: 'GET', emailHint });
+}
+
+export async function downloadBackendBinary(
+  path: string,
+  fallbackFilename: string,
+  options?: { method?: string; body?: unknown; emailHint?: string; _retried?: boolean },
+) {
+  await ensureBackendSession(options?.emailHint);
+  let token = getStoredJwt();
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const res = await fetch(`${API_BASE_URL}${normalizedPath}`, {
-    credentials: 'include',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
-  if (!res.ok) {
-    throw new Error(`Download failed (${res.status})`);
+  const method = options?.method ?? 'GET';
+  const makeRequest = async (authToken: string | null) =>
+    fetch(`${API_BASE_URL}${normalizedPath}`, {
+      method,
+      credentials: 'include',
+      headers: {
+        ...(options?.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+      },
+      ...(options?.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+    });
+
+  let res = await makeRequest(token);
+  if (res.status === 401 && !options?._retried) {
+    try {
+      if (!inFlightRefresh) {
+        inFlightRefresh = authRefreshApi().finally(() => {
+          inFlightRefresh = null;
+        });
+      }
+      const refreshed = await inFlightRefresh;
+      setStoredApiToken(refreshed.accessToken);
+      token = refreshed.accessToken;
+      res = await makeRequest(token);
+    } catch {
+      setStoredApiToken(null);
+    }
   }
+  if (!res.ok) {
+    let msg = `Download failed (${res.status})`;
+    try {
+      const errBody = (await res.json()) as { message?: string | string[] };
+      if (Array.isArray(errBody?.message)) msg = errBody.message.join('; ');
+      else if (typeof errBody?.message === 'string') msg = errBody.message;
+    } catch {
+      // ignore non-json errors
+    }
+    throw new Error(msg);
+  }
+  const cd = res.headers.get('content-disposition') ?? '';
+  const nameMatch = cd.match(/filename="?([^";]+)"?/i);
+  const resolvedFilename = nameMatch?.[1] || fallbackFilename;
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = filename;
+  a.download = resolvedFilename;
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -1323,6 +1366,130 @@ export const publishHallTicketsBatchApi = (examId: string) =>
     body: JSON.stringify({}),
   });
 
+export const downloadBulkHallTicketsApi = (
+  examId: string,
+  format: 'pdf' | 'zip' = 'pdf',
+  scope: 'all' | 'published' = 'all',
+  emailHint?: string,
+) =>
+  downloadBackendBinary(
+    `/examinations/${examId}/hall-tickets/download`,
+    `hall-tickets-${examId}.${format}`,
+    {
+      method: 'POST',
+      body: { format, scope },
+      emailHint,
+    },
+  );
+
+export interface BulkSeatingConfigApi {
+  examId: string;
+  examName: string;
+  type: string;
+  registeredStudents: number;
+  subjects: Array<{ id: string; code: string; name: string }>;
+  availableRooms: Array<{
+    id: string;
+    roomNumber: string;
+    building: string;
+    capacity: number;
+    rowsCount: number;
+    columnsCount: number;
+    unavailableSeats: string[];
+    blockedSeats: string[];
+  }>;
+  timetableSlots: Array<{ id: string; subjectId: string; date: string; shift: string }>;
+  adjacencyModes: string[];
+  defaultAdjacencyMode: string;
+  permanentBlockedSeats: string[];
+}
+
+export interface BulkSeatingPreviewApi {
+  plan: {
+    id: string;
+    planName: string;
+    version: number;
+    allocationMethod: string;
+    status: string;
+    generatedBy: string;
+  } | null;
+  allocations: Array<{
+    id: string;
+    roomId?: string;
+    studentId: string;
+    rollNumber: string;
+    studentName: string;
+    seatNumber: string;
+    benchNumber?: string | null;
+    roomNumber?: string;
+    building?: string;
+    floor?: string;
+    roomCapacity?: number;
+    slotId: string;
+    subjectId?: string;
+    slotDate?: string;
+    slotShift?: string;
+    rowLabel?: string | null;
+    colNumber?: number | null;
+    approved: boolean;
+  }>;
+  summary: {
+    totalStudents?: number;
+    seatedCount?: number;
+    unseatedCount?: number;
+    byRoom?: Record<string, number>;
+    bySubject?: Record<string, number>;
+  };
+}
+
+export const getBulkSeatingConfigApi = (examId: string) =>
+  apiRequest<BulkSeatingConfigApi>(`/examinations/${examId}/seating/bulk-config`);
+
+export const bulkGenerateSeatingApi = (
+  examId: string,
+  payload: { policy?: string; adjacencyMode?: string; slotIds?: string[] },
+) =>
+  apiRequest<{
+    planId: string;
+    planName: string;
+    version: number;
+    allocationMethod: string;
+    totalStudents: number;
+    seatedStudents: number;
+    unplacedStudents: number;
+    totalCapacity: number;
+    capacityShortfalls: unknown[];
+    status: string;
+  }>(`/examinations/${examId}/seating/bulk-generate`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+
+export const getBulkSeatingPreviewApi = (examId: string) =>
+  apiRequest<BulkSeatingPreviewApi>(`/examinations/${examId}/seating/bulk-preview`);
+
+export const bulkApproveSeatingApi = (examId: string) =>
+  apiRequest<{ approved: boolean; planId: string }>(`/examinations/${examId}/seating/bulk-approve`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+
+export const downloadPrintableSeatingPdfApi = (
+  examId: string,
+  options?: { roomId?: string; slotId?: string; roomLabel?: string; emailHint?: string },
+) => {
+  const qs = new URLSearchParams();
+  if (options?.roomId) qs.set('roomId', options.roomId);
+  if (options?.slotId) qs.set('slotId', options.slotId);
+  const query = qs.toString();
+  const suffix = options?.roomLabel ? `-${options.roomLabel.replace(/[^a-zA-Z0-9_-]+/g, '_')}` : '';
+  return downloadBackendBinary(
+    `/examinations/${examId}/seating/printable-pdf${query ? `?${query}` : ''}`,
+    `seating-charts-${examId}${suffix}.pdf`,
+    { method: 'GET', emailHint: options?.emailHint },
+  );
+};
+
 // ============================================================================
 // Stage 5 & 6: Faculty External Marks, SGPA Verification & Admin Result Authority
 // ============================================================================
@@ -1734,6 +1901,7 @@ export interface StudentMeApi {
   institutionalEmail: string;
   personalEmail?: string | null;
   mobile: string;
+  guardianName?: string | null;
   emergencyContactName: string;
   emergencyContactRelation: string;
   emergencyContactNumber: string;
@@ -2804,23 +2972,43 @@ export const bulkCreateFacultyAdminApi = (
     errors: Array<{ rowNumber: number; email: string; message: string }>;
   }>('/faculty/bulk', { method: 'POST', body: JSON.stringify({ rows }) });
 
-export const listFacultyAllocationsAdminApi = () =>
-  apiRequest<
+export const listFacultyAllocationsAdminApi = (filters?: {
+  facultyId?: string;
+  subjectId?: string;
+  batchId?: string;
+  branchId?: string;
+  semesterId?: string;
+  status?: 'Active' | 'Inactive';
+}) => {
+  const params = new URLSearchParams();
+  if (filters?.facultyId) params.set('facultyId', filters.facultyId);
+  if (filters?.subjectId) params.set('subjectId', filters.subjectId);
+  if (filters?.batchId) params.set('batchId', filters.batchId);
+  if (filters?.branchId) params.set('branchId', filters.branchId);
+  if (filters?.semesterId) params.set('semesterId', filters.semesterId);
+  if (filters?.status) params.set('status', filters.status);
+  const qs = params.toString();
+  return apiRequest<
     Array<{
       id: string;
       facultyId: string;
       subjectId: string;
+      courseId?: string;
+      academicYearId?: string;
       batchId: string;
       branchId: string;
       semesterId: string;
       className: string;
       status?: string;
       effectiveFrom?: string;
-      faculty?: { name: string };
-      subject?: { code: string; name: string };
-      batch?: { name: string };
+      faculty?: { id?: string; name: string; facultyCode?: string; status?: string };
+      subject?: { id?: string; code: string; name: string };
+      batch?: { id?: string; name: string };
+      branch?: { id?: string; code: string; name: string };
+      semester?: { id?: string; number?: number; label: string };
     }>
-  >('/faculty-allocations');
+  >(`/faculty-allocations${qs ? `?${qs}` : ''}`);
+};
 
 export const createFacultyAllocationAdminApi = (payload: {
   facultyId: string;
@@ -2831,11 +3019,26 @@ export const createFacultyAllocationAdminApi = (payload: {
   semesterId: string;
   batchId: string;
   className: string;
+  effectiveFrom?: string;
+  allowCoTeaching?: boolean;
 }) =>
   apiRequest('/faculty-allocations', { method: 'POST', body: JSON.stringify(payload) });
 
+export const updateFacultyAllocationAdminApi = (
+  id: string,
+  payload: {
+    facultyId?: string;
+    effectiveFrom?: string;
+    status?: 'Active' | 'Inactive';
+    allowCoTeaching?: boolean;
+  },
+) =>
+  apiRequest(`/faculty-allocations/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
 export const deleteFacultyAllocationAdminApi = (id: string) =>
-  apiRequest<{ id: string; status: string }>(`/faculty-allocations/${id}`, { method: 'DELETE' });
+  apiRequest<{ id: string; status: string; activeTimetableEntries?: number }>(`/faculty-allocations/${id}`, {
+    method: 'DELETE',
+  });
 
 export const listTimetablePeriodsApi = () =>
   apiRequest<Array<{ id: string; periodNumber: number; name: string; label?: string; startTime: string; endTime: string; periodType: string }>>('/timetables/periods');
@@ -2967,7 +3170,22 @@ export const revokeCertificateAdminApi = (certificateId: string, reason?: string
 // ---- Accounts & Fees APIs ----
 
 export const listFeeStructuresApi = () =>
-  apiRequest<Array<{ id: string; name: string; category: string; academicYearId: string; courseId: string; branchId: string; semesterId: string; amountPaise: number; dueDate: string; version: string }>>('/fee-structures');
+  apiRequest<
+    Array<{
+      id: string;
+      name: string;
+      category: string;
+      academicYearId: string;
+      courseId: string;
+      branchId: string;
+      semesterId: string;
+      amountPaise: number;
+      dueDate: string;
+      description?: string;
+      version: string;
+      status?: 'Active' | 'Archived';
+    }>
+  >('/fee-structures');
 
 export const createFeeStructureApi = (payload: {
   name: string;
@@ -2983,6 +3201,26 @@ export const createFeeStructureApi = (payload: {
 }) =>
   apiRequest('/fee-structures', { method: 'POST', body: JSON.stringify(payload) });
 
+export const updateFeeStructureApi = (
+  id: string,
+  payload: {
+    name?: string;
+    category?: 'SEMESTER_FEE' | 'EXAMINATION_FEE' | 'CONDONATION_FEE' | 'REVALUATION_FEE';
+    academicYearId?: string;
+    courseId?: string;
+    branchId?: string;
+    semesterId?: string;
+    amountPaise?: number;
+    dueDate?: string;
+    description?: string;
+    status?: 'Active' | 'Archived';
+  },
+) =>
+  apiRequest(`/fee-structures/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+
+export const deleteFeeStructureApi = (id: string) =>
+  apiRequest<{ deleted: boolean; id: string }>(`/fee-structures/${id}`, { method: 'DELETE' });
+
 export const listStudentFeesAdminApi = (status?: string) =>
   apiRequest<Array<StudentFeeDueApi & { studentId: string; student?: { rollNumber: string; name: string } }>>(
     `/student-fees${status ? `?status=${encodeURIComponent(status)}` : ''}`,
@@ -2993,6 +3231,22 @@ export const assignStudentFeesApi = (payload: { feeStructureId: string; studentI
 
 export const adjustStudentFeeApi = (id: string, payload: { assignedPaise?: number; dueDate?: string; reason: string }) =>
   apiRequest(`/student-fees/${id}/adjust`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const recordOfflinePaymentApi = (
+  id: string,
+  payload: {
+    paymentMode: 'CASH' | 'DD' | 'CHALLAN' | 'NEFT' | 'UPI_COUNTER';
+    referenceNumber?: string;
+    paymentDate?: string;
+    amountPaise?: number;
+    remarks?: string;
+  },
+) =>
+  apiRequest<{
+    transaction: PaymentTransactionApi;
+    receipt: { receiptNumber: string; amountPaise: number; feeName: string; category: string };
+    studentFeeRecord: StudentFeeDueApi;
+  }>(`/student-fees/${id}/offline-payment`, { method: 'POST', body: JSON.stringify(payload) });
 
 export const listFeeTransactionsAdminApi = (status?: string) =>
   apiRequest<PaymentTransactionApi[]>(`/fees/transactions${status ? `?status=${encodeURIComponent(status)}` : ''}`);
@@ -3656,7 +3910,7 @@ export const getAdminAssignmentsOverviewApi = () =>
   >('/admin/assignments/overview');
 
 export const dispatchNotificationApi = (id: string) =>
-  apiRequest<{ delivered: number; skipped: number }>(`/notifications/${id}/dispatch`, {
+  apiRequest<{ notificationId: string; recipients: number; delivered: number; skipped: number; idempotent?: boolean }>(`/notifications/${id}/dispatch`, {
     method: 'POST',
     body: JSON.stringify({}),
   });
@@ -4647,11 +4901,34 @@ export const listStudentDocumentsAdminApi = () =>
     }>
   >('/student-documents');
 
+export type NotificationDeliveryRowApi = {
+  id: string;
+  notificationId: string;
+  channel: 'IN_APP' | 'EMAIL' | 'SMS' | 'PUSH';
+  status: string;
+  recipient?: string | null;
+  error?: string | null;
+  sentAt?: string | null;
+  createdAt?: string | null;
+  targetRole?: string | null;
+  recipientAddress?: string | null;
+  failureReason?: string | null;
+  attemptedAt?: string;
+};
+
 export const listNotificationDeliveriesApi = (notificationId: string) =>
   apiRequest<{
     notificationId: string;
-    deliveries: Array<{ id: string; notificationId: string; channel: 'IN_APP' | 'EMAIL' | 'SMS' | 'PUSH'; status: string; targetRole?: string | null; recipientAddress?: string | null; failureReason?: string | null; attemptedAt?: string }>;
+    deliveries: NotificationDeliveryRowApi[];
   }>(`/notifications/${notificationId}/deliveries`);
+
+export const listBatchNotificationDeliveriesApi = (notificationIds: string[]) => {
+  const clean = notificationIds.filter(Boolean).slice(0, 20);
+  if (clean.length === 0) return Promise.resolve([] as NotificationDeliveryRowApi[]);
+  return apiRequest<NotificationDeliveryRowApi[]>(
+    `/notifications/deliveries/batch?ids=${encodeURIComponent(clean.join(','))}`,
+  );
+};
 
 export const deleteRollConfigApi = (id: string) =>
   apiRequest<{ deleted: boolean }>(`/students/roll-config/${id}`, { method: 'DELETE' });

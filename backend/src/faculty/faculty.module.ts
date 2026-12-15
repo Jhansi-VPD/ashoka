@@ -27,6 +27,7 @@ import { AuditService } from '../common/audit.module';
 import { DEFAULT_INITIAL_PASSWORD } from '../common/domain.util';
 import { getGradeBands, getMinAttendancePct } from '../common/settings.util';
 import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
+import { invalidateSharedCache } from '../common/ttl-cache';
 import { PrismaService } from '../prisma/prisma.service';
 
 class CreateSyllabusUnitDto {
@@ -194,14 +195,36 @@ class BulkCreateFacultyDto {
 }
 
 class CreateAllocationDto {
-  @IsString() facultyId!: string;
-  @IsString() subjectId!: string;
-  @IsString() courseId!: string;
-  @IsString() branchId!: string;
-  @IsString() academicYearId!: string;
-  @IsString() semesterId!: string;
-  @IsString() batchId!: string;
-  @IsString() className!: string;
+  @IsString() @IsNotEmpty() facultyId!: string;
+  @IsString() @IsNotEmpty() subjectId!: string;
+  @IsString() @IsNotEmpty() courseId!: string;
+  @IsString() @IsNotEmpty() branchId!: string;
+  @IsString() @IsNotEmpty() academicYearId!: string;
+  @IsString() @IsNotEmpty() semesterId!: string;
+  @IsString() @IsNotEmpty() batchId!: string;
+  @IsString() @IsNotEmpty() className!: string;
+  @IsOptional() @IsString() effectiveFrom?: string;
+  @IsOptional() @IsBoolean() allowCoTeaching?: boolean;
+}
+
+class UpdateAllocationDto {
+  @IsOptional() @IsString() @IsNotEmpty() facultyId?: string;
+  @IsOptional() @IsString() @IsNotEmpty() effectiveFrom?: string;
+  @IsOptional() @IsIn(['Active', 'Inactive']) status?: 'Active' | 'Inactive';
+  @IsOptional() @IsBoolean() allowCoTeaching?: boolean;
+}
+
+function parseAllocationEffectiveDate(raw?: string): Date | undefined {
+  if (!raw || !raw.trim()) return undefined;
+  const trimmed = raw.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    throw new BadRequestException('effectiveFrom must be a valid YYYY-MM-DD date.');
+  }
+  const parsed = new Date(`${trimmed}T00:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== trimmed) {
+    throw new BadRequestException('effectiveFrom is not a valid calendar date.');
+  }
+  return parsed;
 }
 
 export async function provisionFacultyInTx(
@@ -534,6 +557,16 @@ export class FacultyController {
           });
         }
       }
+      if (dto.status === 'Inactive') {
+        await tx.facultyAllocation.updateMany({
+          where: { facultyId: id, status: 'Active' },
+          data: { status: 'Inactive' },
+        });
+        await tx.batch.updateMany({
+          where: { classInChargeFacultyId: id },
+          data: { classInChargeFacultyId: null },
+        });
+      }
       return tx.faculty.update({
         where: { id },
         data: {
@@ -553,6 +586,8 @@ export class FacultyController {
     if (existing.userId) {
       invalidateJwtUserCache(existing.userId);
     }
+    invalidateSharedCache('academics:');
+    invalidateSharedCache('admin:');
 
     await this.audit.log({
       actorId: user.id,
@@ -614,30 +649,238 @@ export class FacultyController {
 
   @Roles(UserRole.SUPER_ADMIN)
   @Get('faculty-allocations')
-  listAllocations() {
+  listAllocations(
+    @Query('facultyId') facultyId?: string,
+    @Query('subjectId') subjectId?: string,
+    @Query('batchId') batchId?: string,
+    @Query('branchId') branchId?: string,
+    @Query('semesterId') semesterId?: string,
+    @Query('status') status?: string,
+  ) {
     return this.prisma.facultyAllocation.findMany({
       relationLoadStrategy: 'join',
-      include: { faculty: true, subject: true, batch: true, semester: true },
+      where: {
+        ...(facultyId ? { facultyId } : {}),
+        ...(subjectId ? { subjectId } : {}),
+        ...(batchId ? { batchId } : {}),
+        ...(branchId ? { branchId } : {}),
+        ...(semesterId ? { semesterId } : {}),
+        ...(status === 'Active' || status === 'Inactive' ? { status } : {}),
+      },
+      include: {
+        faculty: { include: { department: true } },
+        subject: true,
+        batch: true,
+        semester: true,
+        branch: true,
+        course: true,
+        academicYear: true,
+      },
+      orderBy: [{ status: 'asc' }, { effectiveFrom: 'desc' }, { className: 'asc' }],
     });
   }
 
   @Roles(UserRole.SUPER_ADMIN)
   @Post('faculty-allocations')
   async createAllocation(@CurrentUser() user: AuthUser, @Body() dto: CreateAllocationDto) {
-    const conflict = await this.prisma.facultyAllocation.findFirst({
+    const [faculty, subject, course, branch, academicYear, semester, batch] = await Promise.all([
+      this.prisma.faculty.findUnique({ where: { id: dto.facultyId } }),
+      this.prisma.subject.findUnique({ where: { id: dto.subjectId } }),
+      this.prisma.course.findUnique({ where: { id: dto.courseId } }),
+      this.prisma.branch.findUnique({ where: { id: dto.branchId } }),
+      this.prisma.academicYear.findUnique({ where: { id: dto.academicYearId } }),
+      this.prisma.semester.findUnique({ where: { id: dto.semesterId } }),
+      this.prisma.batch.findUnique({ where: { id: dto.batchId } }),
+    ]);
+
+    if (!faculty) throw new NotFoundException('Faculty member not found.');
+    if (faculty.status !== 'Active') {
+      throw new BadRequestException(`Faculty "${faculty.name}" is inactive and cannot be allocated.`);
+    }
+    if (!subject) throw new NotFoundException('Subject not found.');
+    if (!course || !branch || !academicYear || !semester || !batch) {
+      throw new NotFoundException('Course, branch, academic year, semester, or batch not found.');
+    }
+    if (batch.branchId !== branch.id || batch.semesterId !== semester.id) {
+      throw new BadRequestException(`Batch "${batch.name}" does not belong to the selected branch and semester.`);
+    }
+
+    const effectiveDate = parseAllocationEffectiveDate(dto.effectiveFrom);
+    const existingSameTuple = await this.prisma.facultyAllocation.findFirst({
       where: {
         facultyId: dto.facultyId,
         subjectId: dto.subjectId,
         batchId: dto.batchId,
         academicYearId: dto.academicYearId,
         semesterId: dto.semesterId,
-        status: 'Active',
       },
     });
-    if (conflict) throw new ConflictException('Faculty is already allocated to this subject and batch');
-    const created = await this.prisma.facultyAllocation.create({ data: dto });
-    await this.audit.log({ actorId: user.id, actorName: user.name, role: user.role, action: 'ALLOCATE_FACULTY', module: 'Faculty', entityId: created.id, details: `Allocated faculty ${dto.facultyId} to subject ${dto.subjectId}` });
-    return created;
+    if (existingSameTuple?.status === 'Active') {
+      throw new ConflictException('Faculty is already allocated to this subject and batch.');
+    }
+
+    if (!dto.allowCoTeaching) {
+      const otherActive = await this.prisma.facultyAllocation.findFirst({
+        where: {
+          subjectId: dto.subjectId,
+          batchId: dto.batchId,
+          academicYearId: dto.academicYearId,
+          semesterId: dto.semesterId,
+          status: 'Active',
+          NOT: { facultyId: dto.facultyId },
+        },
+        include: { faculty: true },
+      });
+      if (otherActive) {
+        throw new ConflictException(
+          `${subject.code} for ${batch.name} is already assigned to ${otherActive.faculty?.name ?? 'another faculty member'}. Use Reassign on that row or allow co-teaching.`,
+        );
+      }
+    }
+
+    const saved = existingSameTuple
+      ? await this.prisma.facultyAllocation.update({
+          where: { id: existingSameTuple.id },
+          data: {
+            courseId: dto.courseId,
+            branchId: dto.branchId,
+            className: batch.name,
+            status: 'Active',
+            ...(effectiveDate ? { effectiveFrom: effectiveDate } : {}),
+          },
+          include: {
+            faculty: { include: { department: true } },
+            subject: true,
+            batch: true,
+            semester: true,
+            branch: true,
+          },
+        })
+      : await this.prisma.facultyAllocation.create({
+          data: {
+            facultyId: dto.facultyId,
+            subjectId: dto.subjectId,
+            courseId: dto.courseId,
+            branchId: dto.branchId,
+            academicYearId: dto.academicYearId,
+            semesterId: dto.semesterId,
+            batchId: dto.batchId,
+            className: batch.name,
+            ...(effectiveDate ? { effectiveFrom: effectiveDate } : {}),
+          },
+          include: {
+            faculty: { include: { department: true } },
+            subject: true,
+            batch: true,
+            semester: true,
+            branch: true,
+          },
+        });
+
+    invalidateSharedCache('academics:');
+    invalidateSharedCache('admin:');
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: existingSameTuple ? 'REACTIVATE_FACULTY_ALLOCATION' : 'ALLOCATE_FACULTY',
+      module: 'Faculty',
+      entityId: saved.id,
+      details: `${existingSameTuple ? 'Reactivated' : 'Allocated'} ${faculty.name} (${faculty.facultyCode}) to ${subject.code} (${batch.name})`,
+    });
+    return saved;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Patch('faculty-allocations/:id')
+  async updateAllocation(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateAllocationDto,
+  ) {
+    const existing = await this.prisma.facultyAllocation.findUnique({
+      where: { id },
+      include: { subject: true, batch: true },
+    });
+    if (!existing) throw new NotFoundException('Faculty allocation not found.');
+
+    const targetFacultyId = dto.facultyId ?? existing.facultyId;
+    const targetStatus = dto.status ?? existing.status;
+    const effectiveDate = parseAllocationEffectiveDate(dto.effectiveFrom);
+
+    if (dto.facultyId || targetStatus === 'Active') {
+      const targetFaculty = await this.prisma.faculty.findUnique({ where: { id: targetFacultyId } });
+      if (!targetFaculty) throw new NotFoundException('Target faculty member not found.');
+      if (targetStatus === 'Active' && targetFaculty.status !== 'Active') {
+        throw new BadRequestException(`Faculty "${targetFaculty.name}" is inactive and cannot hold an active allocation.`);
+      }
+    }
+
+    if (dto.facultyId && dto.facultyId !== existing.facultyId) {
+      const duplicateTarget = await this.prisma.facultyAllocation.findFirst({
+        where: {
+          facultyId: targetFacultyId,
+          subjectId: existing.subjectId,
+          batchId: existing.batchId,
+          academicYearId: existing.academicYearId,
+          semesterId: existing.semesterId,
+          NOT: { id },
+        },
+      });
+      if (duplicateTarget) {
+        throw new ConflictException(
+          'Target faculty already has an allocation record for this subject, batch, and semester. Reactivate or manage that record instead.',
+        );
+      }
+    }
+
+    if (targetStatus === 'Active' && !dto.allowCoTeaching) {
+      const otherActive = await this.prisma.facultyAllocation.findFirst({
+        where: {
+          subjectId: existing.subjectId,
+          batchId: existing.batchId,
+          academicYearId: existing.academicYearId,
+          semesterId: existing.semesterId,
+          status: 'Active',
+          NOT: { id },
+        },
+        include: { faculty: true },
+      });
+      if (otherActive && otherActive.facultyId !== targetFacultyId) {
+        throw new ConflictException(
+          `${existing.subject?.code ?? 'Subject'} for ${existing.batch?.name ?? existing.className} is already assigned to ${otherActive.faculty?.name ?? 'another faculty member'}.`,
+        );
+      }
+    }
+
+    const updated = await this.prisma.facultyAllocation.update({
+      where: { id },
+      data: {
+        ...(dto.facultyId ? { facultyId: dto.facultyId } : {}),
+        ...(dto.status ? { status: dto.status } : {}),
+        ...(effectiveDate ? { effectiveFrom: effectiveDate } : {}),
+      },
+      include: {
+        faculty: { include: { department: true } },
+        subject: true,
+        batch: true,
+        semester: true,
+        branch: true,
+      },
+    });
+
+    invalidateSharedCache('academics:');
+    invalidateSharedCache('admin:');
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'UPDATE_FACULTY_ALLOCATION',
+      module: 'Faculty',
+      entityId: updated.id,
+      details: `Updated allocation ${updated.id} (faculty=${updated.faculty?.name ?? updated.facultyId}, status=${updated.status})`,
+    });
+    return updated;
   }
 
   @Roles(UserRole.SUPER_ADMIN)
@@ -645,7 +888,19 @@ export class FacultyController {
   async deactivateAllocation(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     const existing = await this.prisma.facultyAllocation.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Faculty allocation not found');
-    const updated = await this.prisma.facultyAllocation.update({ where: { id }, data: { status: 'Inactive' } });
+    const [updated, activeTimetableEntries] = await Promise.all([
+      this.prisma.facultyAllocation.update({ where: { id }, data: { status: 'Inactive' } }),
+      this.prisma.classTimetableEntry.count({
+        where: {
+          facultyId: existing.facultyId,
+          subjectId: existing.subjectId,
+          batchId: existing.batchId,
+          version: { status: 'PUBLISHED' },
+        },
+      }),
+    ]);
+    invalidateSharedCache('academics:');
+    invalidateSharedCache('admin:');
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
@@ -653,9 +908,9 @@ export class FacultyController {
       action: 'DEACTIVATE_FACULTY_ALLOCATION',
       module: 'Faculty',
       entityId: id,
-      details: `Deactivated allocation ${id} for faculty ${existing.facultyId}`,
+      details: `Deactivated allocation ${id} for faculty ${existing.facultyId} (publishedTimetableSlots=${activeTimetableEntries})`,
     });
-    return updated;
+    return { ...updated, activeTimetableEntries };
   }
 
   // Overview Summary & Live Badges

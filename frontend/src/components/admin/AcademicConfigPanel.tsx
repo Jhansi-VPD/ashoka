@@ -1752,8 +1752,8 @@ export function AcademicConfigPanel({
               </Card>
             </div>
 
-            {/* Row 2: Courses & Branches (Clean aligned headers + in-card filter toolbars) */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+            {/* Row 2: Courses & Branches (Stacked full-width cards so multi-column tables and actions never clip at 1440px) */}
+            <div className="grid grid-cols-1 gap-6 items-stretch">
               <Card
                 className="h-full"
                 title="Courses / Programmes"
@@ -1771,6 +1771,9 @@ export function AcademicConfigPanel({
               >
                 <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
                   <input
+                    id="course-search"
+                    name="courseSearch"
+                    aria-label="Search courses by code or name"
                     type="search"
                     value={courseSearch}
                     onChange={(e) => {
@@ -1781,6 +1784,8 @@ export function AcademicConfigPanel({
                     className="w-full sm:w-auto sm:flex-1 sm:min-w-[160px] min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-1.5"
                   />
                   <Select
+                    id="course-dept-filter"
+                    aria-label="Filter courses by department"
                     value={courseDeptFilter}
                     onChange={(e) => {
                       setCourseDeptFilter(e.target.value);
@@ -1895,6 +1900,9 @@ export function AcademicConfigPanel({
               >
                 <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
                   <input
+                    id="branch-search"
+                    name="branchSearch"
+                    aria-label="Search branches by code or name"
                     type="search"
                     value={branchSearch}
                     onChange={(e) => {
@@ -1905,6 +1913,8 @@ export function AcademicConfigPanel({
                     className="w-full sm:w-auto sm:flex-1 sm:min-w-[160px] min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-1.5"
                   />
                   <Select
+                    id="branch-dept-filter"
+                    aria-label="Filter branches by department"
                     value={branchDeptFilter}
                     onChange={(e) => {
                       setBranchDeptFilter(e.target.value);
@@ -3376,18 +3386,23 @@ export function AcademicConfigPanel({
               }
             >
               <div className="space-y-4 text-xs">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[minmax(240px,1.5fr)_minmax(180px,1fr)_minmax(150px,0.8fr)_auto] gap-2">
                   <input
+                    id="room-search"
+                    name="roomSearch"
+                    aria-label="Search rooms by number, building, or centre"
                     type="search"
                     value={roomSearch}
                     onChange={(e) => {
                       setRoomSearch(e.target.value);
                       setRoomPage(1);
                     }}
-                    placeholder="Search room number, building, or centre..."
+                    placeholder="Search room, building, or centre..."
                     className="rounded-lg border border-slate-300 bg-white px-3 py-2"
                   />
                   <Select
+                    id="room-centre-filter"
+                    aria-label="Filter rooms by exam centre"
                     value={roomCentreFilter}
                     onChange={(e) => {
                       setRoomCentreFilter(e.target.value);
@@ -3402,6 +3417,8 @@ export function AcademicConfigPanel({
                     <option value="__unassigned__">Unassigned to Centre</option>
                   </Select>
                   <Select
+                    id="room-status-filter"
+                    aria-label="Filter rooms by status"
                     value={roomStatusFilter}
                     onChange={(e) => {
                       setRoomStatusFilter(e.target.value as 'all' | 'Available' | 'Maintenance');
@@ -3451,11 +3468,11 @@ export function AcademicConfigPanel({
                           const centreCodeLabel = r.centreCode ?? linkedCentre?.code;
                           return (
                             <tr key={r.id}>
-                              <td className="px-4 py-2.5">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="font-mono font-semibold text-[#0052CC]">{r.roomNumber}</span>
+                              <td className="px-4 py-2.5 whitespace-nowrap">
+                                <div className="flex items-center gap-1.5 whitespace-nowrap">
+                                  <span className="font-mono font-semibold text-[#0052CC] whitespace-nowrap">{r.roomNumber}</span>
                                   {r.accessible && (
-                                    <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0052CC]">
+                                    <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0052CC] whitespace-nowrap">
                                       Accessible
                                     </span>
                                   )}
@@ -4607,12 +4624,12 @@ export function AcademicConfigPanel({
           {roomError && <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700 font-medium">{roomError}</div>}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="block font-semibold text-slate-600">Room Number <span className="text-red-500">*</span></label>
-              <input value={roomNum} onChange={(e) => { setRoomNum(e.target.value); setRoomError(null); }} placeholder="e.g. C-301" className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono uppercase" />
+              <label htmlFor="room-num" className="block font-semibold text-slate-600">Room Number <span className="text-red-500">*</span></label>
+              <input id="room-num" name="roomNum" value={roomNum} onChange={(e) => { setRoomNum(e.target.value); setRoomError(null); }} placeholder="e.g. C-301" className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono uppercase" />
             </div>
             <div className="space-y-1">
-              <label className="block font-semibold text-slate-600">Exam Centre</label>
-              <Select value={roomCentreId} onChange={(e) => { setRoomCentreId(e.target.value); setRoomError(null); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <label htmlFor="room-centre" className="block font-semibold text-slate-600">Exam Centre</label>
+              <Select id="room-centre" value={roomCentreId} onChange={(e) => { setRoomCentreId(e.target.value); setRoomError(null); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                 <option value="">Unassigned / General Pool</option>
                 {examCentres.map((c) => (
                   <option key={c.id} value={c.id}>{c.code} — {c.name}</option>
@@ -4620,16 +4637,18 @@ export function AcademicConfigPanel({
               </Select>
             </div>
             <div className="space-y-1">
-              <label className="block font-semibold text-slate-600">Building <span className="text-red-500">*</span></label>
-              <input value={roomBldg} onChange={(e) => { setRoomBldg(e.target.value); setRoomError(null); }} placeholder="e.g. Academic Block A" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+              <label htmlFor="room-bldg" className="block font-semibold text-slate-600">Building <span className="text-red-500">*</span></label>
+              <input id="room-bldg" name="roomBldg" value={roomBldg} onChange={(e) => { setRoomBldg(e.target.value); setRoomError(null); }} placeholder="e.g. Academic Block A" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
             </div>
             <div className="space-y-1">
-              <label className="block font-semibold text-slate-600">Floor</label>
-              <input value={roomFloor} onChange={(e) => { setRoomFloor(e.target.value); setRoomError(null); }} placeholder="e.g. Floor 1" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+              <label htmlFor="room-floor" className="block font-semibold text-slate-600">Floor</label>
+              <input id="room-floor" name="roomFloor" value={roomFloor} onChange={(e) => { setRoomFloor(e.target.value); setRoomError(null); }} placeholder="e.g. Floor 1" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
             </div>
             <div className="space-y-1">
-              <label className="block font-semibold text-slate-600">Grid Rows (1–20)</label>
+              <label htmlFor="room-rows" className="block font-semibold text-slate-600">Grid Rows (1–20)</label>
               <input
+                id="room-rows"
+                name="roomRows"
                 type="number"
                 min={1}
                 max={20}
@@ -4644,8 +4663,10 @@ export function AcademicConfigPanel({
               />
             </div>
             <div className="space-y-1">
-              <label className="block font-semibold text-slate-600">Grid Columns (1–20)</label>
+              <label htmlFor="room-cols" className="block font-semibold text-slate-600">Grid Columns (1–20)</label>
               <input
+                id="room-cols"
+                name="roomCols"
                 type="number"
                 min={1}
                 max={20}
@@ -4660,10 +4681,12 @@ export function AcademicConfigPanel({
               />
             </div>
             <div className="space-y-1">
-              <label className="block font-semibold text-slate-600">
+              <label htmlFor="room-cap" className="block font-semibold text-slate-600">
                 Usable Capacity (Max {Math.max(1, roomRows) * Math.max(1, roomCols)})
               </label>
               <input
+                id="room-cap"
+                name="roomCap"
                 type="number"
                 min={1}
                 max={Math.max(1, roomRows) * Math.max(1, roomCols)}
@@ -4673,16 +4696,16 @@ export function AcademicConfigPanel({
               />
             </div>
             <div className="space-y-1">
-              <label className="block font-semibold text-slate-600">Room Status</label>
-              <Select value={roomStatus} onChange={(e) => setRoomStatus(e.target.value as 'Available' | 'Maintenance')} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <label htmlFor="room-status" className="block font-semibold text-slate-600">Room Status</label>
+              <Select id="room-status" value={roomStatus} onChange={(e) => setRoomStatus(e.target.value as 'Available' | 'Maintenance')} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
                 <option value="Available">Available</option>
                 <option value="Maintenance">Maintenance</option>
               </Select>
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-            <label className="flex items-center gap-2 font-medium text-slate-700">
-              <input type="checkbox" checked={roomAccessible} onChange={(e) => setRoomAccessible(e.target.checked)} />
+            <label htmlFor="room-accessible" className="flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
+              <input id="room-accessible" name="roomAccessible" type="checkbox" checked={roomAccessible} onChange={(e) => setRoomAccessible(e.target.checked)} />
               Wheelchair Accessible Entrance / Ground-Level Access
             </label>
             <Badge tone="blue">{Math.max(1, roomRows) * Math.max(1, roomCols)} Grid Seats</Badge>

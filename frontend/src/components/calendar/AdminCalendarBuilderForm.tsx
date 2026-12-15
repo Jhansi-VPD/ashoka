@@ -660,10 +660,12 @@ export function AdminCalendarBuilderForm({
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
           <div className="sm:col-span-2">
-            <label className="block font-semibold text-slate-700 mb-1">
+            <label htmlFor="cal-builder-name" className="block font-semibold text-slate-700 mb-1">
               Academic Calendar Name <span className="text-rose-600">*</span>
             </label>
             <input
+              id="cal-builder-name"
+              name="calBuilderName"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Institutional Academic Calendar 2026–2027"
@@ -687,10 +689,12 @@ export function AdminCalendarBuilderForm({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">
+              <label htmlFor="cal-builder-start" className="block font-semibold text-slate-700 mb-1">
                 Start Date <span className="text-rose-600">*</span>
               </label>
               <input
+                id="cal-builder-start"
+                name="calBuilderStart"
                 type="date"
                 aria-label="Academic Start Date"
                 value={startDate}
@@ -708,10 +712,12 @@ export function AdminCalendarBuilderForm({
               />
             </div>
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">
+              <label htmlFor="cal-builder-end" className="block font-semibold text-slate-700 mb-1">
                 End Date <span className="text-rose-600">*</span>
               </label>
               <input
+                id="cal-builder-end"
+                name="calBuilderEnd"
                 type="date"
                 aria-label="Academic End Date"
                 value={endDate}
@@ -870,6 +876,8 @@ export function AdminCalendarBuilderForm({
                       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-2.5 text-xs">
                         <div className="flex flex-wrap items-center gap-2.5 min-w-0">
                           <input
+                            id={`cal-yr-${activeCourse.id}-${yr}-en`}
+                            name={`calYr${yr}En`}
                             type="checkbox"
                             aria-label={`Enable ${yearLabel(yr)}`}
                             checked={blk.enabled}
@@ -878,14 +886,15 @@ export function AdminCalendarBuilderForm({
                             }
                             className="rounded border-slate-300 text-[#0061F2]"
                           />
-                          <span className="font-bold text-slate-900 text-sm">
+                          <label htmlFor={`cal-yr-${activeCourse.id}-${yr}-en`} className="font-bold text-slate-900 text-sm cursor-pointer">
                             {activeCourse.name} — {yearLabel(yr)} — Regulation {blk.regulationName || 'Select'}
-                          </span>
+                          </label>
                         </div>
 
                         <div className="flex items-center gap-2">
-                          <label className="text-[11px] font-semibold text-slate-600">Regulation:</label>
+                          <label htmlFor={`cal-yr-${activeCourse.id}-${yr}-reg`} className="text-[11px] font-semibold text-slate-600">Regulation:</label>
                           <Select
+                            id={`cal-yr-${activeCourse.id}-${yr}-reg`}
                             aria-label={`${activeCourse.code} ${yearLabel(yr)} Regulation`}
                             value={blk.regulationName}
                             onChange={(e) =>
@@ -938,10 +947,12 @@ export function AdminCalendarBuilderForm({
                                     >
                                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
                                         <div className="sm:col-span-4">
-                                          <label className="block text-[10px] font-semibold uppercase text-slate-500">
+                                          <label htmlFor={`cal-slot-${activeCourse.id}-y${yr}-s${semPanel.semInYear}-${sIdx}-title`} className="block text-[10px] font-semibold uppercase text-slate-500">
                                             Activity Name
                                           </label>
                                           <input
+                                            id={`cal-slot-${activeCourse.id}-y${yr}-s${semPanel.semInYear}-${sIdx}-title`}
+                                            name={`slotTitle_${yr}_${semPanel.semInYear}_${sIdx}`}
                                             value={slot.title}
                                             onChange={(e) =>
                                               updateSlot(activeCourse.id, yr, semPanel.semInYear, idxTyped, {
@@ -952,10 +963,12 @@ export function AdminCalendarBuilderForm({
                                           />
                                         </div>
                                         <div className="sm:col-span-4">
-                                          <label className="block text-[10px] font-semibold uppercase text-slate-500">
+                                          <label htmlFor={`cal-slot-${activeCourse.id}-y${yr}-s${semPanel.semInYear}-${sIdx}-start`} className="block text-[10px] font-semibold uppercase text-slate-500">
                                             Start Date
                                           </label>
                                           <input
+                                            id={`cal-slot-${activeCourse.id}-y${yr}-s${semPanel.semInYear}-${sIdx}-start`}
+                                            name={`slotStart_${yr}_${semPanel.semInYear}_${sIdx}`}
                                             type="date"
                                             aria-label={`${activeCourse.code} Y${yr} S${semPanel.semInYear} ${slot.title} Start`}
                                             value={slot.startDate}
@@ -969,10 +982,12 @@ export function AdminCalendarBuilderForm({
                                           />
                                         </div>
                                         <div className="sm:col-span-4">
-                                          <label className="block text-[10px] font-semibold uppercase text-slate-500">
+                                          <label htmlFor={`cal-slot-${activeCourse.id}-y${yr}-s${semPanel.semInYear}-${sIdx}-end`} className="block text-[10px] font-semibold uppercase text-slate-500">
                                             End Date
                                           </label>
                                           <input
+                                            id={`cal-slot-${activeCourse.id}-y${yr}-s${semPanel.semInYear}-${sIdx}-end`}
+                                            name={`slotEnd_${yr}_${semPanel.semInYear}_${sIdx}`}
                                             type="date"
                                             aria-label={`${activeCourse.code} Y${yr} S${semPanel.semInYear} ${slot.title} End`}
                                             value={slot.endDate}
@@ -986,6 +1001,9 @@ export function AdminCalendarBuilderForm({
                                         </div>
                                       </div>
                                       <input
+                                        id={`cal-slot-${activeCourse.id}-y${yr}-s${semPanel.semInYear}-${sIdx}-desc`}
+                                        name={`slotDesc_${yr}_${semPanel.semInYear}_${sIdx}`}
+                                        aria-label={`${activeCourse.code} Y${yr} S${semPanel.semInYear} ${slot.title} Instructions`}
                                         value={slot.description}
                                         onChange={(e) =>
                                           updateSlot(activeCourse.id, yr, semPanel.semInYear, idxTyped, {
@@ -1061,8 +1079,10 @@ export function AdminCalendarBuilderForm({
                   }`}
                 >
                   <div className="sm:col-span-3">
-                    <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">Holiday Name</label>
+                    <label htmlFor={`cal-hol-${idx}-title`} className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">Holiday Name</label>
                     <input
+                      id={`cal-hol-${idx}-title`}
+                      name={`holTitle_${idx}`}
                       value={h.title}
                       onChange={(e) =>
                         setHolidays((prev) => prev.map((row, i) => (i === idx ? { ...row, title: e.target.value } : row)))
@@ -1072,8 +1092,9 @@ export function AdminCalendarBuilderForm({
                     />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">Holiday Type</label>
+                    <label htmlFor={`cal-hol-${idx}-type`} className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">Holiday Type</label>
                     <Select
+                      id={`cal-hol-${idx}-type`}
                       aria-label={`Holiday ${idx + 1} Type`}
                       value={h.holidayType}
                       onChange={(e) =>
@@ -1089,8 +1110,10 @@ export function AdminCalendarBuilderForm({
                     </Select>
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">Start Date</label>
+                    <label htmlFor={`cal-hol-${idx}-start`} className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">Start Date</label>
                     <input
+                      id={`cal-hol-${idx}-start`}
+                      name={`holStart_${idx}`}
                       type="date"
                       value={h.startDate}
                       onChange={(e) =>

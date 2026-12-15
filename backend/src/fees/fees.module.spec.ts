@@ -280,6 +280,18 @@ describe('Accounts Phase 1 — Financial Integrity (fees.module)', () => {
         findUnique: jest.fn(async ({ where }: any) => db.feeStructures.find((r: any) => r.id === where.id) ?? null),
         findMany: jest.fn(async ({ where, skip, take }: any = {}) =>
           pageSlice(db.feeStructures.filter((r: any) => matchWhere(r, where)), skip, take)),
+        update: jest.fn(async ({ where, data }: any) => {
+          const rec = db.feeStructures.find((r: any) => r.id === where.id);
+          if (!rec) throw new Error('not found');
+          Object.assign(rec, data);
+          return rec;
+        }),
+        delete: jest.fn(async ({ where }: any) => {
+          const idx = db.feeStructures.findIndex((r: any) => r.id === where.id);
+          if (idx === -1) throw new Error('not found');
+          const [removed] = db.feeStructures.splice(idx, 1);
+          return removed;
+        }),
       },
       student: {
         findMany: jest.fn(async ({ where }: any = {}) => db.students.filter((s: any) => matchWhere(s, where))),
@@ -1063,6 +1075,102 @@ describe('Accounts Phase 1 — Financial Integrity (fees.module)', () => {
       const superAdmin: any = { ...accountsUser, role: UserRole.SUPER_ADMIN };
       const adminPage: any = await adminCtrl.auditLogs(superAdmin, 'Admin', '1', '10');
       expect(adminPage.total).toBe(5);
+    });
+  });
+
+  describe('Offline counter payments & fee structure lifecycle (Accounts #1 & #2)', () => {
+    it('records partial and full offline counter payments with official receipts and unlocks exam registration only on full clearance', async () => {
+      const h = makeHarness();
+      h.seedStudent('stu-1');
+      h.seedExam('stu-1');
+      const { fee } = await createStructureAndAssign(h, {
+        category: FeeCategory.EXAMINATION_FEE,
+        feeName: 'Midterm Exam Fee',
+        amountPaise: 250000,
+      });
+
+      // Missing reference for non-CASH mode is rejected
+      await expect(
+        h.ctrl.recordOfflinePayment(accountsUser, fee.id, {
+          paymentMode: 'DD',
+          amountPaise: 100000,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // Partial CASH installment keeps exam registration locked until full payment
+      const part1: any = await h.ctrl.recordOfflinePayment(accountsUser, fee.id, {
+        paymentMode: 'CASH',
+        amountPaise: 100000,
+        remarks: 'Counter installment 1',
+      });
+      expect(part1.studentFeeRecord.status).toBe(FeeDueStatus.PARTIAL);
+      expect(part1.studentFeeRecord.outstandingPaise).toBe(150000);
+      expect(part1.receipt.receiptNumber).toMatch(/^RCP-\d{4}-/);
+      expect(h.db.examRegistrations[0].feePaid).toBe(false);
+
+      // Final DD settlement clears remaining balance, unlocks ExamRegistration, and stores PDF artifact
+      const part2: any = await h.ctrl.recordOfflinePayment(accountsUser, fee.id, {
+        paymentMode: 'DD',
+        referenceNumber: 'DD-904512',
+        paymentDate: '2026-12-15',
+      });
+      expect(part2.studentFeeRecord.status).toBe(FeeDueStatus.PAID);
+      expect(part2.studentFeeRecord.outstandingPaise).toBe(0);
+      expect(part2.transaction.gatewayTxId).toMatch(/^OFFLINE-DD-/);
+      expect(part2.receipt.receiptNumber).not.toBe(part1.receipt.receiptNumber);
+      expect(h.db.examRegistrations[0].feePaid).toBe(true);
+      expect(h.storage.putObject).toHaveBeenCalledTimes(2);
+
+      // Re-paying already cleared fee is rejected
+      await expect(
+        h.ctrl.recordOfflinePayment(accountsUser, fee.id, { paymentMode: 'CASH' }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('guards assigned fee structures from amount edits or deletion while permitting archiving and editing unused structures', async () => {
+      const h = makeHarness();
+      const unused = await h.ctrl.createStructure(accountsUser, {
+        name: 'Draft Lab Fee',
+        category: FeeCategory.SEMESTER_FEE,
+        academicYearId: 'ay-1',
+        courseId: 'crs-1',
+        branchId: 'br-1',
+        semesterId: 'sem-1',
+        amountPaise: 100000,
+        dueDate: '2026-12-20',
+        description: 'draft',
+      });
+
+      // Unused structure can edit amount & name freely
+      const updatedUnused: any = await h.ctrl.updateStructure(accountsUser, unused.id, {
+        name: 'Updated Lab Fee',
+        amountPaise: 120000,
+      });
+      expect(updatedUnused.name).toBe('Updated Lab Fee');
+      expect(updatedUnused.amountPaise).toBe(120000);
+
+      // Unused structure can be deleted
+      const deleted = await h.ctrl.deleteStructure(accountsUser, unused.id);
+      expect(deleted).toEqual({ deleted: true, id: unused.id });
+
+      // Assigned structure blocks amount edits & deletion with ConflictException
+      const { structure } = await createStructureAndAssign(h, { amountPaise: 500000 });
+      await expect(
+        h.ctrl.updateStructure(accountsUser, structure.id, { amountPaise: 600000 }),
+      ).rejects.toThrow(ConflictException);
+      await expect(h.ctrl.deleteStructure(accountsUser, structure.id)).rejects.toThrow(ConflictException);
+
+      // Name/dueDate/Archive transitions still work cleanly
+      const archived: any = await h.ctrl.updateStructure(accountsUser, structure.id, {
+        name: 'Semester Fee (Archived)',
+        status: 'Archived',
+      });
+      expect(archived.status).toBe('Archived');
+
+      // Archived structures cannot be assigned
+      await expect(
+        h.ctrl.assignFeeToStudents(accountsUser, { feeStructureId: structure.id, studentIds: ['stu-2'] }),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 });

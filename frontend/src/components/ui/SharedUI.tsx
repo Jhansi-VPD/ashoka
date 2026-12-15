@@ -510,15 +510,18 @@ export function NotificationTimeline({
   userId,
   onMarkRead,
   onViewAll,
+  className = '',
 }: {
   items: { id: string; title: string; createdBy: string; createdAt: string; readBy: string[] }[];
   userId: string;
   onMarkRead: (id: string) => void;
   onViewAll?: () => void;
+  className?: string;
 }) {
   return (
     <Card
       title="Recent Notifications"
+      className={className}
       action={
         onViewAll && (
           <button
@@ -537,22 +540,29 @@ export function NotificationTimeline({
         <div className="divide-y divide-slate-100">
           {items.slice(0, 5).map((n) => {
             const unread = !(n.readBy ?? []).includes(userId);
-            const timePart = (n.createdAt ?? '').includes(' ') ? (n.createdAt ?? '').split(' ')[1] : (n.createdAt ?? '');
+            const createdRaw = n.createdAt ?? '';
+            const [datePart, timePart] = createdRaw.includes(' ')
+              ? createdRaw.split(' ')
+              : createdRaw.includes('T')
+                ? createdRaw.slice(0, 16).split('T')
+                : ['', createdRaw];
+            const compactDate = datePart.length >= 10 ? datePart.slice(5) : datePart;
             return (
               <button
                 key={n.id}
                 type="button"
                 onClick={() => onMarkRead(n.id)}
-                className={`w-full py-2.5 first:pt-0 last:pb-0 flex items-start gap-3 text-left rounded-md px-1.5 hover:bg-slate-50 transition-colors ${
+                className={`w-full py-2.5 first:pt-0 last:pb-0 flex items-start gap-2.5 text-left rounded-md px-1.5 hover:bg-slate-50 transition-colors ${
                   unread ? 'bg-blue-50/30' : ''
                 }`}
               >
-                <span className="w-16 shrink-0 font-mono text-[11px] font-semibold text-slate-500 pt-0.5">
-                  {timePart}
-                </span>
-                <div className="min-w-0 flex-1 border-l-2 border-[#0061F2]/30 pl-3">
-                  <p className="text-xs font-semibold text-slate-900 truncate">{n.title}</p>
-                  <p className="text-[11px] text-slate-500 truncate">by {n.createdBy}</p>
+                <div className="w-[74px] shrink-0 font-mono text-[10px] leading-tight text-slate-500 pt-0.5">
+                  {compactDate && <div className="font-semibold text-slate-600">{compactDate}</div>}
+                  <div>{timePart}</div>
+                </div>
+                <div className="min-w-0 flex-1 border-l-2 border-[#0061F2]/30 pl-2.5">
+                  <p className="text-xs font-semibold text-slate-900 line-clamp-2 leading-snug">{n.title}</p>
+                  <p className="text-[11px] text-slate-500 truncate mt-0.5">by {n.createdBy}</p>
                 </div>
                 {unread && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#0061F2]" />}
               </button>

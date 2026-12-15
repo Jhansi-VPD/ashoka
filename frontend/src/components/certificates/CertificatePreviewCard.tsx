@@ -21,6 +21,7 @@ export interface CertificatePreviewCardProps {
   mode?: 'Template' | 'Uploaded';
   uploadedFileName?: string;
   uploadedFileSizeBytes?: number | null;
+  institutionName?: string;
   compact?: boolean;
 }
 
@@ -42,6 +43,7 @@ export function CertificatePreviewCard({
   mode = 'Template',
   uploadedFileName,
   uploadedFileSizeBytes,
+  institutionName = 'Ashoka Institute of Technology & Management',
   compact = false,
 }: CertificatePreviewCardProps) {
   const displayCertNo = certificateNo || `ASH-CERT-${new Date().getFullYear()}-XXXX`;
@@ -143,7 +145,7 @@ export function CertificatePreviewCard({
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/ashoka-logo.png"
-              alt="Ashoka Women's Engineering College (Autonomous)"
+              alt={institutionName}
               className={compact ? 'h-12 w-auto object-contain' : 'h-16 w-auto object-contain'}
             />
           </div>
@@ -341,7 +343,7 @@ export function CertificatePreviewCard({
             <div className="text-center sm:text-right">
               <div className="mx-auto sm:ml-auto sm:mr-0 h-px w-full max-w-[175px] bg-[#5B2324]/50 mb-1.5" />
               <p className="text-xs font-semibold text-slate-900">Principal / Registrar</p>
-              <p className="text-[10px] text-slate-500">Ashoka Women&apos;s Engineering College</p>
+              <p className="text-[10px] text-slate-500">{institutionName}</p>
             </div>
           </div>
         </div>

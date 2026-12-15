@@ -1,7 +1,7 @@
-import { Body, Controller, Get, Injectable, Module, NotFoundException, Param, Post } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Injectable, Module, NotFoundException, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { NotificationType, Prisma, UserRole } from '@prisma/client';
-import { IsArray, IsEnum, IsOptional, IsString, IsUUID } from 'class-validator';
+import { ArrayNotEmpty, IsArray, IsEnum, IsNotEmpty, IsOptional, IsString, IsUUID } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
 import { getNotificationChannels } from '../common/settings.util';
@@ -9,10 +9,10 @@ import { getOrLoadSharedCache } from '../common/ttl-cache';
 import { PrismaService } from '../prisma/prisma.service';
 
 class CreateCircularDto {
-  @IsString() title!: string;
-  @IsString() message!: string;
+  @IsString() @IsNotEmpty({ message: 'Circular title is required.' }) title!: string;
+  @IsString() @IsNotEmpty({ message: 'Circular message is required.' }) message!: string;
   @IsOptional() @IsEnum(NotificationType) type?: NotificationType;
-  @IsArray() targetRoles!: UserRole[];
+  @IsArray() @ArrayNotEmpty({ message: 'Select at least one target role.' }) @IsEnum(UserRole, { each: true }) targetRoles!: UserRole[];
   @IsOptional() @IsString() targetStudentId?: string;
   @IsOptional() @IsArray() targetFacultyIds?: string[];
   @IsOptional() @IsUUID() targetExamId?: string;
@@ -371,10 +371,15 @@ export class NotificationsController {
   @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.ACCOUNTS, UserRole.FACULTY)
   @Post('circulars')
   async createCircular(@CurrentUser() user: AuthUser, @Body() dto: CreateCircularDto) {
+    const cleanTitle = dto.title.trim();
+    const cleanMessage = dto.message.trim();
+    if (!cleanTitle || !cleanMessage) {
+      throw new BadRequestException('Circular title and message cannot be blank.');
+    }
     const created = await this.prisma.notification.create({
       data: {
-        title: dto.title,
-        message: dto.message,
+        title: cleanTitle,
+        message: cleanMessage,
         type: dto.type ?? NotificationType.GENERAL,
         targetRoles: dto.targetRoles,
         targetStudentId: dto.targetStudentId,
@@ -415,6 +420,21 @@ export class NotificationsController {
       details: `Dispatched multi-channel notification ${id}`,
     });
     return result;
+  }
+
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.ACCOUNTS)
+  @Get('notifications/deliveries/batch')
+  async batchNotificationDeliveries(@Query('ids') idsParam?: string) {
+    const ids = (idsParam ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 20);
+    if (ids.length === 0) return [];
+    return this.prisma.notificationDelivery.findMany({
+      where: { notificationId: { in: ids } },
+      orderBy: { createdAt: 'asc' },
+    });
   }
 
   @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION, UserRole.ACCOUNTS)

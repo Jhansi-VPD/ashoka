@@ -1,6 +1,9 @@
-// Minimal pure-Node PDF writer (Helvetica text + ruled tables, A4, multi-page).
-// Keeps the repo dependency-free: hall tickets, marks memos, and receipts are
-// rendered as real PDF bytes and pushed to storage where their documentUri points.
+// Minimal pure-Node PDF writer (Helvetica text + ruled tables, A4, multi-page)
+// and zero-dependency ZIP archive helper for bulk document bundles.
+// Keeps the repo dependency-free: hall tickets, marks memos, seating charts, and
+// receipts are rendered as real binary bytes directly in memory.
+
+import { deflateRawSync } from 'zlib';
 
 const PAGE_WIDTH = 595;
 const PAGE_HEIGHT = 842;
@@ -114,8 +117,7 @@ class PageContent {
   }
 }
 
-export function buildPdfDocument(input: PdfDocumentInput): Buffer {
-  const pages: PageContent[] = [];
+function renderPdfDocumentPages(input: PdfDocumentInput, pages: PageContent[]): void {
   const newPage = (): PageContent => {
     const page = new PageContent();
     pages.push(page);
@@ -206,7 +208,9 @@ export function buildPdfDocument(input: PdfDocumentInput): Buffer {
       page.y -= 11;
     }
   }
+}
 
+function serializePdfPages(pages: PageContent[]): Buffer {
   // Page footers (page numbers need the final page count)
   pages.forEach((p, i) => {
     p.text(MARGIN_LEFT, 32, 8, 'F1', 'Ashoka CMS - System Generated Document');
@@ -252,6 +256,116 @@ export function buildPdfDocument(input: PdfDocumentInput): Buffer {
   parts.push(xref);
 
   return Buffer.from(parts.join(''), 'latin1');
+}
+
+export function buildPdfDocument(input: PdfDocumentInput): Buffer {
+  const pages: PageContent[] = [];
+  renderPdfDocumentPages(input, pages);
+  return serializePdfPages(pages);
+}
+
+/** Combine multiple independent documents (e.g. bulk hall tickets or room charts) into one PDF, each starting on a fresh page. */
+export function buildMultiDocumentPdf(inputs: PdfDocumentInput[]): Buffer {
+  if (inputs.length === 0) {
+    return buildPdfDocument({ title: 'Document Bundle', sections: [{ paragraphs: ['No records found.'] }] });
+  }
+  const pages: PageContent[] = [];
+  for (const input of inputs) {
+    renderPdfDocumentPages(input, pages);
+  }
+  return serializePdfPages(pages);
+}
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let j = 0; j < 8; j++) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buf: Buffer): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c = CRC32_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/** Build a standard PKZIP archive buffer from in-memory binary entries using zlib raw deflate. */
+export function buildZipArchive(entries: Array<{ name: string; content: Buffer }>): Buffer {
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+  const now = new Date();
+  const dosTime =
+    ((now.getHours() & 0x1f) << 11) | ((now.getMinutes() & 0x3f) << 5) | ((now.getSeconds() >> 1) & 0x1f);
+  const dosDate =
+    ((Math.max(0, now.getFullYear() - 1980) & 0x7f) << 9) | (((now.getMonth() + 1) & 0xf) << 5) | (now.getDate() & 0x1f);
+
+  for (const entry of entries) {
+    const cleanName = entry.name.replace(/^\/+/, '').replace(/\\/g, '/');
+    const nameBuf = Buffer.from(cleanName, 'utf8');
+    const rawSize = entry.content.length;
+    const crc = crc32(entry.content);
+    const compressed = deflateRawSync(entry.content);
+    const useDeflate = compressed.length < rawSize;
+    const payload = useDeflate ? compressed : entry.content;
+    const method = useDeflate ? 8 : 0;
+
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(0x0800, 6); // UTF-8 filename flag
+    localHeader.writeUInt16LE(method, 8);
+    localHeader.writeUInt16LE(dosTime, 10);
+    localHeader.writeUInt16LE(dosDate, 12);
+    localHeader.writeUInt32LE(crc, 14);
+    localHeader.writeUInt32LE(payload.length, 18);
+    localHeader.writeUInt32LE(rawSize, 22);
+    localHeader.writeUInt16LE(nameBuf.length, 26);
+    localHeader.writeUInt16LE(0, 28);
+
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(0x02014b50, 0);
+    centralHeader.writeUInt16LE(20, 4);
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(0x0800, 8);
+    centralHeader.writeUInt16LE(method, 10);
+    centralHeader.writeUInt16LE(dosTime, 12);
+    centralHeader.writeUInt16LE(dosDate, 14);
+    centralHeader.writeUInt32LE(crc, 16);
+    centralHeader.writeUInt32LE(payload.length, 20);
+    centralHeader.writeUInt32LE(rawSize, 24);
+    centralHeader.writeUInt16LE(nameBuf.length, 28);
+    centralHeader.writeUInt16LE(0, 30);
+    centralHeader.writeUInt16LE(0, 32);
+    centralHeader.writeUInt16LE(0, 34);
+    centralHeader.writeUInt16LE(0, 36);
+    centralHeader.writeUInt32LE(0, 38);
+    centralHeader.writeUInt32LE(offset, 42);
+
+    localParts.push(localHeader, nameBuf, payload);
+    centralParts.push(centralHeader, nameBuf);
+    offset += localHeader.length + nameBuf.length + payload.length;
+  }
+
+  const centralDir = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralDir.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+
+  return Buffer.concat([...localParts, centralDir, eocd]);
 }
 
 export interface CertificatePdfInput {

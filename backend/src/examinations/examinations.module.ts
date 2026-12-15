@@ -54,7 +54,7 @@ import {
   parseGridSeatCode,
   validateHorizontalSeatAdjacency,
 } from '../common/domain.util';
-import { buildPdfDocument } from '../common/pdf.util';
+import { buildMultiDocumentPdf, buildPdfDocument, buildZipArchive, type PdfDocumentInput } from '../common/pdf.util';
 import {
   getCondonationFeePaise,
   getElectiveAttendanceTransitionPolicy,
@@ -187,6 +187,11 @@ class BulkGenerateSeatingDto {
   @IsOptional() @IsString() policy?: string;
   @IsOptional() @IsString() adjacencyMode?: string;
   @IsOptional() @IsArray() @IsString({ each: true }) slotIds?: string[];
+}
+
+class DownloadHallTicketsDto {
+  @IsOptional() @IsIn(['pdf', 'zip']) format?: 'pdf' | 'zip';
+  @IsOptional() @IsIn(['all', 'published']) scope?: 'all' | 'published';
 }
 
 class BulkProcessResultsDto {
@@ -2135,14 +2140,20 @@ export class ExaminationsController {
 
     const allocations = plan.allocations.map((a) => ({
       id: a.id,
+      roomId: a.roomId,
       studentId: a.studentId,
       rollNumber: a.student.rollNumber,
       studentName: a.student.name,
       seatNumber: a.seatNumber,
+      benchNumber: a.benchNumber,
       roomNumber: a.room?.roomNumber,
       building: a.room?.building,
+      floor: a.room?.floor,
+      roomCapacity: a.room?.capacity,
       slotId: a.slotId,
       subjectId: a.slot?.subject?.code,
+      slotDate: a.slot?.date,
+      slotShift: a.slot?.shift,
       rowLabel: a.rowLabel,
       colNumber: a.colNumber,
       approved: a.approved,
@@ -2220,6 +2231,173 @@ export class ExaminationsController {
     });
 
     return { approved: true, planId: plan.id };
+  }
+
+  @Roles(UserRole.EXAMINATION)
+  @Get('examinations/:id/seating/printable-pdf')
+  async downloadPrintableSeatingPdf(
+    @CurrentUser() user: AuthUser,
+    @Param('id') examId: string,
+    @Res() res: Response,
+    @Query('roomId') roomId?: string,
+    @Query('slotId') slotId?: string,
+  ) {
+    const exam = await this.prisma.examination.findUnique({
+      where: { id: examId },
+      include: { academicYear: true, semester: true },
+    });
+    if (!exam) throw new NotFoundException('Examination not found');
+
+    const latestPlan = await this.prisma.seatingPlan.findFirst({
+      where: { examId },
+      orderBy: { version: 'desc' },
+    });
+
+    const baseWhere: Prisma.SeatingAllocationWhereInput = {
+      examId,
+      ...(roomId ? { roomId } : {}),
+      ...(slotId ? { slotId } : {}),
+    };
+    const include = {
+      room: true,
+      student: { select: { id: true, rollNumber: true, name: true, branch: { select: { code: true, name: true } } } },
+      slot: { include: { subject: true } },
+    } as const;
+    const orderBy: Prisma.SeatingAllocationOrderByWithRelationInput[] = [
+      { room: { roomNumber: 'asc' } },
+      { seatNumber: 'asc' },
+    ];
+
+    let allocations = latestPlan
+      ? await this.prisma.seatingAllocation.findMany({ where: { ...baseWhere, planId: latestPlan.id }, include, orderBy })
+      : [];
+    if (allocations.length === 0) {
+      allocations = await this.prisma.seatingAllocation.findMany({ where: baseWhere, include, orderBy });
+    }
+    if (allocations.length === 0) {
+      throw new NotFoundException('No seating allocations found for this examination');
+    }
+
+    const byRoom = new Map<string, typeof allocations>();
+    for (const alloc of allocations) {
+      const group = byRoom.get(alloc.roomId) ?? [];
+      group.push(alloc);
+      byRoom.set(alloc.roomId, group);
+    }
+
+    const docs: PdfDocumentInput[] = [];
+    const examSubtitle = `${exam.name} (${exam.type}) | ${exam.academicYear?.label ?? ''} ${exam.semester?.label ?? ''}`.trim();
+    const planLabel = latestPlan ? `v${latestPlan.version} (${latestPlan.status} - ${latestPlan.allocationMethod})` : 'Active Seating';
+
+    if (!roomId && byRoom.size > 1) {
+      const summaryRows: string[][] = [];
+      for (const [, roomAllocs] of byRoom) {
+        const rm = roomAllocs[0].room;
+        const subjects = Array.from(new Set(roomAllocs.map((a) => a.slot?.subject?.code || '-'))).join(', ');
+        summaryRows.push([
+          rm.roomNumber,
+          `${rm.building} / ${rm.floor}`,
+          String(rm.capacity),
+          String(roomAllocs.length),
+          subjects,
+          '',
+        ]);
+      }
+      docs.push({
+        title: 'Consolidated Examination Seating Summary',
+        subtitle: examSubtitle,
+        metaRows: [
+          { label: 'Plan Version', value: planLabel },
+          { label: 'Total Rooms', value: String(byRoom.size) },
+          { label: 'Total Candidates Seated', value: String(allocations.length) },
+          { label: 'Generated On', value: new Date().toISOString().slice(0, 10) },
+        ],
+        sections: [
+          {
+            heading: 'Room-Wise Allocation Overview',
+            table: {
+              headers: ['Room', 'Block / Floor', 'Capacity', 'Seated', 'Subjects', 'Invigilator Sign'],
+              rows: summaryRows,
+            },
+          },
+        ],
+        footerNote: 'Chief Superintendent Signature: ____________________________   Date: ______________',
+      });
+    }
+
+    for (const [, roomAllocs] of byRoom) {
+      const rm = roomAllocs[0].room;
+      const subjCounts = new Map<string, { code: string; name: string; date: string; shift: string; count: number }>();
+      for (const a of roomAllocs) {
+        const key = `${a.slotId}`;
+        const cur = subjCounts.get(key) ?? {
+          code: a.slot?.subject?.code ?? '-',
+          name: a.slot?.subject?.name ?? '-',
+          date: a.slot?.date ?? '-',
+          shift: a.slot?.shift ?? '-',
+          count: 0,
+        };
+        cur.count += 1;
+        subjCounts.set(key, cur);
+      }
+
+      docs.push({
+        title: `Seating Chart - Room ${rm.roomNumber}`,
+        subtitle: examSubtitle,
+        metaRows: [
+          { label: 'Block / Floor', value: `${rm.blockCode ? `${rm.blockCode} - ` : ''}${rm.building} / Floor ${rm.floor}` },
+          { label: 'Room Capacity', value: `${roomAllocs.length} seated of ${rm.capacity} seats (${rm.rowsCount} rows x ${rm.columnsCount} cols)` },
+          { label: 'Plan Version', value: planLabel },
+          { label: 'Generated On', value: new Date().toISOString().slice(0, 10) },
+        ],
+        sections: [
+          {
+            heading: 'Subject-Wise Room Count',
+            table: {
+              headers: ['Subject Code', 'Subject Name', 'Date', 'Shift', 'Count'],
+              rows: Array.from(subjCounts.values()).map((s) => [s.code, s.name, s.date, s.shift, String(s.count)]),
+            },
+          },
+          {
+            heading: 'Candidate Seating Roster',
+            table: {
+              headers: ['Seat', 'Bench', 'Roll Number', 'Student Name', 'Branch', 'Subject', 'Shift'],
+              rows: roomAllocs.map((a) => [
+                a.seatNumber,
+                a.benchNumber || '-',
+                a.student.rollNumber,
+                a.student.name,
+                a.student.branch?.code || a.student.branch?.name || '-',
+                a.slot?.subject?.code || '-',
+                a.slot?.date ? `${a.slot.date} (${a.slot.shift})` : '-',
+              ]),
+            },
+          },
+        ],
+        footerNote: 'Invigilator Name & Sign: _________________________    Exam Cell Superintendent: _________________________',
+      });
+    }
+
+    const pdfBuf = buildMultiDocumentPdf(docs);
+    const slug = `${exam.name}${roomId ? `-room-${roomId}` : ''}`
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || exam.id;
+
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'PRINT_SEATING_CHART_PDF',
+      module: 'Examinations',
+      entityId: examId,
+      details: `Exported printable seating chart PDF (${byRoom.size} room(s), ${allocations.length} seat(s))`,
+    });
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="seating-charts-${slug}.pdf"`);
+    res.setHeader('Content-Length', String(pdfBuf.length));
+    res.send(pdfBuf);
   }
 
   /**
@@ -2801,44 +2979,26 @@ export class ExaminationsController {
         },
         orderBy: { date: 'asc' },
       });
-      const pdf = buildPdfDocument({
-        title: 'Examination Hall Ticket',
-        subtitle: `${exam.name} (${exam.type})`,
-        metaRows: [
-          { label: 'Ticket Number', value: ht.ticketNumber },
-          { label: 'Verification Token', value: ht.verificationToken ?? verificationToken },
-          { label: 'Verify URL', value: `/api/v1/hall-tickets/verify/${ht.verificationToken ?? verificationToken}` },
-          { label: 'Roll Number', value: stu?.rollNumber ?? '-' },
-          { label: 'Student Name', value: stu?.name ?? '-' },
-          { label: 'Course / Branch', value: `${stu?.course?.name ?? '-'} / ${stu?.branch?.name ?? '-'}` },
-          { label: 'Generated On', value: new Date().toISOString().slice(0, 10) },
-        ],
-        sections: [
-          {
-            heading: 'Date Sheet & Seating',
-            table: {
-              headers: ['Date', 'Shift', 'Code', 'Subject', 'Room', 'Seat'],
-              rows: slots.map((s) => [
-                s.date,
-                s.shift,
-                s.subject.code,
-                s.subject.name,
-                s.seatingAllocations[0]?.room?.roomNumber ?? '-',
-                s.seatingAllocations[0]?.seatNumber ?? '-',
-              ]),
-            },
-          },
-          {
-            heading: 'Instructions to Candidates',
-            paragraphs: [
-              '1. Carry this hall ticket and a valid photo ID to every examination session.',
-              '2. Report at least 30 minutes before the scheduled shift start time.',
-              '3. Mobile phones and unauthorized material are strictly prohibited in the hall.',
-              '4. This hall ticket is valid only when its status is Published by the Examination Cell.',
-            ],
-          },
-        ],
-      });
+      const pdf = buildPdfDocument(
+        this.composeHallTicketPdfInput({
+          examName: exam.name,
+          examType: exam.type,
+          ticketNumber: ht.ticketNumber,
+          verificationToken: ht.verificationToken ?? verificationToken,
+          rollNumber: stu?.rollNumber ?? '-',
+          studentName: stu?.name ?? '-',
+          courseName: stu?.course?.name ?? '-',
+          branchName: stu?.branch?.name ?? '-',
+          slots: slots.map((s) => ({
+            date: s.date,
+            shift: s.shift,
+            subjectCode: s.subject.code,
+            subjectName: s.subject.name,
+            roomNumber: s.seatingAllocations[0]?.room?.roomNumber ?? '-',
+            seatNumber: s.seatingAllocations[0]?.seatNumber ?? '-',
+          })),
+        }),
+      );
       if (ht.documentUri) {
         await this.storage.putObject(ht.documentUri, pdf);
       }
@@ -2908,27 +3068,199 @@ export class ExaminationsController {
     return { approved: true, count: validatedTickets.length };
   }
 
+  private composeHallTicketPdfInput(input: {
+    examName: string;
+    examType: string;
+    ticketNumber: string;
+    verificationToken?: string | null;
+    rollNumber: string;
+    studentName: string;
+    courseName: string;
+    branchName: string;
+    slots: Array<{
+      date: string;
+      shift: string;
+      subjectCode: string;
+      subjectName: string;
+      roomNumber: string;
+      seatNumber: string;
+    }>;
+  }): PdfDocumentInput {
+    const token = input.verificationToken ?? '-';
+    return {
+      title: 'Examination Hall Ticket',
+      subtitle: `${input.examName} (${input.examType})`,
+      metaRows: [
+        { label: 'Ticket Number', value: input.ticketNumber },
+        { label: 'Verification Token', value: token },
+        { label: 'Verify URL', value: `/api/v1/hall-tickets/verify/${token}` },
+        { label: 'Roll Number', value: input.rollNumber },
+        { label: 'Student Name', value: input.studentName },
+        { label: 'Course / Branch', value: `${input.courseName} / ${input.branchName}` },
+        { label: 'Generated On', value: new Date().toISOString().slice(0, 10) },
+      ],
+      sections: [
+        {
+          heading: 'Date Sheet & Seating',
+          table: {
+            headers: ['Date', 'Shift', 'Code', 'Subject', 'Room', 'Seat'],
+            rows:
+              input.slots.length > 0
+                ? input.slots.map((s) => [s.date, s.shift, s.subjectCode, s.subjectName, s.roomNumber, s.seatNumber])
+                : [['-', '-', '-', 'Timetable slots pending publication', '-', '-']],
+          },
+        },
+        {
+          heading: 'Instructions to Candidates',
+          paragraphs: [
+            '1. Carry this hall ticket and a valid photo ID to every examination session.',
+            '2. Report at least 30 minutes before the scheduled shift start time.',
+            '3. Mobile phones and unauthorized material are strictly prohibited in the hall.',
+            '4. This hall ticket is valid only when its status is Published by the Examination Cell.',
+          ],
+        },
+      ],
+    };
+  }
+
   @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/hall-tickets/download')
-  async downloadHallTickets(@CurrentUser() user: AuthUser, @Param('id') examId: string, @Res() res: Response) {
+  async downloadHallTickets(
+    @CurrentUser() user: AuthUser,
+    @Param('id') examId: string,
+    @Res() res: Response,
+    @Body() dto?: DownloadHallTicketsDto,
+    @Query('format') queryFormat?: 'pdf' | 'zip',
+    @Query('scope') queryScope?: 'all' | 'published',
+  ) {
+    const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
+    if (!exam) throw new NotFoundException('Examination not found');
+
+    const format: 'pdf' | 'zip' = dto?.format ?? queryFormat ?? 'pdf';
+    const scope: 'all' | 'published' = dto?.scope ?? queryScope ?? 'all';
+    const statusFilter =
+      scope === 'published'
+        ? 'Published'
+        : { in: ['Published', 'Verified', 'Generated'] };
+
     const tickets = await this.prisma.hallTicket.findMany({
-      where: { examId, status: 'Published' },
-      include: { student: { select: { id: true, rollNumber: true, name: true } } },
+      where: { examId, status: statusFilter },
+      include: {
+        student: {
+          select: {
+            id: true,
+            rollNumber: true,
+            name: true,
+            course: { select: { name: true } },
+            branch: { select: { name: true } },
+          },
+        },
+      },
+      orderBy: [{ student: { rollNumber: 'asc' } }, { ticketNumber: 'asc' }],
     });
-    if (tickets.length === 0) throw new NotFoundException('No published hall tickets found for this examination');
+    if (tickets.length === 0) {
+      throw new NotFoundException(
+        scope === 'published'
+          ? 'No published hall tickets found for this examination'
+          : 'No generated or published hall tickets found for this examination',
+      );
+    }
 
-    // Generate a ZIP or combined PDF with all tickets
-    const ticketsData = tickets.map((ticket) => ({
-      ticketNumber: ticket.ticketNumber,
-      studentId: ticket.studentId,
-      rollNumber: ticket.student.rollNumber,
-      studentName: ticket.student.name,
-    }));
+    const studentIds = tickets.map((t) => t.studentId);
+    const [regs, slots, allocations] = await Promise.all([
+      this.prisma.examRegistration.findMany({
+        where: { examId, studentId: { in: studentIds } },
+        select: { studentId: true, subjectIds: true },
+      }),
+      this.prisma.examTimetableSlot.findMany({
+        where: { examId, published: true },
+        include: { subject: true },
+        orderBy: [{ date: 'asc' }, { shift: 'asc' }],
+      }),
+      this.prisma.seatingAllocation.findMany({
+        where: { examId, studentId: { in: studentIds } },
+        include: { room: true },
+      }),
+    ]);
 
-    // For now, return JSON with download URLs
-    // In production, this would generate a combined PDF or ZIP
-    res.setHeader('Content-Type', 'application/json');
-    res.json({ tickets: ticketsData, count: tickets.length, message: 'Hall ticket download URLs' });
+    const regSubjects = new Map<string, Set<string>>();
+    for (const r of regs) {
+      regSubjects.set(r.studentId, new Set(r.subjectIds ?? []));
+    }
+    const allocMap = new Map<string, (typeof allocations)[number]>();
+    for (const a of allocations) {
+      allocMap.set(`${a.slotId}:${a.studentId}`, a);
+    }
+
+    const docEntries = tickets.map((ht) => {
+      const allowed = regSubjects.get(ht.studentId);
+      const studentSlots =
+        allowed && allowed.size > 0 ? slots.filter((s) => allowed.has(s.subjectId)) : slots;
+      const pdfInput = this.composeHallTicketPdfInput({
+        examName: exam.name,
+        examType: exam.type,
+        ticketNumber: ht.ticketNumber,
+        verificationToken: ht.verificationToken,
+        rollNumber: ht.student.rollNumber,
+        studentName: ht.student.name,
+        courseName: ht.student.course?.name ?? '-',
+        branchName: ht.student.branch?.name ?? '-',
+        slots: studentSlots.map((s) => {
+          const alloc = allocMap.get(`${s.id}:${ht.studentId}`);
+          return {
+            date: s.date,
+            shift: s.shift,
+            subjectCode: s.subject.code,
+            subjectName: s.subject.name,
+            roomNumber: alloc?.room?.roomNumber ?? '-',
+            seatNumber: alloc?.seatNumber ?? '-',
+          };
+        }),
+      });
+      return { ticket: ht, pdfInput };
+    });
+
+    const examSlug =
+      exam.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || exam.id;
+
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'BULK_DOWNLOAD_HALL_TICKETS',
+      module: 'Examinations',
+      entityId: examId,
+      details: `Bulk downloaded ${tickets.length} hall ticket(s) as ${format.toUpperCase()} (${scope})`,
+    });
+
+    if (format === 'zip') {
+      const seenNames = new Set<string>();
+      const zipEntries = docEntries.map(({ ticket, pdfInput }, idx) => {
+        const safeRoll = ticket.student.rollNumber.replace(/[^a-zA-Z0-9_-]/g, '_');
+        const safeTicket = ticket.ticketNumber.replace(/[^a-zA-Z0-9_-]/g, '_');
+        let filename = `${safeRoll}_${safeTicket}.pdf`;
+        if (seenNames.has(filename)) {
+          filename = `${safeRoll}_${safeTicket}_${idx + 1}.pdf`;
+        }
+        seenNames.add(filename);
+        return { name: filename, content: buildPdfDocument(pdfInput) };
+      });
+      const zipBuf = buildZipArchive(zipEntries);
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="hall-tickets-${examSlug}.zip"`);
+      res.setHeader('Content-Length', String(zipBuf.length));
+      res.send(zipBuf);
+      return;
+    }
+
+    const pdfBuf = buildMultiDocumentPdf(docEntries.map((d) => d.pdfInput));
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="hall-tickets-${examSlug}.pdf"`);
+    res.setHeader('Content-Length', String(pdfBuf.length));
+    res.send(pdfBuf);
   }
 
   @Roles(UserRole.EXAMINATION)

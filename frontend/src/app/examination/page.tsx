@@ -20,6 +20,7 @@ import {
   FileText,
   FlaskConical,
   LayoutDashboard,
+  Printer,
   RefreshCw,
   Settings,
   ShieldCheck,
@@ -50,13 +51,16 @@ import { roleDashboardPath, useCms } from '@/context/CmsContext';
 import { buildSeatingTemplate, parseSeatingWorkbook } from '@/lib/seatingExcel';
 import {
   AcademicCalendarEventApi,
+  BulkSeatingConfigApi,
+  BulkSeatingPreviewApi,
   ExamSettingsApi,
   ExamShiftConfigApi,
   SeatingInfrastructureRow,
-  importSeatingInfrastructureApi,
   approveExamCondonationApi,
   approveExamSeatingApi,
   approveStudentRequestAdminApi,
+  bulkApproveSeatingApi,
+  bulkGenerateSeatingApi,
   bulkImportExamMarksApi,
   completeRevaluationAdminApi,
   correctPublishedMarkApi,
@@ -64,16 +68,21 @@ import {
   createIaComponentApi,
   createPlannedExamApi,
   dedupePortalLoad,
+  downloadBulkHallTicketsApi,
+  downloadPrintableSeatingPdfApi,
   fetchBackendNotificationsApi,
   fetchMasterRefsApi,
   generateExamSeatingApi,
   generateHallTicketsLegacyApi,
   generateOneClickScheduleApi,
   getApprovedCalendarWindowsApi,
+  getBulkSeatingConfigApi,
+  getBulkSeatingPreviewApi,
   getExamSettingsApi,
   getSubjectIaComponentsApi,
   getSubjectIaResultsApi,
   importIaAssignmentMarkApi,
+  importSeatingInfrastructureApi,
   listBackendExaminationsApi,
   listBatchesApi,
   listExamDayAttendanceApi,
@@ -451,6 +460,14 @@ export default function ExaminationDashboardPage() {
   const [seatRoomFilter, setSeatRoomFilter] = useState('ALL');
   const [gridViewSlotId, setGridViewSlotId] = useState<string>('');
   const [gridViewRoomId, setGridViewRoomId] = useState<string>('');
+  const [bulkDownloadBusy, setBulkDownloadBusy] = useState<'pdf' | 'zip' | null>(null);
+  const [bulkSeatingConfig, setBulkSeatingConfig] = useState<BulkSeatingConfigApi | null>(null);
+  const [bulkSeatingPreview, setBulkSeatingPreview] = useState<BulkSeatingPreviewApi | null>(null);
+  const [bulkSeatingPolicy, setBulkSeatingPolicy] = useState<'INTERLEAVED' | 'ALTERNATE' | 'CONSECUTIVE' | 'RANDOM'>('INTERLEAVED');
+  const [bulkSeatingAdjacency, setBulkSeatingAdjacency] = useState<'HORIZONTAL' | 'CHECKERBOARD_2D'>('HORIZONTAL');
+  const [bulkSeatingSlotIds, setBulkSeatingSlotIds] = useState<string[]>([]);
+  const [bulkSeatingBusy, setBulkSeatingBusy] = useState<string>('');
+  const [printableRoomId, setPrintableRoomId] = useState<string>('');
 
   // Revaluation review state
   const [revalCompleteId, setRevalCompleteId] = useState<string | null>(null);
@@ -668,6 +685,8 @@ export default function ExaminationDashboardPage() {
 
   const switchActiveExam = useCallback((nextExamId: string) => {
     setGridViewSlotId('');
+    setBulkSeatingSlotIds([]);
+    setPrintableRoomId('');
     setGridViewRoomId('');
     setExamDaySlotId('');
     setExamDayRoomId('');
@@ -1569,6 +1588,128 @@ export default function ExaminationDashboardPage() {
     }
   };
 
+  const handleDownloadBulkHallTickets = async (format: 'pdf' | 'zip') => {
+    if (!exam) return;
+    setBulkDownloadBusy(format);
+    try {
+      await downloadBulkHallTicketsApi(exam.id, format, 'all', currentUser?.email);
+      setToast(
+        format === 'zip'
+          ? 'Downloaded ZIP archive of individual hall ticket PDFs.'
+          : 'Downloaded combined hall tickets PDF bundle.',
+      );
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : `Failed to download ${format.toUpperCase()} hall tickets.`);
+    } finally {
+      setBulkDownloadBusy(null);
+    }
+  };
+
+  const loadBulkSeatingState = useCallback(async (targetExamId?: string) => {
+    const id = targetExamId || selectedExamId;
+    if (!id) {
+      setBulkSeatingConfig(null);
+      setBulkSeatingPreview(null);
+      return;
+    }
+    setBulkSeatingBusy('load');
+    try {
+      const [cfgRes, prevRes] = await Promise.allSettled([
+        getBulkSeatingConfigApi(id),
+        getBulkSeatingPreviewApi(id),
+      ]);
+      if (cfgRes.status === 'fulfilled') {
+        setBulkSeatingConfig(cfgRes.value);
+        if (cfgRes.value.defaultAdjacencyMode === 'CHECKERBOARD_2D' || cfgRes.value.defaultAdjacencyMode === 'HORIZONTAL') {
+          setBulkSeatingAdjacency(cfgRes.value.defaultAdjacencyMode);
+        }
+      }
+      if (prevRes.status === 'fulfilled') {
+        setBulkSeatingPreview(prevRes.value);
+      }
+    } finally {
+      setBulkSeatingBusy('');
+    }
+  }, [selectedExamId]);
+
+  useEffect(() => {
+    if (tab !== 'seating' || !selectedExamId) return;
+    let cancelled = false;
+    void Promise.allSettled([
+      getBulkSeatingConfigApi(selectedExamId),
+      getBulkSeatingPreviewApi(selectedExamId),
+    ]).then(([cfgRes, prevRes]) => {
+      if (cancelled) return;
+      if (cfgRes.status === 'fulfilled') {
+        setBulkSeatingConfig(cfgRes.value);
+        if (cfgRes.value.defaultAdjacencyMode === 'CHECKERBOARD_2D' || cfgRes.value.defaultAdjacencyMode === 'HORIZONTAL') {
+          setBulkSeatingAdjacency(cfgRes.value.defaultAdjacencyMode);
+        }
+      }
+      if (prevRes.status === 'fulfilled') {
+        setBulkSeatingPreview(prevRes.value);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, selectedExamId]);
+
+  const handleBulkGenerateSeating = async () => {
+    if (!exam) return;
+    setBulkSeatingBusy('generate');
+    try {
+      const res = await bulkGenerateSeatingApi(exam.id, {
+        policy: bulkSeatingPolicy,
+        adjacencyMode: bulkSeatingAdjacency,
+        ...(bulkSeatingSlotIds.length > 0 ? { slotIds: bulkSeatingSlotIds } : {}),
+      });
+      await Promise.all([loadExamPortalData(exam.id), loadBulkSeatingState(exam.id)]);
+      setToast(
+        `Bulk seating plan v${res.version} generated: ${res.seatedStudents} seated, ${res.unplacedStudents} unplaced (${res.allocationMethod}).`,
+      );
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Bulk seating generation failed.');
+    } finally {
+      setBulkSeatingBusy('');
+    }
+  };
+
+  const handleBulkApproveSeating = async () => {
+    if (!exam) return;
+    setBulkSeatingBusy('approve');
+    try {
+      await bulkApproveSeatingApi(exam.id);
+      await Promise.all([loadExamPortalData(exam.id), loadBulkSeatingState(exam.id)]);
+      setToast('Bulk seating plan validated, approved, and published.');
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to approve bulk seating plan.');
+    } finally {
+      setBulkSeatingBusy('');
+    }
+  };
+
+  const handleDownloadPrintableSeatingPdf = async (roomId?: string, roomLabel?: string) => {
+    if (!exam) return;
+    setBulkSeatingBusy(roomId ? 'pdf-room' : 'pdf-all');
+    try {
+      await downloadPrintableSeatingPdfApi(exam.id, {
+        roomId: roomId || undefined,
+        roomLabel,
+        emailHint: currentUser?.email,
+      });
+      setToast(
+        roomLabel
+          ? `Downloaded printable seating chart PDF for Room ${roomLabel}.`
+          : 'Downloaded consolidated room-wise seating chart PDF.',
+      );
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to export printable seating chart PDF.');
+    } finally {
+      setBulkSeatingBusy('');
+    }
+  };
+
   const detectTimetableClashes = () => {
     const clashes: string[] = [];
     for (let i = 0; i < examSlots.length; i++) {
@@ -2056,6 +2197,8 @@ export default function ExaminationDashboardPage() {
           onSwitchMode={(next) => setTab(next === 'timetable' ? 'timetable_versions' : 'planning')}
           onExamChanged={(id) => {
             setGridViewSlotId('');
+    setBulkSeatingSlotIds([]);
+    setPrintableRoomId('');
             setExamDaySlotId('');
             setMarkSubjectId('');
             loadExamPortalData(id);
@@ -2069,6 +2212,8 @@ export default function ExaminationDashboardPage() {
           onSwitchMode={(next) => setTab(next === 'timetable' ? 'timetable_versions' : 'planning')}
           onExamChanged={(id) => {
             setGridViewSlotId('');
+    setBulkSeatingSlotIds([]);
+    setPrintableRoomId('');
             setExamDaySlotId('');
             setMarkSubjectId('');
             loadExamPortalData(id);
@@ -2846,6 +2991,24 @@ export default function ExaminationDashboardPage() {
                   </button>
                   <button
                     type="button"
+                    onClick={() => handleDownloadBulkHallTickets('pdf')}
+                    disabled={bulkDownloadBusy !== null || examTickets.length === 0}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    {bulkDownloadBusy === 'pdf' ? 'Building PDF...' : 'Download Combined PDF'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadBulkHallTickets('zip')}
+                    disabled={bulkDownloadBusy !== null || examTickets.length === 0}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <Archive className="h-3.5 w-3.5" />
+                    {bulkDownloadBusy === 'zip' ? 'Packaging ZIP...' : 'Download All (ZIP)'}
+                  </button>
+                  <button
+                    type="button"
                     onClick={handlePublishHallTickets}
                     className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
                   >
@@ -3160,6 +3323,187 @@ export default function ExaminationDashboardPage() {
       <KeepAliveTab active={tab === 'seating'}>
         <ControllerStagesPanel examId={exam?.id} stage="seating" onToast={setToast} onUpdated={() => loadExamPortalData()} />
 
+        <Card
+          title="Bulk Multi-Room Seating & Printable Charts"
+          subtitle="Generate seating across multiple available rooms using non-adjacent distribution rules, review room-wise counts, approve, and export printable PDF charts."
+          topAccent="blue"
+          action={
+            <button
+              type="button"
+              onClick={() => void loadBulkSeatingState()}
+              disabled={bulkSeatingBusy !== '' || !exam}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <RefreshCw className="h-3.5 w-3.5" /> Refresh Config
+            </button>
+          }
+        >
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 text-xs">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                <p className="text-[11px] font-semibold uppercase text-slate-500">Confirmed Candidates</p>
+                <p className="mt-0.5 text-base font-bold text-slate-900">{bulkSeatingConfig?.registeredStudents ?? examRegs.length}</p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                <p className="text-[11px] font-semibold uppercase text-slate-500">Available Rooms</p>
+                <p className="mt-0.5 text-base font-bold text-slate-900">{bulkSeatingConfig?.availableRooms.length ?? state.examRooms.filter((r) => r.status === 'Available').length}</p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                <p className="text-[11px] font-semibold uppercase text-slate-500">Seated Count</p>
+                <p className="mt-0.5 text-base font-bold text-emerald-700">{bulkSeatingPreview?.summary?.seatedCount ?? examSeating.length}</p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                <p className="text-[11px] font-semibold uppercase text-slate-500">Unseated Candidates</p>
+                <p className={`mt-0.5 text-base font-bold ${(bulkSeatingPreview?.summary?.unseatedCount ?? 0) > 0 ? 'text-rose-600' : 'text-slate-900'}`}>
+                  {bulkSeatingPreview?.summary?.unseatedCount ?? 0}
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                <p className="text-[11px] font-semibold uppercase text-slate-500">Active Plan Status</p>
+                <p className="mt-0.5 text-sm font-bold text-[#0061F2]">
+                  {bulkSeatingPreview?.plan ? `v${bulkSeatingPreview.plan.version} · ${bulkSeatingPreview.plan.status}` : 'Not Generated'}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-4 text-xs">
+              <div>
+                <label className="mb-1 block font-semibold text-slate-600">Seating Distribution Policy</label>
+                <Select
+                  value={bulkSeatingPolicy}
+                  onChange={(e) => setBulkSeatingPolicy(e.target.value as 'INTERLEAVED' | 'ALTERNATE' | 'CONSECUTIVE' | 'RANDOM')}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-semibold text-slate-700"
+                >
+                  <option value="INTERLEAVED">Interleaved Subject / Branch</option>
+                  <option value="ALTERNATE">Alternate Seat (1-Seat Gap)</option>
+                  <option value="CONSECUTIVE">Consecutive Roll Order</option>
+                  <option value="RANDOM">Randomized Distribution</option>
+                </Select>
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-600">Adjacency Rule</label>
+                <Select
+                  value={bulkSeatingAdjacency}
+                  onChange={(e) => setBulkSeatingAdjacency(e.target.value as 'HORIZONTAL' | 'CHECKERBOARD_2D')}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-semibold text-slate-700"
+                >
+                  <option value="HORIZONTAL">Horizontal Non-Adjacent</option>
+                  <option value="CHECKERBOARD_2D">2D Checkerboard Grid</option>
+                </Select>
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-600">Room Filter for Single-Room PDF</label>
+                <Select
+                  value={printableRoomId}
+                  onChange={(e) => setPrintableRoomId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-semibold text-slate-700"
+                >
+                  <option value="">All Rooms (Consolidated)</option>
+                  {(bulkSeatingConfig?.availableRooms ?? state.examRooms).map((rm) => (
+                    <option key={rm.id} value={rm.id}>
+                      Room {rm.roomNumber} ({rm.building})
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div className="flex flex-wrap items-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleBulkGenerateSeating()}
+                  disabled={bulkSeatingBusy !== '' || !exam}
+                  className="rounded-lg bg-[#0061F2] px-3 py-2 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50"
+                >
+                  {bulkSeatingBusy === 'generate' ? 'Generating...' : 'Generate Multi-Room Plan'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleBulkApproveSeating()}
+                  disabled={bulkSeatingBusy !== '' || !exam || bulkSeatingPreview?.plan?.status !== 'GENERATED'}
+                  className="rounded-lg bg-emerald-600 px-3 py-2 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {bulkSeatingBusy === 'approve' ? 'Approving...' : 'Approve Plan'}
+                </button>
+              </div>
+            </div>
+
+            {bulkSeatingConfig && bulkSeatingConfig.timetableSlots.length > 0 && (
+              <div className="space-y-1.5 text-xs">
+                <span className="font-semibold text-slate-600">
+                  Target Timetable Slots ({bulkSeatingSlotIds.length === 0 ? 'All Slots Selected' : `${bulkSeatingSlotIds.length} Selected`}):
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setBulkSeatingSlotIds([])}
+                    className={`rounded-full border px-2.5 py-1 font-semibold ${bulkSeatingSlotIds.length === 0 ? 'border-[#0061F2] bg-[#0061F2] text-white' : 'border-slate-300 bg-white text-slate-600'}`}
+                  >
+                    All Exam Slots ({bulkSeatingConfig.timetableSlots.length})
+                  </button>
+                  {bulkSeatingConfig.timetableSlots.map((slot) => {
+                    const subj = bulkSeatingConfig.subjects.find((s) => s.id === slot.subjectId);
+                    const checked = bulkSeatingSlotIds.includes(slot.id);
+                    return (
+                      <button
+                        key={slot.id}
+                        type="button"
+                        onClick={() =>
+                          setBulkSeatingSlotIds((prev) =>
+                            prev.includes(slot.id) ? prev.filter((id) => id !== slot.id) : [...prev, slot.id],
+                          )
+                        }
+                        className={`rounded-full border px-2.5 py-1 font-medium ${checked ? 'border-[#0061F2] bg-blue-50 text-[#0061F2]' : 'border-slate-300 bg-white text-slate-600'}`}
+                      >
+                        {subj?.code ?? slot.subjectId} · {slot.date} ({slot.shift})
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs">
+              <div className="flex flex-wrap gap-1.5">
+                {Object.entries(bulkSeatingPreview?.summary?.byRoom ?? {}).map(([roomNo, count]) => (
+                  <Badge key={roomNo} tone="blue">Room {roomNo}: {count} seated</Badge>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadPrintableSeatingPdf()}
+                  disabled={bulkSeatingBusy !== '' || !exam || examSeating.length === 0}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {bulkSeatingBusy === 'pdf-all' ? 'Building PDF...' : 'Consolidated Seating PDF'}
+                </button>
+                {printableRoomId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const rm = (bulkSeatingConfig?.availableRooms ?? state.examRooms).find((r) => r.id === printableRoomId);
+                      void handleDownloadPrintableSeatingPdf(printableRoomId, rm?.roomNumber);
+                    }}
+                    disabled={bulkSeatingBusy !== '' || !exam || examSeating.length === 0}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 font-semibold text-[#0061F2] hover:bg-blue-100 disabled:opacity-50"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    {bulkSeatingBusy === 'pdf-room' ? 'Exporting Room...' : 'Selected Room Chart PDF'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  disabled={examSeating.length === 0}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <Printer className="h-3.5 w-3.5" /> Print Room Chart
+                </button>
+              </div>
+            </div>
+          </div>
+        </Card>
+
         <Card title="Room Infrastructure from Excel" topAccent="cyan">
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -3322,6 +3666,21 @@ export default function ExaminationDashboardPage() {
                     <Select value={activeRoom.id} onChange={(e) => setGridViewRoomId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold">
                       {state.examRooms.map((r) => <option key={r.id} value={r.id}>{r.roomNumber} ({r.building})</option>)}
                     </Select>
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadPrintableSeatingPdf(activeRoom.id, activeRoom.roomNumber)}
+                      disabled={bulkSeatingBusy !== ''}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      <Download className="h-3.5 w-3.5" /> Room {activeRoom.roomNumber} PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => window.print()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Printer className="h-3.5 w-3.5" /> Print Grid
+                    </button>
                   </div>
                   <div className="overflow-x-auto">
                     <div className="grid gap-1.5 min-w-[480px]" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>

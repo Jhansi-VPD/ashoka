@@ -471,43 +471,43 @@ export function ExamFacultyBridge({
           <Card title="Assign Script Evaluation Batch" topAccent="blue">
             <form onSubmit={handleAssignEvaluator} className="space-y-3 text-xs">
               <div>
-                <label className="block font-semibold text-slate-600 mb-1">Examination</label>
-                <Select value={evalExamId} onChange={(e) => setEvalExamId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
-                  {exams.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                <label htmlFor="eval-exam" className="block font-semibold text-slate-600 mb-1">Examination</label>
+                <Select id="eval-exam" value={evalExamId} onChange={(e) => setEvalExamId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  {exams.map((x) => <option key={x.id} value={x.id}>{x.name.replace(/\b(Semester\s+\d+)\s+\1\b/gi, '$1')}</option>)}
                 </Select>
               </div>
               <div>
-                <label className="block font-semibold text-slate-600 mb-1">Subject</label>
-                <Select value={evalSubId} onChange={(e) => setEvalSubId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                <label htmlFor="eval-subject" className="block font-semibold text-slate-600 mb-1">Subject</label>
+                <Select id="eval-subject" value={evalSubId} onChange={(e) => setEvalSubId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                   {subjects.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
                 </Select>
               </div>
               <div>
-                <label className="block font-semibold text-slate-600 mb-1">Faculty Evaluator</label>
-                <Select value={evalFacId} onChange={(e) => setEvalFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                <label htmlFor="eval-faculty" className="block font-semibold text-slate-600 mb-1">Faculty Evaluator</label>
+                <Select id="eval-faculty" value={evalFacId} onChange={(e) => setEvalFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                   {facultyList.map((f) => <option key={f.id} value={f.id}>{f.name} ({f.facultyCode})</option>)}
                 </Select>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Role</label>
-                  <Select value={evalRole} onChange={(e) => setEvalRole(e.target.value as typeof evalRole)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2">
+                  <label htmlFor="eval-role" className="block font-semibold text-slate-600 mb-1">Role</label>
+                  <Select id="eval-role" value={evalRole} onChange={(e) => setEvalRole(e.target.value as typeof evalRole)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2">
                     <option value="EVALUATOR">Evaluator</option>
                     <option value="MODERATOR">Moderator</option>
                     <option value="CHIEF_EXAMINER">Chief Examiner</option>
                   </Select>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Scripts</label>
-                  <input type="number" min={1} max={100} value={evalCount} onChange={(e) => setEvalCount(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
+                  <label htmlFor="eval-scripts" className="block font-semibold text-slate-600 mb-1">Scripts</label>
+                  <input id="eval-scripts" name="evalCount" type="number" min={1} max={100} value={evalCount} onChange={(e) => setEvalCount(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
                 </div>
               </div>
               <div>
-                <label className="block font-semibold text-slate-600 mb-1">Deadline</label>
-                <input type="date" value={evalDeadline} onChange={(e) => setEvalDeadline(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
+                <label htmlFor="eval-deadline" className="block font-semibold text-slate-600 mb-1">Deadline</label>
+                <input id="eval-deadline" name="evalDeadline" type="date" value={evalDeadline} onChange={(e) => setEvalDeadline(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
               </div>
-              <label className="flex items-center gap-2 text-slate-600">
-                <input type="checkbox" checked={evalConflict} onChange={(e) => setEvalConflict(e.target.checked)} />
+              <label htmlFor="eval-conflict" className="flex items-center gap-2 text-slate-600 cursor-pointer">
+                <input id="eval-conflict" name="evalConflict" type="checkbox" checked={evalConflict} onChange={(e) => setEvalConflict(e.target.checked)} />
                 Flag same-department conflict block
               </label>
               <button type="submit" disabled={actionBusy} className="w-full rounded-lg bg-[#14233C] px-4 py-2 font-semibold text-white hover:bg-[#0061F2] disabled:opacity-50">
@@ -536,12 +536,12 @@ export function ExamFacultyBridge({
                     <tr key={b.id}>
                       <td className="px-4 py-2.5 font-semibold">{b.subject.code} — {b.subject.name}</td>
                       <td className="px-4 py-2.5">{b.faculty.name}</td>
-                      <td className="px-4 py-2.5">{b.role}</td>
+                      <td className="px-4 py-2.5">{b.role.replaceAll('_', ' ').replace(/\b\w/g, (m) => m.toUpperCase()).replace(/\B\w+/g, (m) => m.toLowerCase())}</td>
                       <td className="px-4 py-2.5 font-mono">{b.evaluatedCount}/{b.totalScripts}</td>
-                      <td className="px-4 py-2.5 font-mono">{b.deadline}</td>
-                      <td className="px-4 py-2.5">
+                      <td className="px-4 py-2.5 font-mono whitespace-nowrap">{b.deadline}</td>
+                      <td className="px-4 py-2.5 whitespace-nowrap">
                         <Badge tone={b.conflictFlagged ? 'red' : undefined}>
-                          {b.conflictFlagged ? 'Conflict Blocked' : b.status}
+                          {b.conflictFlagged ? 'Conflict Blocked' : b.status.replaceAll('_', ' ').replace(/\b\w/g, (m) => m.toUpperCase()).replace(/\B\w+/g, (m) => m.toLowerCase())}
                         </Badge>
                       </td>
                     </tr>
@@ -555,8 +555,8 @@ export function ExamFacultyBridge({
         <Card title="Answer Script Packet Custody & Batch Reassignment" topAccent="cyan">
           <div className="mb-3 grid gap-3 text-xs md:grid-cols-2">
             <div>
-              <label className="block font-semibold text-slate-600 mb-1">Evaluation batch</label>
-              <Select value={packetBatchId} onChange={(e) => setPacketBatchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+              <label htmlFor="packet-batch-select" className="block font-semibold text-slate-600 mb-1">Evaluation batch</label>
+              <Select id="packet-batch-select" value={packetBatchId} onChange={(e) => setPacketBatchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                 <option value="">Select a batch…</option>
                 {batches.map((b) => (
                   <option key={b.id} value={b.id}>{b.subject.code} — {b.faculty.name} ({b.evaluatedCount}/{b.totalScripts} evaluated)</option>
@@ -565,12 +565,12 @@ export function ExamFacultyBridge({
             </div>
             <div className="flex items-end gap-2">
               <div className="flex-1">
-                <label className="block font-semibold text-slate-600 mb-1">Reassign batch to faculty</label>
-                <Select value={reassignFacId} onChange={(e) => setReassignFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                <label htmlFor="packet-reassign-fac" className="block font-semibold text-slate-600 mb-1">Reassign batch to faculty</label>
+                <Select id="packet-reassign-fac" value={reassignFacId} onChange={(e) => setReassignFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                   <option value="">Select faculty…</option>
                   {facultyList.map((f) => <option key={f.id} value={f.id}>{f.name} ({f.facultyCode})</option>)}
                 </Select>
-                <input value={reassignReason} onChange={(e) => setReassignReason(e.target.value)} placeholder="Reason (optional)" className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2" />
+                <input id="packet-reassign-reason" name="reassignReason" aria-label="Reassignment reason" value={reassignReason} onChange={(e) => setReassignReason(e.target.value)} placeholder="Reason (optional)" className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2" />
               </div>
               <button
                 type="button"
@@ -588,8 +588,8 @@ export function ExamFacultyBridge({
 
           <form onSubmit={handleCreatePacket} className="mb-3 flex flex-wrap items-end gap-2 text-xs">
             <div>
-              <label className="block font-semibold text-slate-600 mb-1">Packet reference</label>
-              <input value={packetRef} onChange={(e) => setPacketRef(e.target.value)} placeholder="e.g. PKT-2026-001" className="w-48 rounded-lg border border-slate-300 px-2.5 py-2" required />
+              <label htmlFor="packet-ref-input" className="block font-semibold text-slate-600 mb-1">Packet reference</label>
+              <input id="packet-ref-input" name="packetRef" value={packetRef} onChange={(e) => setPacketRef(e.target.value)} placeholder="e.g. PKT-2026-001" className="w-48 rounded-lg border border-slate-300 px-2.5 py-2" required />
             </div>
             <div>
               <label className="block font-semibold text-slate-600 mb-1">Scripts in packet</label>
@@ -673,40 +673,40 @@ export function ExamFacultyBridge({
             <Card title="Assign Invigilation Duty" topAccent="blue">
               <form onSubmit={handleAssignDuty} className="space-y-3 text-xs">
                 <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Examination</label>
-                  <Select value={dutyExamId} onChange={(e) => setDutyExamId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
-                    {exams.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                  <label htmlFor="duty-exam" className="block font-semibold text-slate-600 mb-1">Examination</label>
+                  <Select id="duty-exam" value={dutyExamId} onChange={(e) => setDutyExamId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                    {exams.map((x) => <option key={x.id} value={x.id}>{x.name.replace(/\b(Semester\s+\d+)\s+\1\b/gi, '$1')}</option>)}
                   </Select>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Room</label>
-                    <Select value={dutyRoomId} onChange={(e) => setDutyRoomId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2">
+                    <label htmlFor="duty-room" className="block font-semibold text-slate-600 mb-1">Room</label>
+                    <Select id="duty-room" value={dutyRoomId} onChange={(e) => setDutyRoomId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2">
                       {rooms.map((r) => <option key={r.id} value={r.id}>{r.roomNumber}</option>)}
                     </Select>
                   </div>
                   <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Role</label>
-                    <Select value={dutyRole} onChange={(e) => setDutyRole(e.target.value as typeof dutyRole)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2">
+                    <label htmlFor="duty-role" className="block font-semibold text-slate-600 mb-1">Role</label>
+                    <Select id="duty-role" value={dutyRole} onChange={(e) => setDutyRole(e.target.value as typeof dutyRole)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2">
                       <option value="ROOM_INVIGILATOR">Room Invigilator</option>
                       <option value="CHIEF_INVIGILATOR">Chief Invigilator</option>
                     </Select>
                   </div>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Faculty</label>
-                  <Select value={dutyFacId} onChange={(e) => setDutyFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  <label htmlFor="duty-faculty" className="block font-semibold text-slate-600 mb-1">Faculty</label>
+                  <Select id="duty-faculty" value={dutyFacId} onChange={(e) => setDutyFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                     {facultyList.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
                   </Select>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Date</label>
-                    <input type="date" value={dutyDate} onChange={(e) => setDutyDate(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
+                    <label htmlFor="duty-date" className="block font-semibold text-slate-600 mb-1">Date</label>
+                    <input id="duty-date" name="dutyDate" type="date" value={dutyDate} onChange={(e) => setDutyDate(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-2" />
                   </div>
                   <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Shift</label>
-                    <Select value={dutyShift} onChange={(e) => setDutyShift(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2">
+                    <label htmlFor="duty-shift" className="block font-semibold text-slate-600 mb-1">Shift</label>
+                    <Select id="duty-shift" value={dutyShift} onChange={(e) => setDutyShift(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2">
                       {shiftOptions.map((s) => (
                         <option key={s} value={s}>{s}</option>
                       ))}
@@ -765,11 +765,11 @@ export function ExamFacultyBridge({
               <tbody className="divide-y divide-slate-100 text-xs">
                 {duties.map((d) => (
                   <tr key={d.id}>
-                    <td className="px-4 py-2 font-mono">{d.date} · {d.shift}</td>
-                    <td className="px-4 py-2 font-semibold">{d.faculty.name}</td>
+                    <td className="px-4 py-2 font-mono whitespace-nowrap">{d.date} · {d.shift}</td>
+                    <td className="px-4 py-2">{d.faculty.name}</td>
                     <td className="px-4 py-2">{d.room.roomNumber}</td>
-                    <td className="px-4 py-2">{d.role}</td>
-                    <td className="px-4 py-2"><Badge>{d.status}</Badge>{d.declineReason && <span className="ml-2 text-rose-600">({d.declineReason})</span>}</td>
+                    <td className="px-4 py-2">{d.role.replaceAll('_', ' ').replace(/\b\w/g, (m) => m.toUpperCase()).replace(/\B\w+/g, (m) => m.toLowerCase())}</td>
+                    <td className="px-4 py-2"><Badge>{d.status.replaceAll('_', ' ').replace(/\b\w/g, (m) => m.toUpperCase()).replace(/\B\w+/g, (m) => m.toLowerCase())}</Badge>{d.declineReason && <span className="ml-2 text-rose-600">({d.declineReason})</span>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -784,20 +784,20 @@ export function ExamFacultyBridge({
           <Card title="Authorize Faculty for External Exam Marks Entry" topAccent="blue">
             <form onSubmit={handleAuthorizeFaculty} className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs items-end">
               <div>
-                <label className="block font-semibold text-slate-600 mb-1">Examination</label>
-                <Select value={authExamId} onChange={(e) => setAuthExamId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
-                  {exams.map((ex) => <option key={ex.id} value={ex.id}>{ex.name}</option>)}
+                <label htmlFor="auth-exam" className="block font-semibold text-slate-600 mb-1">Examination</label>
+                <Select id="auth-exam" value={authExamId} onChange={(e) => setAuthExamId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                  {exams.map((ex) => <option key={ex.id} value={ex.id}>{ex.name.replace(/\b(Semester\s+\d+)\s+\1\b/gi, '$1')}</option>)}
                 </Select>
               </div>
               <div>
-                <label className="block font-semibold text-slate-600 mb-1">Subject</label>
-                <Select value={authSubId} onChange={(e) => setAuthSubId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                <label htmlFor="auth-subject" className="block font-semibold text-slate-600 mb-1">Subject</label>
+                <Select id="auth-subject" value={authSubId} onChange={(e) => setAuthSubId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                   {subjects.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
                 </Select>
               </div>
               <div>
-                <label className="block font-semibold text-slate-600 mb-1">Faculty</label>
-                <Select value={authFacId} onChange={(e) => setAuthFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                <label htmlFor="auth-faculty" className="block font-semibold text-slate-600 mb-1">Faculty</label>
+                <Select id="auth-faculty" value={authFacId} onChange={(e) => setAuthFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                   {facultyList.map((f) => <option key={f.id} value={f.id}>{f.name} ({f.facultyCode})</option>)}
                 </Select>
               </div>
@@ -872,7 +872,7 @@ export function ExamFacultyBridge({
                     <td className="px-3 py-2">{m.student.rollNumber} — {m.student.name}</td>
                     <td className="px-3 py-2">{m.subject.code}</td>
                     <td className="px-3 py-2 text-right font-semibold">{m.marksObtained}/{m.maxMarks} ({m.grade})</td>
-                    <td className="px-3 py-2"><Badge>{m.status}</Badge></td>
+                    <td className="px-3 py-2"><Badge>{m.status.replaceAll('_', ' ').replace(/\b\w/g, (x) => x.toUpperCase()).replace(/\B\w+/g, (x) => x.toLowerCase())}</Badge></td>
                   </tr>
                 ))}
               </tbody>
@@ -902,7 +902,7 @@ export function ExamFacultyBridge({
                   <tr key={r.id}>
                     <td className="px-4 py-2.5">
                       <p className="font-semibold">{r.student.rollNumber} — {r.student.name}</p>
-                      <p className="text-slate-500">{r.subject.code} · {r.type}</p>
+                      <p className="text-slate-500">{r.subject.code} · {r.type.replaceAll('_', ' ').replace(/\b\w/g, (m) => m.toUpperCase()).replace(/\B\w+/g, (m) => m.toLowerCase())}</p>
                     </td>
                     <td className="px-4 py-2.5 text-right font-mono">{r.originalMarks}</td>
                     <td className="px-4 py-2.5 text-right font-mono">
