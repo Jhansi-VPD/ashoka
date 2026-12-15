@@ -3,11 +3,13 @@ import {
   Body,
   ConflictException,
   Controller,
+  Delete,
   Get,
   Headers,
   Module,
   NotFoundException,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -28,12 +30,12 @@ import {
   UserRole,
 } from '@prisma/client';
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
-import { IsArray, IsBoolean, IsEnum, IsInt, IsOptional, IsString, Min, MinLength } from 'class-validator';
+import { IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsOptional, IsString, Min, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, Public, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
 import { buildPdfDocument, formatPaise } from '../common/pdf.util';
 import { StorageService } from '../common/storage.module';
-import { getOrLoadSharedCache } from '../common/ttl-cache';
+import { getOrLoadSharedCache, invalidateSharedCache } from '../common/ttl-cache';
 import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { syncActiveExamEligibilityForScope } from '../examinations/eligibility-sync.util';
@@ -49,6 +51,27 @@ class CreateFeeStructureDto {
   @IsString() dueDate!: string;
   @IsString() description!: string;
   @IsOptional() @IsBoolean() autoAssign?: boolean;
+}
+
+class UpdateFeeStructureDto {
+  @IsOptional() @IsString() name?: string;
+  @IsOptional() @IsEnum(FeeCategory) category?: FeeCategory;
+  @IsOptional() @IsString() academicYearId?: string;
+  @IsOptional() @IsString() courseId?: string;
+  @IsOptional() @IsString() branchId?: string;
+  @IsOptional() @IsString() semesterId?: string;
+  @IsOptional() @IsInt() @Min(1) amountPaise?: number;
+  @IsOptional() @IsString() dueDate?: string;
+  @IsOptional() @IsString() description?: string;
+  @IsOptional() @IsIn(['Active', 'Archived']) status?: 'Active' | 'Archived';
+}
+
+class RecordOfflinePaymentDto {
+  @IsIn(['CASH', 'DD', 'CHALLAN', 'NEFT', 'UPI_COUNTER']) paymentMode!: 'CASH' | 'DD' | 'CHALLAN' | 'NEFT' | 'UPI_COUNTER';
+  @IsOptional() @IsString() referenceNumber?: string;
+  @IsOptional() @IsString() paymentDate?: string;
+  @IsOptional() @IsInt() @Min(1) amountPaise?: number;
+  @IsOptional() @IsString() remarks?: string;
 }
 
 class InitiatePaymentDto {
@@ -225,6 +248,7 @@ export class FeesController {
       );
       return fs;
     });
+    invalidateSharedCache('fees:structures');
     if (assignedStudentIds.length > 0) {
       await syncActiveExamEligibilityForScope(this.prisma, { studentIds: assignedStudentIds });
       await this.notifyFeeStudents({
@@ -236,6 +260,110 @@ export class FeesController {
       });
     }
     return created;
+  }
+
+  @Roles(UserRole.ACCOUNTS)
+  @Patch('fee-structures/:id')
+  async updateStructure(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateFeeStructureDto,
+  ) {
+    const existing = await this.prisma.feeStructure.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Fee structure not found');
+
+    const assignedCount = await this.prisma.studentFeeRecord.count({ where: { feeStructureId: id } });
+    const amountOrScopeChanged =
+      (dto.amountPaise !== undefined && dto.amountPaise !== existing.amountPaise) ||
+      (dto.category !== undefined && dto.category !== existing.category) ||
+      (dto.academicYearId !== undefined && dto.academicYearId !== existing.academicYearId) ||
+      (dto.courseId !== undefined && dto.courseId !== existing.courseId) ||
+      (dto.branchId !== undefined && dto.branchId !== existing.branchId) ||
+      (dto.semesterId !== undefined && dto.semesterId !== existing.semesterId);
+
+    if (assignedCount > 0 && amountOrScopeChanged) {
+      throw new ConflictException(
+        `Cannot modify amount or academic scope because ${assignedCount} student fee record(s) are already assigned. Update the label/due date/status, or archive it and create a new version.`,
+      );
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const rec = await tx.feeStructure.update({
+        where: { id },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+          ...(dto.category !== undefined ? { category: dto.category } : {}),
+          ...(dto.academicYearId !== undefined ? { academicYearId: dto.academicYearId } : {}),
+          ...(dto.courseId !== undefined ? { courseId: dto.courseId } : {}),
+          ...(dto.branchId !== undefined ? { branchId: dto.branchId } : {}),
+          ...(dto.semesterId !== undefined ? { semesterId: dto.semesterId } : {}),
+          ...(dto.amountPaise !== undefined ? { amountPaise: dto.amountPaise } : {}),
+          ...(dto.dueDate !== undefined ? { dueDate: dto.dueDate } : {}),
+          ...(dto.description !== undefined ? { description: dto.description } : {}),
+          ...(dto.status !== undefined ? { status: dto.status } : {}),
+        },
+      });
+      await this.audit.log(
+        {
+          actorId: user.id,
+          actorName: user.name,
+          role: user.role,
+          action: 'UPDATE_FEE_STRUCTURE',
+          module: 'Accounts',
+          entityId: id,
+          details: `Updated ${rec.name} (${rec.status}, ${rec.amountPaise} paise)`,
+          oldValue: JSON.stringify({
+            name: existing.name,
+            amountPaise: existing.amountPaise,
+            dueDate: existing.dueDate,
+            status: existing.status,
+          }),
+          newValue: JSON.stringify({
+            name: rec.name,
+            amountPaise: rec.amountPaise,
+            dueDate: rec.dueDate,
+            status: rec.status,
+          }),
+        },
+        tx,
+      );
+      return rec;
+    });
+    invalidateSharedCache('fees:structures');
+    return updated;
+  }
+
+  @Roles(UserRole.ACCOUNTS)
+  @Delete('fee-structures/:id')
+  async deleteStructure(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const existing = await this.prisma.feeStructure.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Fee structure not found');
+
+    const assignedCount = await this.prisma.studentFeeRecord.count({ where: { feeStructureId: id } });
+    if (assignedCount > 0) {
+      throw new ConflictException(
+        `Cannot delete fee structure "${existing.name}" because ${assignedCount} student fee record(s) reference it. Archive it instead to prevent future assignments.`,
+      );
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.feeStructure.delete({ where: { id } });
+      await this.audit.log(
+        {
+          actorId: user.id,
+          actorName: user.name,
+          role: user.role,
+          action: 'DELETE_FEE_STRUCTURE',
+          module: 'Accounts',
+          entityId: id,
+          details: `Deleted unused fee structure ${existing.name} (${existing.version})`,
+          oldValue: JSON.stringify({ name: existing.name, amountPaise: existing.amountPaise, version: existing.version }),
+        },
+        tx,
+      );
+    });
+    invalidateSharedCache('fees:structures');
+    return { deleted: true, id };
   }
 
   @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
@@ -292,6 +420,9 @@ export class FeesController {
   async assignFeeToStudents(@CurrentUser() user: AuthUser, @Body() dto: AssignStudentFeeDto) {
     const fs = await this.prisma.feeStructure.findUnique({ where: { id: dto.feeStructureId } });
     if (!fs) throw new NotFoundException('Fee structure not found');
+    if (fs.status === 'Archived') {
+      throw new BadRequestException('Cannot assign an Archived fee structure to students');
+    }
     const uniqueStudentIds = Array.from(new Set(dto.studentIds.filter(Boolean)));
     if (uniqueStudentIds.length === 0) throw new BadRequestException('Select at least one student');
 
@@ -410,6 +541,99 @@ export class FeesController {
       createdBy: user.name,
     });
     return updated;
+  }
+
+  @Roles(UserRole.ACCOUNTS)
+  @Post('student-fees/:id/offline-payment')
+  async recordOfflinePayment(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: RecordOfflinePaymentDto,
+  ) {
+    const fee = await this.prisma.studentFeeRecord.findUnique({ where: { id } });
+    if (!fee) throw new NotFoundException('Student fee record not found');
+    if (fee.outstandingPaise <= 0) {
+      throw new BadRequestException('Fee record is already cleared');
+    }
+    const payPaise = dto.amountPaise ?? fee.outstandingPaise;
+    if (payPaise <= 0 || payPaise > fee.outstandingPaise) {
+      throw new BadRequestException(
+        `Offline payment amount (${payPaise} paise) must be between 1 and outstanding balance (${fee.outstandingPaise} paise)`,
+      );
+    }
+    const refTrim = dto.referenceNumber?.trim() || '';
+    if (dto.paymentMode !== 'CASH' && !refTrim) {
+      throw new BadRequestException(`Reference / DD / Challan number is required for ${dto.paymentMode} payments`);
+    }
+
+    const paymentDate = dto.paymentDate?.trim() || new Date().toISOString().slice(0, 10);
+    const gatewayTxId = `OFFLINE-${dto.paymentMode}-${randomBytes(6).toString('hex').toUpperCase()}`;
+    const noteParts = [
+      `Mode=${dto.paymentMode}`,
+      refTrim ? `Ref=${refTrim}` : null,
+      `Date=${paymentDate}`,
+      `RecordedBy=${user.name}`,
+      dto.remarks?.trim() ? `Remarks=${dto.remarks.trim()}` : null,
+    ].filter(Boolean);
+
+    const { txRecord, settled } = await this.prisma.$transaction(async (tx) => {
+      const createdTx = await tx.paymentTransaction.create({
+        data: {
+          studentFeeRecordId: fee.id,
+          studentId: fee.studentId,
+          gatewayTxId,
+          amountPaise: payPaise,
+          status: TransactionStatus.SUCCESSFUL,
+          reconciliationNote: noteParts.join(' | '),
+          completedAt: new Date(),
+        },
+      });
+      const receipt = await this.settleSuccessfulPayment(
+        tx,
+        {
+          id: createdTx.id,
+          studentId: fee.studentId,
+          amountPaise: payPaise,
+          studentFeeRecord: fee,
+        },
+        { allowPartial: true },
+      );
+      await this.audit.log(
+        {
+          actorId: user.id,
+          actorName: user.name,
+          role: user.role,
+          action: 'RECORD_OFFLINE_PAYMENT',
+          module: 'Accounts',
+          entityId: fee.id,
+          details: `${fee.feeName}: ${payPaise} paise via ${dto.paymentMode}${refTrim ? ` (${refTrim})` : ''} -> ${receipt.receiptNumber}`,
+          newValue: JSON.stringify({
+            transactionId: createdTx.id,
+            gatewayTxId,
+            receiptNumber: receipt.receiptNumber,
+            paymentMode: dto.paymentMode,
+            referenceNumber: refTrim || undefined,
+            paymentDate,
+            amountPaise: payPaise,
+          }),
+        },
+        tx,
+      );
+      return { txRecord: createdTx, settled: receipt };
+    });
+
+    await this.renderReceiptArtifact(settled);
+    if (settled.notificationId) {
+      await this.dispatcher.dispatch(settled.notificationId);
+    }
+    await syncActiveExamEligibilityForScope(this.prisma, { studentId: fee.studentId });
+
+    const updatedFee = await this.prisma.studentFeeRecord.findUnique({ where: { id } });
+    return {
+      transaction: txRecord,
+      receipt: settled,
+      studentFeeRecord: updatedFee,
+    };
   }
 
   @Roles(UserRole.STUDENT)
@@ -1775,7 +1999,8 @@ export class FeesController {
         id: string; feeName: string; category: FeeCategory; semesterId: string; assignedPaise: number;
         paidPaise?: number; outstandingPaise?: number;
       };
-    }
+    },
+    opts?: { allowPartial?: boolean },
   ): Promise<{ receiptNumber: string; studentId: string; feeName: string; category: string; amountPaise: number; documentUri: string | null; notificationId: string }> {
     // Idempotent replay: a receipt for this transaction means settlement already
     // committed exactly once (receipt + credit are in the same transaction).
@@ -1801,7 +2026,10 @@ export class FeesController {
     // settle only when it exactly matches the currently outstanding balance.
     // Any mismatch aborts the caller transaction (rolled back) and is routed to
     // RECONCILIATION_REQUIRED by the caller — never silently clears the fee.
-    if (txRecord.amountPaise !== fee.outstandingPaise) {
+    if (!opts?.allowPartial && txRecord.amountPaise !== fee.outstandingPaise) {
+      throw new SettlementAmountMismatchError(fee.outstandingPaise, txRecord.amountPaise);
+    }
+    if (opts?.allowPartial && (txRecord.amountPaise <= 0 || txRecord.amountPaise > fee.outstandingPaise)) {
       throw new SettlementAmountMismatchError(fee.outstandingPaise, txRecord.amountPaise);
     }
     const paidAfter = fee.paidPaise + txRecord.amountPaise;
@@ -1839,7 +2067,7 @@ export class FeesController {
       },
       tx,
     );
-    if (fee.category === FeeCategory.EXAMINATION_FEE) {
+    if (outstandingAfter <= 0 && fee.category === FeeCategory.EXAMINATION_FEE) {
       if (typeof tx.examRegistration?.findMany === 'function') {
         const unpaidRegs = await tx.examRegistration.findMany({
           where: { studentId: txRecord.studentId, feePaid: false },
@@ -1864,7 +2092,7 @@ export class FeesController {
         });
       }
     }
-    if (fee.category === FeeCategory.CONDONATION_FEE) {
+    if (outstandingAfter <= 0 && fee.category === FeeCategory.CONDONATION_FEE) {
       // Only activate condonation override if an authorized Admin/Exam Controller previously approved the shortage record
       const liveOutstandingRows =
         typeof tx.studentFeeRecord?.findMany === 'function'
@@ -1905,7 +2133,7 @@ export class FeesController {
         });
       }
     }
-    if (fee.category === FeeCategory.REVALUATION_FEE) {
+    if (outstandingAfter <= 0 && fee.category === FeeCategory.REVALUATION_FEE) {
       await tx.revaluationRequest.updateMany({
         where: { feeRecordId: fee.id, status: 'Pending' },
         data: { feePaid: true, status: 'Paid' },

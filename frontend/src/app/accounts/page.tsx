@@ -3,11 +3,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  Archive,
   BarChart3,
   Calendar,
   CheckCircle2,
   CreditCard,
   Download,
+  Edit3,
   FileCheck2,
   GitCompare,
   LayoutDashboard,
@@ -15,6 +17,7 @@ import {
   RefreshCw,
   Settings,
   ShieldAlert,
+  Trash2,
   Users,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
@@ -42,6 +45,7 @@ import {
   BackendNotificationApi,
   createFeeStructureApi,
   dedupePortalLoad,
+  deleteFeeStructureApi,
   fetchBackendNotificationsApi,
   fetchMasterRefsApi,
   getFeeCollectionReportApi,
@@ -64,10 +68,12 @@ import {
   PaymentOrderApi,
   PaymentTransactionApi,
   ReceiptApi,
+  recordOfflinePaymentApi,
   refundRazorpayPaymentAdminApi,
   resolveFeeReconciliationAdminApi,
   StudentFeeDueApi,
   StudentMeApi,
+  updateFeeStructureApi,
 } from '@/lib/apiClient';
 import { downloadCsv, formatPaiseInr } from '@/lib/cmsUtils';
 import { NotificationItem } from '@/types/cms';
@@ -194,6 +200,23 @@ export default function AccountsDashboardPage() {
   const [assignFsId, setAssignFsId] = useState('');
   const [assignStudentId, setAssignStudentId] = useState('');
   const [adjustModal, setAdjustModal] = useState<{ fee: BackendStudentFee; amountRupees: string; dueDate: string; reason: string } | null>(null);
+  const [offlinePayModal, setOfflinePayModal] = useState<{
+    fee: BackendStudentFee;
+    paymentMode: 'CASH' | 'DD' | 'CHALLAN' | 'NEFT' | 'UPI_COUNTER';
+    referenceNumber: string;
+    paymentDate: string;
+    amountRupees: string;
+    remarks: string;
+  } | null>(null);
+  const [editStructureModal, setEditStructureModal] = useState<{
+    fs: BackendFeeStructure;
+    name: string;
+    amountRupees: string;
+    dueDate: string;
+    description: string;
+    status: 'Active' | 'Archived';
+  } | null>(null);
+  const [deleteStructureModal, setDeleteStructureModal] = useState<BackendFeeStructure | null>(null);
   const [refundModal, setRefundModal] = useState<{ order: PaymentOrderApi; amountRupees: string; reason: string } | null>(null);
   const [previewReceipt, setPreviewReceipt] = useState<BackendReceipt | null>(null);
 
@@ -298,7 +321,10 @@ export default function AccountsDashboardPage() {
         await Promise.all([
           runDatasetFetch('structures', () => listFeeStructuresApi(), (value) => {
             setFeeStructures(value);
-            setAssignFsId((prev) => prev || (value[0]?.id ?? ''));
+            const active = value.filter((f) => f.status !== 'Archived');
+            setAssignFsId((prev) =>
+              prev && active.some((f) => f.id === prev) ? prev : (active[0]?.id ?? ''),
+            );
           }),
           runDatasetFetch('fees', () => listStudentFeesAdminApi(), setStudentFees),
           runDatasetFetch('transactions', () => listFeeTransactionsAdminApi(), setTransactions),
@@ -653,6 +679,94 @@ export default function AccountsDashboardPage() {
     }
   };
 
+  const handleOfflinePaySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!offlinePayModal) return;
+    const rupees = Number(offlinePayModal.amountRupees);
+    const amountPaise = Math.round(rupees * 100);
+    if (Number.isNaN(rupees) || amountPaise <= 0 || amountPaise > offlinePayModal.fee.outstandingPaise) {
+      setToast('Payment amount must be positive and cannot exceed the outstanding fee balance.');
+      return;
+    }
+    if (offlinePayModal.paymentMode !== 'CASH' && !offlinePayModal.referenceNumber.trim()) {
+      setToast(`Reference / DD / Challan number is required for ${offlinePayModal.paymentMode} payment.`);
+      return;
+    }
+    setBusy('offline-pay');
+    try {
+      const res = await recordOfflinePaymentApi(offlinePayModal.fee.id, {
+        paymentMode: offlinePayModal.paymentMode,
+        referenceNumber: offlinePayModal.referenceNumber.trim() || undefined,
+        paymentDate: offlinePayModal.paymentDate || undefined,
+        amountPaise,
+        remarks: offlinePayModal.remarks.trim() || undefined,
+      });
+      setOfflinePayModal(null);
+      await Promise.all([loadAllAccounts(), fetchLedgerPage()]);
+      setToast(`Offline payment recorded. Receipt ${res.receipt.receiptNumber} issued.`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Unable to record offline payment.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleEditStructureSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editStructureModal) return;
+    const rupees = Number(editStructureModal.amountRupees);
+    if (!editStructureModal.name.trim() || Number.isNaN(rupees) || rupees <= 0) {
+      setToast('Provide a valid fee structure name and positive amount.');
+      return;
+    }
+    setBusy('edit-fs');
+    try {
+      await updateFeeStructureApi(editStructureModal.fs.id, {
+        name: editStructureModal.name.trim(),
+        amountPaise: Math.round(rupees * 100),
+        dueDate: editStructureModal.dueDate,
+        description: editStructureModal.description.trim() || undefined,
+        status: editStructureModal.status,
+      });
+      setEditStructureModal(null);
+      await Promise.all([loadAllAccounts(), fetchStructuresPage()]);
+      setToast('Fee structure updated.');
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to update fee structure.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleToggleStructureStatus = async (fs: BackendFeeStructure) => {
+    const nextStatus = fs.status === 'Archived' ? 'Active' : 'Archived';
+    setBusy(`toggle-fs-${fs.id}`);
+    try {
+      await updateFeeStructureApi(fs.id, { status: nextStatus });
+      await Promise.all([loadAllAccounts(), fetchStructuresPage()]);
+      setToast(`Fee structure "${fs.name}" marked ${nextStatus}.`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Unable to update fee structure status.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleDeleteStructureConfirm = async () => {
+    if (!deleteStructureModal) return;
+    setBusy('delete-fs');
+    try {
+      await deleteFeeStructureApi(deleteStructureModal.id);
+      setDeleteStructureModal(null);
+      await Promise.all([loadAllAccounts(), fetchStructuresPage()]);
+      setToast('Unused fee structure deleted.');
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Cannot delete fee structure.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const handleReconcile = async (txId: string, resolution: 'RECONCILED' | 'FAILED') => {
     const note = reconNotes[txId]?.trim() ?? '';
     const gatewayReference = reconGatewayRefs[txId]?.trim() ?? '';
@@ -871,18 +985,61 @@ export default function AccountsDashboardPage() {
                     <th className="px-4 py-2.5 text-right">Amount</th>
                     <th className="px-4 py-2.5">Due Date</th>
                     <th className="px-4 py-2.5">Version</th>
+                    <th className="px-4 py-2.5">Status</th>
+                    <th className="px-4 py-2.5 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {structureRows.map((fs) => (
-                    <tr key={fs.id}>
-                      <td className="px-4 py-2.5 font-medium text-slate-900">{fs.name}</td>
-                      <td className="px-4 py-2.5">{fs.category}</td>
-                      <td className="px-4 py-2.5 text-right font-semibold">{formatPaiseInr(fs.amountPaise)}</td>
-                      <td className="px-4 py-2.5">{fs.dueDate}</td>
-                      <td className="px-4 py-2.5"><Badge tone="blue">{fs.version}</Badge></td>
-                    </tr>
-                  ))}
+                  {structureRows.map((fs) => {
+                    const isArchived = fs.status === 'Archived';
+                    return (
+                      <tr key={fs.id} className={isArchived ? 'opacity-70 bg-slate-50/60' : undefined}>
+                        <td className="px-4 py-2.5 font-medium text-slate-900">{fs.name}</td>
+                        <td className="px-4 py-2.5">{fs.category}</td>
+                        <td className="px-4 py-2.5 text-right font-semibold">{formatPaiseInr(fs.amountPaise)}</td>
+                        <td className="px-4 py-2.5">{fs.dueDate}</td>
+                        <td className="px-4 py-2.5"><Badge tone="blue">{fs.version}</Badge></td>
+                        <td className="px-4 py-2.5">
+                          <Badge tone={isArchived ? 'amber' : 'green'}>{fs.status ?? 'Active'}</Badge>
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditStructureModal({
+                                  fs,
+                                  name: fs.name,
+                                  amountRupees: String(Math.round(fs.amountPaise / 100)),
+                                  dueDate: fs.dueDate,
+                                  description: fs.description ?? '',
+                                  status: isArchived ? 'Archived' : 'Active',
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              <Edit3 className="h-3 w-3" /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy === `toggle-fs-${fs.id}`}
+                              onClick={() => void handleToggleStructureStatus(fs)}
+                              className="inline-flex items-center gap-1 rounded border border-amber-300 px-2 py-1 font-semibold text-amber-800 hover:bg-amber-50 disabled:opacity-50"
+                            >
+                              <Archive className="h-3 w-3" /> {isArchived ? 'Activate' : 'Archive'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteStructureModal(fs)}
+                              className="inline-flex items-center gap-1 rounded border border-rose-300 px-2 py-1 font-semibold text-rose-700 hover:bg-rose-50"
+                            >
+                              <Trash2 className="h-3 w-3" /> Delete
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </TableWrap>
               <TablePager page={structurePage} totalPages={Math.max(1, Math.ceil(structureTotal / PAGE_SIZE))} total={structureTotal} disabled={tableBusy.structures} onPage={(p) => setStructurePage(p)} />
@@ -908,7 +1065,9 @@ export default function AccountsDashboardPage() {
               <div className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] min-w-0">
                 <label className="block font-semibold text-slate-600 mb-1">Fee Structure</label>
                 <Select value={assignFsId} onChange={(e) => setAssignFsId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
-                  {feeStructures.map((fs) => <option key={fs.id} value={fs.id}>{fs.name} · {fs.version} ({formatPaiseInr(fs.amountPaise)})</option>)}
+                  {feeStructures
+                    .filter((fs) => fs.status !== 'Archived')
+                    .map((fs) => <option key={fs.id} value={fs.id}>{fs.name} · {fs.version} ({formatPaiseInr(fs.amountPaise)})</option>)}
                 </Select>
               </div>
               <div className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] min-w-0">
@@ -971,13 +1130,33 @@ export default function AccountsDashboardPage() {
                     <td className="px-4 py-2.5 text-right text-rose-700 font-semibold">{formatPaiseInr(f.outstandingPaise)}</td>
                     <td className="px-4 py-2.5"><Badge tone={f.status === 'PAID' ? 'green' : 'amber'}>{f.status}</Badge></td>
                     <td className="px-4 py-2.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => setAdjustModal({ fee: f, amountRupees: String(Math.round(f.assignedPaise / 100)), dueDate: f.dueDate, reason: '' })}
-                        className="rounded border border-slate-300 px-2 py-1 font-semibold text-slate-700 hover:bg-slate-50"
-                      >
-                        Adjust
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        {f.outstandingPaise > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOfflinePayModal({
+                                fee: f,
+                                paymentMode: 'CASH',
+                                referenceNumber: '',
+                                paymentDate: new Date().toISOString().slice(0, 10),
+                                amountRupees: String((f.outstandingPaise / 100).toFixed(f.outstandingPaise % 100 === 0 ? 0 : 2)),
+                                remarks: '',
+                              })
+                            }
+                            className="rounded border border-emerald-300 bg-emerald-50 px-2 py-1 font-semibold text-emerald-800 hover:bg-emerald-100"
+                          >
+                            Record Payment
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setAdjustModal({ fee: f, amountRupees: String(Math.round(f.assignedPaise / 100)), dueDate: f.dueDate, reason: '' })}
+                          className="rounded border border-slate-300 px-2 py-1 font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          Adjust
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -1300,6 +1479,178 @@ export default function AccountsDashboardPage() {
           </Card>
         </div>
       )}
+
+      <Modal open={!!offlinePayModal} onClose={() => setOfflinePayModal(null)} title="Record Counter / Offline Payment" maxWidth="max-w-md">
+        {offlinePayModal && (
+          <form onSubmit={(e) => void handleOfflinePaySubmit(e)} className="space-y-3 text-xs">
+            <p className="text-slate-600">
+              Collect payment for <strong>{offlinePayModal.fee.feeName}</strong> ({offlinePayModal.fee.student?.rollNumber} — {offlinePayModal.fee.student?.name}).
+              Outstanding: <strong className="text-rose-700">{formatPaiseInr(offlinePayModal.fee.outstandingPaise)}</strong>
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Payment Mode *</label>
+                <Select
+                  value={offlinePayModal.paymentMode}
+                  onChange={(e) =>
+                    setOfflinePayModal({
+                      ...offlinePayModal,
+                      paymentMode: e.target.value as 'CASH' | 'DD' | 'CHALLAN' | 'NEFT' | 'UPI_COUNTER',
+                    })
+                  }
+                  className="w-full rounded border border-slate-300 bg-white px-2.5 py-2"
+                >
+                  <option value="CASH">Cash Counter</option>
+                  <option value="DD">Demand Draft (DD)</option>
+                  <option value="CHALLAN">Bank Challan</option>
+                  <option value="NEFT">NEFT / RTGS</option>
+                  <option value="UPI_COUNTER">Counter UPI / QR</option>
+                </Select>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Amount Collected (INR) *</label>
+                <input
+                  type="number"
+                  min={1}
+                  step="0.01"
+                  max={offlinePayModal.fee.outstandingPaise / 100}
+                  value={offlinePayModal.amountRupees}
+                  onChange={(e) => setOfflinePayModal({ ...offlinePayModal, amountRupees: e.target.value })}
+                  className="w-full rounded border border-slate-300 px-2.5 py-2"
+                  required
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">
+                  Reference / DD / Challan No {offlinePayModal.paymentMode !== 'CASH' ? '*' : '(Optional)'}
+                </label>
+                <input
+                  value={offlinePayModal.referenceNumber}
+                  onChange={(e) => setOfflinePayModal({ ...offlinePayModal, referenceNumber: e.target.value })}
+                  placeholder={offlinePayModal.paymentMode === 'CASH' ? 'Cash slip no.' : 'DD / UTR / Challan no.'}
+                  className="w-full rounded border border-slate-300 px-2.5 py-2"
+                  required={offlinePayModal.paymentMode !== 'CASH'}
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Collection Date *</label>
+                <input
+                  type="date"
+                  value={offlinePayModal.paymentDate}
+                  onChange={(e) => setOfflinePayModal({ ...offlinePayModal, paymentDate: e.target.value })}
+                  className="w-full rounded border border-slate-300 px-2.5 py-2"
+                  required
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-600 mb-1">Counter Remarks</label>
+              <input
+                value={offlinePayModal.remarks}
+                onChange={(e) => setOfflinePayModal({ ...offlinePayModal, remarks: e.target.value })}
+                placeholder="Received at Accounts counter #1"
+                className="w-full rounded border border-slate-300 px-2.5 py-2"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setOfflinePayModal(null)} className="rounded border border-slate-300 px-3 py-1.5 font-semibold">Cancel</button>
+              <button type="submit" disabled={busy === 'offline-pay'} className="rounded bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
+                {busy === 'offline-pay' ? 'Recording...' : 'Confirm Payment & Issue Receipt'}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <Modal open={!!editStructureModal} onClose={() => setEditStructureModal(null)} title="Edit Fee Structure" maxWidth="max-w-md">
+        {editStructureModal && (
+          <form onSubmit={(e) => void handleEditStructureSubmit(e)} className="space-y-3 text-xs">
+            <p className="text-slate-600">
+              Updating <strong className="font-mono">{editStructureModal.fs.version}</strong> ({editStructureModal.fs.category}). Note: amount edits are blocked once students are assigned.
+            </p>
+            <div>
+              <label className="block font-semibold text-slate-600 mb-1">Fee Name *</label>
+              <input
+                value={editStructureModal.name}
+                onChange={(e) => setEditStructureModal({ ...editStructureModal, name: e.target.value })}
+                className="w-full rounded border border-slate-300 px-3 py-2"
+                required
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Amount (INR) *</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={editStructureModal.amountRupees}
+                  onChange={(e) => setEditStructureModal({ ...editStructureModal, amountRupees: e.target.value })}
+                  className="w-full rounded border border-slate-300 px-3 py-2"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Due Date *</label>
+                <input
+                  type="date"
+                  value={editStructureModal.dueDate}
+                  onChange={(e) => setEditStructureModal({ ...editStructureModal, dueDate: e.target.value })}
+                  className="w-full rounded border border-slate-300 px-3 py-2"
+                  required
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-600 mb-1">Status</label>
+              <Select
+                value={editStructureModal.status}
+                onChange={(e) => setEditStructureModal({ ...editStructureModal, status: e.target.value as 'Active' | 'Archived' })}
+                className="w-full rounded border border-slate-300 bg-white px-3 py-2"
+              >
+                <option value="Active">Active (Assignable)</option>
+                <option value="Archived">Archived (Hidden from Assignment)</option>
+              </Select>
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-600 mb-1">Description</label>
+              <input
+                value={editStructureModal.description}
+                onChange={(e) => setEditStructureModal({ ...editStructureModal, description: e.target.value })}
+                className="w-full rounded border border-slate-300 px-3 py-2"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setEditStructureModal(null)} className="rounded border border-slate-300 px-3 py-1.5 font-semibold">Cancel</button>
+              <button type="submit" disabled={busy === 'edit-fs'} className="rounded bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50">
+                {busy === 'edit-fs' ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <Modal open={!!deleteStructureModal} onClose={() => setDeleteStructureModal(null)} title="Delete Fee Structure" maxWidth="max-w-sm">
+        {deleteStructureModal && (
+          <div className="space-y-3 text-xs">
+            <p className="text-slate-600">
+              Delete <strong>{deleteStructureModal.name}</strong> ({deleteStructureModal.version})? This is only permitted when no student fee records reference this structure.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setDeleteStructureModal(null)} className="rounded border border-slate-300 px-3 py-1.5 font-semibold">Cancel</button>
+              <button
+                type="button"
+                disabled={busy === 'delete-fs'}
+                onClick={() => void handleDeleteStructureConfirm()}
+                className="rounded bg-rose-600 px-3 py-1.5 font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {busy === 'delete-fs' ? 'Deleting...' : 'Confirm Delete'}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <Modal open={!!adjustModal} onClose={() => setAdjustModal(null)} title="Adjust Student Fee Balance" maxWidth="max-w-md">
         {adjustModal && (
