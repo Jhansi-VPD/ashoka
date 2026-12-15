@@ -84,6 +84,26 @@ export class ExamPlanningController {
   constructor(private readonly planning: ExamPlanningService) {}
 
   @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Get('examination-planning/windows')
+  listApprovedWindows(
+    @Query('academicYearId') academicYearId?: string,
+    @Query('semesterId') semesterId?: string,
+    @Query('examType') examType?: ExamType,
+    @Query('scheduleSlot') scheduleSlot?: string,
+    @Query('courseId') courseId?: string,
+    @Query('branchId') branchId?: string
+  ) {
+    return this.planning.listApprovedCalendarWindows({
+      academicYearId,
+      semesterId,
+      examType,
+      scheduleSlot,
+      courseId,
+      branchId,
+    });
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
   @Get('examination-planning/events')
   listPlanningEvents(
     @Query('academicYearId') academicYearId?: string,

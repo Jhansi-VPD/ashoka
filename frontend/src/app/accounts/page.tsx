@@ -48,9 +48,16 @@ import {
   listAllReceiptsAdminApi,
   listAuditLogsApi,
   listFeeStructuresApi,
+  listFeeStructuresPageApi,
   listFeeTransactionsAdminApi,
+  listFeeTransactionsPageApi,
   listRazorpayOrdersAdminApi,
+  listRazorpayOrdersPageApi,
   listStudentFeesAdminApi,
+  listStudentFeesPageApi,
+  listAllReceiptsPageApi,
+  listAuditLogsPageApi,
+  type PaginatedResult,
   listStudentsAdminApi,
   markBackendNotificationReadApi,
   MasterRefsPayload,
@@ -75,12 +82,90 @@ type BackendStudentFee = StudentFeeDueApi & { studentId: string; student?: { rol
 type BackendReceipt = ReceiptApi & { student?: { id: string; rollNumber: string; name: string } };
 type BackendAudit = Awaited<ReturnType<typeof listAuditLogsApi>>[number];
 
+// MR-P2-03: each dashboard dataset is loaded, tracked, and retried independently
+// so one failed request never masquerades as a zero balance.
+type AccountsDatasetKey =
+  | 'structures'
+  | 'fees'
+  | 'transactions'
+  | 'receipts'
+  | 'report'
+  | 'notifications'
+  | 'masterRefs'
+  | 'students'
+  | 'orders'
+  | 'audit';
+
+type AccountsDatasetStatus = 'idle' | 'loading' | 'success' | 'error';
+
+const DATASET_LABELS: Record<AccountsDatasetKey, string> = {
+  structures: 'Fee structures',
+  fees: 'Student fee records',
+  transactions: 'Transactions',
+  receipts: 'Receipts',
+  report: 'Collection report',
+  notifications: 'Notifications',
+  masterRefs: 'Academic master data',
+  students: 'Students',
+  orders: 'Gateway orders',
+  audit: 'Audit log',
+};
+
+function DatasetUnavailable({ datasetKey, onRetry }: { datasetKey: AccountsDatasetKey; onRetry: () => void }) {
+  return (
+    <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800">
+      <span>
+        <strong>Data unavailable:</strong> {DATASET_LABELS[datasetKey]} could not be loaded. Figures depending on this data are not shown as zero.
+      </span>
+      <button type="button" onClick={onRetry} className="inline-flex items-center gap-1 font-semibold underline">
+        <RefreshCw className="h-3.5 w-3.5" /> Retry {DATASET_LABELS[datasetKey]}
+      </button>
+    </div>
+  );
+}
+
+// MR-P2-01: shared pager for server-paginated tables (page info + Prev/Next).
+function TablePager({
+  page,
+  totalPages,
+  total,
+  disabled,
+  onPage,
+}: {
+  page: number;
+  totalPages: number;
+  total: number;
+  disabled?: boolean;
+  onPage: (page: number) => void;
+}) {
+  const btn = 'rounded border border-slate-300 px-2 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50';
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 pt-3 text-xs text-slate-600">
+      <span>
+        Page {page} of {totalPages} · {total} record(s)
+      </span>
+      <span className="space-x-2">
+        <button type="button" className={btn} disabled={disabled || page <= 1} onClick={() => onPage(page - 1)}>
+          Previous
+        </button>
+        <button type="button" className={btn} disabled={disabled || page >= totalPages} onClick={() => onPage(page + 1)}>
+          Next
+        </button>
+      </span>
+    </div>
+  );
+}
+
 export default function AccountsDashboardPage() {
   const { currentUser, apiToken } = useCms();
+  const canLoadAccounts = Boolean(
+    apiToken && currentUser && (currentUser.role === 'accounts' || currentUser.role === 'admin'),
+  );
   const [tab, setTab] = useState('overview');
   const [toast, setToast] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [datasetStatus, setDatasetStatus] = useState<Partial<Record<AccountsDatasetKey, AccountsDatasetStatus>>>({});
+  const [datasetErrors, setDatasetErrors] = useState<Partial<Record<AccountsDatasetKey, string>>>({});
   const [busy, setBusy] = useState<string | null>(null);
 
   const [refs, setRefs] = useState<MasterRefsPayload | null>(null);
@@ -88,9 +173,9 @@ export default function AccountsDashboardPage() {
   const [studentFees, setStudentFees] = useState<BackendStudentFee[]>([]);
   const [students, setStudents] = useState<StudentMeApi[]>([]);
   const [transactions, setTransactions] = useState<PaymentTransactionApi[]>([]);
-  const [orders, setOrders] = useState<PaymentOrderApi[]>([]);
+  const [, setOrders] = useState<PaymentOrderApi[]>([]);
   const [receipts, setReceipts] = useState<BackendReceipt[]>([]);
-  const [auditLogs, setAuditLogs] = useState<BackendAudit[]>([]);
+  const [, setAuditLogs] = useState<BackendAudit[]>([]);
   const [beNotifications, setBeNotifications] = useState<BackendNotificationApi[]>([]);
   const [reportSummary, setReportSummary] = useState<{ totalAssignedPaise: number; totalPaidPaise: number; totalOutstandingPaise: number; count: number } | null>(null);
 
@@ -116,93 +201,336 @@ export default function AccountsDashboardPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [reconNotes, setReconNotes] = useState<Record<string, string>>({});
+  const [reconGatewayRefs, setReconGatewayRefs] = useState<Record<string, string>>({});
+
+  // MR-P2-01: server-paginated table state (separate from the global datasets
+  // above, which still feed Overview aggregates and remain unchanged).
+  const PAGE_SIZE = 25;
+  const [structureRows, setStructureRows] = useState<BackendFeeStructure[]>([]);
+  const [structureTotal, setStructureTotal] = useState(0);
+  const [structurePage, setStructurePage] = useState(1);
+  const [ledgerRows, setLedgerRows] = useState<BackendStudentFee[]>([]);
+  const [ledgerTotal, setLedgerTotal] = useState(0);
+  const [ledgerPage, setLedgerPage] = useState(1);
+  const [ledgerCategory, setLedgerCategory] = useState('');
+  const [txRows, setTxRows] = useState<PaymentTransactionApi[]>([]);
+  const [txTotal, setTxTotal] = useState(0);
+  const [txPage, setTxPage] = useState(1);
+  const [txSearch, setTxSearch] = useState('');
+  const [txStatus, setTxStatus] = useState('all');
+  const [orderRows, setOrderRows] = useState<PaymentOrderApi[]>([]);
+  const [orderTotal, setOrderTotal] = useState(0);
+  const [orderPage, setOrderPage] = useState(1);
+  const [orderSearch, setOrderSearch] = useState('');
+  const [orderStatus, setOrderStatus] = useState('all');
+  const [receiptRows, setReceiptRows] = useState<BackendReceipt[]>([]);
+  const [receiptTotal, setReceiptTotal] = useState(0);
+  const [receiptPage, setReceiptPage] = useState(1);
+  const [receiptSearch, setReceiptSearch] = useState('');
+  const [receiptCategory, setReceiptCategory] = useState('');
+  const [auditRows, setAuditRows] = useState<BackendAudit[]>([]);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditSearch, setAuditSearch] = useState('');
+  const [tableBusy, setTableBusy] = useState<Record<string, boolean>>({});
+  const [tableErrors, setTableErrors] = useState<Record<string, boolean>>({});
 
   const lastAccountsTokenRef = useRef<string | null>(null);
   const lastAccountsSecondaryTokenRef = useRef<string | null>(null);
 
+  const recordDatasetSuccess = useCallback((key: AccountsDatasetKey) => {
+    setDatasetStatus((prev) => ({ ...prev, [key]: 'success' }));
+    setDatasetErrors((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }, []);
+
+  const recordDatasetError = useCallback((key: AccountsDatasetKey, err: unknown) => {
+    // Full detail stays in the console for diagnosis; the dashboard only ever
+    // shows the generic per-dataset unavailable state (no raw error payloads).
+    console.error(`Accounts: ${DATASET_LABELS[key]} failed to load`, err);
+    setDatasetStatus((prev) => ({ ...prev, [key]: 'error' }));
+    setDatasetErrors((prev) => ({ ...prev, [key]: `${DATASET_LABELS[key]} data is unavailable.` }));
+  }, []);
+
+  // Explicit per-request handling: each dataset loads, succeeds, or fails on its
+  // own — a failure never overwrites other datasets and never looks like zero.
+  const runDatasetFetch = useCallback(
+    async <T,>(key: AccountsDatasetKey, fetcher: () => Promise<T>, apply: (value: T) => void): Promise<boolean> => {
+      setDatasetStatus((prev) => ({ ...prev, [key]: 'loading' }));
+      try {
+        const value = await fetcher();
+        apply(value);
+        recordDatasetSuccess(key);
+        return true;
+      } catch (err) {
+        recordDatasetError(key, err);
+        return false;
+      }
+    },
+    [recordDatasetSuccess, recordDatasetError],
+  );
+
+  const applyMasterRefs = useCallback((mr: MasterRefsPayload) => {
+    setRefs(mr);
+    setFeeAyId((prev) => prev || (mr.academicYears.find((y) => y.isCurrent)?.id ?? mr.academicYears[0]?.id ?? ''));
+    setFeeCourseId((prev) => prev || (mr.courses[0]?.id ?? ''));
+    setFeeBranchId((prev) => prev || (mr.branches[0]?.id ?? ''));
+    setFeeSemesterId((prev) => prev || (mr.semesters[0]?.id ?? ''));
+  }, []);
+
+  const applyStudents = useCallback((res: Awaited<ReturnType<typeof listStudentsAdminApi>>) => {
+    setStudents(res.data);
+    setAssignStudentId((prev) => prev || (res.data[0]?.id ?? ''));
+  }, []);
+
   const loadAccountsCore = useCallback(async () => {
-    if (!apiToken) {
+    if (!canLoadAccounts || !apiToken) {
       setLoading(false);
       return;
     }
     return dedupePortalLoad(`accounts-core:${apiToken}`, async () => {
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const [
-        structuresRes,
-        feesRes,
-        txRes,
-        receiptsRes,
-        reportRes,
-        notifsRes,
-      ] = await Promise.allSettled([
-        listFeeStructuresApi(),
-        listStudentFeesAdminApi(),
-        listFeeTransactionsAdminApi(),
-        listAllReceiptsAdminApi(),
-        getFeeCollectionReportApi(),
-        fetchBackendNotificationsApi(),
-      ]);
-
-      if (structuresRes.status === 'fulfilled') {
-        setFeeStructures(structuresRes.value);
-        setAssignFsId((prev) => prev || (structuresRes.value[0]?.id ?? ''));
+      setLoading(true);
+      try {
+        await Promise.all([
+          runDatasetFetch('structures', () => listFeeStructuresApi(), (value) => {
+            setFeeStructures(value);
+            setAssignFsId((prev) => prev || (value[0]?.id ?? ''));
+          }),
+          runDatasetFetch('fees', () => listStudentFeesAdminApi(), setStudentFees),
+          runDatasetFetch('transactions', () => listFeeTransactionsAdminApi(), setTransactions),
+          runDatasetFetch('receipts', () => listAllReceiptsAdminApi(), setReceipts),
+          runDatasetFetch('report', () => getFeeCollectionReportApi(), setReportSummary),
+          runDatasetFetch('notifications', () => fetchBackendNotificationsApi(), setBeNotifications),
+        ]);
+      } finally {
+        setLoading(false);
       }
-      if (feesRes.status === 'fulfilled') setStudentFees(feesRes.value);
-      if (txRes.status === 'fulfilled') setTransactions(txRes.value);
-      if (receiptsRes.status === 'fulfilled') setReceipts(receiptsRes.value);
-      if (reportRes.status === 'fulfilled') setReportSummary(reportRes.value);
-      if (notifsRes.status === 'fulfilled') setBeNotifications(notifsRes.value);
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Unable to load Accounts data from backend.');
-    } finally {
-      setLoading(false);
-    }
     });
-  }, [apiToken]);
+  }, [apiToken, canLoadAccounts, runDatasetFetch]);
 
   const loadAccountsSecondary = useCallback(async () => {
-    if (!apiToken) return;
+    if (!canLoadAccounts || !apiToken) return;
     return dedupePortalLoad(`accounts-secondary:${apiToken}`, async () => {
-    try {
-      const [
-        masterRefs,
-        studentsRes,
-        ordersRes,
-        auditRes,
-      ] = await Promise.allSettled([
-        fetchMasterRefsApi(),
-        listStudentsAdminApi(100),
-        listRazorpayOrdersAdminApi(),
-        listAuditLogsApi('Accounts'),
+      await Promise.all([
+        runDatasetFetch('masterRefs', () => fetchMasterRefsApi(), applyMasterRefs),
+        runDatasetFetch('students', () => listStudentsAdminApi(100), applyStudents),
+        runDatasetFetch('orders', () => listRazorpayOrdersAdminApi(), setOrders),
+        runDatasetFetch('audit', () => listAuditLogsApi('Accounts'), setAuditLogs),
       ]);
-
-      if (masterRefs.status === 'fulfilled') {
-        const mr = masterRefs.value;
-        setRefs(mr);
-        setFeeAyId((prev) => prev || (mr.academicYears.find((y) => y.isCurrent)?.id ?? mr.academicYears[0]?.id ?? ''));
-        setFeeCourseId((prev) => prev || (mr.courses[0]?.id ?? ''));
-        setFeeBranchId((prev) => prev || (mr.branches[0]?.id ?? ''));
-        setFeeSemesterId((prev) => prev || (mr.semesters[0]?.id ?? ''));
-      }
-      if (studentsRes.status === 'fulfilled') {
-        setStudents(studentsRes.value.data);
-        setAssignStudentId((prev) => prev || (studentsRes.value.data[0]?.id ?? ''));
-      }
-      if (ordersRes.status === 'fulfilled') setOrders(ordersRes.value);
-      if (auditRes.status === 'fulfilled') setAuditLogs(auditRes.value);
-    } catch {
-      // Non-fatal secondary hydration
-    }
     });
-  }, [apiToken]);
+  }, [apiToken, canLoadAccounts, runDatasetFetch, applyMasterRefs, applyStudents]);
 
   const loadAllAccounts = useCallback(async () => {
     await Promise.all([loadAccountsCore(), loadAccountsSecondary()]);
   }, [loadAccountsCore, loadAccountsSecondary]);
 
+  // Independent per-dataset retry: refetches only the failed dataset.
+  const retryDataset = useCallback(
+    async (key: AccountsDatasetKey) => {
+      switch (key) {
+        case 'structures':
+          await runDatasetFetch('structures', () => listFeeStructuresApi(), (value) => {
+            setFeeStructures(value);
+            setAssignFsId((prev) => prev || (value[0]?.id ?? ''));
+          });
+          break;
+        case 'fees':
+          await runDatasetFetch('fees', () => listStudentFeesAdminApi(), setStudentFees);
+          break;
+        case 'transactions':
+          await runDatasetFetch('transactions', () => listFeeTransactionsAdminApi(), setTransactions);
+          break;
+        case 'receipts':
+          await runDatasetFetch('receipts', () => listAllReceiptsAdminApi(), setReceipts);
+          break;
+        case 'report':
+          await runDatasetFetch('report', () => getFeeCollectionReportApi(), setReportSummary);
+          break;
+        case 'notifications':
+          await runDatasetFetch('notifications', () => fetchBackendNotificationsApi(), setBeNotifications);
+          break;
+        case 'masterRefs':
+          await runDatasetFetch('masterRefs', () => fetchMasterRefsApi(), applyMasterRefs);
+          break;
+        case 'students':
+          await runDatasetFetch('students', () => listStudentsAdminApi(100), applyStudents);
+          break;
+        case 'orders':
+          await runDatasetFetch('orders', () => listRazorpayOrdersAdminApi(), setOrders);
+          break;
+        case 'audit':
+          await runDatasetFetch('audit', () => listAuditLogsApi('Accounts'), setAuditLogs);
+          break;
+      }
+    },
+    [runDatasetFetch, applyMasterRefs, applyStudents],
+  );
+
+  // MR-P2-01: paginated table fetches. Failures are tracked per table and shown
+  // with DatasetUnavailable in that table's section; global dataset state and
+  // calculations are untouched (these rows are table-local views).
+  const fetchTablePage = useCallback(
+    async <T,>(tableKey: string, fetcher: () => Promise<PaginatedResult<T>>, apply: (res: PaginatedResult<T>) => void): Promise<boolean> => {
+      if (!canLoadAccounts) return false;
+      setTableBusy((prev) => ({ ...prev, [tableKey]: true }));
+      try {
+        const res = await fetcher();
+        // Defensive: a stale/legacy backend returning a bare array must surface
+        // as this table's unavailable state, never as a render crash.
+        if (!res || !Array.isArray(res.data)) throw new Error('Unexpected paginated response shape');
+        apply(res);
+        setTableErrors((prev) => {
+          if (!prev[tableKey]) return prev;
+          const next = { ...prev };
+          delete next[tableKey];
+          return next;
+        });
+        return true;
+      } catch (err) {
+        console.error(`Accounts: ${tableKey} page failed to load`, err);
+        setTableErrors((prev) => ({ ...prev, [tableKey]: true }));
+        return false;
+      } finally {
+        setTableBusy((prev) => ({ ...prev, [tableKey]: false }));
+      }
+    },
+    [canLoadAccounts],
+  );
+
+  const fetchStructuresPage = useCallback(
+    () =>
+      fetchTablePage('structures', () => listFeeStructuresPageApi({ page: structurePage, size: PAGE_SIZE }), (res) => {
+        setStructureRows(res.data);
+        setStructureTotal(res.total);
+      }),
+    [fetchTablePage, structurePage],
+  );
+
+  const fetchLedgerPage = useCallback(
+    () =>
+      fetchTablePage(
+        'ledger',
+        () =>
+          listStudentFeesPageApi({
+            page: ledgerPage,
+            size: PAGE_SIZE,
+            search: searchQuery || undefined,
+            status: statusFilter !== 'all' ? statusFilter : undefined,
+            category: ledgerCategory || undefined,
+          }),
+        (res) => {
+          setLedgerRows(res.data as unknown as BackendStudentFee[]);
+          setLedgerTotal(res.total);
+        },
+      ),
+    [fetchTablePage, ledgerPage, searchQuery, statusFilter, ledgerCategory],
+  );
+
+  const fetchTxPage = useCallback(
+    () =>
+      fetchTablePage(
+        'transactions',
+        () =>
+          listFeeTransactionsPageApi({
+            page: txPage,
+            size: PAGE_SIZE,
+            search: txSearch || undefined,
+            status: txStatus !== 'all' ? txStatus : undefined,
+          }),
+        (res) => {
+          setTxRows(res.data);
+          setTxTotal(res.total);
+        },
+      ),
+    [fetchTablePage, txPage, txSearch, txStatus],
+  );
+
+  const fetchOrderPage = useCallback(
+    () =>
+      fetchTablePage(
+        'orders',
+        () =>
+          listRazorpayOrdersPageApi({
+            page: orderPage,
+            size: PAGE_SIZE,
+            search: orderSearch || undefined,
+            status: orderStatus !== 'all' ? orderStatus : undefined,
+          }),
+        (res) => {
+          setOrderRows(res.data);
+          setOrderTotal(res.total);
+        },
+      ),
+    [fetchTablePage, orderPage, orderSearch, orderStatus],
+  );
+
+  const fetchReceiptsPage = useCallback(
+    () =>
+      fetchTablePage(
+        'receipts',
+        () =>
+          listAllReceiptsPageApi({
+            page: receiptPage,
+            size: PAGE_SIZE,
+            search: receiptSearch || undefined,
+            category: receiptCategory || undefined,
+          }),
+        (res) => {
+          setReceiptRows(res.data as unknown as BackendReceipt[]);
+          setReceiptTotal(res.total);
+        },
+      ),
+    [fetchTablePage, receiptPage, receiptSearch, receiptCategory],
+  );
+
+  const fetchAuditPage = useCallback(
+    () =>
+      fetchTablePage('audit', () => listAuditLogsPageApi('Accounts', { page: auditPage, size: PAGE_SIZE, search: auditSearch || undefined }), (res) => {
+        setAuditRows(res.data);
+        setAuditTotal(res.total);
+      }),
+    [fetchTablePage, auditPage, auditSearch],
+  );
+
   useEffect(() => {
+    if (!canLoadAccounts || tab !== 'feeconfig') return;
+    const t = window.setTimeout(() => void fetchStructuresPage(), 250);
+    return () => window.clearTimeout(t);
+  }, [canLoadAccounts, tab, fetchStructuresPage]);
+
+  useEffect(() => {
+    if (!canLoadAccounts || tab !== 'studentfees') return;
+    const t = window.setTimeout(() => void fetchLedgerPage(), 250);
+    return () => window.clearTimeout(t);
+  }, [canLoadAccounts, tab, fetchLedgerPage]);
+
+  useEffect(() => {
+    if (!canLoadAccounts || tab !== 'transactions') return;
+    const t = window.setTimeout(() => {
+      void fetchTxPage();
+      void fetchOrderPage();
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [canLoadAccounts, tab, fetchTxPage, fetchOrderPage]);
+
+  useEffect(() => {
+    if (!canLoadAccounts || tab !== 'receipts') return;
+    const t = window.setTimeout(() => void fetchReceiptsPage(), 250);
+    return () => window.clearTimeout(t);
+  }, [canLoadAccounts, tab, fetchReceiptsPage]);
+
+  useEffect(() => {
+    if (!canLoadAccounts || tab !== 'audit') return;
+    const t = window.setTimeout(() => void fetchAuditPage(), 250);
+    return () => window.clearTimeout(t);
+  }, [canLoadAccounts, tab, fetchAuditPage]);
+
+  useEffect(() => {
+    if (!canLoadAccounts) return;
     if (apiToken && lastAccountsTokenRef.current === apiToken) return;
     const id = window.setTimeout(() => {
       if (apiToken) {
@@ -212,10 +540,10 @@ export default function AccountsDashboardPage() {
       void loadAccountsCore();
     }, 0);
     return () => window.clearTimeout(id);
-  }, [apiToken, loadAccountsCore]);
+  }, [apiToken, canLoadAccounts, loadAccountsCore]);
 
   useEffect(() => {
-    if (!apiToken || tab === 'overview') return;
+    if (!canLoadAccounts || !apiToken || tab === 'overview') return;
     if (lastAccountsSecondaryTokenRef.current === apiToken) return;
     const id = window.setTimeout(() => {
       if (lastAccountsSecondaryTokenRef.current === apiToken) return;
@@ -223,8 +551,12 @@ export default function AccountsDashboardPage() {
       void loadAccountsSecondary();
     }, 0);
     return () => window.clearTimeout(id);
-  }, [apiToken, tab, loadAccountsSecondary]);
+  }, [apiToken, canLoadAccounts, tab, loadAccountsSecondary]);
 
+  const failedDatasets = (Object.keys(DATASET_LABELS) as AccountsDatasetKey[]).filter((key) => Boolean(datasetErrors[key]));
+  // Financial totals have two server sources (collection report, fee ledger).
+  // They are genuinely unavailable only when both failed — never shown as zero.
+  const financialsUnavailable = Boolean(datasetErrors.fees && datasetErrors.report);
   const totalAssignedPaise = reportSummary?.totalAssignedPaise ?? studentFees.reduce((a, f) => a + f.assignedPaise, 0);
   const totalCollectedPaise = reportSummary?.totalPaidPaise ?? studentFees.reduce((a, f) => a + f.paidPaise, 0);
   const totalOutstandingPaise = reportSummary?.totalOutstandingPaise ?? studentFees.reduce((a, f) => a + f.outstandingPaise, 0);
@@ -239,7 +571,7 @@ export default function AccountsDashboardPage() {
     { id: 'studentfees', label: 'Student Fee Records', icon: <Users className="h-4 w-4" /> },
     { id: 'collection', label: 'Fee Collection', icon: <CreditCard className="h-4 w-4" /> },
     { id: 'transactions', label: 'Transactions', icon: <Activity className="h-4 w-4" /> },
-    { id: 'reconciliation', label: 'Reconciliation', icon: <GitCompare className="h-4 w-4" />, badge: reconRequiredList.length },
+    { id: 'reconciliation', label: 'Reconciliation', icon: <GitCompare className="h-4 w-4" />, ...(datasetErrors.transactions ? {} : { badge: reconRequiredList.length }) },
     { id: 'receipts', label: 'Receipts', icon: <ReceiptIcon className="h-4 w-4" /> },
     { id: 'reports', label: 'Financial Reports', icon: <BarChart3 className="h-4 w-4" /> },
     { id: 'audit', label: 'Financial Audit', icon: <ShieldAlert className="h-4 w-4" /> },
@@ -268,6 +600,7 @@ export default function AccountsDashboardPage() {
       });
       setFeeName('');
       await loadAllAccounts();
+      await fetchStructuresPage();
       setToast('Versioned fee structure persisted to Supabase PostgreSQL.');
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'Unable to create fee structure.');
@@ -278,11 +611,14 @@ export default function AccountsDashboardPage() {
 
   const handleAssignToStudent = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!assignFsId || !assignStudentId) return;
+    if (!assignFsId || !assignStudentId) {
+      setToast('Select both a fee structure and a student before assigning.');
+      return;
+    }
     setBusy('assign-fee');
     try {
       const res = await assignStudentFeesApi({ feeStructureId: assignFsId, studentIds: [assignStudentId] });
-      await loadAllAccounts();
+      await Promise.all([loadAllAccounts(), fetchLedgerPage()]);
       setToast(res.assignedCount > 0 ? 'Fee record assigned to student.' : 'Student already has this fee structure assigned.');
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'Unable to assign fee.');
@@ -308,6 +644,7 @@ export default function AccountsDashboardPage() {
       });
       setAdjustModal(null);
       await loadAllAccounts();
+      await fetchLedgerPage();
       setToast('Student fee balance adjusted and audited in PostgreSQL.');
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'Adjustment failed.');
@@ -317,10 +654,19 @@ export default function AccountsDashboardPage() {
   };
 
   const handleReconcile = async (txId: string, resolution: 'RECONCILED' | 'FAILED') => {
-    const note = reconNotes[txId]?.trim() || `Verified via Accounts Reconciliation (${resolution})`;
+    const note = reconNotes[txId]?.trim() ?? '';
+    const gatewayReference = reconGatewayRefs[txId]?.trim() ?? '';
+    if (note.length < 6) {
+      setToast('Enter a detailed reconciliation reason (at least 6 characters).');
+      return;
+    }
+    if (resolution === 'RECONCILED' && !gatewayReference) {
+      setToast('Enter the structured gateway/bank reference before reconciling as paid.');
+      return;
+    }
     setBusy(`recon-${txId}`);
     try {
-      await resolveFeeReconciliationAdminApi(txId, resolution, note);
+      await resolveFeeReconciliationAdminApi(txId, resolution, note, gatewayReference || undefined);
       await loadAllAccounts();
       setToast(`Transaction updated to ${resolution}.`);
     } catch (err) {
@@ -351,16 +697,6 @@ export default function AccountsDashboardPage() {
     }
   };
 
-  const filteredStudentFees = studentFees.filter((f) => {
-    const matchQ =
-      !searchQuery.trim() ||
-      (f.student?.name ?? '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (f.student?.rollNumber ?? '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      f.feeName.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchStatus = statusFilter === 'all' || f.status === statusFilter;
-    return matchQ && matchStatus;
-  });
-
   const normalizedNotifs: NotificationItem[] = beNotifications.map((n) => ({
     id: `be-${n.id}`,
     title: n.title,
@@ -375,11 +711,13 @@ export default function AccountsDashboardPage() {
   return (
     <DashboardShell role="accounts" navItems={navItems} activeTab={tab} onSelectTab={setTab}>
       <Toast message={toast} onClear={() => setToast(null)} />
-      {loadError && (
-        <div className="mb-4 flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800">
-          <span>{loadError}</span>
+      {failedDatasets.length > 0 && (
+        <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800">
+          <span>
+            <strong>Data unavailable:</strong> {failedDatasets.map((key) => DATASET_LABELS[key]).join(', ')} could not be loaded. Successful sections remain shown; failed sections are identified where they appear.
+          </span>
           <button type="button" onClick={() => void loadAllAccounts()} className="inline-flex items-center gap-1 font-semibold underline">
-            <RefreshCw className="h-3.5 w-3.5" /> Retry
+            <RefreshCw className="h-3.5 w-3.5" /> Retry all
           </button>
         </div>
       )}
@@ -392,22 +730,25 @@ export default function AccountsDashboardPage() {
       {tab === 'overview' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard tag="Assigned Fees" label="Total Assigned Dues" value={formatPaiseInr(totalAssignedPaise)} subtext={`${studentFees.length} student fee record(s)`} progress={100} icon={<FileCheck2 className="h-5 w-5" />} loading={loading} accent="blue" onClick={() => setTab('studentfees')} />
-            <StatCard tag="Verified Collection" label="Total Collected" value={formatPaiseInr(totalCollectedPaise)} subtext={`${receipts.length} official receipt(s)`} progress={totalAssignedPaise > 0 ? Math.round((totalCollectedPaise / totalAssignedPaise) * 100) : 0} icon={<CheckCircle2 className="h-5 w-5" />} loading={loading} accent="green" onClick={() => setTab('receipts')} />
-            <StatCard tag="Outstanding" label="Pending Student Dues" value={formatPaiseInr(totalOutstandingPaise)} subtext={`${studentFees.filter((f) => f.status !== 'PAID').length} unpaid record(s)`} progress={totalAssignedPaise > 0 ? Math.round((totalOutstandingPaise / totalAssignedPaise) * 100) : 0} icon={<CreditCard className="h-5 w-5" />} loading={loading} accent="amber" onClick={() => setTab('collection')} />
-            <StatCard tag="Reconciliation" label="Gateway Exceptions" value={reconRequiredList.length} subtext="Pending or mismatched events" progress={transactions.length > 0 ? Math.round(((transactions.length - reconRequiredList.length) / transactions.length) * 100) : 100} icon={<GitCompare className="h-5 w-5" />} loading={loading} accent={reconRequiredList.length > 0 ? 'coral' : 'cyan'} onClick={() => setTab('reconciliation')} />
+            <StatCard tag="Assigned Fees" label="Total Assigned Dues" value={financialsUnavailable && !loading ? 'Unavailable' : formatPaiseInr(totalAssignedPaise)} subtext={datasetErrors.fees ? 'Fee record count unavailable' : `${studentFees.length} student fee record(s)`} progress={100} icon={<FileCheck2 className="h-5 w-5" />} loading={loading} accent="blue" onClick={() => setTab('studentfees')} />
+            <StatCard tag="Verified Collection" label="Total Collected" value={financialsUnavailable && !loading ? 'Unavailable' : formatPaiseInr(totalCollectedPaise)} subtext={datasetErrors.receipts ? 'Receipt count unavailable' : `${receipts.length} official receipt(s)`} progress={totalAssignedPaise > 0 ? Math.round((totalCollectedPaise / totalAssignedPaise) * 100) : 0} icon={<CheckCircle2 className="h-5 w-5" />} loading={loading} accent="green" onClick={() => setTab('receipts')} />
+            <StatCard tag="Outstanding" label="Pending Student Dues" value={financialsUnavailable && !loading ? 'Unavailable' : formatPaiseInr(totalOutstandingPaise)} subtext={datasetErrors.fees ? 'Fee record count unavailable' : `${studentFees.filter((f) => f.status !== 'PAID').length} unpaid record(s)`} progress={totalAssignedPaise > 0 ? Math.round((totalOutstandingPaise / totalAssignedPaise) * 100) : 0} icon={<CreditCard className="h-5 w-5" />} loading={loading} accent="amber" onClick={() => setTab('collection')} />
+            <StatCard tag="Reconciliation" label="Gateway Exceptions" value={datasetErrors.transactions && !loading ? 'Unavailable' : reconRequiredList.length} subtext={datasetErrors.transactions ? 'Transaction data unavailable' : 'Pending or mismatched events'} progress={transactions.length > 0 ? Math.round(((transactions.length - reconRequiredList.length) / transactions.length) * 100) : 100} icon={<GitCompare className="h-5 w-5" />} loading={loading} accent={reconRequiredList.length > 0 ? 'coral' : 'cyan'} onClick={() => setTab('reconciliation')} />
           </div>
 
           <WelcomeBanner
             name={currentUser?.name ?? 'Accounts Officer'}
             subtitle="Accounts & Finance Control Center · Direct PostgreSQL Fee Ledger, Gateway Verification & Receipts"
-            meta={loading ? 'Refreshing ledger...' : `Collection Rate: ${totalAssignedPaise > 0 ? Math.round((totalCollectedPaise / totalAssignedPaise) * 100) : 0}% · Transactions: ${transactions.length}`}
+            meta={loading ? 'Refreshing ledger...' : financialsUnavailable || datasetErrors.transactions ? 'Some Accounts data is unavailable — see the alert above. Successful sections remain shown.' : `Collection Rate: ${totalAssignedPaise > 0 ? Math.round((totalCollectedPaise / totalAssignedPaise) * 100) : 0}% · Transactions: ${transactions.length}`}
             ctaLabel={reconRequiredList.length > 0 ? 'Resolve Reconciliation Queue' : 'Configure Fee Structures'}
             onCtaClick={() => setTab(reconRequiredList.length > 0 ? 'reconciliation' : 'feeconfig')}
           />
 
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
             <Card title="Category-wise Collection" topAccent="amber">
+              {datasetErrors.fees ? (
+                <DatasetUnavailable datasetKey="fees" onRetry={() => void retryDataset('fees')} />
+              ) : (
               <div className="space-y-4 text-xs">
                 {(['SEMESTER_FEE', 'EXAMINATION_FEE', 'CONDONATION_FEE', 'REVALUATION_FEE'] as const).map((cat) => {
                   const rows = studentFees.filter((f) => f.category === cat);
@@ -427,21 +768,25 @@ export default function AccountsDashboardPage() {
                   );
                 })}
               </div>
+              )}
             </Card>
 
             <div className="space-y-3">
-              <ActionTile tone="blue" icon={<Settings className="h-5 w-5" />} title="Fee Configuration" subtitle={`${feeStructures.length} fee structure(s)`} onClick={() => setTab('feeconfig')} />
-              <ActionTile tone="amber" icon={<Activity className="h-5 w-5" />} title="Payment Transactions" subtitle={`${transactions.length} gateway transaction(s)`} onClick={() => setTab('transactions')} />
-              <ActionTile tone="coral" icon={<GitCompare className="h-5 w-5" />} title="Payment Reconciliation" subtitle={`${reconRequiredList.length} item(s) awaiting resolution`} onClick={() => setTab('reconciliation')} />
-              <ActionTile tone="cyan" icon={<ReceiptIcon className="h-5 w-5" />} title="Official Receipts" subtitle={`${receipts.length} verified receipts`} onClick={() => setTab('receipts')} />
+              <ActionTile tone="blue" icon={<Settings className="h-5 w-5" />} title="Fee Configuration" subtitle={datasetErrors.structures ? 'Data unavailable' : `${feeStructures.length} fee structure(s)`} onClick={() => setTab('feeconfig')} />
+              <ActionTile tone="amber" icon={<Activity className="h-5 w-5" />} title="Payment Transactions" subtitle={datasetErrors.transactions ? 'Data unavailable' : `${transactions.length} gateway transaction(s)`} onClick={() => setTab('transactions')} />
+              <ActionTile tone="coral" icon={<GitCompare className="h-5 w-5" />} title="Payment Reconciliation" subtitle={datasetErrors.transactions ? 'Data unavailable' : `${reconRequiredList.length} item(s) awaiting resolution`} onClick={() => setTab('reconciliation')} />
+              <ActionTile tone="cyan" icon={<ReceiptIcon className="h-5 w-5" />} title="Official Receipts" subtitle={datasetErrors.receipts ? 'Data unavailable' : `${receipts.length} verified receipts`} onClick={() => setTab('receipts')} />
             </div>
 
-            <NotificationTimeline
-              items={normalizedNotifs}
-              userId={currentUser?.id ?? ''}
-              onMarkRead={(id) => void markBackendNotificationReadApi(id.replace(/^be-/, '')).then(() => loadAllAccounts()).catch(() => {})}
-              onViewAll={() => setTab('audit')}
-            />
+            <div className="space-y-3">
+              {datasetErrors.notifications && <DatasetUnavailable datasetKey="notifications" onRetry={() => void retryDataset('notifications')} />}
+              <NotificationTimeline
+                items={normalizedNotifs}
+                userId={currentUser?.id ?? ''}
+                onMarkRead={(id) => void markBackendNotificationReadApi(id.replace(/^be-/, '')).then(() => loadAllAccounts()).catch(() => {})}
+                onViewAll={() => setTab('audit')}
+              />
+            </div>
           </div>
         </div>
       )}
@@ -450,6 +795,8 @@ export default function AccountsDashboardPage() {
       {tab === 'feeconfig' && (
         <div className="space-y-6">
           <SectionHeader title="Versioned Fee Configuration" description="Creates FeeStructure and optionally assigns dues across active students in the selected branch/semester." />
+          {datasetErrors.masterRefs && <DatasetUnavailable datasetKey="masterRefs" onRetry={() => void retryDataset('masterRefs')} />}
+          {datasetErrors.structures && <DatasetUnavailable datasetKey="structures" onRetry={() => void retryDataset('structures')} />}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
             <Card title="Create Fee Structure" topAccent="blue" className="lg:col-span-1">
               <form onSubmit={(e) => void handleCreateFeeStructure(e)} className="space-y-3 text-xs">
@@ -515,6 +862,7 @@ export default function AccountsDashboardPage() {
             </Card>
 
             <Card title="Active Fee Structures" topAccent="amber" className="lg:col-span-2">
+              {tableErrors.structures && <DatasetUnavailable datasetKey="structures" onRetry={() => void fetchStructuresPage()} />}
               <TableWrap>
                 <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                   <tr>
@@ -526,7 +874,7 @@ export default function AccountsDashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {feeStructures.map((fs) => (
+                  {structureRows.map((fs) => (
                     <tr key={fs.id}>
                       <td className="px-4 py-2.5 font-medium text-slate-900">{fs.name}</td>
                       <td className="px-4 py-2.5">{fs.category}</td>
@@ -537,6 +885,7 @@ export default function AccountsDashboardPage() {
                   ))}
                 </tbody>
               </TableWrap>
+              <TablePager page={structurePage} totalPages={Math.max(1, Math.ceil(structureTotal / PAGE_SIZE))} total={structureTotal} disabled={tableBusy.structures} onPage={(p) => setStructurePage(p)} />
             </Card>
           </div>
         </div>
@@ -545,6 +894,9 @@ export default function AccountsDashboardPage() {
       {/* STUDENT FEE RECORDS */}
       {tab === 'studentfees' && (
         <div className="space-y-6">
+          {datasetErrors.fees && <DatasetUnavailable datasetKey="fees" onRetry={() => void retryDataset('fees')} />}
+          {datasetErrors.structures && <DatasetUnavailable datasetKey="structures" onRetry={() => void retryDataset('structures')} />}
+          {datasetErrors.students && <DatasetUnavailable datasetKey="students" onRetry={() => void retryDataset('students')} />}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <StatCard tag="Total" label="Assigned Fee Records" value={studentFees.length} accent="blue" icon={<Users className="h-5 w-5" />} />
             <StatCard tag="Cleared" label="Paid Records" value={studentFees.filter((f) => f.status === 'PAID').length} accent="green" icon={<CheckCircle2 className="h-5 w-5" />} />
@@ -556,7 +908,7 @@ export default function AccountsDashboardPage() {
               <div className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] min-w-0">
                 <label className="block font-semibold text-slate-600 mb-1">Fee Structure</label>
                 <Select value={assignFsId} onChange={(e) => setAssignFsId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
-                  {feeStructures.map((fs) => <option key={fs.id} value={fs.id}>{fs.name} ({formatPaiseInr(fs.amountPaise)})</option>)}
+                  {feeStructures.map((fs) => <option key={fs.id} value={fs.id}>{fs.name} · {fs.version} ({formatPaiseInr(fs.amountPaise)})</option>)}
                 </Select>
               </div>
               <div className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] min-w-0">
@@ -576,17 +928,25 @@ export default function AccountsDashboardPage() {
             description="Persisted in Supabase `StudentFeeRecord`. Accounts can adjust dues or waive penalties with full audit logs."
             actions={
               <div className="flex flex-wrap gap-2">
-                <input value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search roll no, name, fee..." className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs" />
-                <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs">
+                <input value={searchQuery} onChange={(e) => { setSearchQuery(e.target.value); setLedgerPage(1); }} placeholder="Search roll no, name, fee..." className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs" />
+                <Select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setLedgerPage(1); }} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs">
                   <option value="all">All Statuses</option>
                   <option value="PAID">Paid</option>
                   <option value="UNPAID">Unpaid</option>
                   <option value="PARTIAL">Partial</option>
                 </Select>
+                <Select value={ledgerCategory} onChange={(e) => { setLedgerCategory(e.target.value); setLedgerPage(1); }} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs">
+                  <option value="">All Categories</option>
+                  <option value="SEMESTER_FEE">Semester Fee</option>
+                  <option value="EXAMINATION_FEE">Examination Fee</option>
+                  <option value="CONDONATION_FEE">Condonation Fee</option>
+                  <option value="REVALUATION_FEE">Revaluation Fee</option>
+                </Select>
               </div>
             }
           />
-          <Card title={`Fee Ledger (${filteredStudentFees.length})`} topAccent="blue">
+          <Card title={`Fee Ledger (${ledgerTotal})`} topAccent="blue">
+            {tableErrors.ledger && <DatasetUnavailable datasetKey="fees" onRetry={() => void fetchLedgerPage()} />}
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -601,7 +961,7 @@ export default function AccountsDashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {filteredStudentFees.map((f) => (
+                {ledgerRows.map((f) => (
                   <tr key={f.id}>
                     <td className="px-4 py-2.5 font-medium">{f.student?.rollNumber} — {f.student?.name}</td>
                     <td className="px-4 py-2.5">{f.feeName}</td>
@@ -623,6 +983,7 @@ export default function AccountsDashboardPage() {
                 ))}
               </tbody>
             </TableWrap>
+            <TablePager page={ledgerPage} totalPages={Math.max(1, Math.ceil(ledgerTotal / PAGE_SIZE))} total={ledgerTotal} disabled={tableBusy.ledger} onPage={(p) => setLedgerPage(p)} />
           </Card>
         </div>
       )}
@@ -631,6 +992,7 @@ export default function AccountsDashboardPage() {
       {tab === 'collection' && (
         <div className="space-y-6">
           <SectionHeader title="Fee Collection Monitor" description="Track verified collections vs pending dues." />
+          {datasetErrors.fees && <DatasetUnavailable datasetKey="fees" onRetry={() => void retryDataset('fees')} />}
           <Card title="Cleared & Pending Collection Records" topAccent="cyan">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
@@ -662,7 +1024,23 @@ export default function AccountsDashboardPage() {
       {tab === 'transactions' && (
         <div className="space-y-6">
           <SectionHeader title="Payment Transactions & Gateway Orders" description="Server-side Razorpay orders, verified payments, and refunds." />
-          <Card title={`All Transactions (${transactions.length})`} topAccent="blue">
+          {datasetErrors.transactions && <DatasetUnavailable datasetKey="transactions" onRetry={() => void retryDataset('transactions')} />}
+          {datasetErrors.orders && <DatasetUnavailable datasetKey="orders" onRetry={() => void retryDataset('orders')} />}
+          {tableErrors.transactions && <DatasetUnavailable datasetKey="transactions" onRetry={() => void fetchTxPage()} />}
+          <div className="flex flex-wrap gap-2 text-xs">
+            <input value={txSearch} onChange={(e) => { setTxSearch(e.target.value); setTxPage(1); }} placeholder="Search gateway Tx ID, roll no, name..." className="rounded-lg border border-slate-300 bg-white px-3 py-1.5" />
+            <Select value={txStatus} onChange={(e) => { setTxStatus(e.target.value); setTxPage(1); }} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5">
+              <option value="all">All Statuses</option>
+              <option value="INITIATED">Initiated</option>
+              <option value="GATEWAY_PROCESSING">Gateway Processing</option>
+              <option value="SUCCESSFUL">Successful</option>
+              <option value="PENDING">Pending</option>
+              <option value="FAILED">Failed</option>
+              <option value="RECONCILIATION_REQUIRED">Reconciliation Required</option>
+              <option value="RECONCILED">Reconciled</option>
+            </Select>
+          </div>
+          <Card title={`All Transactions (${txTotal})`} topAccent="blue">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -675,7 +1053,7 @@ export default function AccountsDashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {transactions.map((t) => (
+                {txRows.map((t) => (
                   <tr key={t.id}>
                     <td className="px-4 py-2.5 font-mono font-semibold">{t.gatewayTxId}</td>
                     <td className="px-4 py-2.5">{t.student?.rollNumber} — {t.student?.name}</td>
@@ -687,10 +1065,24 @@ export default function AccountsDashboardPage() {
                 ))}
               </tbody>
             </TableWrap>
+            <TablePager page={txPage} totalPages={Math.max(1, Math.ceil(txTotal / PAGE_SIZE))} total={txTotal} disabled={tableBusy.transactions} onPage={(p) => setTxPage(p)} />
           </Card>
 
-          <Card title={`Razorpay Gateway Orders (${orders.length})`} topAccent="cyan">
-            {orders.length === 0 ? (
+          {tableErrors.orders && <DatasetUnavailable datasetKey="orders" onRetry={() => void fetchOrderPage()} />}
+          <div className="flex flex-wrap gap-2 text-xs">
+            <input value={orderSearch} onChange={(e) => { setOrderSearch(e.target.value); setOrderPage(1); }} placeholder="Search order ID, payment ID, roll no, name, fee..." className="rounded-lg border border-slate-300 bg-white px-3 py-1.5" />
+            <Select value={orderStatus} onChange={(e) => { setOrderStatus(e.target.value); setOrderPage(1); }} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5">
+              <option value="all">All Statuses</option>
+              <option value="Created">Created</option>
+              <option value="Scanned">Scanned</option>
+              <option value="Paid">Paid</option>
+              <option value="Failed">Failed</option>
+              <option value="Refunded">Refunded</option>
+              <option value="Expired">Expired</option>
+            </Select>
+          </div>
+          <Card title={`Razorpay Gateway Orders (${orderTotal})`} topAccent="cyan">
+            {orderRows.length === 0 ? (
               <EmptyState title="No gateway orders yet" description="Orders initiated from Student Dashboard checkout appear here." />
             ) : (
               <TableWrap>
@@ -706,7 +1098,7 @@ export default function AccountsDashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {orders.map((o) => (
+                  {orderRows.map((o) => (
                     <tr key={o.id}>
                       <td className="px-4 py-2.5 font-mono text-[11px]">{o.orderId}</td>
                       <td className="px-4 py-2.5">{o.student?.rollNumber} — {o.student?.name}</td>
@@ -726,6 +1118,7 @@ export default function AccountsDashboardPage() {
                 </tbody>
               </TableWrap>
             )}
+            <TablePager page={orderPage} totalPages={Math.max(1, Math.ceil(orderTotal / PAGE_SIZE))} total={orderTotal} disabled={tableBusy.orders} onPage={(p) => setOrderPage(p)} />
           </Card>
         </div>
       )}
@@ -734,7 +1127,9 @@ export default function AccountsDashboardPage() {
       {tab === 'reconciliation' && (
         <div className="space-y-6">
           <SectionHeader title="Payment Reconciliation" description="Resolve pending or mismatched gateway transactions server-side with mandatory audit trail." />
-          {reconRequiredList.length === 0 ? (
+          {datasetErrors.transactions ? (
+            <DatasetUnavailable datasetKey="transactions" onRetry={() => void retryDataset('transactions')} />
+          ) : reconRequiredList.length === 0 ? (
             <EmptyState title="All transactions reconciled" description="No pending or mismatched gateway records require investigation." />
           ) : (
             <div className="space-y-4">
@@ -749,6 +1144,7 @@ export default function AccountsDashboardPage() {
                   <p className="text-xs text-slate-600 mb-3">{t.reconciliationNote}</p>
                   <div className="flex flex-wrap items-center gap-2">
                     <input value={reconNotes[t.id] ?? ''} onChange={(e) => setReconNotes((p) => ({ ...p, [t.id]: e.target.value }))} placeholder="Enter reconciliation audit reason..." className="w-full sm:w-auto sm:flex-1 sm:min-w-[220px] rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                    <input value={reconGatewayRefs[t.id] ?? ''} onChange={(e) => setReconGatewayRefs((p) => ({ ...p, [t.id]: e.target.value }))} placeholder="Gateway/bank reference (required to reconcile)" className="w-full sm:w-auto sm:flex-1 sm:min-w-[220px] rounded-lg border border-slate-300 px-3 py-2 text-xs" />
                     <button type="button" disabled={busy === `recon-${t.id}`} onClick={() => void handleReconcile(t.id, 'RECONCILED')} className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
                       Verify &amp; Reconcile Paid
                     </button>
@@ -767,7 +1163,19 @@ export default function AccountsDashboardPage() {
       {tab === 'receipts' && (
         <div className="space-y-6">
           <SectionHeader title="Verified Payment Receipts" description="PDF receipts stored in Supabase Private Storage upon verified settlement." />
-          <Card title={`Issued Receipts (${receipts.length})`} topAccent="green">
+          {datasetErrors.receipts && <DatasetUnavailable datasetKey="receipts" onRetry={() => void retryDataset('receipts')} />}
+          {tableErrors.receipts && <DatasetUnavailable datasetKey="receipts" onRetry={() => void fetchReceiptsPage()} />}
+          <div className="flex flex-wrap gap-2 text-xs">
+            <input value={receiptSearch} onChange={(e) => { setReceiptSearch(e.target.value); setReceiptPage(1); }} placeholder="Search receipt no, fee, roll no, name..." className="rounded-lg border border-slate-300 bg-white px-3 py-1.5" />
+            <Select value={receiptCategory} onChange={(e) => { setReceiptCategory(e.target.value); setReceiptPage(1); }} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5">
+              <option value="">All Categories</option>
+              <option value="SEMESTER_FEE">Semester Fee</option>
+              <option value="EXAMINATION_FEE">Examination Fee</option>
+              <option value="CONDONATION_FEE">Condonation Fee</option>
+              <option value="REVALUATION_FEE">Revaluation Fee</option>
+            </Select>
+          </div>
+          <Card title={`Issued Receipts (${receiptTotal})`} topAccent="green">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -780,7 +1188,7 @@ export default function AccountsDashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {receipts.map((r) => (
+                {receiptRows.map((r) => (
                   <tr key={r.id}>
                     <td className="px-4 py-2.5 font-mono font-semibold">{r.receiptNumber}</td>
                     <td className="px-4 py-2.5">{r.student?.rollNumber} — {r.student?.name}</td>
@@ -801,6 +1209,7 @@ export default function AccountsDashboardPage() {
                 ))}
               </tbody>
             </TableWrap>
+            <TablePager page={receiptPage} totalPages={Math.max(1, Math.ceil(receiptTotal / PAGE_SIZE))} total={receiptTotal} disabled={tableBusy.receipts} onPage={(p) => setReceiptPage(p)} />
           </Card>
         </div>
       )}
@@ -815,21 +1224,30 @@ export default function AccountsDashboardPage() {
               <button
                 type="button"
                 onClick={() => {
-                  downloadCsv(
-                    'accounts_collection_report.csv',
-                    ['Roll No', 'Student', 'Fee Name', 'Category', 'Assigned INR', 'Paid INR', 'Outstanding INR', 'Status'],
-                    studentFees.map((f) => [
-                      f.student?.rollNumber ?? '',
-                      f.student?.name ?? '',
-                      f.feeName,
-                      f.category,
-                      Math.round(f.assignedPaise / 100),
-                      Math.round(f.paidPaise / 100),
-                      Math.round(f.outstandingPaise / 100),
-                      f.status,
-                    ]),
-                  );
-                  setToast('Financial collection CSV downloaded.');
+                  if (datasetStatus.fees !== 'success') {
+                    setToast('Export failed: student fee records are unavailable. Retry loading before exporting.');
+                    return;
+                  }
+                  try {
+                    downloadCsv(
+                      'accounts_collection_report.csv',
+                      ['Roll No', 'Student', 'Fee Name', 'Category', 'Assigned INR', 'Paid INR', 'Outstanding INR', 'Status'],
+                      studentFees.map((f) => [
+                        f.student?.rollNumber ?? '',
+                        f.student?.name ?? '',
+                        f.feeName,
+                        f.category,
+                        Math.round(f.assignedPaise / 100),
+                        Math.round(f.paidPaise / 100),
+                        Math.round(f.outstandingPaise / 100),
+                        f.status,
+                      ]),
+                    );
+                    setToast('Financial collection CSV downloaded.');
+                  } catch (err) {
+                    console.error('Accounts: collection CSV export failed', err);
+                    setToast('Export failed: the CSV could not be generated. Please retry.');
+                  }
                 }}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]"
               >
@@ -837,10 +1255,13 @@ export default function AccountsDashboardPage() {
               </button>
             }
           />
+          {datasetErrors.fees && <DatasetUnavailable datasetKey="fees" onRetry={() => void retryDataset('fees')} />}
+          {datasetErrors.report && <DatasetUnavailable datasetKey="report" onRetry={() => void retryDataset('report')} />}
+          {datasetErrors.transactions && <DatasetUnavailable datasetKey="transactions" onRetry={() => void retryDataset('transactions')} />}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <StatCard loading={loading} tag="Collection" label="Collection Rate" value={`${totalAssignedPaise > 0 ? Math.round((totalCollectedPaise / totalAssignedPaise) * 100) : 0}%`} progress={totalAssignedPaise > 0 ? Math.round((totalCollectedPaise / totalAssignedPaise) * 100) : 0} icon={<BarChart3 className="h-5 w-5" />} accent="green" />
-            <StatCard loading={loading} tag="Verified" label="Successful / Reconciled Tx" value={transactions.filter((t) => t.status === 'SUCCESSFUL' || t.status === 'RECONCILED').length} icon={<CheckCircle2 className="h-5 w-5" />} accent="blue" />
-            <StatCard loading={loading} tag="Exceptions" label="Pending / Failed Tx" value={transactions.filter((t) => t.status === 'PENDING' || t.status === 'FAILED' || t.status === 'RECONCILIATION_REQUIRED').length} icon={<ShieldAlert className="h-5 w-5" />} accent="coral" />
+            <StatCard loading={loading} tag="Collection" label="Collection Rate" value={financialsUnavailable && !loading ? 'Unavailable' : `${totalAssignedPaise > 0 ? Math.round((totalCollectedPaise / totalAssignedPaise) * 100) : 0}%`} progress={totalAssignedPaise > 0 ? Math.round((totalCollectedPaise / totalAssignedPaise) * 100) : 0} icon={<BarChart3 className="h-5 w-5" />} accent="green" />
+            <StatCard loading={loading} tag="Verified" label="Successful / Reconciled Tx" value={datasetErrors.transactions && !loading ? 'Unavailable' : transactions.filter((t) => t.status === 'SUCCESSFUL' || t.status === 'RECONCILED').length} icon={<CheckCircle2 className="h-5 w-5" />} accent="blue" />
+            <StatCard loading={loading} tag="Exceptions" label="Pending / Failed Tx" value={datasetErrors.transactions && !loading ? 'Unavailable' : transactions.filter((t) => t.status === 'PENDING' || t.status === 'FAILED' || t.status === 'RECONCILIATION_REQUIRED').length} icon={<ShieldAlert className="h-5 w-5" />} accent="coral" />
           </div>
         </div>
       )}
@@ -849,7 +1270,12 @@ export default function AccountsDashboardPage() {
       {tab === 'audit' && (
         <div className="space-y-6">
           <SectionHeader title="Financial Audit Log" description="Immutable Accounts audit events stored in PostgreSQL." />
-          <Card title={`Accounts Audit Events (${auditLogs.length})`} topAccent="blue">
+          {datasetErrors.audit && <DatasetUnavailable datasetKey="audit" onRetry={() => void retryDataset('audit')} />}
+          {tableErrors.audit && <DatasetUnavailable datasetKey="audit" onRetry={() => void fetchAuditPage()} />}
+          <div className="flex flex-wrap gap-2 text-xs">
+            <input value={auditSearch} onChange={(e) => { setAuditSearch(e.target.value); setAuditPage(1); }} placeholder="Search actor, action, details..." className="rounded-lg border border-slate-300 bg-white px-3 py-1.5" />
+          </div>
+          <Card title={`Accounts Audit Events (${auditTotal})`} topAccent="blue">
             <TableWrap>
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
@@ -860,7 +1286,7 @@ export default function AccountsDashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {auditLogs.map((a) => (
+                {auditRows.map((a) => (
                   <tr key={a.id}>
                     <td className="px-4 py-2.5 font-mono text-slate-500">{a.timestamp.slice(0, 16).replace('T', ' ')}</td>
                     <td className="px-4 py-2.5 font-medium">{a.actorName}</td>
@@ -870,6 +1296,7 @@ export default function AccountsDashboardPage() {
                 ))}
               </tbody>
             </TableWrap>
+            <TablePager page={auditPage} totalPages={Math.max(1, Math.ceil(auditTotal / PAGE_SIZE))} total={auditTotal} disabled={tableBusy.audit} onPage={(p) => setAuditPage(p)} />
           </Card>
         </div>
       )}

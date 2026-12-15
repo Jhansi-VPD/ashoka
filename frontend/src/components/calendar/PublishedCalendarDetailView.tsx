@@ -1,10 +1,13 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Calendar as CalendarIcon,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
   GraduationCap,
   Printer,
   ShieldCheck,
@@ -43,8 +46,73 @@ export function PublishedCalendarDetailView({
 }) {
   const { state } = useCms();
   const institutionName = institutionNameOverride || state.settings.institutionName || 'Ashoka Institute of Technology & Management';
+  const [viewMode, setViewMode] = useState<'sheet' | 'semester' | 'monthly' | 'timeline'>('sheet');
 
   const events = useMemo(() => calendar.events ?? [], [calendar.events]);
+
+  const monthOptions = useMemo(() => {
+    const start = calendar.startDate?.slice(0, 7);
+    const end = calendar.endDate?.slice(0, 7);
+    if (!start || !end || start > end) return [] as string[];
+    const [sy, sm] = start.split('-').map(Number);
+    const [ey, em] = end.split('-').map(Number);
+    const out: string[] = [];
+    let y = sy;
+    let m = sm;
+    while (y < ey || (y === ey && m <= em)) {
+      out.push(`${y}-${String(m).padStart(2, '0')}`);
+      m++;
+      if (m > 12) {
+        m = 1;
+        y++;
+      }
+      if (out.length > 36) break;
+    }
+    return out;
+  }, [calendar.startDate, calendar.endDate]);
+
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => calendar.startDate?.slice(0, 7) || '');
+  const activeMonth = monthOptions.includes(selectedMonth) ? selectedMonth : (monthOptions[0] ?? calendar.startDate?.slice(0, 7) ?? '');
+
+  const semesterWiseCards = useMemo(() => {
+    const map = new Map<number, AcademicCalendarEventApi[]>();
+    for (const ev of events) {
+      const semNum =
+        ev.semester?.number ??
+        (ev.yearNumber && ev.semesterInYear ? (ev.yearNumber - 1) * 2 + ev.semesterInYear : ev.semesterInYear ?? null);
+      if (!semNum) continue;
+      const arr = map.get(semNum) ?? [];
+      arr.push(ev);
+      map.set(semNum, arr);
+    }
+    return Array.from(map.entries())
+      .sort(([a], [b]) => a - b)
+      .map(([semNum, list]) => ({
+        semNum,
+        parity: semNum % 2 === 1 ? 'Odd Semester' : 'Even Semester',
+        items: [...list].sort((a, b) => a.startDate.localeCompare(b.startDate)),
+      }));
+  }, [events]);
+
+  const sortedTimeline = useMemo(
+    () => [...events].sort((a, b) => a.startDate.localeCompare(b.startDate) || a.endDate.localeCompare(b.endDate)),
+    [events],
+  );
+
+  const monthCells = useMemo(() => {
+    if (!activeMonth || !/^\d{4}-\d{2}$/.test(activeMonth)) return [] as Array<{ date: string | null; day: number | null; items: AcademicCalendarEventApi[] }>;
+    const [y, m] = activeMonth.split('-').map(Number);
+    const firstDay = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+    const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const cells: Array<{ date: string | null; day: number | null; items: AcademicCalendarEventApi[] }> = [];
+    for (let i = 0; i < firstDay; i++) cells.push({ date: null, day: null, items: [] });
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${activeMonth}-${String(d).padStart(2, '0')}`;
+      const items = events.filter((ev) => ev.startDate <= iso && ev.endDate >= iso);
+      cells.push({ date: iso, day: d, items });
+    }
+    return cells;
+  }, [activeMonth, events]);
 
   const holidays = useMemo(
     () => events.filter((e) => e.eventCategory === 'HOLIDAY' || e.eventType === 'HOLIDAY'),
@@ -160,18 +228,189 @@ export function PublishedCalendarDetailView({
           </Badge>
         </div>
 
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#0052CC]"
-        >
-          <Printer className="h-4 w-4" />
-          Print Calendar / Save as PDF
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-semibold">
+            {[
+              { id: 'sheet', label: 'Official Sheet' },
+              { id: 'semester', label: 'Semester-Wise' },
+              { id: 'monthly', label: 'Monthly Calendar' },
+              { id: 'timeline', label: 'Exam Timeline' },
+            ].map((vm) => (
+              <button
+                key={vm.id}
+                type="button"
+                onClick={() => setViewMode(vm.id as typeof viewMode)}
+                className={`rounded-md px-2.5 py-1 transition-colors ${viewMode === vm.id ? 'bg-[#0061F2] text-white' : 'text-slate-600 hover:bg-white'}`}
+              >
+                {vm.label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#0052CC]"
+          >
+            <Printer className="h-4 w-4" />
+            Print Calendar / Save as PDF
+          </button>
+        </div>
       </div>
 
+      {/* Semester-Wise View */}
+      {viewMode === 'semester' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 no-print">
+          {semesterWiseCards.length === 0 ? (
+            <Card title="Semester-Wise Schedule" topAccent="blue">
+              <p className="text-xs text-slate-500">No semester-mapped activities configured in this calendar yet.</p>
+            </Card>
+          ) : (
+            semesterWiseCards.map((grp) => (
+              <Card key={grp.semNum} title={`Semester ${grp.semNum} (${grp.parity})`} topAccent={grp.semNum % 2 === 1 ? 'blue' : 'green'}>
+                <div className="space-y-1.5 text-xs">
+                  {grp.items.map((ev) => (
+                    <div key={ev.id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2">
+                      <div>
+                        <p className="font-semibold text-slate-900">{ev.title}</p>
+                        <p className="text-[11px] text-slate-500">{formatEventTypeLabel(ev.eventType)}{ev.regulationName ? ` · ${ev.regulationName}` : ''}</p>
+                      </div>
+                      <span className="font-mono text-[11px] font-semibold text-[#0052CC] whitespace-nowrap">
+                        {formatDateRange(ev.startDate, ev.endDate)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* Monthly Calendar View */}
+      {viewMode === 'monthly' && (
+        <Card title="Monthly Academic Calendar Grid" topAccent="cyan">
+          <div className="space-y-3 no-print text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const idx = monthOptions.indexOf(activeMonth);
+                    if (idx > 0) setSelectedMonth(monthOptions[idx - 1]);
+                  }}
+                  className="rounded border border-slate-300 bg-white p-1.5 hover:bg-slate-50"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <select
+                  value={activeMonth}
+                  onChange={(e) => setSelectedMonth(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-900"
+                >
+                  {monthOptions.map((m) => (
+                    <option key={m} value={m}>{m}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const idx = monthOptions.indexOf(activeMonth);
+                    if (idx >= 0 && idx < monthOptions.length - 1) setSelectedMonth(monthOptions[idx + 1]);
+                  }}
+                  className="rounded border border-slate-300 bg-white p-1.5 hover:bg-slate-50"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2 text-[11px]">
+                <span className="rounded bg-blue-100 px-2 py-0.5 font-semibold text-blue-800">Internal / Sem Exam</span>
+                <span className="rounded bg-purple-100 px-2 py-0.5 font-semibold text-purple-800">Practicals</span>
+                <span className="rounded bg-rose-100 px-2 py-0.5 font-semibold text-rose-800">Holiday / Vacation / Break</span>
+                <span className="rounded bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800">Commencement / Result / Reopen</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-bold uppercase text-slate-500">
+              {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => (
+                <div key={d} className="py-1">{d}</div>
+              ))}
+            </div>
+            <div className="grid grid-cols-7 gap-1">
+              {monthCells.map((cell, idx) => (
+                <div
+                  key={idx}
+                  className={`min-h-[82px] rounded-lg border p-1.5 ${cell.date ? 'border-slate-200 bg-white' : 'border-transparent bg-slate-50/40'}`}
+                >
+                  {cell.day !== null && (
+                    <>
+                      <p className="text-[11px] font-bold text-slate-700">{cell.day}</p>
+                      <div className="mt-1 space-y-0.5">
+                        {cell.items.slice(0, 3).map((ev) => {
+                          const toneClass =
+                            ev.eventType === 'HOLIDAY' || ev.eventType === 'VACATION' || ev.eventType === 'ACADEMIC_BREAK'
+                              ? 'bg-rose-100 text-rose-800'
+                              : ev.eventType === 'PRACTICAL_EXAMINATION'
+                                ? 'bg-purple-100 text-purple-800'
+                                : ev.eventType === 'INTERNAL_ASSESSMENT' || ev.eventType === 'SEMESTER_END_EXAMINATION'
+                                  ? 'bg-blue-100 text-blue-800'
+                                  : 'bg-emerald-100 text-emerald-800';
+                          return (
+                            <div key={ev.id} title={`${ev.title} (${ev.startDate}..${ev.endDate})`} className={`truncate rounded px-1 py-0.5 text-[10px] font-medium ${toneClass}`}>
+                              {ev.title}
+                            </div>
+                          );
+                        })}
+                        {cell.items.length > 3 && (
+                          <p className="text-[10px] font-semibold text-slate-500">+{cell.items.length - 3} more</p>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {/* Chronological Examination & Activity Timeline */}
+      {viewMode === 'timeline' && (
+        <Card title="Academic & Examination Timeline" topAccent="amber">
+          <div className="space-y-2.5 text-xs no-print">
+            {sortedTimeline.length === 0 ? (
+              <p className="text-slate-500">No activities scheduled.</p>
+            ) : (
+              sortedTimeline.map((ev) => (
+                <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3.5 py-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Clock className="h-4 w-4 text-[#0061F2] shrink-0" />
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-900">{ev.title}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {formatEventTypeLabel(ev.eventType)}
+                        {ev.scheduleSlot ? ` · ${ev.scheduleSlot}` : ''}
+                        {ev.course ? ` · ${ev.course.code}` : ''}
+                        {ev.semester ? ` · ${ev.semester.label}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] font-semibold text-slate-700">
+                      {formatDateRange(ev.startDate, ev.endDate)}
+                    </span>
+                    <Badge tone={ev.status === 'PUBLISHED' ? 'green' : ev.status === 'APPROVED' ? 'blue' : 'slate'}>
+                      {ev.status}
+                    </Badge>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </Card>
+      )}
+
       {/* Printable Official Sheet */}
-      <div className="print-calendar-sheet rounded-xl border border-slate-200 bg-white p-5 sm:p-8 space-y-6 shadow-xs">
+      <div className={`print-calendar-sheet rounded-xl border border-slate-200 bg-white p-5 sm:p-8 space-y-6 shadow-xs ${viewMode !== 'sheet' ? 'hidden print:block' : ''}`}>
         {/* Official Institutional Header */}
         <div className="border-b-2 border-slate-800 pb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="flex items-start gap-3">

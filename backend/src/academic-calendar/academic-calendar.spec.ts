@@ -65,6 +65,10 @@ function createAcademicCalendarPrismaMock() {
     },
     semester: {
       findMany: async () => db.semesters,
+      findUnique: async ({ where }: any) => db.semesters.find((s) => s.id === where.id) ?? null,
+    },
+    academicYear: {
+      findUnique: async ({ where }: any) => db.academicYears.find((y) => y.id === where.id) ?? null,
     },
     branch: {
       findMany: async ({ where }: any = {}) =>
@@ -207,10 +211,11 @@ describe('AcademicCalendarService foundational examination portal workflow', () 
     expect(draft.status).toBe(AcademicCalendarStatus.DRAFT);
     expect(dispatched).toHaveLength(0);
 
-    // Draft hidden from non-Admin dashboards
+    // Draft & Submitted calendars hidden from non-Admin/Exam dashboards; enforce Submit -> Approve -> Publish
     expect(await svc.getPublishedCalendars(btechStudent, {})).toHaveLength(0);
     await expect(svc.getCalendarForUser(draft.id, btechStudent)).rejects.toThrow(ForbiddenException);
     await expect(svc.getCalendarForUser(draft.id, accountsUser)).rejects.toThrow(ForbiddenException);
+    await expect(svc.publishCalendar(adminUser, draft.id)).rejects.toThrow(/Approved/i);
 
     // Reopen & edit draft: preserves Semester 1 & Semester 2 contexts distinctly (8 total events + 1 added Year 4 Project window)
     const edited = await svc.saveStructuredDraft(adminUser, draft.id, {
@@ -239,7 +244,9 @@ describe('AcademicCalendarService foundational examination portal workflow', () 
     expect(edited.events.filter((e: any) => e.scheduleSlot === 'MID_1')).toHaveLength(2);
     expect(dispatched).toHaveLength(0);
 
-    // 2. Publish Calendar -> notifications go to Student, Faculty, Admin, Exam Controller, Exam Admin, Accounts
+    // 2. Submit -> Approve -> Publish Calendar -> notifications go to Student, Faculty, Admin, Exam Controller, Accounts
+    await svc.submitForApproval(examUser, draft.id);
+    await svc.approveCalendar(adminUser, draft.id, 'Verified all dates');
     const published = await svc.publishCalendar(adminUser, draft.id);
     expect(published.status).toBe(AcademicCalendarStatus.PUBLISHED);
     expect(dispatched).toHaveLength(1);
@@ -312,7 +319,7 @@ describe('AcademicCalendarService foundational examination portal workflow', () 
         { courseId: 'crs-btech', yearNumber: 1, semesterInYear: 1, regulationName: 'R23', scheduleSlot: 'MID_2', title: 'Mid 2', startDate: '2026-09-12', endDate: '2026-09-18' },
       ],
     });
-    await expect(svc.publishCalendar(adminUser, conflictDraft.id)).rejects.toThrow(/Mid 2/);
+    await expect(svc.submitForApproval(adminUser, conflictDraft.id)).rejects.toThrow(/Mid 2/);
 
     // Holiday overlap
     const holidayConflictDraft = await svc.createCalendar(adminUser, {
@@ -326,7 +333,7 @@ describe('AcademicCalendarService foundational examination portal workflow', () 
       ],
       holidays: [{ title: 'Independence Day', startDate: '2026-08-15', holidayType: 'National' }],
     });
-    await expect(svc.publishCalendar(adminUser, holidayConflictDraft.id)).rejects.toThrow(/Holiday/);
+    await expect(svc.submitForApproval(adminUser, holidayConflictDraft.id)).rejects.toThrow(/Holiday/);
   });
 
   it('commits publication gracefully and logs warning if notification dispatch throws', async () => {
@@ -338,9 +345,16 @@ describe('AcademicCalendarService foundational examination portal workflow', () 
       startDate: '2026-07-01',
       endDate: '2027-05-31',
       applicableCourseIds: ['crs-btech'],
+      yearSchedules: [
+        { courseId: 'crs-btech', yearNumber: 1, semesterInYear: 1, regulationName: 'R23', scheduleSlot: 'MID_1', title: 'Mid 1', startDate: '2026-09-01', endDate: '2026-09-05' },
+        { courseId: 'crs-btech', yearNumber: 1, semesterInYear: 1, regulationName: 'R23', scheduleSlot: 'MID_2', title: 'Mid 2', startDate: '2026-10-20', endDate: '2026-10-24' },
+        { courseId: 'crs-btech', yearNumber: 1, semesterInYear: 1, regulationName: 'R23', scheduleSlot: 'SEMESTER_EXAM', title: 'Semester 1 Examination', startDate: '2026-11-16', endDate: '2026-11-28' },
+      ],
       holidays: [{ title: 'Founder Day', startDate: '2026-09-15', holidayType: 'Institutional' }],
     });
 
+    await svc.submitForApproval(examUser, draft.id);
+    await svc.approveCalendar(adminUser, draft.id);
     const res = await svc.publishCalendar(adminUser, draft.id);
     expect(res.status).toBe(AcademicCalendarStatus.PUBLISHED);
     expect((res as any).notificationWarning).toContain('Simulated notification gateway failure');

@@ -8,14 +8,19 @@ import {
   Clock,
   Edit3,
   Eye,
+  GitBranch,
   History,
+  Lock,
   Plus,
   Printer,
+  RotateCcw,
   Send,
   ShieldCheck,
+  Sparkles,
   Trash2,
   XCircle,
 } from 'lucide-react';
+import { AcademicCalendarGeneratorModal } from '@/components/calendar/AcademicCalendarGeneratorModal';
 import { AdminCalendarBuilderForm } from '@/components/calendar/AdminCalendarBuilderForm';
 import { PublishedCalendarDetailView } from '@/components/calendar/PublishedCalendarDetailView';
 import { Badge, Card, EmptyState, Modal, SectionHeader, StatCard, TableWrap, Select } from '@/components/ui/SharedUI';
@@ -24,10 +29,13 @@ import {
   AcademicCalendarApi,
   AcademicCalendarEventApi,
   CalendarEventTypeApi,
+  CalendarValidationResultApi,
   MasterRefsPayload,
   PlannedExaminationApi,
   TimetableVersionApi,
   addCalendarEventApi,
+  amendCalendarApi,
+  approveCalendarApi,
   createAcademicCalendarApi,
   deleteCalendarEventApi,
   fetchMasterRefsApi,
@@ -35,43 +43,62 @@ import {
   listAcademicCalendarsApi,
   publishCalendarApi,
   publishTimetableVersionApi,
+  returnCalendarApi,
   reviewTimetableVersionApi,
   reviseCalendarApi,
   submitCalendarApi,
   updateAcademicCalendarApi,
   updateCalendarEventApi,
+  validateCalendarApi,
+  withdrawCalendarApi,
 } from '@/lib/apiClient';
 
 const EVENT_TYPE_OPTIONS: Array<{ value: CalendarEventTypeApi; label: string }> = [
-  { value: 'SEMESTER_START', label: 'Semester Start' },
+  { value: 'SEMESTER_START', label: 'Semester Commencement' },
+  { value: 'CLASS_COMMENCEMENT', label: 'Class Commencement' },
   { value: 'SEMESTER_END', label: 'Semester End' },
-  { value: 'INTERNAL_ASSESSMENT', label: 'Internal Assessment' },
+  { value: 'INTERNAL_ASSESSMENT', label: 'Internal Assessment (Mid-1 / Mid-2)' },
   { value: 'PRACTICAL_EXAMINATION', label: 'Practical Examination Period' },
   { value: 'SEMESTER_END_EXAMINATION', label: 'Semester-End Examination Period' },
+  { value: 'RESULT_PUBLICATION', label: 'Result Publication' },
   { value: 'SUPPLEMENTARY_EXAMINATION', label: 'Supplementary Examination Period' },
   { value: 'PROJECT_EVALUATION', label: 'Project Evaluation Period' },
   { value: 'REGISTRATION_PERIOD', label: 'Registration Period' },
   { value: 'HOLIDAY', label: 'Holiday' },
+  { value: 'VACATION', label: 'Vacation' },
+  { value: 'ACADEMIC_BREAK', label: 'Academic Break' },
+  { value: 'REOPENING_DATE', label: 'Reopening Date' },
   { value: 'COLLEGE_EVENT', label: 'College Event' },
   { value: 'OTHER_ACADEMIC_ACTIVITY', label: 'Other Academic Activity' },
 ];
 
 function statusTone(status: string): 'blue' | 'green' | 'amber' | 'red' | 'slate' {
   if (status === 'PUBLISHED' || status === 'APPROVED') return 'green';
-  if (status === 'UNDER_REVIEW' || status === 'PENDING_APPROVAL') return 'amber';
+  if (status === 'SUBMITTED' || status === 'UNDER_REVIEW' || status === 'PENDING_APPROVAL') return 'amber';
   if (status === 'REJECTED' || status === 'REVISION_REQUIRED' || status === 'CANCELLED') return 'red';
   if (status === 'DRAFT') return 'blue';
   return 'slate';
 }
 
+function isCalendarEditableStatus(status: string): boolean {
+  return status === 'DRAFT' || status === 'REVISION_REQUIRED' || status === 'REJECTED';
+}
+
+function isCalendarSubmittedStatus(status: string): boolean {
+  return status === 'SUBMITTED' || status === 'PENDING_APPROVAL';
+}
+
 export function AdminCalendarOversightPanel({
   onToast,
   institutionName,
+  mode = 'admin',
 }: {
   onToast: (msg: string) => void;
   institutionName?: string;
+  mode?: 'admin' | 'exam';
 }) {
   const { apiToken, focusedCalendarId, setFocusedCalendarId } = useCms();
+  const isAdminMode = mode === 'admin';
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const retriedFocusIdRef = useRef<string | null>(null);
   const [refs, setRefs] = useState<MasterRefsPayload | null>(null);
@@ -81,10 +108,21 @@ export function AdminCalendarOversightPanel({
   const [busyCalId, setBusyCalId] = useState<string | null>(null);
 
   const [selectedCalId, setSelectedCalId] = useState<string>('');
+  const [ayFilter, setAyFilter] = useState<string>('ALL');
   const [subView, setSubView] = useState<'calendars' | 'approvals' | 'oversight'>('calendars');
   const [calMode, setCalMode] = useState<'list' | 'builder' | 'detail'>('list');
   const [builderCal, setBuilderCal] = useState<AcademicCalendarApi | null>(null);
+  const [generatorOpen, setGeneratorOpen] = useState(false);
+  const [generatorTargetCal, setGeneratorTargetCal] = useState<AcademicCalendarApi | null>(null);
+  const [validationMap, setValidationMap] = useState<Record<string, CalendarValidationResultApi>>({});
   const [publishConfirmCal, setPublishConfirmCal] = useState<AcademicCalendarApi | null>(null);
+  const [approveModalCal, setApproveModalCal] = useState<AcademicCalendarApi | null>(null);
+  const [approveNotes, setApproveNotes] = useState('');
+  const [returnModalCal, setReturnModalCal] = useState<AcademicCalendarApi | null>(null);
+  const [returnReason, setReturnReason] = useState('');
+  const [amendModalCal, setAmendModalCal] = useState<AcademicCalendarApi | null>(null);
+  const [amendReason, setAmendReason] = useState('');
+  const [amendKeepPublished, setAmendKeepPublished] = useState(false);
   const [examSearch, setExamSearch] = useState('');
   const [examStatusFilter, setExamStatusFilter] = useState('ALL');
 
@@ -94,8 +132,8 @@ export function AdminCalendarOversightPanel({
   const [calCourseId, setCalCourseId] = useState('');
   const [calBranchId, setCalBranchId] = useState('');
   const [calSemId, setCalSemId] = useState('');
-  const [calStart, setCalStart] = useState('2026-07-01');
-  const [calEnd, setCalEnd] = useState('2027-01-05');
+  const [calStart, setCalStart] = useState('');
+  const [calEnd, setCalEnd] = useState('');
   const [calDesc, setCalDesc] = useState('');
 
   // Edit calendar modal
@@ -104,8 +142,8 @@ export function AdminCalendarOversightPanel({
   // Add / edit event form
   const [evTitle, setEvTitle] = useState('');
   const [evType, setEvType] = useState<CalendarEventTypeApi>('SEMESTER_END_EXAMINATION');
-  const [evStart, setEvStart] = useState('2026-12-10');
-  const [evEnd, setEvEnd] = useState('2026-12-20');
+  const [evStart, setEvStart] = useState('');
+  const [evEnd, setEvEnd] = useState('');
   const [evBranchId, setEvBranchId] = useState('');
   const [evSemId, setEvSemId] = useState('');
   const [evDesc, setEvDesc] = useState('');
@@ -128,19 +166,24 @@ export function AdminCalendarOversightPanel({
       const [master, cals, ov] = await Promise.all([
         fetchMasterRefsApi(),
         listAcademicCalendarsApi(),
-        getAdminExamOversightApi(),
+        isAdminMode ? getAdminExamOversightApi() : Promise.resolve({ examinations: [], approvals: [] }),
       ]);
       setRefs(master);
       setCalendars(cals);
       setOversightExams(ov.examinations);
       setApprovalQueue(ov.approvals);
-      setCalAyId((prev) => prev || master.academicYears.find((y) => y.isCurrent)?.id || master.academicYears[0]?.id || '');
+      const defaultAy = master.academicYears.find((y) => y.isCurrent) ?? master.academicYears[0];
+      setCalAyId((prev) => prev || defaultAy?.id || '');
+      if (defaultAy) {
+        setCalStart((prev) => prev || defaultAy.startDate || '');
+        setCalEnd((prev) => prev || defaultAy.endDate || '');
+      }
       setCalCourseId((prev) => prev || master.courses[0]?.id || '');
       setSelectedCalId((prev) => (cals.some((c) => c.id === prev) ? prev : cals[0]?.id || ''));
     } catch (e) {
       setErrorMsg((e as Error).message || 'Failed to load backend Academic Calendar data');
     }
-  }, [apiToken]);
+  }, [apiToken, isAdminMode]);
 
   useEffect(() => {
     const id = window.setTimeout(() => {
@@ -168,9 +211,14 @@ export function AdminCalendarOversightPanel({
     }
   }, [focusedCalendarId, calendars, setFocusedCalendarId, loadAll]);
 
+  const filteredCalendars = useMemo(
+    () => (ayFilter === 'ALL' ? calendars : calendars.filter((c) => c.academicYearId === ayFilter)),
+    [calendars, ayFilter],
+  );
+
   const selectedCal = useMemo(
-    () => calendars.find((c) => c.id === selectedCalId) ?? calendars[0] ?? null,
-    [calendars, selectedCalId],
+    () => filteredCalendars.find((c) => c.id === selectedCalId) ?? filteredCalendars[0] ?? null,
+    [filteredCalendars, selectedCalId],
   );
 
   const pendingApprovalsCount = useMemo(
@@ -206,8 +254,8 @@ export function AdminCalendarOversightPanel({
 
   const handleCreateCalendar = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!calName.trim() || !calAyId) {
-      onToast('Enter calendar name and academic year.');
+    if (!calName.trim() || !calAyId || !calStart || !calEnd) {
+      onToast('Enter calendar name, academic year, start date, and end date.');
       return;
     }
     if (calStart && calEnd && calEnd < calStart) {
@@ -238,7 +286,11 @@ export function AdminCalendarOversightPanel({
   const handleAddEvent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedCal || !evTitle.trim()) return;
-    if (evStart && evEnd && evEnd < evStart) {
+    if (!evStart || !evEnd) {
+      onToast('Select both start date and end date for the calendar event.');
+      return;
+    }
+    if (evEnd < evStart) {
       onToast('Event end date cannot be earlier than start date.');
       return;
     }
@@ -315,26 +367,57 @@ export function AdminCalendarOversightPanel({
     }
   };
 
+  const runValidateCalendar = async (cal: AcademicCalendarApi) => {
+    try {
+      const res = await validateCalendarApi(cal.id);
+      setValidationMap((prev) => ({ ...prev, [cal.id]: res }));
+      if (res.valid) {
+        onToast(`Validation passed for "${cal.name}"${res.warnings.length > 0 ? ` (${res.warnings.length} warning(s))` : ''}.`);
+      } else {
+        onToast(`Validation found ${res.errors.length} error(s) in "${cal.name}".`);
+      }
+      return res;
+    } catch (err) {
+      onToast((err as Error).message);
+      return null;
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 no-print">
         <SectionHeader
-          title="Academic Calendar & Examination Governance"
-          description="Admin defines institutional academic timelines, year-wise exam schedules, holidays & exam windows, and oversees Controller timetables."
+          title={isAdminMode ? 'Academic Calendar & Examination Governance' : 'Academic Calendar Generation & Management'}
+          description="Two-Mid + One-Semester calendar generation (Mid-1, Mid-2, Semester Examination), semester-wise validation, and Draft → Submitted → Approved → Published workflow."
         />
         <div className="flex flex-wrap items-center gap-2">
           {subView === 'calendars' && calMode === 'list' && (
-            <button
-              type="button"
-              onClick={() => {
-                setBuilderCal(null);
-                setCalMode('builder');
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#0052CC]"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Create Academic Calendar
-            </button>
+            <>
+              {refs && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGeneratorTargetCal(null);
+                    setGeneratorOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Generate Academic Calendar
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setBuilderCal(null);
+                  setCalMode('builder');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0061F2] px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#0052CC]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Manual Draft Builder
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -351,62 +434,87 @@ export function AdminCalendarOversightPanel({
           tag="Calendars"
           label="Published Academic Calendars"
           value={calendars.filter((c) => c.status === 'PUBLISHED').length}
-          subtext={`${calendars.length} total configured`}
+          subtext={`${calendars.filter((c) => c.status === 'APPROVED').length} approved · ${calendars.length} total`}
           accent="blue"
           icon={<CalendarIcon className="h-5 w-5" />}
         />
         <StatCard
-          tag="Approvals"
-          label="Pending Timetable Approvals"
-          value={pendingApprovalsCount}
-          subtext="Submitted by Exam Controller"
-          accent={pendingApprovalsCount > 0 ? 'amber' : 'green'}
+          tag="Submitted"
+          label="Calendars Awaiting Approval"
+          value={calendars.filter((c) => isCalendarSubmittedStatus(c.status)).length}
+          subtext={`${calendars.filter((c) => isCalendarEditableStatus(c.status)).length} draft/editable`}
+          accent={calendars.some((c) => isCalendarSubmittedStatus(c.status)) ? 'amber' : 'green'}
           icon={<Clock className="h-5 w-5" />}
-          onClick={() => setSubView('approvals')}
+          onClick={() => setSubView('calendars')}
         />
-        <StatCard
-          tag="Exams"
-          label="Total Planned Examinations"
-          value={oversightExams.length}
-          subtext={`${oversightExams.filter((e) => e.timetableVersions?.some((v) => v.status === 'PUBLISHED')).length} timetables live`}
-          accent="green"
-          icon={<ShieldCheck className="h-5 w-5" />}
-          onClick={() => setSubView('oversight')}
-        />
-        <StatCard
-          tag="Alerts"
-          label="Calendar Revision Flags"
-          value={oversightExams.filter((e) => e.calendarRevisionFlagged).length}
-          subtext="Exams needing timetable review"
-          accent="rose"
-          icon={<AlertTriangle className="h-5 w-5" />}
-          onClick={() => {
-            setSubView('oversight');
-            setExamStatusFilter('FLAGGED');
-          }}
-        />
+        {isAdminMode ? (
+          <>
+            <StatCard
+              tag="Approvals"
+              label="Pending Timetable Approvals"
+              value={pendingApprovalsCount}
+              subtext="Submitted by Exam Controller"
+              accent={pendingApprovalsCount > 0 ? 'amber' : 'green'}
+              icon={<Clock className="h-5 w-5" />}
+              onClick={() => setSubView('approvals')}
+            />
+            <StatCard
+              tag="Alerts"
+              label="Calendar Revision Flags"
+              value={oversightExams.filter((e) => e.calendarRevisionFlagged).length}
+              subtext={`${oversightExams.length} total planned exams`}
+              accent="rose"
+              icon={<AlertTriangle className="h-5 w-5" />}
+              onClick={() => {
+                setSubView('oversight');
+                setExamStatusFilter('FLAGGED');
+              }}
+            />
+          </>
+        ) : (
+          <>
+            <StatCard
+              tag="Approved"
+              label="Approved Exam Windows"
+              value={calendars.filter((c) => c.status === 'APPROVED' || c.status === 'PUBLISHED').reduce((acc, c) => acc + c.events.filter((e) => e.eventType === 'INTERNAL_ASSESSMENT' || e.eventType === 'SEMESTER_END_EXAMINATION' || e.eventType === 'PRACTICAL_EXAMINATION').length, 0)}
+              subtext="Mid-1, Mid-2, Practical & Semester"
+              accent="green"
+              icon={<ShieldCheck className="h-5 w-5" />}
+            />
+            <StatCard
+              tag="Drafts"
+              label="Editable Drafts"
+              value={calendars.filter((c) => isCalendarEditableStatus(c.status)).length}
+              subtext="Configure & validate before submit"
+              accent="amber"
+              icon={<Edit3 className="h-5 w-5" />}
+            />
+          </>
+        )}
       </div>
 
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 no-print">
-        {[
-          { id: 'calendars', label: '1. Academic Calendars & Events' },
-          { id: 'approvals', label: `2. Timetable Approval Queue (${pendingApprovalsCount})` },
-          { id: 'oversight', label: `3. Institution Examination Oversight (${oversightExams.length})` },
-        ].map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setSubView(t.id as typeof subView)}
-            className={`rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
-              subView === t.id
-                ? 'bg-[#0061F2] text-white'
-                : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      {isAdminMode && (
+        <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 no-print">
+          {[
+            { id: 'calendars', label: '1. Academic Calendars & Events' },
+            { id: 'approvals', label: `2. Timetable Approval Queue (${pendingApprovalsCount})` },
+            { id: 'oversight', label: `3. Institution Examination Oversight (${oversightExams.length})` },
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setSubView(t.id as typeof subView)}
+              className={`rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
+                subView === t.id
+                  ? 'bg-[#0061F2] text-white'
+                  : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {subView === 'calendars' && calMode === 'builder' && !refs && (
         <Card title="Loading Calendar Builder..." topAccent="blue">
@@ -470,7 +578,13 @@ export function AdminCalendarOversightPanel({
                     <Select
                       aria-label="Academic Year"
                       value={calAyId}
-                      onChange={(e) => setCalAyId(e.target.value)}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        setCalAyId(nextId);
+                        const ayObj = refs?.academicYears.find((y) => y.id === nextId);
+                        if (ayObj?.startDate) setCalStart(ayObj.startDate);
+                        if (ayObj?.endDate) setCalEnd(ayObj.endDate);
+                      }}
                       className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
                     >
                       {(refs?.academicYears ?? []).map((y) => (
@@ -544,13 +658,34 @@ export function AdminCalendarOversightPanel({
             </Card>
 
             <div className="lg:col-span-2 space-y-4">
-              <Card title="Institutional Academic Calendars" topAccent="cyan">
-                {calendars.length === 0 ? (
-                  <EmptyState title="No Academic Calendars" description="Create your first draft calendar to begin publishing academic & exam periods." />
+              <Card
+                title="Institutional Academic Calendars"
+                topAccent="cyan"
+                action={
+                  <Select
+                    aria-label="Filter by Academic Year"
+                    value={ayFilter}
+                    onChange={(e) => setAyFilter(e.target.value)}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="ALL">All Academic Years</option>
+                    {(refs?.academicYears ?? []).map((ay) => (
+                      <option key={ay.id} value={ay.id}>{ay.label}</option>
+                    ))}
+                  </Select>
+                }
+              >
+                {filteredCalendars.length === 0 ? (
+                  <EmptyState title="No Academic Calendars" description="Use Generate Academic Calendar above to generate a Two-Mid + Semester Examination schedule." />
                 ) : (
                   <div className="space-y-3">
-                    {calendars.map((cal) => {
+                    {filteredCalendars.map((cal) => {
                       const active = selectedCal?.id === cal.id;
+                      const editable = isCalendarEditableStatus(cal.status);
+                      const submitted = isCalendarSubmittedStatus(cal.status);
+                      const approved = cal.status === 'APPROVED';
+                      const published = cal.status === 'PUBLISHED';
+                      const vResult = validationMap[cal.id];
                       return (
                         <div
                           key={cal.id}
@@ -570,6 +705,11 @@ export function AdminCalendarOversightPanel({
                                 <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-mono text-slate-600">
                                   Rev #{cal.revisionNumber}
                                 </span>
+                                {!editable && (
+                                  <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                                    <Lock className="h-2.5 w-2.5" /> Locked
+                                  </span>
+                                )}
                               </div>
                               <p className="mt-1 text-slate-600">
                                 {cal.academicYear?.label ?? ''} · {cal.startDate} → {cal.endDate} · {cal.events.length} event(s)
@@ -577,7 +717,7 @@ export function AdminCalendarOversightPanel({
                                 {cal.semester ? ` · ${cal.semester.label}` : ''}
                               </p>
                               {cal.revisionReason && (
-                                <p className="mt-1 text-[11px] text-amber-700">Revision note: {cal.revisionReason}</p>
+                                <p className="mt-1 text-[11px] text-amber-700">Note: {cal.revisionReason}</p>
                               )}
                             </button>
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -591,25 +731,46 @@ export function AdminCalendarOversightPanel({
                               >
                                 <Printer className="h-3 w-3" /> View &amp; Print
                               </button>
-                              {cal.status !== 'PUBLISHED' && (
+                              <button
+                                type="button"
+                                onClick={() => void runValidateCalendar(cal)}
+                                className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                              >
+                                <ShieldCheck className="h-3 w-3" /> Validate
+                              </button>
+                              {editable && refs && (
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setBuilderCal(cal);
-                                    setCalMode('builder');
+                                    setGeneratorTargetCal(cal);
+                                    setGeneratorOpen(true);
                                   }}
-                                  className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                  className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
                                 >
-                                  <Edit3 className="h-3 w-3" /> {cal.status === 'DRAFT' ? 'Open Draft Builder' : 'Edit Structured'}
+                                  <Sparkles className="h-3 w-3" /> Regenerate
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                onClick={() => setEditingCal(cal)}
-                                className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-                              >
-                                Metadata
-                              </button>
+                              {editable && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setBuilderCal(cal);
+                                      setCalMode('builder');
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                  >
+                                    <Edit3 className="h-3 w-3" /> Draft Builder
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingCal(cal)}
+                                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                  >
+                                    Metadata
+                                  </button>
+                                </>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => setHistoryCal(cal)}
@@ -617,13 +778,19 @@ export function AdminCalendarOversightPanel({
                               >
                                 <History className="h-3 w-3" /> History
                               </button>
-                              {cal.status === 'DRAFT' && (
+                              {editable && (
                                 <button
                                   type="button"
                                   disabled={busyCalId === cal.id}
                                   onClick={async () => {
                                     setBusyCalId(cal.id);
                                     try {
+                                      const v = await validateCalendarApi(cal.id);
+                                      setValidationMap((prev) => ({ ...prev, [cal.id]: v }));
+                                      if (!v.valid) {
+                                        onToast(`Cannot submit: fix ${v.errors.length} validation error(s) first.`);
+                                        return;
+                                      }
                                       await submitCalendarApi(cal.id);
                                       onToast(`Submitted "${cal.name}" for approval.`);
                                       await loadAll();
@@ -638,7 +805,48 @@ export function AdminCalendarOversightPanel({
                                   <Send className="h-3 w-3" /> {busyCalId === cal.id ? 'Submitting...' : 'Submit'}
                                 </button>
                               )}
-                              {(cal.status === 'DRAFT' || cal.status === 'PENDING_APPROVAL' || cal.status === 'REVISION_REQUIRED') && (
+                              {submitted && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      await withdrawCalendarApi(cal.id, 'Withdrawn for edits prior to approval');
+                                      onToast(`Withdrew "${cal.name}" back to Draft.`);
+                                      await loadAll();
+                                    } catch (err) {
+                                      onToast((err as Error).message);
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                >
+                                  <RotateCcw className="h-3 w-3" /> Withdraw
+                                </button>
+                              )}
+                              {submitted && isAdminMode && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setApproveModalCal(cal);
+                                      setApproveNotes('');
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded bg-[#0061F2] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0052CC]"
+                                  >
+                                    <CheckCircle2 className="h-3 w-3" /> Approve
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setReturnModalCal(cal);
+                                      setReturnReason('');
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded border border-rose-300 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                                  >
+                                    Return
+                                  </button>
+                                </>
+                              )}
+                              {approved && isAdminMode && (
                                 <button
                                   type="button"
                                   onClick={() => setPublishConfirmCal(cal)}
@@ -647,7 +855,20 @@ export function AdminCalendarOversightPanel({
                                   <CheckCircle2 className="h-3 w-3" /> Publish
                                 </button>
                               )}
-                              {cal.status === 'PUBLISHED' && (
+                              {(approved || published) && isAdminMode && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAmendModalCal(cal);
+                                    setAmendReason('');
+                                    setAmendKeepPublished(false);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                                >
+                                  <GitBranch className="h-3 w-3" /> Amend (New Version)
+                                </button>
+                              )}
+                              {published && isAdminMode && (
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -661,6 +882,32 @@ export function AdminCalendarOversightPanel({
                               )}
                             </div>
                           </div>
+
+                          {vResult && (
+                            <div className={`mt-3 rounded-lg border p-2.5 text-[11px] ${vResult.valid ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-rose-200 bg-rose-50 text-rose-900'}`}>
+                              <p className="font-semibold">
+                                {vResult.valid
+                                  ? `Validation Passed (${cal.events.length} event(s) checked)`
+                                  : `Validation Failed — ${vResult.errors.length} error(s)`}
+                              </p>
+                              {vResult.errors.length > 0 && (
+                                <ul className="mt-1 list-disc pl-4 space-y-0.5">
+                                  {vResult.errors.map((er, idx) => (
+                                    <li key={`${er.code}-${idx}`}>
+                                      <span className="font-mono font-semibold">[{er.field}]</span> {er.message}
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                              {vResult.warnings.length > 0 && (
+                                <ul className="mt-1 list-disc pl-4 text-amber-800 space-y-0.5">
+                                  {vResult.warnings.map((w, idx) => (
+                                    <li key={`w-${w.code}-${idx}`}>{w.message}</li>
+                                  ))}
+                                </ul>
+                              )}
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -668,125 +915,150 @@ export function AdminCalendarOversightPanel({
                 )}
               </Card>
 
-              {selectedCal && (
-                <Card
-                  title={`Calendar Events — ${selectedCal.name}`}
-                  subtitle="Exam periods inside published calendars automatically unlock Examination Controller planning."
-                  topAccent="blue"
-                >
-                  <form onSubmit={handleAddEvent} className="grid grid-cols-1 sm:grid-cols-6 gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs mb-4">
-                    <input
-                      required
-                      value={evTitle}
-                      onChange={(e) => setEvTitle(e.target.value)}
-                      placeholder="Event title (e.g. Sem 5 End-Sem Exam Period)"
-                      className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5"
-                    />
-                    <Select
-                      aria-label="Event Type"
-                      value={evType}
-                      onChange={(e) => setEvType(e.target.value as CalendarEventTypeApi)}
-                      className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5"
-                    >
-                      {EVENT_TYPE_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>{opt.label}</option>
-                      ))}
-                    </Select>
-                    <input type="date" aria-label="Event Start Date" value={evStart} onChange={(e) => setEvStart(e.target.value)} className="rounded border border-slate-300 bg-white px-2 py-1.5" />
-                    <input type="date" aria-label="Event End Date" value={evEnd} onChange={(e) => setEvEnd(e.target.value)} className="rounded border border-slate-300 bg-white px-2 py-1.5" />
+              {selectedCal && (() => {
+                const selectedEditable = isCalendarEditableStatus(selectedCal.status);
+                return (
+                  <Card
+                    title={`Calendar Events — ${selectedCal.name}`}
+                    subtitle={
+                      selectedEditable
+                        ? 'Draft calendars are editable. Configure dates before submission.'
+                        : `Locked in ${selectedCal.status} status. Approved/Published calendars require an authorized amendment (new version) to modify.`
+                    }
+                    topAccent="blue"
+                  >
+                    {selectedEditable ? (
+                      <form onSubmit={handleAddEvent} className="grid grid-cols-1 sm:grid-cols-6 gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs mb-4">
+                        <input
+                          required
+                          value={evTitle}
+                          onChange={(e) => setEvTitle(e.target.value)}
+                          placeholder="Event title (e.g. Sem 5 Mid-1 Examination)"
+                          className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                        />
+                        <Select
+                          aria-label="Event Type"
+                          value={evType}
+                          onChange={(e) => setEvType(e.target.value as CalendarEventTypeApi)}
+                          className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                        >
+                          {EVENT_TYPE_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>{opt.label}</option>
+                          ))}
+                        </Select>
+                        <input type="date" aria-label="Event Start Date" value={evStart} onChange={(e) => setEvStart(e.target.value)} className="rounded border border-slate-300 bg-white px-2 py-1.5" />
+                        <input type="date" aria-label="Event End Date" value={evEnd} onChange={(e) => setEvEnd(e.target.value)} className="rounded border border-slate-300 bg-white px-2 py-1.5" />
 
-                    <Select aria-label="Event Branch" value={evBranchId} onChange={(e) => setEvBranchId(e.target.value)} className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5">
-                      <option value="">Default Calendar Branch</option>
-                      {(refs?.branches ?? []).map((b) => (
-                        <option key={b.id} value={b.id}>{b.code} — {b.name}</option>
-                      ))}
-                    </Select>
-                    <Select aria-label="Event Semester" value={evSemId} onChange={(e) => setEvSemId(e.target.value)} className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5">
-                      <option value="">Default Calendar Semester</option>
-                      {(refs?.semesters ?? []).map((s) => (
-                        <option key={s.id} value={s.id}>{s.label}</option>
-                      ))}
-                    </Select>
-                    <input
-                      value={evDesc}
-                      onChange={(e) => setEvDesc(e.target.value)}
-                      placeholder="Description / rules..."
-                      className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5"
-                    />
-                    <input
-                      value={evInstructions}
-                      onChange={(e) => setEvInstructions(e.target.value)}
-                      placeholder="Optional student/exam instructions..."
-                      className="sm:col-span-4 rounded border border-slate-300 bg-white px-2.5 py-1.5"
-                    />
-                    <button type="submit" className="sm:col-span-2 inline-flex items-center justify-center gap-1 rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC]">
-                      <Plus className="h-3.5 w-3.5" /> Add Event
-                    </button>
-                  </form>
+                        <Select aria-label="Event Branch" value={evBranchId} onChange={(e) => setEvBranchId(e.target.value)} className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5">
+                          <option value="">Default Calendar Branch</option>
+                          {(refs?.branches ?? []).map((b) => (
+                            <option key={b.id} value={b.id}>{b.code} — {b.name}</option>
+                          ))}
+                        </Select>
+                        <Select aria-label="Event Semester" value={evSemId} onChange={(e) => setEvSemId(e.target.value)} className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5">
+                          <option value="">Default Calendar Semester</option>
+                          {(refs?.semesters ?? []).map((s) => (
+                            <option key={s.id} value={s.id}>{s.label}</option>
+                          ))}
+                        </Select>
+                        <input
+                          value={evDesc}
+                          onChange={(e) => setEvDesc(e.target.value)}
+                          placeholder="Description / rules..."
+                          className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                        />
+                        <input
+                          value={evInstructions}
+                          onChange={(e) => setEvInstructions(e.target.value)}
+                          placeholder="Optional student/exam instructions..."
+                          className="sm:col-span-4 rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                        />
+                        <button type="submit" className="sm:col-span-2 inline-flex items-center justify-center gap-1 rounded-lg bg-[#0061F2] px-3 py-1.5 font-semibold text-white hover:bg-[#0052CC]">
+                          <Plus className="h-3.5 w-3.5" /> Add Event
+                        </button>
+                      </form>
+                    ) : (
+                      <div className="mb-4 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                        <Lock className="h-4 w-4 shrink-0" />
+                        <span>
+                          Direct edits are disabled while status is <strong>{selectedCal.status}</strong>.
+                          {isCalendarSubmittedStatus(selectedCal.status)
+                            ? ' Withdraw submission to edit.'
+                            : ' Use Amend (New Version) with an authorized reason to modify.'}
+                        </span>
+                      </div>
+                    )}
 
-                  <TableWrap>
-                    <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
-                      <tr>
-                        <th className="px-3 py-2">Event</th>
-                        <th className="px-3 py-2">Type</th>
-                        <th className="px-3 py-2">Scope</th>
-                        <th className="px-3 py-2">Dates</th>
-                        <th className="px-3 py-2">Status</th>
-                        <th className="px-3 py-2 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-xs">
-                      {selectedCal.events.length === 0 ? (
-                        <tr><td colSpan={6} className="px-3 py-6 text-center text-slate-500">No events in this calendar yet.</td></tr>
-                      ) : (
-                        selectedCal.events.map((ev) => (
-                          <tr key={ev.id}>
-                            <td className="px-3 py-2 font-medium text-slate-900">
-                              <p>{ev.title}</p>
-                              {ev.description && <p className="text-[11px] text-slate-500">{ev.description}</p>}
-                            </td>
-                            <td className="px-3 py-2 text-[11px]">{EVENT_TYPE_OPTIONS.find((o) => o.value === ev.eventType)?.label ?? ev.eventType}</td>
-                            <td className="px-3 py-2 text-[11px] text-slate-600">
-                              {ev.branch?.code ?? 'All'} · {ev.semester?.label ?? 'All Sem'}
-                            </td>
-                            <td className="px-3 py-2 font-mono text-[11px]">{ev.startDate} → {ev.endDate}</td>
-                            <td className="px-3 py-2"><Badge tone={statusTone(ev.status)}>{ev.status}</Badge></td>
-                            <td className="px-3 py-2 text-right space-x-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingEvent(ev);
-                                  setEvRevReason('');
-                                }}
-                                className="text-[#0061F2] font-semibold hover:underline"
-                              >
-                                Edit
-                              </button>
-                              {(!ev.examinations || ev.examinations.length === 0) && (
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    try {
-                                      await deleteCalendarEventApi(ev.id);
-                                      onToast('Removed calendar event.');
-                                      await loadAll();
-                                    } catch (err) {
-                                      onToast((err as Error).message);
-                                    }
-                                  }}
-                                  className="text-rose-600 font-semibold hover:underline inline-flex items-center gap-0.5"
-                                >
-                                  <Trash2 className="h-3 w-3" /> Remove
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </TableWrap>
-                </Card>
-              )}
+                    <TableWrap>
+                      <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
+                        <tr>
+                          <th className="px-3 py-2">Event</th>
+                          <th className="px-3 py-2">Type</th>
+                          <th className="px-3 py-2">Scope</th>
+                          <th className="px-3 py-2">Dates</th>
+                          <th className="px-3 py-2">Status</th>
+                          <th className="px-3 py-2 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-xs">
+                        {selectedCal.events.length === 0 ? (
+                          <tr><td colSpan={6} className="px-3 py-6 text-center text-slate-500">No events in this calendar yet.</td></tr>
+                        ) : (
+                          selectedCal.events.map((ev) => (
+                            <tr key={ev.id}>
+                              <td className="px-3 py-2 font-medium text-slate-900">
+                                <p>{ev.title}</p>
+                                {ev.description && <p className="text-[11px] text-slate-500">{ev.description}</p>}
+                              </td>
+                              <td className="px-3 py-2 text-[11px]">{EVENT_TYPE_OPTIONS.find((o) => o.value === ev.eventType)?.label ?? ev.eventType}</td>
+                              <td className="px-3 py-2 text-[11px] text-slate-600">
+                                {ev.branch?.code ?? 'All'} · {ev.semester?.label ?? 'All Sem'}
+                              </td>
+                              <td className="px-3 py-2 font-mono text-[11px]">{ev.startDate} → {ev.endDate}</td>
+                              <td className="px-3 py-2"><Badge tone={statusTone(ev.status)}>{ev.status}</Badge></td>
+                              <td className="px-3 py-2 text-right space-x-2">
+                                {selectedEditable ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingEvent(ev);
+                                        setEvRevReason('');
+                                      }}
+                                      className="text-[#0061F2] font-semibold hover:underline"
+                                    >
+                                      Edit
+                                    </button>
+                                    {(!ev.examinations || ev.examinations.length === 0) && (
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          try {
+                                            await deleteCalendarEventApi(ev.id);
+                                            onToast('Removed calendar event.');
+                                            await loadAll();
+                                          } catch (err) {
+                                            onToast((err as Error).message);
+                                          }
+                                        }}
+                                        className="text-rose-600 font-semibold hover:underline inline-flex items-center gap-0.5"
+                                      >
+                                        <Trash2 className="h-3 w-3" /> Remove
+                                      </button>
+                                    )}
+                                  </>
+                                ) : (
+                                  <span className="text-[11px] text-slate-400">Locked</span>
+                                )}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </TableWrap>
+                  </Card>
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -1120,10 +1392,20 @@ export function AdminCalendarOversightPanel({
         )}
       </Modal>
 
-      {/* Calendar History Modal */}
-      <Modal open={!!historyCal} onClose={() => setHistoryCal(null)} title={`Calendar History — ${historyCal?.name ?? ''}`} maxWidth="max-w-2xl">
+      {/* Calendar History & Snapshots Modal */}
+      <Modal open={!!historyCal} onClose={() => setHistoryCal(null)} title={`Version History & Audit Log — ${historyCal?.name ?? ''}`} maxWidth="max-w-2xl">
         {historyCal && (
-          <div className="space-y-2 text-xs">
+          <div className="space-y-3 text-xs">
+            <div className="flex flex-wrap gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <Badge tone={statusTone(historyCal.status)}>{historyCal.status}</Badge>
+              <span>Revision #{historyCal.revisionNumber}</span>
+              {Boolean(historyCal.approvedSnapshot) && (
+                <Badge tone="green">Approved Snapshot Preserved</Badge>
+              )}
+              {Boolean(historyCal.publishedSnapshot) && (
+                <Badge tone="blue">Published Snapshot Preserved</Badge>
+              )}
+            </div>
             {historyCal.history.length === 0 ? (
               <p className="text-slate-500">No history entries.</p>
             ) : (
@@ -1141,6 +1423,171 @@ export function AdminCalendarOversightPanel({
           </div>
         )}
       </Modal>
+
+      {/* Approve Calendar Modal */}
+      <Modal open={!!approveModalCal} onClose={() => setApproveModalCal(null)} title="Approve Academic Calendar">
+        {approveModalCal && (
+          <div className="space-y-3 text-xs">
+            <p className="text-slate-600">
+              Approve <strong>{approveModalCal.name}</strong>? Once approved, examination windows unlock for Examination Cell planning and the calendar cannot be edited silently without an authorized amendment.
+            </p>
+            <textarea
+              rows={2}
+              value={approveNotes}
+              onChange={(e) => setApproveNotes(e.target.value)}
+              placeholder="Optional approval notes..."
+              className="w-full rounded-lg border border-slate-300 px-3 py-2"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setApproveModalCal(null)}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await approveCalendarApi(approveModalCal.id, approveNotes.trim() || undefined);
+                    setApproveModalCal(null);
+                    onToast(`Approved "${approveModalCal.name}" (snapshot preserved).`);
+                    await loadAll();
+                  } catch (err) {
+                    onToast((err as Error).message);
+                  }
+                }}
+                className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white hover:bg-[#0052CC]"
+              >
+                Confirm Approval
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Return Calendar Modal */}
+      <Modal open={!!returnModalCal} onClose={() => setReturnModalCal(null)} title="Return Submitted Calendar for Revision">
+        {returnModalCal && (
+          <div className="space-y-3 text-xs">
+            <p className="text-slate-600">
+              Return <strong>{returnModalCal.name}</strong> to editable status. Examination Cell can update dates and resubmit.
+            </p>
+            <textarea
+              rows={3}
+              required
+              value={returnReason}
+              onChange={(e) => setReturnReason(e.target.value)}
+              placeholder="Mandatory reason for returning calendar..."
+              className="w-full rounded-lg border border-slate-300 px-3 py-2"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setReturnModalCal(null)}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await returnCalendarApi(returnModalCal.id, returnReason.trim());
+                    setReturnModalCal(null);
+                    onToast(`Returned "${returnModalCal.name}" for revision.`);
+                    await loadAll();
+                  } catch (err) {
+                    onToast((err as Error).message);
+                  }
+                }}
+                className="rounded-lg bg-rose-600 px-4 py-2 font-semibold text-white hover:bg-rose-700"
+              >
+                Return for Revision
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Authorized Amendment Modal (Approved / Published) */}
+      <Modal open={!!amendModalCal} onClose={() => setAmendModalCal(null)} title="Authorized Calendar Amendment (New Version)">
+        {amendModalCal && (
+          <div className="space-y-3 text-xs">
+            <p className="text-slate-600">
+              Amending <strong>{amendModalCal.name}</strong> preserves its approved/published snapshot in history, increments the revision number, and logs the amendment reason.
+            </p>
+            <textarea
+              rows={3}
+              required
+              value={amendReason}
+              onChange={(e) => setAmendReason(e.target.value)}
+              placeholder="Mandatory authorized amendment reason..."
+              className="w-full rounded-lg border border-slate-300 px-3 py-2"
+            />
+            {amendModalCal.status === 'PUBLISHED' && (
+              <label className="flex items-center gap-2 text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={amendKeepPublished}
+                  onChange={(e) => setAmendKeepPublished(e.target.checked)}
+                />
+                <span>Keep published version live while recording revision (uncheck to reopen new Draft version)</span>
+              </label>
+            )}
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setAmendModalCal(null)}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await amendCalendarApi(amendModalCal.id, {
+                      reason: amendReason.trim(),
+                      keepPublished: amendKeepPublished ? 'true' : 'false',
+                    });
+                    setAmendModalCal(null);
+                    onToast(`Authorized amendment recorded for "${amendModalCal.name}".`);
+                    await loadAll();
+                  } catch (err) {
+                    onToast((err as Error).message);
+                  }
+                }}
+                className="rounded-lg bg-amber-600 px-4 py-2 font-semibold text-white hover:bg-amber-700"
+              >
+                Record Authorized Amendment
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Generate / Regenerate Academic Calendar Modal */}
+      {refs && (
+        <AcademicCalendarGeneratorModal
+          key={generatorTargetCal?.id ?? (generatorOpen ? 'new-gen' : 'closed-gen')}
+          open={generatorOpen}
+          onClose={() => {
+            setGeneratorOpen(false);
+            setGeneratorTargetCal(null);
+          }}
+          refs={refs}
+          targetCalendar={generatorTargetCal}
+          onGenerated={async (cal) => {
+            setSelectedCalId(cal.id);
+            setGeneratorOpen(false);
+            setGeneratorTargetCal(null);
+            await loadAll();
+          }}
+          onToast={onToast}
+        />
+      )}
 
       {/* Review Timetable Modal */}
       <Modal

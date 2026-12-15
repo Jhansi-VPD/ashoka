@@ -14,7 +14,7 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { StudentStatus, UserRole } from '@prisma/client';
-import { IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Matches, Max, Min } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { invalidateJwtUserCache } from '../auth/jwt.strategy';
 import { AuditService } from '../common/audit.module';
@@ -40,14 +40,30 @@ class UpdateDepartmentDto {
   @IsOptional() @IsString() hodFacultyId?: string | null;
 }
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 class CreateAcademicYearDto {
   @IsString() label!: string;
   @IsOptional() @IsBoolean() isCurrent?: boolean;
+  @IsOptional() @Matches(ISO_DATE_RE) startDate?: string;
+  @IsOptional() @Matches(ISO_DATE_RE) endDate?: string;
+  @IsOptional() @IsArray() @IsString({ each: true }) applicableDepartmentIds?: string[];
+  @IsOptional() @IsArray() @IsString({ each: true }) applicableCourseIds?: string[];
+  @IsOptional() @IsArray() @IsString({ each: true }) applicableRegulations?: string[];
+  @IsOptional() @IsObject() semesterMapping?: Record<string, unknown>;
+  @IsOptional() @IsObject() calendarTemplate?: Record<string, unknown>;
 }
 
 class UpdateAcademicYearDto {
   @IsOptional() @IsString() label?: string;
   @IsOptional() @IsBoolean() isCurrent?: boolean;
+  @IsOptional() @Matches(ISO_DATE_RE) startDate?: string;
+  @IsOptional() @Matches(ISO_DATE_RE) endDate?: string;
+  @IsOptional() @IsArray() @IsString({ each: true }) applicableDepartmentIds?: string[];
+  @IsOptional() @IsArray() @IsString({ each: true }) applicableCourseIds?: string[];
+  @IsOptional() @IsArray() @IsString({ each: true }) applicableRegulations?: string[];
+  @IsOptional() @IsObject() semesterMapping?: Record<string, unknown>;
+  @IsOptional() @IsObject() calendarTemplate?: Record<string, unknown>;
 }
 
 class CreateCourseDto {
@@ -326,6 +342,58 @@ export class AcademicsController {
     return { deleted: true, id };
   }
 
+  private async validateAcademicYearConfig(dto: {
+    startDate?: string | null;
+    endDate?: string | null;
+    applicableDepartmentIds?: string[];
+    applicableCourseIds?: string[];
+    calendarTemplate?: Record<string, unknown> | null;
+  }) {
+    if ((dto.startDate && !dto.endDate) || (!dto.startDate && dto.endDate)) {
+      throw new BadRequestException('Both Academic Year startDate and endDate must be provided together.');
+    }
+    if (dto.startDate && dto.endDate) {
+      if (!ISO_DATE_RE.test(dto.startDate) || Number.isNaN(Date.parse(`${dto.startDate}T00:00:00Z`))) {
+        throw new BadRequestException(`startDate ("${dto.startDate}") must be a valid YYYY-MM-DD date.`);
+      }
+      if (!ISO_DATE_RE.test(dto.endDate) || Number.isNaN(Date.parse(`${dto.endDate}T00:00:00Z`))) {
+        throw new BadRequestException(`endDate ("${dto.endDate}") must be a valid YYYY-MM-DD date.`);
+      }
+      if (dto.endDate <= dto.startDate) {
+        throw new BadRequestException(`Academic Year endDate (${dto.endDate}) must be later than startDate (${dto.startDate}).`);
+      }
+    }
+    if (dto.applicableDepartmentIds?.length && (this.prisma as unknown as { department?: { findMany?: Function } }).department?.findMany) {
+      const foundDepts = await this.prisma.department.findMany({
+        where: { id: { in: dto.applicableDepartmentIds } },
+        select: { id: true },
+      });
+      if (foundDepts.length !== new Set(dto.applicableDepartmentIds).size) {
+        throw new BadRequestException('One or more selected departments do not exist.');
+      }
+    }
+    if (dto.applicableCourseIds?.length && (this.prisma as unknown as { course?: { findMany?: Function } }).course?.findMany) {
+      const foundCourses = await this.prisma.course.findMany({
+        where: { id: { in: dto.applicableCourseIds } },
+        select: { id: true },
+      });
+      if (foundCourses.length !== new Set(dto.applicableCourseIds).size) {
+        throw new BadRequestException('One or more selected courses do not exist.');
+      }
+    }
+    if (dto.calendarTemplate) {
+      const tpl = dto.calendarTemplate;
+      for (const durKey of ['mid1DurationDays', 'mid2DurationDays', 'practicalDurationDays', 'semExamDurationDays', 'breakDurationDays', 'vacationDurationDays']) {
+        if (tpl[durKey] !== undefined && tpl[durKey] !== null && tpl[durKey] !== '') {
+          const n = Number(tpl[durKey]);
+          if (!Number.isInteger(n) || n < 1 || n > 120) {
+            throw new BadRequestException(`${durKey} must be a positive integer between 1 and 120.`);
+          }
+        }
+      }
+    }
+  }
+
   @Get('academic-years')
   listYears() {
     return this.prisma.academicYear.findMany({ orderBy: { label: 'desc' } });
@@ -338,18 +406,31 @@ export class AcademicsController {
     if (!check.valid || !check.normalizedLabel) {
       throw new BadRequestException(check.message);
     }
+    await this.validateAcademicYearConfig(dto);
     const existing = await this.prisma.academicYear.findUnique({ where: { label: check.normalizedLabel } });
     if (existing) {
       throw new ConflictException(`Academic year "${check.normalizedLabel}" already exists.`);
     }
+    const cleanRegs = (dto.applicableRegulations ?? []).map((r) => r.trim().toUpperCase()).filter(Boolean);
     const created = await this.prisma.$transaction(async (tx) => {
       if (dto.isCurrent) {
         await tx.academicYear.updateMany({ where: { isCurrent: true }, data: { isCurrent: false } });
       }
       return tx.academicYear.create({
-        data: { label: check.normalizedLabel!, isCurrent: Boolean(dto.isCurrent) },
+        data: {
+          label: check.normalizedLabel!,
+          isCurrent: Boolean(dto.isCurrent),
+          ...(dto.startDate !== undefined ? { startDate: dto.startDate } : {}),
+          ...(dto.endDate !== undefined ? { endDate: dto.endDate } : {}),
+          ...(dto.applicableDepartmentIds ? { applicableDepartmentIds: Array.from(new Set(dto.applicableDepartmentIds)) } : {}),
+          ...(dto.applicableCourseIds ? { applicableCourseIds: Array.from(new Set(dto.applicableCourseIds)) } : {}),
+          ...(dto.applicableRegulations ? { applicableRegulations: Array.from(new Set(cleanRegs)) } : {}),
+          ...(dto.semesterMapping !== undefined ? { semesterMapping: dto.semesterMapping as never } : {}),
+          ...(dto.calendarTemplate !== undefined ? { calendarTemplate: dto.calendarTemplate as never } : {}),
+        },
       });
     });
+    invalidateSharedCache('academics:master-refs');
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
@@ -357,7 +438,7 @@ export class AcademicsController {
       action: 'CREATE_ACADEMIC_YEAR',
       module: 'Academics',
       entityId: created.id,
-      details: `${created.label}${created.isCurrent ? ' (Current)' : ''}`,
+      details: `${created.label}${created.isCurrent ? ' (Current)' : ''}${created.startDate && created.endDate ? ` · ${created.startDate} to ${created.endDate}` : ''}`,
     });
     return created;
   }
@@ -384,6 +465,16 @@ export class AcademicsController {
       });
       if (dup) throw new ConflictException(`Academic year "${nextLabel}" already exists.`);
     }
+    await this.validateAcademicYearConfig({
+      startDate: dto.startDate !== undefined ? dto.startDate : existing.startDate,
+      endDate: dto.endDate !== undefined ? dto.endDate : existing.endDate,
+      applicableDepartmentIds: dto.applicableDepartmentIds,
+      applicableCourseIds: dto.applicableCourseIds,
+      calendarTemplate: dto.calendarTemplate,
+    });
+    const cleanRegs = dto.applicableRegulations
+      ? Array.from(new Set(dto.applicableRegulations.map((r) => r.trim().toUpperCase()).filter(Boolean)))
+      : undefined;
 
     const updated = await this.prisma.$transaction(async (tx) => {
       if (dto.isCurrent === true) {
@@ -394,9 +485,17 @@ export class AcademicsController {
         data: {
           label: nextLabel,
           ...(dto.isCurrent !== undefined ? { isCurrent: dto.isCurrent } : {}),
+          ...(dto.startDate !== undefined ? { startDate: dto.startDate } : {}),
+          ...(dto.endDate !== undefined ? { endDate: dto.endDate } : {}),
+          ...(dto.applicableDepartmentIds !== undefined ? { applicableDepartmentIds: Array.from(new Set(dto.applicableDepartmentIds)) } : {}),
+          ...(dto.applicableCourseIds !== undefined ? { applicableCourseIds: Array.from(new Set(dto.applicableCourseIds)) } : {}),
+          ...(cleanRegs !== undefined ? { applicableRegulations: cleanRegs } : {}),
+          ...(dto.semesterMapping !== undefined ? { semesterMapping: dto.semesterMapping as never } : {}),
+          ...(dto.calendarTemplate !== undefined ? { calendarTemplate: dto.calendarTemplate as never } : {}),
         },
       });
     });
+    invalidateSharedCache('academics:master-refs');
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
@@ -1415,16 +1514,18 @@ export class AcademicsController {
   @Get('master-refs')
   async getMasterRefs() {
     return getOrLoadSharedCache('academics:master-refs', 180_000, async () => {
-      const [academicYears, courses, branches, semesters, subjects, regulations, holidayTypes] = await Promise.all([
+      const [departments, academicYears, courses, branches, semesters, batches, subjects, regulations, holidayTypes] = await Promise.all([
+        this.listDepartments(),
         this.listYears(),
         this.listCourses(),
         this.listBranches(),
         this.listSemesters(),
+        this.listBatches(),
         this.listSubjects(),
         this.listRegulations(),
         this.listHolidayTypes(),
       ]);
-      return { academicYears, courses, branches, semesters, subjects, regulations, holidayTypes };
+      return { departments, academicYears, courses, branches, semesters, batches, subjects, regulations, holidayTypes };
     });
   }
 }

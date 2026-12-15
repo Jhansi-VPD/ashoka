@@ -695,6 +695,20 @@ export function ExamPlanningTimetablePanel({
                 </>
               )}
             </div>
+            {examDetails?.outsideCalendarOverride && (
+              <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
+                <p>
+                  <strong>Calendar Window Exception Override Recorded:</strong>{' '}
+                  {examDetails.overrideJustification || 'Authorized override'}
+                </p>
+                {(examDetails.overrideAuthorizedBy || examDetails.overrideAuthorizedAt) && (
+                  <p className="mt-0.5 text-[11px] text-amber-800">
+                    Authorized by {examDetails.overrideAuthorizedBy ?? 'Authorized Officer'}
+                    {examDetails.overrideAuthorizedAt ? ` at ${examDetails.overrideAuthorizedAt.slice(0, 16).replace('T', ' ')}` : ''}
+                  </p>
+                )}
+              </div>
+            )}
             {examDetails?.calendarRevisionFlagged && (
               <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-900 flex flex-wrap items-center justify-between gap-2">
                 <span>

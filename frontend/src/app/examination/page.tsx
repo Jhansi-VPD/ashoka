@@ -49,6 +49,7 @@ import {
 import { roleDashboardPath, useCms } from '@/context/CmsContext';
 import { buildSeatingTemplate, parseSeatingWorkbook } from '@/lib/seatingExcel';
 import {
+  AcademicCalendarEventApi,
   ExamSettingsApi,
   ExamShiftConfigApi,
   SeatingInfrastructureRow,
@@ -68,6 +69,7 @@ import {
   generateExamSeatingApi,
   generateHallTicketsLegacyApi,
   generateOneClickScheduleApi,
+  getApprovedCalendarWindowsApi,
   getExamSettingsApi,
   getSubjectIaComponentsApi,
   getSubjectIaResultsApi,
@@ -128,6 +130,10 @@ import {
 
 const ExamPlanningTimetablePanel = dynamic(
   () => import('@/components/calendar/ExamPlanningTimetablePanel').then((m) => m.ExamPlanningTimetablePanel),
+  { loading: () => <TabPanelFallback /> },
+);
+const AdminCalendarOversightPanel = dynamic(
+  () => import('@/components/calendar/AdminCalendarOversightPanel').then((m) => m.AdminCalendarOversightPanel),
   { loading: () => <TabPanelFallback /> },
 );
 const ControllerStagesPanel = dynamic(
@@ -461,14 +467,20 @@ export default function ExaminationDashboardPage() {
   const [singleTicketStudentId, setSingleTicketStudentId] = useState('');
   const [singleTicketBusy, setSingleTicketBusy] = useState(false);
 
-  // New exam form
+  // New exam form (Academic Calendar window integrated)
   const [newExamName, setNewExamName] = useState('');
-  const [newExamType, setNewExamType] = useState<Examination['type']>('Regular');
+  const [newExamAyId, setNewExamAyId] = useState('');
+  const [newExamPattern, setNewExamPattern] = useState<'MID_1' | 'MID_2' | 'SEMESTER_EXAM' | 'PRACTICAL' | 'SUPPLEMENTARY'>('MID_1');
   const [newExamBranchId, setNewExamBranchId] = useState('');
   const [newExamSem, setNewExamSem] = useState('');
-  const [newExamRegEnd, setNewExamRegEnd] = useState('2026-12-10');
-  const [newExamStart, setNewExamStart] = useState('2026-12-18');
+  const [newExamRegEnd, setNewExamRegEnd] = useState('');
+  const [newExamStart, setNewExamStart] = useState('');
+  const [newExamEnd, setNewExamEnd] = useState('');
   const [newExamFee, setNewExamFee] = useState<number | ''>('');
+  const [newExamWindows, setNewExamWindows] = useState<AcademicCalendarEventApi[]>([]);
+  const [newExamSelectedWindowId, setNewExamSelectedWindowId] = useState('');
+  const [newExamOverride, setNewExamOverride] = useState(false);
+  const [newExamOverrideReason, setNewExamOverrideReason] = useState('');
 
   // Notification form
   const [notifTitle, setNotifTitle] = useState('');
@@ -901,6 +913,8 @@ export default function ExaminationDashboardPage() {
           })),
         }));
         setNewExamBranchId((p) => p || master?.branches[0]?.id || '');
+        const curAyId = (master?.academicYears.find((y) => y.isCurrent) ?? master?.academicYears[0])?.id ?? '';
+        setNewExamAyId((p) => p || curAyId);
         const sem3 = (master?.semesters.find((s) => s.number === 3) ?? master?.semesters[0])?.id ?? '';
         setNewExamSem((p) => p || sem3);
         setMarkSubjectId((p) => p || master?.subjects[0]?.id || '');
@@ -1156,6 +1170,8 @@ export default function ExaminationDashboardPage() {
           })),
         });
         setNewExamBranchId((p) => p || master?.branches[0]?.id || '');
+        const curAyId = (master?.academicYears.find((y) => y.isCurrent) ?? master?.academicYears[0])?.id ?? '';
+        setNewExamAyId((p) => p || curAyId);
         const sem3 = (master?.semesters.find((s) => s.number === 3) ?? master?.semesters[0])?.id ?? '';
         setNewExamSem((p) => p || sem3);
         setMarkStudentId((p) => p || studentsRaw[0]?.id || '');
@@ -1224,6 +1240,7 @@ export default function ExaminationDashboardPage() {
 
   const navItems: NavItem[] = [
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
+    { id: 'calendar', label: 'Academic Calendar', icon: <Calendar className="h-4 w-4" /> },
     { id: 'planning', label: 'Examination Planning', icon: <Calendar className="h-4 w-4" /> },
     { id: 'timetable_versions', label: 'Timetable Management', icon: <ClipboardList className="h-4 w-4" /> },
     { id: 'config', label: 'Configuration', icon: <Settings className="h-4 w-4" /> },
@@ -1253,6 +1270,42 @@ export default function ExaminationDashboardPage() {
     { id: 'reports', label: 'Exam Reports', icon: <BarChart3 className="h-4 w-4" /> },
   ];
 
+  useEffect(() => {
+    if (!currentUserId || (currentUserRole !== 'exam' && currentUserRole !== 'admin')) return;
+    if (!newExamAyId || !newExamSem) return;
+    let active = true;
+    const mappedType =
+      newExamPattern === 'MID_1' || newExamPattern === 'MID_2'
+        ? 'INTERNAL'
+        : newExamPattern === 'SUPPLEMENTARY'
+          ? 'SUPPLEMENTARY'
+          : 'REGULAR';
+    void getApprovedCalendarWindowsApi({
+      academicYearId: newExamAyId,
+      semesterId: newExamSem,
+      examType: mappedType,
+      scheduleSlot: newExamPattern,
+    })
+      .then((windows) => {
+        if (!active) return;
+        setNewExamWindows(windows);
+        if (windows.length > 0) {
+          setNewExamSelectedWindowId((prev) => (windows.some((w) => w.id === prev) ? prev : windows[0].id));
+          setNewExamStart((prev) => prev || windows[0].startDate);
+          setNewExamEnd((prev) => prev || windows[0].endDate);
+          setNewExamRegEnd((prev) => prev || windows[0].startDate);
+        } else {
+          setNewExamSelectedWindowId('');
+        }
+      })
+      .catch(() => {
+        if (active) setNewExamWindows([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentUserId, currentUserRole, newExamAyId, newExamSem, newExamPattern]);
+
   const handleCreateExam = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newExamName.trim()) {
@@ -1263,25 +1316,51 @@ export default function ExaminationDashboardPage() {
     const branchObj = state.branches.find((b) => b.id === newExamBranchId) ?? state.branches[0];
     const resolvedBranchId = branchObj?.id ?? '';
     const resolvedCourseId = branchObj?.courseId ?? state.courses[0]?.id ?? '';
-    const ay = state.academicYears.find((y) => y.isCurrent) ?? state.academicYears[0];
-    if (!resolvedBranchId || !resolvedCourseId || !ay || !newExamSem) {
+    const ayId = newExamAyId || (state.academicYears.find((y) => y.isCurrent) ?? state.academicYears[0])?.id || '';
+    if (!resolvedBranchId || !resolvedCourseId || !ayId || !newExamSem) {
       setToast('Academic year, course, branch, and semester are required.');
       return;
     }
+    if (!newExamStart || !newExamEnd || !newExamRegEnd) {
+      setToast('Registration close date, exam start date, and exam end date are required.');
+      return;
+    }
+    if (newExamEnd < newExamStart) {
+      setToast('Exam end date cannot be before exam start date.');
+      return;
+    }
+
+    const activeWindow =
+      newExamWindows.find((w) => w.id === newExamSelectedWindowId) ?? newExamWindows[0] ?? null;
+    const outsideWindow =
+      !activeWindow || newExamStart < activeWindow.startDate || newExamEnd > activeWindow.endDate;
+    if (outsideWindow && (!newExamOverride || !newExamOverrideReason.trim())) {
+      setToast(
+        activeWindow
+          ? `Exam dates (${newExamStart} to ${newExamEnd}) fall outside approved calendar window (${activeWindow.startDate} to ${activeWindow.endDate}). Enable Exception Override with a reason to proceed.`
+          : 'No approved Academic Calendar window covers this Academic Year/Semester/Exam Type. Enable Exception Override with a reason or publish/approve a calendar first.',
+      );
+      return;
+    }
+
+    const mappedBackendType =
+      newExamPattern === 'MID_1' || newExamPattern === 'MID_2'
+        ? 'INTERNAL'
+        : newExamPattern === 'SUPPLEMENTARY'
+          ? 'SUPPLEMENTARY'
+          : 'REGULAR';
     const branchSubs = state.subjects.filter(
       (s) => s.semesterId === newExamSem && s.branchId === resolvedBranchId,
     );
     const semSubs = branchSubs.map((s) => s.id);
-    const parsedStart = new Date(`${newExamStart}T00:00:00Z`);
-    const computedEnd = Number.isNaN(parsedStart.getTime())
-      ? newExamStart
-      : new Date(parsedStart.getTime() + 8 * 86400000).toISOString().slice(0, 10);
     const feeRupees = newExamFee === '' ? (state.settings.examFeeAmount ?? 2500) : Math.max(0, Number(newExamFee));
     try {
       const created = (await createPlannedExamApi({
         name: newExamName.trim(),
-        type: newExamType === 'Supplementary' ? 'SUPPLEMENTARY' : newExamType === 'Internal' ? 'INTERNAL' : 'REGULAR',
-        academicYearId: ay.id,
+        type: mappedBackendType,
+        scheduleSlot: newExamPattern,
+        academicCalendarEventId: activeWindow?.id,
+        academicYearId: ayId,
         semesterId: newExamSem,
         courseId: resolvedCourseId,
         branchId: resolvedBranchId,
@@ -1289,22 +1368,24 @@ export default function ExaminationDashboardPage() {
         regStart: todayIso <= newExamRegEnd ? todayIso : newExamRegEnd,
         regEnd: newExamRegEnd,
         examStart: newExamStart,
-        examEnd: computedEnd >= newExamStart ? computedEnd : newExamStart,
-        minAttendancePct: newExamType === 'Supplementary' ? 0 : state.settings.minAttendancePct,
-        condonationAllowed: newExamType === 'Regular',
+        examEnd: newExamEnd,
+        minAttendancePct: newExamPattern === 'SUPPLEMENTARY' ? 0 : state.settings.minAttendancePct,
+        condonationAllowed: newExamPattern === 'SEMESTER_EXAM',
         condonationFeePaise: (state.settings.condonationFeeAmount ?? 1500) * 100,
         examFeePaise: feeRupees * 100,
-        outsideCalendarOverride: true,
-        overrideJustification: 'Created via Examination Configuration panel',
+        outsideCalendarOverride: outsideWindow ? newExamOverride : false,
+        overrideJustification: outsideWindow ? newExamOverrideReason.trim() : undefined,
       })) as { id: string; name: string };
       await updatePlannedExamApi(created.id, { status: 'REGISTRATION_OPEN' });
       await publishExamNotificationApi(
         created.id,
         `${created.name} — Registration Open`,
-        `${newExamType} Examination registration is now open until ${newExamRegEnd}. Fee: ₹${feeRupees}.`,
+        `${newExamPattern} Examination registration is now open until ${newExamRegEnd}. Fee: ₹${feeRupees}.`,
       );
       setNewExamName('');
       setNewExamFee('');
+      setNewExamOverride(false);
+      setNewExamOverrideReason('');
       switchActiveExam(created.id);
       await loadExamPortalData(created.id);
       setToast(`Created & opened "${created.name}" in PostgreSQL and notified students & faculty.`);
@@ -1962,6 +2043,11 @@ export default function ExaminationDashboardPage() {
         </div>
       )}
 
+      {/* ACADEMIC CALENDAR MANAGEMENT */}
+      <KeepAliveTab active={tab === 'calendar'}>
+        <AdminCalendarOversightPanel mode="exam" onToast={setToast} />
+      </KeepAliveTab>
+
       {/* EXAMINATION PLANNING & TIMETABLE VERSIONING */}
       <KeepAliveTab active={tab === 'planning'}>
         <ExamPlanningTimetablePanel
@@ -2254,35 +2340,112 @@ export default function ExaminationDashboardPage() {
         <div className="space-y-6">
           <SectionHeader title="Examination Configuration" description="Configure examination types, dates, attendance thresholds, fees, and lifecycle status." />
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <Card title="Create New Examination" topAccent="blue">
+            <Card title="Create New Examination (Approved Calendar Integrated)" topAccent="blue">
               <form onSubmit={handleCreateExam} className="space-y-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Examination Name</label>
-                  <input value={newExamName} onChange={(e) => setNewExamName(e.target.value)} placeholder="e.g. B.Tech CSE Sem 3 Mid-Term" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                  <input value={newExamName} onChange={(e) => setNewExamName(e.target.value)} placeholder="e.g. B.Tech CSE Sem 3 Mid-1 Examination" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Type</label>
-                    <Select value={newExamType} onChange={(e) => setNewExamType(e.target.value as Examination['type'])} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
-                      <option value="Regular">Regular</option>
-                      <option value="Supplementary">Supplementary</option>
-                      <option value="Internal">Internal</option>
-                    </Select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Branch</label>
-                    <Select value={newExamBranchId} onChange={(e) => setNewExamBranchId(e.target.value)} aria-label="Branch" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
-                      {state.branches.map((b) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Academic Year</label>
+                    <Select value={newExamAyId} onChange={(e) => setNewExamAyId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs">
+                      {state.academicYears.map((ay) => <option key={ay.id} value={ay.id}>{ay.label}</option>)}
                     </Select>
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Semester</label>
-                    <Select value={newExamSem} onChange={(e) => setNewExamSem(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+                    <Select value={newExamSem} onChange={(e) => setNewExamSem(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs">
                       {state.semesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
                     </Select>
                   </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Examination Type</label>
+                    <Select value={newExamPattern} onChange={(e) => setNewExamPattern(e.target.value as typeof newExamPattern)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs">
+                      <option value="MID_1">Mid-1 (Internal I)</option>
+                      <option value="MID_2">Mid-2 (Internal II)</option>
+                      <option value="SEMESTER_EXAM">Semester Examination</option>
+                      <option value="PRACTICAL">Practical Examination</option>
+                      <option value="SUPPLEMENTARY">Supplementary</option>
+                    </Select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Branch</label>
+                    <Select value={newExamBranchId} onChange={(e) => setNewExamBranchId(e.target.value)} aria-label="Branch" className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs">
+                      {state.branches.map((b) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}
+                    </Select>
+                  </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+
+                {(() => {
+                  const selectedWin = newExamWindows.find((w) => w.id === newExamSelectedWindowId) ?? newExamWindows[0] ?? null;
+                  const datesOutside = Boolean(
+                    newExamStart &&
+                    newExamEnd &&
+                    (!selectedWin || newExamStart < selectedWin.startDate || newExamEnd > selectedWin.endDate),
+                  );
+                  return (
+                    <div className={`rounded-lg border p-3 text-xs space-y-2 ${selectedWin ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
+                      {selectedWin ? (
+                        <>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold">
+                              Approved Calendar Window: {selectedWin.startDate} → {selectedWin.endDate}
+                            </span>
+                            <Badge tone="green">{selectedWin.academicCalendar?.status ?? 'APPROVED'}</Badge>
+                          </div>
+                          {newExamWindows.length > 1 && (
+                            <Select
+                              value={newExamSelectedWindowId}
+                              onChange={(e) => {
+                                const w = newExamWindows.find((x) => x.id === e.target.value);
+                                setNewExamSelectedWindowId(e.target.value);
+                                if (w) {
+                                  setNewExamStart(w.startDate);
+                                  setNewExamEnd(w.endDate);
+                                  setNewExamRegEnd(w.startDate);
+                                }
+                              }}
+                              className="w-full rounded border border-emerald-300 bg-white px-2 py-1 text-xs"
+                            >
+                              {newExamWindows.map((w) => (
+                                <option key={w.id} value={w.id}>
+                                  {w.title} ({w.startDate} → {w.endDate}) — {w.academicCalendar?.name ?? 'Approved Calendar'}
+                                </option>
+                              ))}
+                            </Select>
+                          )}
+                        </>
+                      ) : (
+                        <p className="font-medium">
+                          No Approved/Published Academic Calendar window found for this Academic Year, Semester, and Examination Type.
+                        </p>
+                      )}
+                      {(datesOutside || !selectedWin) && (
+                        <div className="space-y-1.5 border-t border-amber-200 pt-2">
+                          <label className="flex items-center gap-2 font-semibold text-amber-950">
+                            <input
+                              type="checkbox"
+                              checked={newExamOverride}
+                              onChange={(e) => setNewExamOverride(e.target.checked)}
+                            />
+                            <span>Authorized Calendar Window Exception Override</span>
+                          </label>
+                          {newExamOverride && (
+                            <input
+                              value={newExamOverrideReason}
+                              onChange={(e) => setNewExamOverrideReason(e.target.value)}
+                              placeholder="Mandatory justification for creating outside approved calendar window..."
+                              className="w-full rounded border border-amber-300 bg-white px-2.5 py-1.5 text-slate-900"
+                            />
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Reg Closes</label>
                     <input type="date" value={newExamRegEnd} onChange={(e) => setNewExamRegEnd(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2 py-2 text-xs" />
@@ -2290,6 +2453,10 @@ export default function ExaminationDashboardPage() {
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Exam Starts</label>
                     <input type="date" value={newExamStart} onChange={(e) => setNewExamStart(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2 py-2 text-xs" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Exam Ends</label>
+                    <input type="date" value={newExamEnd} onChange={(e) => setNewExamEnd(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2 py-2 text-xs" />
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Exam Fee (₹)</label>
@@ -2303,7 +2470,7 @@ export default function ExaminationDashboardPage() {
                   </div>
                 </div>
                 <button type="submit" className="rounded-lg bg-[#0061F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052CC]">
-                  Publish & Open Registration
+                  Create &amp; Open Registration
                 </button>
               </form>
             </Card>

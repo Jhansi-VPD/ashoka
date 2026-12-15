@@ -111,6 +111,13 @@ function createInMemoryPrisma() {
   const prisma: any = {
     $transaction: async (fn: (tx: any) => Promise<any>) => fn(prisma),
     institutionSetting: { findUnique: async () => null },
+    academicYear: {
+      findUnique: async ({ where }: any) => db.academicYears.find((y) => y.id === where.id) ?? null,
+    },
+    semester: {
+      findMany: async () => db.semesters,
+      findUnique: async ({ where }: any) => db.semesters.find((s) => s.id === where.id) ?? null,
+    },
     auditLog: { create: async ({ data }: any) => { const r = { id: nextUuid(), ...data }; db.auditLogs.push(r); return r; } },
     subject: {
       findMany: async ({ where }: any = {}) =>
@@ -404,25 +411,41 @@ describe('Academic Calendar -> Exam Planning -> Timetable Workflow (Scenarios 1-
     // Unpublished calendar should not appear in Student published events or Planning events
     expect(await calendarSvc.getPublishedEventsForUser(studentUser, {})).toHaveLength(0);
 
+    await calendarSvc.addEvent(adminA, draftCal.id, {
+      title: 'Mid 1', eventType: AcademicCalendarEventType.INTERNAL_ASSESSMENT, scheduleSlot: 'MID_1', yearNumber: 3, semesterInYear: 1, startDate: '2026-09-01', endDate: '2026-09-05', branchId: 'br-cse', semesterId: 'sem-5',
+    });
+    await calendarSvc.addEvent(adminA, draftCal.id, {
+      title: 'Mid 2', eventType: AcademicCalendarEventType.INTERNAL_ASSESSMENT, scheduleSlot: 'MID_2', yearNumber: 3, semesterInYear: 1, startDate: '2026-10-15', endDate: '2026-10-20', branchId: 'br-cse', semesterId: 'sem-5',
+    });
     const calWithEvent = await calendarSvc.addEvent(adminA, draftCal.id, {
       title: 'Semester 5 — Semester-End Examination Period',
       eventType: AcademicCalendarEventType.SEMESTER_END_EXAMINATION,
+      scheduleSlot: 'SEMESTER_EXAM',
+      yearNumber: 3,
+      semesterInYear: 1,
       startDate: '2026-12-10',
       endDate: '2026-12-20',
       branchId: 'br-cse',
       semesterId: 'sem-5',
     });
-    const examPeriodEvent = calWithEvent.events[0];
+    const examPeriodEvent = calWithEvent.events.find(
+      (e: any) => e.eventType === AcademicCalendarEventType.SEMESTER_END_EXAMINATION,
+    )!;
 
+    await calendarSvc.submitForApproval(controller, draftCal.id);
+    await calendarSvc.approveCalendar(adminA, draftCal.id);
     const publishedCal = await calendarSvc.publishCalendar(adminA, draftCal.id);
     expect(publishedCal.status).toBe(AcademicCalendarStatus.PUBLISHED);
-    expect(publishedCal.events[0].status).toBe(CalendarEventStatus.PUBLISHED);
+    expect(publishedCal.events.every((e: any) => e.status === CalendarEventStatus.PUBLISHED)).toBe(true);
     expect(sentNotifs.some((n) => n.title.includes('Academic Calendar Published'))).toBe(true);
 
     // Exam Controller sees published exam period
     const planningEvents = await planningSvc.listPlanningEvents({});
-    expect(planningEvents).toHaveLength(1);
-    expect(planningEvents[0].planningStatus).toBe('PLANNING_REQUIRED');
+    const semEndPlanning = planningEvents.find(
+      (e: any) => e.eventType === AcademicCalendarEventType.SEMESTER_END_EXAMINATION,
+    );
+    expect(semEndPlanning).toBeTruthy();
+    expect(semEndPlanning!.planningStatus).toBe('PLANNING_REQUIRED');
 
     // Exam dates outside window rejected unless justified
     await expect(
@@ -505,12 +528,21 @@ describe('Academic Calendar -> Exam Planning -> Timetable Workflow (Scenarios 1-
     const cal = await calendarSvc.createCalendar(adminA, {
       name: 'AY 26', academicYearId: 'ay-26', startDate: '2026-07-01', endDate: '2027-01-05', branchId: 'br-cse', semesterId: 'sem-5', courseId: 'crs-btech',
     });
-    const evRes = await calendarSvc.addEvent(adminA, cal.id, {
-      title: 'Sem 5 End-Sem', eventType: AcademicCalendarEventType.SEMESTER_END_EXAMINATION, startDate: '2026-12-10', endDate: '2026-12-20', branchId: 'br-cse', semesterId: 'sem-5',
+    await calendarSvc.addEvent(adminA, cal.id, {
+      title: 'Mid 1', eventType: AcademicCalendarEventType.INTERNAL_ASSESSMENT, scheduleSlot: 'MID_1', yearNumber: 3, semesterInYear: 1, startDate: '2026-09-01', endDate: '2026-09-05', branchId: 'br-cse', semesterId: 'sem-5',
     });
+    await calendarSvc.addEvent(adminA, cal.id, {
+      title: 'Mid 2', eventType: AcademicCalendarEventType.INTERNAL_ASSESSMENT, scheduleSlot: 'MID_2', yearNumber: 3, semesterInYear: 1, startDate: '2026-10-15', endDate: '2026-10-20', branchId: 'br-cse', semesterId: 'sem-5',
+    });
+    const evRes = await calendarSvc.addEvent(adminA, cal.id, {
+      title: 'Sem 5 End-Sem', eventType: AcademicCalendarEventType.SEMESTER_END_EXAMINATION, scheduleSlot: 'SEMESTER_EXAM', yearNumber: 3, semesterInYear: 1, startDate: '2026-12-10', endDate: '2026-12-20', branchId: 'br-cse', semesterId: 'sem-5',
+    });
+    const semEndEv = evRes.events.find((e: any) => e.eventType === AcademicCalendarEventType.SEMESTER_END_EXAMINATION)!;
+    await calendarSvc.submitForApproval(controller, cal.id);
+    await calendarSvc.approveCalendar(adminA, cal.id);
     await calendarSvc.publishCalendar(adminA, cal.id);
     const exam = await planningSvc.createPlannedExam(controller, {
-      academicCalendarEventId: evRes.events[0].id, name: 'Sem 5 End-Sem', type: ExamType.REGULAR, academicYearId: 'ay-26', courseId: 'crs-btech', branchId: 'br-cse', semesterId: 'sem-5', regStart: '2026-11-15', regEnd: '2026-12-05', examStart: '2026-12-10', examEnd: '2026-12-20', subjectIds: ['sub-cn', 'sub-db'],
+      academicCalendarEventId: semEndEv.id, name: 'Sem 5 End-Sem', type: ExamType.REGULAR, academicYearId: 'ay-26', courseId: 'crs-btech', branchId: 'br-cse', semesterId: 'sem-5', regStart: '2026-11-15', regEnd: '2026-12-05', examStart: '2026-12-10', examEnd: '2026-12-20', subjectIds: ['sub-cn', 'sub-db'],
     });
     const v1 = await planningSvc.createTimetableVersion(controller, exam.id, {});
     await planningSvc.saveVersionSessions(controller, v1.id, [
@@ -554,21 +586,31 @@ describe('Academic Calendar -> Exam Planning -> Timetable Workflow (Scenarios 1-
     const cal = await calendarSvc.createCalendar(adminA, {
       name: 'AY 26', academicYearId: 'ay-26', startDate: '2026-07-01', endDate: '2027-01-05', branchId: 'br-cse', semesterId: 'sem-5', courseId: 'crs-btech',
     });
-    const evRes = await calendarSvc.addEvent(adminA, cal.id, {
-      title: 'Sem 5 End-Sem', eventType: AcademicCalendarEventType.SEMESTER_END_EXAMINATION, startDate: '2026-12-10', endDate: '2026-12-20', branchId: 'br-cse', semesterId: 'sem-5',
+    await calendarSvc.addEvent(adminA, cal.id, {
+      title: 'Mid 1', eventType: AcademicCalendarEventType.INTERNAL_ASSESSMENT, scheduleSlot: 'MID_1', yearNumber: 3, semesterInYear: 1, startDate: '2026-09-01', endDate: '2026-09-05', branchId: 'br-cse', semesterId: 'sem-5',
     });
+    await calendarSvc.addEvent(adminA, cal.id, {
+      title: 'Mid 2', eventType: AcademicCalendarEventType.INTERNAL_ASSESSMENT, scheduleSlot: 'MID_2', yearNumber: 3, semesterInYear: 1, startDate: '2026-10-15', endDate: '2026-10-20', branchId: 'br-cse', semesterId: 'sem-5',
+    });
+    const evRes = await calendarSvc.addEvent(adminA, cal.id, {
+      title: 'Sem 5 End-Sem', eventType: AcademicCalendarEventType.SEMESTER_END_EXAMINATION, scheduleSlot: 'SEMESTER_EXAM', yearNumber: 3, semesterInYear: 1, startDate: '2026-12-10', endDate: '2026-12-20', branchId: 'br-cse', semesterId: 'sem-5',
+    });
+    const semEndEv = evRes.events.find((e: any) => e.eventType === AcademicCalendarEventType.SEMESTER_END_EXAMINATION)!;
+    await calendarSvc.submitForApproval(controller, cal.id);
+    await calendarSvc.approveCalendar(adminA, cal.id);
     await calendarSvc.publishCalendar(adminA, cal.id);
     const exam = await planningSvc.createPlannedExam(controller, {
-      academicCalendarEventId: evRes.events[0].id, name: 'Sem 5 End-Sem', type: ExamType.REGULAR, academicYearId: 'ay-26', courseId: 'crs-btech', branchId: 'br-cse', semesterId: 'sem-5', regStart: '2026-11-15', regEnd: '2026-12-05', examStart: '2026-12-10', examEnd: '2026-12-20', subjectIds: ['sub-cn'],
+      academicCalendarEventId: semEndEv.id, name: 'Sem 5 End-Sem', type: ExamType.REGULAR, academicYearId: 'ay-26', courseId: 'crs-btech', branchId: 'br-cse', semesterId: 'sem-5', regStart: '2026-11-15', regEnd: '2026-12-05', examStart: '2026-12-10', examEnd: '2026-12-20', subjectIds: ['sub-cn'],
     });
 
     const revised = await calendarSvc.reviseCalendar(adminA, cal.id, {
       reason: 'University convocation shift',
-      eventUpdates: [{ eventId: evRes.events[0].id, startDate: '2026-12-14', endDate: '2026-12-24' }],
+      eventUpdates: [{ eventId: semEndEv.id, startDate: '2026-12-14', endDate: '2026-12-24' }],
     });
     expect(revised.flaggedExaminationIds).toContain(exam.id);
     const planning = await planningSvc.listPlanningEvents({});
-    expect(planning[0].planningStatus).toBe('REVISION_REQUIRED');
+    const flaggedSlot = planning.find((e: any) => e.id === semEndEv.id);
+    expect(flaggedSlot?.planningStatus).toBe('REVISION_REQUIRED');
   });
 
   it('Scenario 5: Enforces RBAC blocking Student & Faculty from calendar/exam/timetable mutations and blocks self-approval', async () => {
@@ -593,10 +635,15 @@ describe('Academic Calendar -> Exam Planning -> Timetable Workflow (Scenarios 1-
     // Separation of duties: submitter cannot approve their own submission
     const { calendarSvc, planningSvc } = buildServices();
     const cal = await calendarSvc.createCalendar(adminA, { name: 'AY 26', academicYearId: 'ay-26', startDate: '2026-07-01', endDate: '2027-01-05' });
-    const evRes = await calendarSvc.addEvent(adminA, cal.id, { title: 'Sem 5', eventType: AcademicCalendarEventType.SEMESTER_END_EXAMINATION, startDate: '2026-12-10', endDate: '2026-12-20' });
+    await calendarSvc.addEvent(adminA, cal.id, { title: 'Mid 1', eventType: AcademicCalendarEventType.INTERNAL_ASSESSMENT, scheduleSlot: 'MID_1', yearNumber: 3, semesterInYear: 1, startDate: '2026-09-01', endDate: '2026-09-05' });
+    await calendarSvc.addEvent(adminA, cal.id, { title: 'Mid 2', eventType: AcademicCalendarEventType.INTERNAL_ASSESSMENT, scheduleSlot: 'MID_2', yearNumber: 3, semesterInYear: 1, startDate: '2026-10-15', endDate: '2026-10-20' });
+    const evRes = await calendarSvc.addEvent(adminA, cal.id, { title: 'Sem 5', eventType: AcademicCalendarEventType.SEMESTER_END_EXAMINATION, scheduleSlot: 'SEMESTER_EXAM', yearNumber: 3, semesterInYear: 1, startDate: '2026-12-10', endDate: '2026-12-20' });
+    const semEndEv = evRes.events.find((e: any) => e.eventType === AcademicCalendarEventType.SEMESTER_END_EXAMINATION)!;
+    await calendarSvc.submitForApproval(controller, cal.id);
+    await calendarSvc.approveCalendar(adminA, cal.id);
     await calendarSvc.publishCalendar(adminA, cal.id);
     const exam = await planningSvc.createPlannedExam(controller, {
-      academicCalendarEventId: evRes.events[0].id, name: 'Exam', type: ExamType.REGULAR, academicYearId: 'ay-26', courseId: 'crs-btech', branchId: 'br-cse', semesterId: 'sem-5', regStart: '2026-11-15', regEnd: '2026-12-05', examStart: '2026-12-10', examEnd: '2026-12-20', subjectIds: ['sub-cn'],
+      academicCalendarEventId: semEndEv.id, name: 'Exam', type: ExamType.REGULAR, academicYearId: 'ay-26', courseId: 'crs-btech', branchId: 'br-cse', semesterId: 'sem-5', regStart: '2026-11-15', regEnd: '2026-12-05', examStart: '2026-12-10', examEnd: '2026-12-20', subjectIds: ['sub-cn'],
     });
     const v1 = await planningSvc.createTimetableVersion(controller, exam.id, {});
     await planningSvc.saveVersionSessions(controller, v1.id, [

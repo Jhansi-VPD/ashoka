@@ -105,11 +105,34 @@ describe('Security, Webhook, Registration Window & Storage Verification Suite', 
       };
       const receipts: Array<Record<string, any>> = [];
 
+      const receiptSeqState = { lastNumber: 0 };
       const txClient: any = {
         paymentTransaction: {
           update: jest.fn(async ({ data }: any) => Object.assign(txState, data)),
+          updateMany: jest.fn(async ({ data }: any) => {
+            Object.assign(txState, data);
+            return { count: 1 };
+          }),
+          findUnique: jest.fn(async () => txState),
         },
-        studentFeeRecord: { update: jest.fn(async () => ({})) },
+        receiptSequence: {
+          upsert: jest.fn(async () => {
+            receiptSeqState.lastNumber += 1;
+            return { financialYear: new Date().getFullYear(), lastNumber: receiptSeqState.lastNumber };
+          }),
+        },
+        studentFeeRecord: {
+          update: jest.fn(async () => ({})),
+          findUnique: jest.fn(async () => ({
+            id: 'sfr-1',
+            feeName: 'Exam Fee Sem 3',
+            category: FeeCategory.EXAMINATION_FEE,
+            semesterId: 'sem-3',
+            assignedPaise: 250000,
+            paidPaise: 0,
+            outstandingPaise: 250000,
+          })),
+        },
         receipt: {
           findUnique: jest.fn(async () => receipts[0] ?? null),
           create: jest.fn(async ({ data }: any) => {

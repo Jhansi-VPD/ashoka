@@ -724,6 +724,8 @@ export type AcademicEntityFieldErrors = Partial<
     | 'minElectives'
     | 'maxElectives'
     | 'dates'
+    | 'semesters'
+    | 'template'
     | 'credits'
     | 'maxMarks'
     | 'form',

@@ -28,7 +28,7 @@ import {
   UserRole,
 } from '@prisma/client';
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
-import { IsArray, IsBoolean, IsEnum, IsInt, IsOptional, IsString, Min } from 'class-validator';
+import { IsArray, IsBoolean, IsEnum, IsInt, IsOptional, IsString, Min, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, Public, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
 import { buildPdfDocument, formatPaise } from '../common/pdf.util';
@@ -72,12 +72,13 @@ class AssignStudentFeeDto {
 class AdjustStudentFeeDto {
   @IsOptional() @IsInt() @Min(0) assignedPaise?: number;
   @IsOptional() @IsString() dueDate?: string;
-  @IsString() reason!: string;
+  @IsString() @MinLength(6) reason!: string;
 }
 
 class ResolveReconDto {
   @IsEnum(TransactionStatus) resolution!: TransactionStatus;
   @IsString() reason!: string;
+  @IsOptional() @IsString() gatewayReference?: string;
 }
 
 class RazorpayScanDto {
@@ -96,6 +97,17 @@ class RazorpayRefundDto {
   @IsOptional() @IsString() reason?: string;
 }
 
+/** Internal control-flow signals for settlement CAS / amount guard (never exposed to clients). */
+class SettlementAlreadyClaimedError extends Error {}
+class SettlementAmountMismatchError extends Error {
+  constructor(
+    public readonly expectedPaise: number,
+    public readonly receivedPaise: number,
+  ) {
+    super(`Gateway amount ${receivedPaise} paise does not match outstanding ${expectedPaise} paise`);
+  }
+}
+
 @ApiTags('Fees & Accounts')
 @ApiBearerAuth()
 @Controller()
@@ -109,16 +121,40 @@ export class FeesController {
 
   @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
   @Get('fee-structures')
-  listStructures() {
-    return getOrLoadSharedCache('fees:structures', 180_000, () =>
-      this.prisma.feeStructure.findMany({ orderBy: { createdAt: 'desc' } }),
-    );
+  async listStructures(
+    @Query('page') page?: string,
+    @Query('size') size?: string,
+    @Query('search') search?: string,
+    @Query('category') category?: string,
+  ) {
+    const paging = this.parsePageParams(page, size);
+    if (!paging.requested) {
+      return getOrLoadSharedCache('fees:structures', 180_000, () =>
+        this.prisma.feeStructure.findMany({ orderBy: { createdAt: 'desc' } }),
+      );
+    }
+    const validCategory = this.assertEnumFilter(category, Object.values(FeeCategory), 'category');
+    const where: Prisma.FeeStructureWhereInput = {
+      ...(validCategory ? { category: validCategory } : {}),
+      ...(search ? { name: { contains: search, mode: 'insensitive' as const } } : {}),
+    };
+    const [data, total] = await Promise.all([
+      this.prisma.feeStructure.findMany({
+        where,
+        skip: (paging.page - 1) * paging.size,
+        take: paging.size,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      }),
+      this.prisma.feeStructure.count({ where }),
+    ]);
+    return this.paginatedResult(data, total, paging.page, paging.size);
   }
 
   @Roles(UserRole.ACCOUNTS)
   @Post('fee-structures')
   async createStructure(@CurrentUser() user: AuthUser, @Body() dto: CreateFeeStructureDto) {
     const count = await this.prisma.feeStructure.count();
+    let assignedStudentIds: string[] = [];
     const created = await this.prisma.$transaction(async (tx) => {
       const fs = await tx.feeStructure.create({
         data: {
@@ -150,48 +186,105 @@ export class FeesController {
           });
           const existingSet = new Set(existingRows.map((r) => r.studentId));
           const toCreate = students.filter((st) => !existingSet.has(st.id));
-          if (toCreate.length > 0) {
-            await tx.studentFeeRecord.createMany({
-              data: toCreate.map((st) => ({
-                studentId: st.id,
-                feeStructureId: fs.id,
-                feeName: fs.name,
-                category: fs.category,
-                academicYearId: fs.academicYearId,
-                semesterId: fs.semesterId,
-                assignedPaise: fs.amountPaise,
-                outstandingPaise: fs.amountPaise,
-                dueDate: fs.dueDate,
-              })),
-            });
+          // Per-row creates so the DB-1 unique backstop (studentId+feeStructureId+feeName)
+          // can skip a concurrent duplicate instead of aborting the whole auto-assign.
+          for (const st of toCreate) {
+            try {
+              await tx.studentFeeRecord.create({
+                data: {
+                  studentId: st.id,
+                  feeStructureId: fs.id,
+                  feeName: fs.name,
+                  category: fs.category,
+                  academicYearId: fs.academicYearId,
+                  semesterId: fs.semesterId,
+                  assignedPaise: fs.amountPaise,
+                  outstandingPaise: fs.amountPaise,
+                  dueDate: fs.dueDate,
+                },
+              });
+              assignedStudentIds.push(st.id);
+            } catch (err) {
+              if ((err as { code?: string })?.code !== 'P2002') throw err;
+            }
           }
         }
       }
+      await this.audit.log(
+        {
+          actorId: user.id,
+          actorName: user.name,
+          role: user.role,
+          action: 'CREATE_FEE_STRUCTURE',
+          module: 'Accounts',
+          entityId: fs.id,
+          details: `${fs.name} (${fs.amountPaise} paise)`,
+          newValue: JSON.stringify({ amountPaise: fs.amountPaise, category: fs.category, autoAssign: !!dto.autoAssign, assignedCount: assignedStudentIds.length }),
+        },
+        tx,
+      );
       return fs;
     });
-    await this.audit.log({
-      actorId: user.id,
-      actorName: user.name,
-      role: user.role,
-      action: 'CREATE_FEE_STRUCTURE',
-      module: 'Accounts',
-      entityId: created.id,
-      details: `${created.name} (${created.amountPaise} paise)`,
-    });
+    if (assignedStudentIds.length > 0) {
+      await syncActiveExamEligibilityForScope(this.prisma, { studentIds: assignedStudentIds });
+      await this.notifyFeeStudents({
+        branchId: dto.branchId,
+        semesterId: dto.semesterId,
+        title: `New fee assigned — ${created.name}`,
+        message: `${created.name} of ${formatPaise(created.amountPaise)} has been assigned to you. Due date: ${created.dueDate}.`,
+        createdBy: user.name,
+      });
+    }
     return created;
   }
 
   @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
   @Get('student-fees')
-  listStudentFees(@Query('status') status?: FeeDueStatus) {
-    if (status !== undefined && !Object.values(FeeDueStatus).includes(status)) {
-      throw new BadRequestException(`Invalid fee status filter: ${status}`);
+  async listStudentFees(
+    @Query('status') status?: FeeDueStatus,
+    @Query('page') page?: string,
+    @Query('size') size?: string,
+    @Query('search') search?: string,
+    @Query('category') category?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+  ) {
+    const paging = this.parsePageParams(page, size);
+    const validStatus = this.assertEnumFilter(status, Object.values(FeeDueStatus), 'status');
+    if (!paging.requested) {
+      return this.prisma.studentFeeRecord.findMany({
+        where: { ...(validStatus ? { status: validStatus } : {}) },
+        include: { student: { select: { rollNumber: true, name: true } } },
+        orderBy: { createdAt: 'desc' },
+      });
     }
-    return this.prisma.studentFeeRecord.findMany({
-      where: { ...(status ? { status } : {}) },
-      include: { student: { select: { rollNumber: true, name: true } } },
-      orderBy: { createdAt: 'desc' },
-    });
+    const validCategory = this.assertEnumFilter(category, Object.values(FeeCategory), 'category');
+    const createdRange = this.parseListDateRange(dateFrom, dateTo);
+    const where: Prisma.StudentFeeRecordWhereInput = {
+      ...(validStatus ? { status: validStatus } : {}),
+      ...(validCategory ? { category: validCategory } : {}),
+      ...(createdRange ? { createdAt: createdRange } : {}),
+      ...(search
+        ? {
+            OR: [
+              { feeName: { contains: search, mode: 'insensitive' as const } },
+              { student: { rollNumber: { contains: search, mode: 'insensitive' as const } } },
+              { student: { name: { contains: search, mode: 'insensitive' as const } } },
+            ],
+          }
+        : {}),
+    };
+    const [data, total] = await Promise.all([
+      this.prisma.studentFeeRecord.findMany({
+        where,
+        include: { student: { select: { rollNumber: true, name: true } } },
+        skip: (paging.page - 1) * paging.size,
+        take: paging.size,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      }),
+      this.prisma.studentFeeRecord.count({ where }),
+    ]);
+    return this.paginatedResult(data, total, paging.page, paging.size);
   }
 
   @Roles(UserRole.ACCOUNTS)
@@ -209,31 +302,49 @@ export class FeesController {
           where: { studentId, feeStructureId: fs.id },
         });
         if (existing) continue;
-        const row = await tx.studentFeeRecord.create({
-          data: {
-            studentId,
-            feeStructureId: fs.id,
-            feeName: fs.name,
-            category: fs.category,
-            academicYearId: fs.academicYearId,
-            semesterId: fs.semesterId,
-            assignedPaise: fs.amountPaise,
-            outstandingPaise: fs.amountPaise,
-            dueDate: dto.dueDate ?? fs.dueDate,
-          },
-        });
-        created.push(row);
+        try {
+          const row = await tx.studentFeeRecord.create({
+            data: {
+              studentId,
+              feeStructureId: fs.id,
+              feeName: fs.name,
+              category: fs.category,
+              academicYearId: fs.academicYearId,
+              semesterId: fs.semesterId,
+              assignedPaise: fs.amountPaise,
+              outstandingPaise: fs.amountPaise,
+              dueDate: dto.dueDate ?? fs.dueDate,
+            },
+          });
+          created.push(row);
+        } catch (err) {
+          // DB unique backstop (studentId+feeStructureId+feeName) lost a race: treat as already assigned.
+          if ((err as { code?: string })?.code !== 'P2002') throw err;
+        }
       }
+      await this.audit.log(
+        {
+          actorId: user.id,
+          actorName: user.name,
+          role: user.role,
+          action: 'ASSIGN_STUDENT_FEES',
+          module: 'Accounts',
+          entityId: fs.id,
+          details: `Assigned ${fs.name} to ${created.length} student(s)`,
+          newValue: JSON.stringify({ assignedCount: created.length, studentIds: created.map((r) => r.studentId) }),
+        },
+        tx,
+      );
     });
-    await this.audit.log({
-      actorId: user.id,
-      actorName: user.name,
-      role: user.role,
-      action: 'ASSIGN_STUDENT_FEES',
-      module: 'Accounts',
-      entityId: fs.id,
-      details: `Assigned ${fs.name} to ${created.length} student(s)`,
-    });
+    if (created.length > 0) {
+      await syncActiveExamEligibilityForScope(this.prisma, { studentIds: created.map((r) => r.studentId) });
+      await this.notifyFeeStudents({
+        studentIds: created.map((r) => r.studentId),
+        title: `New fee assigned — ${fs.name}`,
+        message: `${fs.name} of ${formatPaise(fs.amountPaise)} has been assigned to you. Due date: ${dto.dueDate ?? fs.dueDate}.`,
+        createdBy: user.name,
+      });
+    }
     return { assignedCount: created.length, records: created };
   }
 
@@ -243,9 +354,16 @@ export class FeesController {
     const fee = await this.prisma.studentFeeRecord.findUnique({ where: { id } });
     if (!fee) throw new NotFoundException('Student fee record not found');
     const nextAssigned = dto.assignedPaise ?? fee.assignedPaise;
+    if (nextAssigned < fee.paidPaise) {
+      throw new BadRequestException('Adjusted amount cannot be less than the amount already paid; excess payments must be handled through the refund process');
+    }
+    if (!dto.reason || dto.reason.trim().length < 6) {
+      throw new BadRequestException('Adjustment requires a detailed reason (at least 6 characters)');
+    }
     const nextOutstanding = Math.max(0, nextAssigned - fee.paidPaise);
     const nextStatus =
       nextOutstanding <= 0 ? FeeDueStatus.PAID : fee.paidPaise > 0 ? FeeDueStatus.PARTIAL : FeeDueStatus.UNPAID;
+    const nextDueDate = dto.dueDate ?? fee.dueDate;
 
     const updated = await this.prisma.$transaction(async (tx) => {
       const rec = await tx.studentFeeRecord.update({
@@ -257,22 +375,39 @@ export class FeesController {
           ...(dto.dueDate ? { dueDate: dto.dueDate } : {}),
         },
       });
-      if (nextStatus === FeeDueStatus.PAID && fee.category === FeeCategory.EXAMINATION_FEE) {
+      if (fee.category === FeeCategory.EXAMINATION_FEE && nextStatus === FeeDueStatus.PAID) {
         await tx.examRegistration.updateMany({
           where: { studentId: fee.studentId, feePaid: false },
           data: { feePaid: true, status: ExamRegistrationStatus.CONFIRMED },
         });
+      } else if (fee.category === FeeCategory.EXAMINATION_FEE && fee.status === FeeDueStatus.PAID && nextStatus !== FeeDueStatus.PAID) {
+        await tx.examRegistration.updateMany({
+          where: { studentId: fee.studentId, feePaid: true },
+          data: { feePaid: false, status: ExamRegistrationStatus.PENDING_PAYMENT, verificationStatus: 'PAYMENT_PENDING' },
+        });
       }
+      await this.audit.log(
+        {
+          actorId: user.id,
+          actorName: user.name,
+          role: user.role,
+          action: 'ADJUST_STUDENT_FEE',
+          module: 'Accounts',
+          entityId: id,
+          details: `${fee.feeName} adjusted to ${nextAssigned} paise (outstanding ${nextOutstanding}): ${dto.reason.trim()}`,
+          oldValue: JSON.stringify({ assignedPaise: fee.assignedPaise, outstandingPaise: fee.outstandingPaise, status: fee.status, dueDate: fee.dueDate }),
+          newValue: JSON.stringify({ assignedPaise: nextAssigned, outstandingPaise: nextOutstanding, status: nextStatus, dueDate: nextDueDate }),
+        },
+        tx,
+      );
       return rec;
     });
-    await this.audit.log({
-      actorId: user.id,
-      actorName: user.name,
-      role: user.role,
-      action: 'ADJUST_STUDENT_FEE',
-      module: 'Accounts',
-      entityId: id,
-      details: `${fee.feeName} adjusted to ${nextAssigned} paise (outstanding ${nextOutstanding}): ${dto.reason}`,
+    await syncActiveExamEligibilityForScope(this.prisma, { studentId: fee.studentId });
+    await this.notifyFeeStudents({
+      studentIds: [fee.studentId],
+      title: `Fee balance adjusted — ${fee.feeName}`,
+      message: `Your ${fee.feeName} balance was adjusted to ${formatPaise(nextAssigned)} (outstanding ${formatPaise(nextOutstanding)}). Reason: ${dto.reason.trim()}`,
+      createdBy: user.name,
     });
     return updated;
   }
@@ -319,27 +454,67 @@ export class FeesController {
     if (!user.studentId) throw new NotFoundException('Student profile not linked');
     if (dto.idempotencyKey) {
       const existing = await this.prisma.paymentTransaction.findUnique({ where: { idempotencyKey: dto.idempotencyKey } });
-      if (existing) return existing;
+      if (existing) {
+        // Cross-student isolation: never confirm another student's transaction exists.
+        if (existing.studentId !== user.studentId) {
+          throw new NotFoundException('Payment transaction not found');
+        }
+        return existing;
+      }
     }
     const fee = await this.prisma.studentFeeRecord.findUnique({ where: { id: dto.studentFeeRecordId } });
     if (!fee || fee.studentId !== user.studentId) throw new NotFoundException('Fee record not found');
     if (fee.outstandingPaise <= 0) throw new BadRequestException('Fee already cleared');
 
-    const gatewayTxId = `GW-PAY-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 899)}`;
-    return this.prisma.paymentTransaction.create({
-      data: {
-        studentFeeRecordId: fee.id,
-        studentId: user.studentId,
-        gatewayTxId,
-        idempotencyKey: dto.idempotencyKey,
-        amountPaise: fee.outstandingPaise,
-        status: TransactionStatus.INITIATED,
-      },
-    });
+    await this.supersedeActiveOrders(this.prisma, fee.id);
+    const gatewayTxId = this.newGatewayTxId();
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+      const created = await tx.paymentTransaction.create({
+        data: {
+          studentFeeRecordId: fee.id,
+          studentId: user.studentId!,
+          gatewayTxId,
+          idempotencyKey: dto.idempotencyKey,
+          amountPaise: fee.outstandingPaise,
+          status: TransactionStatus.INITIATED,
+        },
+      });
+      await this.audit.log(
+        {
+          actorId: user.id,
+          actorName: user.name,
+          role: user.role,
+          action: 'PAYMENT_INITIATED',
+          module: 'Accounts',
+          entityId: created.id,
+          details: `${gatewayTxId} initiated for ${fee.feeName} (${fee.outstandingPaise} paise)`,
+          newValue: JSON.stringify({ gatewayTxId, amountPaise: fee.outstandingPaise, studentFeeRecordId: fee.id }),
+        },
+        tx,
+      );
+        return created;
+      });
+    } catch (err) {
+      // Concurrent duplicate initiate with the same idempotency key lost the DB unique race.
+      if ((err as { code?: string })?.code === 'P2002' && dto.idempotencyKey) {
+        const existing = await this.prisma.paymentTransaction.findUnique({ where: { idempotencyKey: dto.idempotencyKey } });
+        if (existing && existing.studentId === user.studentId) return existing;
+        if (existing) throw new NotFoundException('Payment transaction not found');
+      }
+      throw err;
+    }
   }
 
-  private readonly DUMMY_RZP_KEY_ID = 'rzp_test_dummy_scanner';
-  private readonly DUMMY_RZP_SECRET = 'dummy_scanner_secret_ashoka_cms';
+  private readonly DUMMY_RZP_KEY_ID = process.env.RAZORPAY_SANDBOX_KEY_ID?.trim() || 'rzp_test_dummy_scanner';
+
+  private sandboxSecret(): string {
+    const secret = process.env.RAZORPAY_SANDBOX_SECRET;
+    if (!secret) {
+      throw new ServiceUnavailableException('Sandbox payment secret is not configured (RAZORPAY_SANDBOX_SECRET)');
+    }
+    return secret;
+  }
 
   private razorpayKeys(): { keyId: string; keySecret: string } | null {
     const keyId = process.env.RAZORPAY_KEY_ID;
@@ -348,17 +523,174 @@ export class FeesController {
     return null;
   }
 
-  private isSandboxModeEnabled(): boolean {
-    return process.env.NODE_ENV !== 'production' && !this.razorpayKeys();
-  }
-
   private razorpaySecretForMode(mode: string): string {
     const keys = this.razorpayKeys();
     if (keys) return keys.keySecret;
     if (mode === 'dummy' && process.env.NODE_ENV !== 'production') {
-      return this.DUMMY_RZP_SECRET;
+      return this.sandboxSecret();
     }
     throw new ServiceUnavailableException('Razorpay payment verification key is not configured');
+  }
+
+  private newGatewayTxId(): string {
+    return `GW-PAY-${Date.now().toString(36).toUpperCase()}-${randomBytes(6).toString('hex').toUpperCase()}`;
+  }
+
+  /**
+   * Compare-and-swap claim of a payment transaction for settlement/next transition.
+   * Exactly one concurrent caller wins (count=1); losers get false and must treat the
+   * operation as an idempotent replay. Falls back to plain update only when the
+   * (mock) client has no updateMany.
+   */
+  private async claimTransaction(
+    tx: Pick<Prisma.TransactionClient, 'paymentTransaction'>,
+    txId: string,
+    fromStatuses: TransactionStatus[],
+    data: Prisma.PaymentTransactionUpdateManyMutationInput,
+  ): Promise<boolean> {
+    if (typeof tx.paymentTransaction?.updateMany === 'function') {
+      const res = await tx.paymentTransaction.updateMany({
+        where: { id: txId, status: { in: fromStatuses } },
+        data,
+      });
+      return res.count > 0;
+    }
+    await tx.paymentTransaction.update({ where: { id: txId }, data });
+    return true;
+  }
+
+  /** Routes a transaction to RECONCILIATION_REQUIRED without settling any amount. */
+  private async markTransactionReconciliationRequired(txId: string, note: string, gatewayEventId?: string) {
+    return this.prisma.paymentTransaction.update({
+      where: { id: txId },
+      data: {
+        status: TransactionStatus.RECONCILIATION_REQUIRED,
+        reconciliationNote: note,
+        ...(gatewayEventId ? { gatewayEventId } : {}),
+      },
+    });
+  }
+
+  /**
+   * Atomic sequential receipt number allocation (DB-2).
+   * The increment runs inside the settlement transaction on the ReceiptSequence
+   * row (financialYear PK), so concurrent settlements serialize on that row and
+   * can never allocate the same number; a rolled-back settlement also rolls back
+   * its allocation. Numbers are MONOTONIC per financial year and never reused
+   * once issued. Gapless numbering is NOT guaranteed (e.g. a losing concurrent
+   * transaction that allocated before a serialization failure) and is not claimed.
+   */
+  private async allocateReceiptNumber(tx: Pick<Prisma.TransactionClient, 'receiptSequence'>): Promise<string> {
+    const financialYear = new Date().getFullYear();
+    const seq = await tx.receiptSequence.upsert({
+      where: { financialYear },
+      create: { financialYear, lastNumber: 1 },
+      update: { lastNumber: { increment: 1 } },
+    });
+    return `RCP-${financialYear}-${String(seq.lastNumber).padStart(6, '0')}`;
+  }
+
+  // MR-P2-01: opt-in server-side pagination. Requests without page/size keep the
+  // legacy bare-array response untouched (Admin/Student consumers depend on it);
+  // requests with page and/or size get {data,total,page,size,totalPages} computed
+  // at query level with skip/take + count under the same filters.
+  private parsePageParams(page?: string, size?: string): { requested: boolean; page: number; size: number } {
+    const requested = page !== undefined || size !== undefined;
+    const parsedPage = Math.floor(Number(page));
+    const parsedSize = Math.floor(Number(size));
+    return {
+      requested,
+      page: Number.isFinite(parsedPage) && parsedPage >= 1 ? parsedPage : 1,
+      size: Number.isFinite(parsedSize) && parsedSize >= 1 ? Math.min(100, parsedSize) : 25,
+    };
+  }
+
+  private paginatedResult<T>(data: T[], total: number, page: number, size: number) {
+    return { data, total, page, size, totalPages: Math.max(1, Math.ceil(total / size)) };
+  }
+
+  /** Parses dateFrom/dateTo into a Prisma created-style range; date-only `to` is inclusive (lt next day). */
+  private parseListDateRange(dateFrom?: string, dateTo?: string): { gte?: Date; lt?: Date } | undefined {
+    if (!dateFrom && !dateTo) return undefined;
+    const range: { gte?: Date; lt?: Date } = {};
+    const parse = (value: string, label: string) => {
+      const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
+      const d = new Date(isDateOnly ? `${value}T00:00:00.000Z` : value);
+      if (Number.isNaN(d.getTime())) throw new BadRequestException(`Invalid ${label} date filter`);
+      return { d, isDateOnly };
+    };
+    if (dateFrom) range.gte = parse(dateFrom, 'dateFrom').d;
+    if (dateTo) {
+      const { d, isDateOnly } = parse(dateTo, 'dateTo');
+      if (isDateOnly) d.setUTCDate(d.getUTCDate() + 1);
+      range.lt = d;
+    }
+    return range;
+  }
+
+  private assertEnumFilter<T extends string>(value: string | undefined, allowed: readonly T[], label: string): T | undefined {
+    if (!value) return undefined;
+    if (!(allowed as readonly string[]).includes(value)) throw new BadRequestException(`Invalid ${label} filter`);
+    return value as T;
+  }
+
+  /** Marks still-open orders/transactions for a fee as superseded by a newer payment attempt. History rows are kept, never deleted. */
+  private async supersedeActiveOrders(
+    tx: Pick<Prisma.TransactionClient, 'paymentOrder' | 'paymentTransaction'>,
+    studentFeeRecordId: string,
+    keepTransactionId?: string,
+  ) {
+    if (typeof tx.paymentOrder?.updateMany === 'function') {
+      await tx.paymentOrder.updateMany({
+        where: {
+          studentFeeRecordId,
+          status: { in: ['Created', 'Scanned'] },
+          ...(keepTransactionId ? { transactionId: { not: keepTransactionId } } : {}),
+        },
+        data: { status: 'Expired' },
+      });
+    }
+    if (typeof tx.paymentTransaction?.updateMany === 'function') {
+      await tx.paymentTransaction.updateMany({
+        where: {
+          studentFeeRecordId,
+          status: { in: [TransactionStatus.INITIATED, TransactionStatus.GATEWAY_PROCESSING] },
+          ...(keepTransactionId ? { id: { not: keepTransactionId } } : {}),
+        },
+        data: {
+          status: TransactionStatus.FAILED,
+          reconciliationNote: 'Superseded by a newer payment attempt for the same fee',
+          completedAt: new Date(),
+        },
+      });
+    }
+  }
+
+  private async notifyFeeStudents(params: {
+    studentIds?: string[];
+    branchId?: string;
+    semesterId?: string;
+    title: string;
+    message: string;
+    createdBy: string;
+  }) {
+    const targets: Array<{ targetStudentId?: string; targetBranchId?: string; targetSemesterId?: string }> =
+      params.studentIds?.length
+        ? params.studentIds.map((studentId) => ({ targetStudentId: studentId }))
+        : [{ targetBranchId: params.branchId, targetSemesterId: params.semesterId }];
+    for (const target of targets) {
+      const notification = await this.prisma.notification.create({
+        data: {
+          title: params.title,
+          message: params.message,
+          type: NotificationType.FEE,
+          targetRoles: [UserRole.STUDENT],
+          createdBy: params.createdBy,
+          ...target,
+        },
+      });
+      await this.dispatcher.dispatch(notification.id);
+    }
   }
 
   private razorpaySignature(orderId: string, paymentId: string, mode = 'live'): string {
@@ -381,7 +713,7 @@ export class FeesController {
       });
       if (existingTx?.paymentOrder) {
         if (existingTx.studentId !== user.studentId) {
-          throw new ConflictException('Idempotency key belongs to another student');
+          throw new NotFoundException('Payment transaction not found');
         }
         return {
           orderId: existingTx.paymentOrder.orderId,
@@ -403,21 +735,50 @@ export class FeesController {
       throw new ServiceUnavailableException('Online payment gateway is not configured');
     }
     const mode = keys ? 'live' : 'dummy';
-    const gatewayTxId = `GW-PAY-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 899)}`;
+    const gatewayTxId = this.newGatewayTxId();
 
-    const transaction = await this.prisma.paymentTransaction.create({
-      data: {
-        studentFeeRecordId: fee.id,
-        studentId: user.studentId,
-        gatewayTxId,
-        idempotencyKey: dto.idempotencyKey,
-        amountPaise: fee.outstandingPaise,
-        status: TransactionStatus.INITIATED,
-      },
-    });
+    // Single active attempt per fee record: supersede still-open siblings
+    // (history rows are kept, marked Expired/FAILED — never deleted).
+    await this.supersedeActiveOrders(this.prisma, fee.id);
+
+    let transaction;
+    try {
+      transaction = await this.prisma.paymentTransaction.create({
+        data: {
+          studentFeeRecordId: fee.id,
+          studentId: user.studentId,
+          gatewayTxId,
+          idempotencyKey: dto.idempotencyKey,
+          amountPaise: fee.outstandingPaise,
+          status: TransactionStatus.INITIATED,
+        },
+      });
+    } catch (err) {
+      // Lost a concurrent idempotency-key unique race: replay the winner's order.
+      if ((err as { code?: string })?.code === 'P2002' && dto.idempotencyKey) {
+        const existingTx = await this.prisma.paymentTransaction.findUnique({
+          where: { idempotencyKey: dto.idempotencyKey },
+          include: { paymentOrder: true, studentFeeRecord: true },
+        });
+        if (existingTx?.paymentOrder) {
+          if (existingTx.studentId !== user.studentId) throw new NotFoundException('Payment transaction not found');
+          return {
+            orderId: existingTx.paymentOrder.orderId,
+            amountPaise: existingTx.paymentOrder.amountPaise,
+            currency: existingTx.paymentOrder.currency,
+            mode: existingTx.paymentOrder.mode,
+            keyId: this.razorpayKeys()?.keyId ?? this.DUMMY_RZP_KEY_ID,
+            gatewayTxId: existingTx.gatewayTxId,
+            feeName: existingTx.studentFeeRecord.feeName,
+          };
+        }
+      }
+      throw err;
+    }
 
     let orderId: string;
-    if (keys) {
+    try {
+      if (keys) {
       const res = await fetch('https://api.razorpay.com/v1/orders', {
         method: 'POST',
         headers: {
@@ -431,37 +792,86 @@ export class FeesController {
           notes: { studentFeeRecordId: fee.id, rollNumber: (await this.prisma.student.findUnique({ where: { id: user.studentId }, select: { rollNumber: true } }))?.rollNumber ?? '' },
         }),
       });
-      if (!res.ok) {
-        throw new BadRequestException(`Razorpay order creation failed (${res.status})`);
+        if (!res.ok) {
+          throw new BadRequestException(`Razorpay order creation failed (${res.status})`);
+        }
+        const rzp = (await res.json()) as { id: string };
+        orderId = rzp.id;
+      } else {
+        orderId = `order_dummy_${randomBytes(9).toString('hex')}`;
       }
-      const rzp = (await res.json()) as { id: string };
-      orderId = rzp.id;
-    } else {
-      orderId = `order_dummy_${randomBytes(9).toString('hex')}`;
+    } catch (err) {
+      // Orphan cleanup: never strand an INITIATED transaction after gateway failure.
+      await this.prisma.paymentTransaction.update({
+        where: { id: transaction.id },
+        data: {
+          status: TransactionStatus.FAILED,
+          completedAt: new Date(),
+          reconciliationNote: `Gateway order creation failed: ${err instanceof Error ? err.message : 'unknown error'}`,
+        },
+      }).catch(() => undefined);
+      throw err;
     }
 
-    const order = await this.prisma.paymentOrder.create({
-      data: {
-        orderId,
-        transactionId: transaction.id,
-        studentId: user.studentId,
-        studentFeeRecordId: fee.id,
-        amountPaise: fee.outstandingPaise,
-        currency: 'INR',
-        mode,
-        status: 'Created',
-      },
-    });
-
-    await this.audit.log({
-      actorId: user.id,
-      actorName: user.name,
-      role: user.role,
-      action: 'RAZORPAY_ORDER_CREATED',
-      module: 'Accounts',
-      entityId: order.id,
-      details: `${orderId} for ${fee.feeName} (${fee.outstandingPaise} paise) via ${transaction.gatewayTxId} [${mode}]`,
-    });
+    let order;
+    try {
+      order = await this.prisma.$transaction(async (tx) => {
+        const created = await tx.paymentOrder.create({
+          data: {
+            orderId,
+            transactionId: transaction.id,
+            studentId: user.studentId!,
+            studentFeeRecordId: fee.id,
+            amountPaise: fee.outstandingPaise,
+            currency: 'INR',
+            mode,
+            status: 'Created',
+          },
+        });
+        await this.audit.log(
+          {
+            actorId: user.id,
+            actorName: user.name,
+            role: user.role,
+            action: 'RAZORPAY_ORDER_CREATED',
+            module: 'Accounts',
+            entityId: created.id,
+            details: `${orderId} for ${fee.feeName} (${fee.outstandingPaise} paise) via ${transaction.gatewayTxId} [${mode}]`,
+          },
+          tx,
+        );
+        return created;
+      });
+    } catch (err) {
+      await this.prisma.paymentTransaction.update({
+        where: { id: transaction.id },
+        data: {
+          status: TransactionStatus.FAILED,
+          completedAt: new Date(),
+          reconciliationNote: `Payment order persistence failed: ${err instanceof Error ? err.message : 'unknown error'}`,
+        },
+      }).catch(() => undefined);
+      if ((err as { code?: string })?.code === 'P2002' && dto.idempotencyKey) {
+        const existingTx = await this.prisma.paymentTransaction.findUnique({
+          where: { idempotencyKey: dto.idempotencyKey },
+          include: { paymentOrder: true, studentFeeRecord: true },
+        });
+        if (existingTx?.paymentOrder) {
+          if (existingTx.studentId !== user.studentId) throw new NotFoundException('Payment transaction not found');
+          return {
+            orderId: existingTx.paymentOrder.orderId,
+            amountPaise: existingTx.paymentOrder.amountPaise,
+            currency: existingTx.paymentOrder.currency,
+            mode: existingTx.paymentOrder.mode,
+            keyId: this.razorpayKeys()?.keyId ?? this.DUMMY_RZP_KEY_ID,
+            gatewayTxId: existingTx.gatewayTxId,
+            feeName: existingTx.studentFeeRecord.feeName,
+          };
+        }
+        throw new ConflictException('A payment attempt for this fee is already in progress; please retry');
+      }
+      throw err;
+    }
 
     return {
       orderId,
@@ -494,16 +904,30 @@ export class FeesController {
 
     const paymentId = `pay_dummy_${randomBytes(9).toString('hex')}`;
     const signature = this.razorpaySignature(order.orderId, paymentId, 'dummy');
-    const [updatedOrder] = await this.prisma.$transaction([
-      this.prisma.paymentOrder.update({
+    const updatedOrder = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.paymentOrder.update({
         where: { id: order.id },
         data: { paymentId, signature, status: 'Scanned' },
-      }),
-      this.prisma.paymentTransaction.update({
+      });
+      await tx.paymentTransaction.update({
         where: { id: order.transactionId },
         data: { status: TransactionStatus.GATEWAY_PROCESSING },
-      }),
-    ]);
+      });
+      await this.audit.log(
+        {
+          actorId: user.id,
+          actorName: user.name,
+          role: user.role,
+          action: 'RAZORPAY_QR_SCANNED',
+          module: 'Accounts',
+          entityId: order.id,
+          details: `Sandbox QR scan produced ${paymentId} for ${order.orderId} [dummy, non-production]`,
+          newValue: JSON.stringify({ paymentId, status: 'Scanned' }),
+        },
+        tx,
+      );
+      return updated;
+    });
 
     return {
       razorpay_order_id: updatedOrder.orderId,
@@ -533,21 +957,24 @@ export class FeesController {
     const expBuf = Buffer.from(expected, 'utf8');
     const sigMatches = sigBuf.length === expBuf.length && timingSafeEqual(sigBuf, expBuf);
     if (!sigMatches || (order.paymentId && order.paymentId !== dto.razorpayPaymentId)) {
-      await this.prisma.$transaction([
-        this.prisma.paymentOrder.update({ where: { id: order.id }, data: { status: 'Failed' } }),
-        this.prisma.paymentTransaction.update({
+      await this.prisma.$transaction(async (tx) => {
+        await tx.paymentOrder.update({ where: { id: order.id }, data: { status: 'Failed' } });
+        await tx.paymentTransaction.update({
           where: { id: order.transactionId },
           data: { status: TransactionStatus.FAILED, completedAt: new Date(), reconciliationNote: 'Razorpay signature verification failed' },
-        }),
-      ]);
-      await this.audit.log({
-        actorId: user.id,
-        actorName: user.name,
-        role: user.role,
-        action: 'RAZORPAY_VERIFY_FAILED',
-        module: 'Accounts',
-        entityId: order.id,
-        details: `Signature mismatch for ${order.orderId} / ${dto.razorpayPaymentId}`,
+        });
+        await this.audit.log(
+          {
+            actorId: user.id,
+            actorName: user.name,
+            role: user.role,
+            action: 'RAZORPAY_VERIFY_FAILED',
+            module: 'Accounts',
+            entityId: order.id,
+            details: `Signature mismatch for ${order.orderId} / ${dto.razorpayPaymentId}`,
+          },
+          tx,
+        );
       });
       throw new UnauthorizedException('Invalid payment signature');
     }
@@ -558,37 +985,65 @@ export class FeesController {
     });
     if (!txRecord) throw new NotFoundException('Gateway transaction not found');
     if (txRecord.studentId !== user.studentId || txRecord.studentFeeRecordId !== order.studentFeeRecordId) {
-      throw new BadRequestException('Payment order does not match expected student fee transaction');
+      throw new NotFoundException('Gateway transaction not found');
+    }
+    if (txRecord.amountPaise !== order.amountPaise) {
+      await this.markTransactionReconciliationRequired(
+        txRecord.id,
+        `Amount mismatch: order ${order.amountPaise} paise, transaction ${txRecord.amountPaise} paise`,
+      );
+      throw new BadRequestException('Payment amount mismatch; the transaction has been routed to reconciliation and no amount was settled');
     }
 
     const receiptsToRender: { receiptNumber: string; studentId: string; feeName: string; category: string; amountPaise: number; documentUri: string | null; notificationId: string }[] = [];
-    await this.prisma.$transaction(async (tx) => {
-      await tx.paymentTransaction.update({
-        where: { id: txRecord.id },
-        data: { status: TransactionStatus.SUCCESSFUL, completedAt: new Date() },
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        // CAS claim: exactly one concurrent verifier/webhook settles this transaction.
+        const claimed = await this.claimTransaction(tx, txRecord.id, [
+          TransactionStatus.INITIATED,
+          TransactionStatus.GATEWAY_PROCESSING,
+          TransactionStatus.PENDING,
+          TransactionStatus.RECONCILIATION_REQUIRED,
+        ], { status: TransactionStatus.SUCCESSFUL, completedAt: new Date() });
+        if (!claimed) throw new SettlementAlreadyClaimedError();
+        receiptsToRender.push(await this.settleSuccessfulPayment(tx, txRecord));
+        await tx.paymentOrder.update({
+          where: { id: order.id },
+          data: { status: 'Paid', paidAt: new Date(), paymentId: dto.razorpayPaymentId, signature: dto.razorpaySignature },
+        });
+        await this.audit.log(
+          {
+            actorId: user.id,
+            actorName: user.name,
+            role: user.role,
+            action: 'RAZORPAY_VERIFY_SUCCESS',
+            module: 'Accounts',
+            entityId: order.id,
+            details: `${order.orderId} / ${dto.razorpayPaymentId} settled ${order.amountPaise} paise for ${order.studentFeeRecord.feeName}`,
+            newValue: JSON.stringify({ amountPaise: order.amountPaise, paymentId: dto.razorpayPaymentId, receiptNumber: receiptsToRender[0]?.receiptNumber }),
+          },
+          tx,
+        );
       });
-      receiptsToRender.push(await this.settleSuccessfulPayment(tx, txRecord));
-      await tx.paymentOrder.update({
-        where: { id: order.id },
-        data: { status: 'Paid', paidAt: new Date(), paymentId: dto.razorpayPaymentId, signature: dto.razorpaySignature },
-      });
-    });
+    } catch (err) {
+      if (err instanceof SettlementAlreadyClaimedError) {
+        return { verified: true, idempotent: true, orderId: order.orderId };
+      }
+      if (err instanceof SettlementAmountMismatchError) {
+        await this.markTransactionReconciliationRequired(
+          txRecord.id,
+          `Amount mismatch at settlement: gateway confirmed ${err.receivedPaise} paise, outstanding ${err.expectedPaise} paise`,
+        );
+        throw new BadRequestException('Payment amount mismatch; the transaction has been routed to reconciliation and no amount was settled');
+      }
+      throw err;
+    }
 
     for (const receipt of receiptsToRender) {
       await this.renderReceiptArtifact(receipt);
-      await this.dispatcher.dispatch(receipt.notificationId);
+      if (receipt.notificationId) await this.dispatcher.dispatch(receipt.notificationId);
     }
     await syncActiveExamEligibilityForScope(this.prisma, { studentId: user.studentId });
-
-    await this.audit.log({
-      actorId: user.id,
-      actorName: user.name,
-      role: user.role,
-      action: 'RAZORPAY_VERIFY_SUCCESS',
-      module: 'Accounts',
-      entityId: order.id,
-      details: `${order.orderId} / ${dto.razorpayPaymentId} settled ${order.amountPaise} paise for ${order.studentFeeRecord.feeName}`,
-    });
 
     return {
       verified: true,
@@ -600,15 +1055,55 @@ export class FeesController {
 
   @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
   @Get('fees/razorpay/orders')
-  listRazorpayOrders(@Query('status') status?: string) {
-    return this.prisma.paymentOrder.findMany({
-      where: { ...(status ? { status } : {}) },
-      include: {
-        student: { select: { rollNumber: true, name: true } },
-        studentFeeRecord: { select: { feeName: true, category: true } },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
+  async listRazorpayOrders(
+    @Query('status') status?: string,
+    @Query('page') page?: string,
+    @Query('size') size?: string,
+    @Query('search') search?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+  ) {
+    const paging = this.parsePageParams(page, size);
+    if (!paging.requested) {
+      return this.prisma.paymentOrder.findMany({
+        where: { ...(status ? { status } : {}) },
+        include: {
+          student: { select: { rollNumber: true, name: true } },
+          studentFeeRecord: { select: { feeName: true, category: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+    }
+    const createdRange = this.parseListDateRange(dateFrom, dateTo);
+    const where: Prisma.PaymentOrderWhereInput = {
+      ...(status ? { status } : {}),
+      ...(createdRange ? { createdAt: createdRange } : {}),
+      ...(search
+        ? {
+            OR: [
+              { orderId: { contains: search, mode: 'insensitive' as const } },
+              { paymentId: { contains: search, mode: 'insensitive' as const } },
+              { student: { rollNumber: { contains: search, mode: 'insensitive' as const } } },
+              { student: { name: { contains: search, mode: 'insensitive' as const } } },
+              { studentFeeRecord: { feeName: { contains: search, mode: 'insensitive' as const } } },
+            ],
+          }
+        : {}),
+    };
+    const [data, total] = await Promise.all([
+      this.prisma.paymentOrder.findMany({
+        where,
+        include: {
+          student: { select: { rollNumber: true, name: true } },
+          studentFeeRecord: { select: { feeName: true, category: true } },
+        },
+        skip: (paging.page - 1) * paging.size,
+        take: paging.size,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      }),
+      this.prisma.paymentOrder.count({ where }),
+    ]);
+    return this.paginatedResult(data, total, paging.page, paging.size);
   }
 
   /**
@@ -650,12 +1145,17 @@ export class FeesController {
       refundId = `rfnd_dummy_${randomBytes(9).toString('hex')}`;
     }
 
-    const fee = order.studentFeeRecord;
-    const paidAfter = Math.max(0, fee.paidPaise - refundAmount);
-    const outstandingAfter = fee.assignedPaise - paidAfter;
-    const feeStatus = outstandingAfter <= 0 ? FeeDueStatus.PAID : paidAfter > 0 ? FeeDueStatus.PARTIAL : FeeDueStatus.UNPAID;
+    const feeSnapshot = order.studentFeeRecord;
+    let refundNotificationId: string | undefined;
+    const updatedOrder = await this.prisma.$transaction(async (tx) => {
+      const liveFee = typeof tx.studentFeeRecord?.findUnique === 'function'
+        ? await tx.studentFeeRecord.findUnique({ where: { id: feeSnapshot.id } })
+        : null;
+      const fee = liveFee ?? feeSnapshot;
+      const paidAfter = Math.max(0, fee.paidPaise - refundAmount);
+      const outstandingAfter = fee.assignedPaise - paidAfter;
+      const feeStatus = outstandingAfter <= 0 ? FeeDueStatus.PAID : paidAfter > 0 ? FeeDueStatus.PARTIAL : FeeDueStatus.UNPAID;
 
-    const [updatedOrder] = await this.prisma.$transaction(async (tx) => {
       const uOrder = await tx.paymentOrder.update({
         where: { id: order.id },
         data: {
@@ -676,35 +1176,71 @@ export class FeesController {
           data: { feePaid: false, status: ExamRegistrationStatus.PENDING_PAYMENT, verificationStatus: 'PAYMENT_PENDING' },
         });
       }
+      if (fee.category === FeeCategory.CONDONATION_FEE && outstandingAfter > 0) {
+        // Reverse the settlement-time condonation activation (fees-side only).
+        if (typeof tx.eligibilityRecord?.findMany === 'function') {
+          const paidCondonations = await tx.eligibilityRecord.findMany({
+            where: { studentId: order.studentId, condonationStatus: CondonationStatus.APPROVED_AND_PAID },
+            select: { id: true },
+          });
+          for (const elig of paidCondonations) {
+            await tx.eligibilityRecord.update({
+              where: { id: elig.id },
+              data: {
+                feeCleared: false,
+                status: EligibilityStatus.ATTENDANCE_AND_FEE_BLOCK,
+                condonationStatus: CondonationStatus.REQUESTED,
+                reasonCode: 'CONDONATION_FEE_REFUNDED',
+              },
+            });
+          }
+        } else if (typeof tx.eligibilityRecord?.updateMany === 'function') {
+          await tx.eligibilityRecord.updateMany({
+            where: { studentId: order.studentId, condonationStatus: CondonationStatus.APPROVED_AND_PAID },
+            data: {
+              feeCleared: false,
+              status: EligibilityStatus.ATTENDANCE_AND_FEE_BLOCK,
+              condonationStatus: CondonationStatus.REQUESTED,
+              reasonCode: 'CONDONATION_FEE_REFUNDED',
+            },
+          });
+        }
+      }
       if (fee.category === FeeCategory.REVALUATION_FEE && outstandingAfter > 0) {
         await tx.revaluationRequest.updateMany({
           where: { feeRecordId: fee.id },
           data: { feePaid: false, status: 'Pending' },
         });
       }
-      return [uOrder];
+      const notification = await tx.notification.create({
+        data: {
+          title: 'Payment Refunded',
+          message: `Refund ${refundId} of ${formatPaise(refundAmount)} was issued for ${fee.feeName}.`,
+          type: NotificationType.FEE,
+          targetRoles: [UserRole.STUDENT, UserRole.ACCOUNTS],
+          targetStudentId: order.studentId,
+          createdBy: user.name,
+        },
+      });
+      refundNotificationId = notification.id;
+      await this.audit.log(
+        {
+          actorId: user.id,
+          actorName: user.name,
+          role: user.role,
+          action: 'REFUND_ISSUED',
+          module: 'Accounts',
+          entityId: order.id,
+          details: `${refundId} (${refundAmount} paise) for ${order.orderId}: ${dto.reason ?? 'no reason given'}`,
+          oldValue: JSON.stringify({ status: order.status, paidPaise: fee.paidPaise, outstandingPaise: fee.outstandingPaise }),
+          newValue: JSON.stringify({ status: 'Refunded', refundId, refundAmountPaise: refundAmount, paidPaise: paidAfter, outstandingPaise: outstandingAfter }),
+        },
+        tx,
+      );
+      return uOrder;
     });
     await syncActiveExamEligibilityForScope(this.prisma, { studentId: order.studentId });
-
-    await this.prisma.notification.create({
-      data: {
-        title: 'Payment Refunded',
-        message: `Refund ${refundId} of ${formatPaise(refundAmount)} was issued for ${fee.feeName}.`,
-        type: NotificationType.FEE,
-        targetRoles: [UserRole.STUDENT, UserRole.ACCOUNTS],
-        targetStudentId: order.studentId,
-        createdBy: user.name,
-      },
-    });
-    await this.audit.log({
-      actorId: user.id,
-      actorName: user.name,
-      role: user.role,
-      action: 'REFUND_ISSUED',
-      module: 'Accounts',
-      entityId: order.id,
-      details: `${refundId} (${refundAmount} paise) for ${order.orderId}: ${dto.reason ?? 'no reason given'}`,
-    });
+    if (refundNotificationId) await this.dispatcher.dispatch(refundNotificationId);
     return updatedOrder;
   }
 
@@ -771,31 +1307,63 @@ export class FeesController {
       }
 
       const paymentId = entity.id ?? order.paymentId ?? `pay_webhook_${randomBytes(9).toString('hex')}`;
+      // Stable dedupe id persisted on the transaction (gatewayEventId unique).
+      const gatewayEventId = `rzp:${paymentId}`;
+      if (txRecord.amountPaise !== order.amountPaise) {
+        await this.markTransactionReconciliationRequired(
+          txRecord.id,
+          `Amount mismatch: order ${order.amountPaise} paise, transaction ${txRecord.amountPaise} paise`,
+          gatewayEventId,
+        );
+        return { handled: false, reconciliationRequired: true, orderId: order.orderId };
+      }
       const receiptsToRender: { receiptNumber: string; studentId: string; feeName: string; category: string; amountPaise: number; documentUri: string | null; notificationId: string }[] = [];
-      await this.prisma.$transaction(async (tx) => {
-        await tx.paymentTransaction.update({
-          where: { id: txRecord.id },
-          data: { status: TransactionStatus.SUCCESSFUL, completedAt: new Date() },
+      try {
+        await this.prisma.$transaction(async (tx) => {
+          const claimed = await this.claimTransaction(tx, txRecord.id, [
+            TransactionStatus.INITIATED,
+            TransactionStatus.GATEWAY_PROCESSING,
+            TransactionStatus.PENDING,
+            TransactionStatus.RECONCILIATION_REQUIRED,
+          ], { status: TransactionStatus.SUCCESSFUL, completedAt: new Date(), gatewayEventId });
+          if (!claimed) throw new SettlementAlreadyClaimedError();
+          receiptsToRender.push(await this.settleSuccessfulPayment(tx, txRecord));
+          await tx.paymentOrder.update({
+            where: { id: order.id },
+            data: { status: 'Paid', paidAt: new Date(), paymentId },
+          });
+          await this.audit.log(
+            {
+              actorName: 'Razorpay Webhook',
+              role: 'SYSTEM',
+              action: 'RAZORPAY_WEBHOOK_SETTLED',
+              module: 'Accounts',
+              entityId: order.id,
+              details: `${order.orderId} / ${paymentId} settled ${order.amountPaise} paise via payment.captured`,
+              newValue: JSON.stringify({ amountPaise: order.amountPaise, paymentId, gatewayEventId }),
+            },
+            tx,
+          );
         });
-        receiptsToRender.push(await this.settleSuccessfulPayment(tx, txRecord));
-        await tx.paymentOrder.update({
-          where: { id: order.id },
-          data: { status: 'Paid', paidAt: new Date(), paymentId },
-        });
-      });
+      } catch (err) {
+        if (err instanceof SettlementAlreadyClaimedError) {
+          return { idempotent: true, orderId: order.orderId };
+        }
+        if (err instanceof SettlementAmountMismatchError) {
+          await this.markTransactionReconciliationRequired(
+            txRecord.id,
+            `Amount mismatch at settlement: gateway confirmed ${err.receivedPaise} paise, outstanding ${err.expectedPaise} paise`,
+            gatewayEventId,
+          );
+          return { handled: false, reconciliationRequired: true, orderId: order.orderId };
+        }
+        throw err;
+      }
       for (const receipt of receiptsToRender) {
         await this.renderReceiptArtifact(receipt);
-        await this.dispatcher.dispatch(receipt.notificationId);
+        if (receipt.notificationId) await this.dispatcher.dispatch(receipt.notificationId);
       }
       await syncActiveExamEligibilityForScope(this.prisma, { studentId: order.studentId });
-      await this.audit.log({
-        actorName: 'Razorpay Webhook',
-        role: 'SYSTEM',
-        action: 'RAZORPAY_WEBHOOK_SETTLED',
-        module: 'Accounts',
-        entityId: order.id,
-        details: `${order.orderId} / ${paymentId} settled ${order.amountPaise} paise via payment.captured`,
-      });
       return { handled: true, orderId: order.orderId };
     }
 
@@ -809,11 +1377,16 @@ export class FeesController {
         : null;
       if (!order) return { handled: false, reason: 'no matching payment order' };
       if (order.status === 'Refunded') return { idempotent: true, orderId: order.orderId };
-      const fee = order.studentFeeRecord;
-      const paidAfter = Math.max(0, fee.paidPaise - order.amountPaise);
-      const outstandingAfter = fee.assignedPaise - paidAfter;
-      const feeStatus = outstandingAfter <= 0 ? FeeDueStatus.PAID : paidAfter > 0 ? FeeDueStatus.PARTIAL : FeeDueStatus.UNPAID;
+      const feeSnapshot = order.studentFeeRecord;
+      let refundNotificationId: string | undefined;
       await this.prisma.$transaction(async (tx) => {
+        const liveFee = typeof tx.studentFeeRecord?.findUnique === 'function'
+          ? await tx.studentFeeRecord.findUnique({ where: { id: feeSnapshot.id } })
+          : null;
+        const fee = liveFee ?? feeSnapshot;
+        const paidAfter = Math.max(0, fee.paidPaise - order.amountPaise);
+        const outstandingAfter = fee.assignedPaise - paidAfter;
+        const feeStatus = outstandingAfter <= 0 ? FeeDueStatus.PAID : paidAfter > 0 ? FeeDueStatus.PARTIAL : FeeDueStatus.UNPAID;
         await tx.paymentOrder.update({
           where: { id: order.id },
           data: {
@@ -834,14 +1407,55 @@ export class FeesController {
             data: { feePaid: false, status: ExamRegistrationStatus.PENDING_PAYMENT, verificationStatus: 'PAYMENT_PENDING' },
           });
         }
+        if (fee.category === FeeCategory.CONDONATION_FEE && outstandingAfter > 0) {
+          if (typeof tx.eligibilityRecord?.findMany === 'function') {
+            const paidCondonations = await tx.eligibilityRecord.findMany({
+              where: { studentId: order.studentId, condonationStatus: CondonationStatus.APPROVED_AND_PAID },
+              select: { id: true },
+            });
+            for (const elig of paidCondonations) {
+              await tx.eligibilityRecord.update({
+                where: { id: elig.id },
+                data: {
+                  feeCleared: false,
+                  status: EligibilityStatus.ATTENDANCE_AND_FEE_BLOCK,
+                  condonationStatus: CondonationStatus.REQUESTED,
+                  reasonCode: 'CONDONATION_FEE_REFUNDED',
+                },
+              });
+            }
+          } else if (typeof tx.eligibilityRecord?.updateMany === 'function') {
+            await tx.eligibilityRecord.updateMany({
+              where: { studentId: order.studentId, condonationStatus: CondonationStatus.APPROVED_AND_PAID },
+              data: {
+                feeCleared: false,
+                status: EligibilityStatus.ATTENDANCE_AND_FEE_BLOCK,
+                condonationStatus: CondonationStatus.REQUESTED,
+                reasonCode: 'CONDONATION_FEE_REFUNDED',
+              },
+            });
+          }
+        }
         if (fee.category === FeeCategory.REVALUATION_FEE && outstandingAfter > 0) {
           await tx.revaluationRequest.updateMany({
             where: { feeRecordId: fee.id },
             data: { feePaid: false, status: 'Pending' },
           });
         }
+        const notification = await tx.notification.create({
+          data: {
+            title: 'Payment Refunded',
+            message: `Refund ${entity?.id ?? ''} of ${formatPaise(order.amountPaise)} was issued for ${fee.feeName}.`,
+            type: NotificationType.FEE,
+            targetRoles: [UserRole.STUDENT, UserRole.ACCOUNTS],
+            targetStudentId: order.studentId,
+            createdBy: 'Razorpay Webhook',
+          },
+        });
+        refundNotificationId = notification.id;
       });
       await syncActiveExamEligibilityForScope(this.prisma, { studentId: order.studentId });
+      if (refundNotificationId) await this.dispatcher.dispatch(refundNotificationId);
       await this.audit.log({
         actorName: 'Razorpay Webhook',
         role: 'SYSTEM',
@@ -904,31 +1518,65 @@ export class FeesController {
     }
 
     const receiptsToRender: { receiptNumber: string; studentId: string; feeName: string; category: string; amountPaise: number; documentUri: string | null; notificationId: string }[] = [];
-    const updated = await this.prisma.$transaction(async (tx) => {
-      const updatedTx = await tx.paymentTransaction.update({
-        where: { id: txRecord.id },
-        data: {
-          gatewayEventId: dto.gatewayEventId,
-          status: dto.outcome,
-          completedAt: dto.outcome === TransactionStatus.PENDING ? null : new Date(),
-        },
-      });
+    let updated: any;
+    try {
+      updated = await this.prisma.$transaction(async (tx) => {
+        // CAS transition: duplicate/concurrent callbacks cannot re-claim the transaction.
+        const claimed = await this.claimTransaction(
+          tx,
+          txRecord.id,
+          [TransactionStatus.INITIATED, TransactionStatus.GATEWAY_PROCESSING, TransactionStatus.PENDING, TransactionStatus.RECONCILIATION_REQUIRED],
+          {
+            gatewayEventId: dto.gatewayEventId,
+            status: dto.outcome,
+            completedAt: dto.outcome === TransactionStatus.PENDING ? null : new Date(),
+          },
+        );
+        if (!claimed) throw new SettlementAlreadyClaimedError();
+        const updatedTx = await tx.paymentTransaction.findUnique({ where: { id: txRecord.id } });
 
-      if (dto.outcome === TransactionStatus.SUCCESSFUL) {
-        receiptsToRender.push(await this.settleSuccessfulPayment(tx, txRecord));
-        if (linkedOrder && linkedOrder.status !== 'Paid') {
-          await tx.paymentOrder.update({
-            where: { id: linkedOrder.id },
-            data: { status: 'Paid', paidAt: new Date() },
-          });
+        if (dto.outcome === TransactionStatus.SUCCESSFUL) {
+          receiptsToRender.push(await this.settleSuccessfulPayment(tx, txRecord));
+          if (linkedOrder && linkedOrder.status !== 'Paid') {
+            await tx.paymentOrder.update({
+              where: { id: linkedOrder.id },
+              data: { status: 'Paid', paidAt: new Date() },
+            });
+          }
+          await this.audit.log(
+            {
+              actorName: 'Payment Gateway Webhook',
+              role: 'SYSTEM',
+              action: 'GATEWAY_WEBHOOK_SETTLED',
+              module: 'Accounts',
+              entityId: txRecord.id,
+              details: `Gateway event ${dto.gatewayEventId} settled ${dto.amountPaise} paise for ${txRecord.gatewayTxId}`,
+              newValue: JSON.stringify({ amountPaise: dto.amountPaise, gatewayEventId: dto.gatewayEventId, status: dto.outcome }),
+            },
+            tx,
+          );
         }
+        return updatedTx;
+      });
+    } catch (err) {
+      if (err instanceof SettlementAlreadyClaimedError) {
+        const current = await this.prisma.paymentTransaction.findUnique({ where: { id: txRecord.id } });
+        return { idempotent: true, transaction: current };
       }
-      return updatedTx;
-    });
+      if (err instanceof SettlementAmountMismatchError) {
+        const marked = await this.markTransactionReconciliationRequired(
+          txRecord.id,
+          `Amount mismatch at settlement: gateway confirmed ${err.receivedPaise} paise, outstanding ${err.expectedPaise} paise`,
+          dto.gatewayEventId,
+        );
+        return marked;
+      }
+      throw err;
+    }
 
     for (const receipt of receiptsToRender) {
       await this.renderReceiptArtifact(receipt);
-      await this.dispatcher.dispatch(receipt.notificationId);
+      if (receipt.notificationId) await this.dispatcher.dispatch(receipt.notificationId);
     }
     await syncActiveExamEligibilityForScope(this.prisma, { studentId: txRecord.studentId });
 
@@ -937,13 +1585,50 @@ export class FeesController {
 
   @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
   @Get('fees/transactions')
-  listTransactions(@Query('status') status?: TransactionStatus) {
-    return this.prisma.paymentTransaction.findMany({
-      where: { ...(status ? { status } : {}) },
-      relationLoadStrategy: 'join',
-      include: { student: { select: { rollNumber: true, name: true } }, receipt: true },
-      orderBy: { initiatedAt: 'desc' },
-    });
+  async listTransactions(
+    @Query('status') status?: TransactionStatus,
+    @Query('page') page?: string,
+    @Query('size') size?: string,
+    @Query('search') search?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+  ) {
+    const paging = this.parsePageParams(page, size);
+    const validStatus = this.assertEnumFilter(status, Object.values(TransactionStatus), 'status');
+    if (!paging.requested) {
+      return this.prisma.paymentTransaction.findMany({
+        where: { ...(validStatus ? { status: validStatus } : {}) },
+        relationLoadStrategy: 'join',
+        include: { student: { select: { rollNumber: true, name: true } }, receipt: true },
+        orderBy: { initiatedAt: 'desc' },
+      });
+    }
+    const initiatedRange = this.parseListDateRange(dateFrom, dateTo);
+    const where: Prisma.PaymentTransactionWhereInput = {
+      ...(validStatus ? { status: validStatus } : {}),
+      ...(initiatedRange ? { initiatedAt: initiatedRange } : {}),
+      ...(search
+        ? {
+            OR: [
+              { gatewayTxId: { contains: search, mode: 'insensitive' as const } },
+              { student: { rollNumber: { contains: search, mode: 'insensitive' as const } } },
+              { student: { name: { contains: search, mode: 'insensitive' as const } } },
+            ],
+          }
+        : {}),
+    };
+    const [data, total] = await Promise.all([
+      this.prisma.paymentTransaction.findMany({
+        where,
+        relationLoadStrategy: 'join',
+        include: { student: { select: { rollNumber: true, name: true } }, receipt: true },
+        skip: (paging.page - 1) * paging.size,
+        take: paging.size,
+        orderBy: [{ initiatedAt: 'desc' }, { id: 'desc' }],
+      }),
+      this.prisma.paymentTransaction.count({ where }),
+    ]);
+    return this.paginatedResult(data, total, paging.page, paging.size);
   }
 
   @Roles(UserRole.ACCOUNTS)
@@ -977,38 +1662,92 @@ export class FeesController {
     ) {
       throw new BadRequestException('Reconciliation resolution must be RECONCILED or FAILED');
     }
+    // Structured transaction reference is mandatory proof for a manual RECONCILED
+    // settlement (A-04); a free-text reason alone never settles money.
+    const gatewayReference = dto.gatewayReference?.trim() ?? '';
+    if (dto.resolution === TransactionStatus.RECONCILED && !gatewayReference) {
+      throw new BadRequestException('Reconciliation to RECONCILED requires a structured gateway reference');
+    }
+    const reconciliationNote = `[${txRecord.status}->${dto.resolution} by ${user.name}] ${dto.reason.trim()}${gatewayReference ? ` | GatewayRef: ${gatewayReference}` : ''}`;
 
-    const reconciledReceipts: { receiptNumber: string; studentId: string; feeName: string; category: string; amountPaise: number; documentUri: string | null }[] = [];
+    const reconciledReceipts: { receiptNumber: string; studentId: string; feeName: string; category: string; amountPaise: number; documentUri: string | null; notificationId: string }[] = [];
     let reconciledNotifId: string | null = null;
-    const resolved = await this.prisma.$transaction(async (tx) => {
-      const updatedTx = await tx.paymentTransaction.update({
-        where: { id: txId },
-        data: {
-          status: dto.resolution,
-          reconciliationNote: `[${txRecord.status}->${dto.resolution} by ${user.name}] ${dto.reason.trim()}`,
-          completedAt: new Date(),
-        },
-      });
-      if (txRecord.paymentOrder) {
-        await tx.paymentOrder.update({
-          where: { id: txRecord.paymentOrder.id },
-          data: { status: dto.resolution === TransactionStatus.RECONCILED ? 'Paid' : 'Failed' },
-        });
-      }
-      if (dto.resolution === TransactionStatus.RECONCILED) {
-        const settled = await this.settleSuccessfulPayment(tx, {
-          id: txRecord.id,
-          studentId: txRecord.studentId,
-          amountPaise: txRecord.amountPaise,
-          studentFeeRecord: txRecord.studentFeeRecord,
-        });
-        reconciledNotifId = settled.notificationId;
-        if (!txRecord.receipt) {
-          reconciledReceipts.push(settled);
+    let resolved;
+    try {
+      resolved = await this.prisma.$transaction(async (tx) => {
+        const claimed = await this.claimTransaction(
+          tx,
+          txId,
+          dto.resolution === TransactionStatus.RECONCILED
+            ? [TransactionStatus.PENDING, TransactionStatus.GATEWAY_PROCESSING, TransactionStatus.RECONCILIATION_REQUIRED]
+            : [TransactionStatus.INITIATED, TransactionStatus.PENDING, TransactionStatus.GATEWAY_PROCESSING, TransactionStatus.RECONCILIATION_REQUIRED],
+          {
+            status: dto.resolution,
+            reconciliationNote,
+            completedAt: new Date(),
+          },
+        );
+        if (!claimed) {
+          throw new ConflictException(`Transaction ${txRecord.gatewayTxId} is already settled (${txRecord.status})`);
         }
+        const updatedTx = await tx.paymentTransaction.findUnique({ where: { id: txId } });
+        if (txRecord.paymentOrder) {
+          await tx.paymentOrder.update({
+            where: { id: txRecord.paymentOrder.id },
+            data: { status: dto.resolution === TransactionStatus.RECONCILED ? 'Paid' : 'Failed' },
+          });
+        }
+        if (dto.resolution === TransactionStatus.RECONCILED) {
+          const settled = await this.settleSuccessfulPayment(tx, {
+            id: txRecord.id,
+            studentId: txRecord.studentId,
+            amountPaise: txRecord.amountPaise,
+            studentFeeRecord: txRecord.studentFeeRecord,
+          });
+          reconciledNotifId = settled.notificationId || null;
+          if (!txRecord.receipt) {
+            reconciledReceipts.push(settled);
+          }
+        }
+        await this.audit.log(
+          {
+            actorId: user.id,
+            actorName: user.name,
+            role: user.role,
+            action: 'RECONCILE_PAYMENT',
+            module: 'Accounts',
+            entityId: txId,
+            details: `${txRecord.gatewayTxId} -> ${dto.resolution}: ${dto.reason.trim()}${gatewayReference ? ` [GatewayRef: ${gatewayReference}]` : ''}`,
+            oldValue: JSON.stringify({ status: txRecord.status, amountPaise: txRecord.amountPaise }),
+            newValue: JSON.stringify({ status: dto.resolution, gatewayReference: gatewayReference || undefined, reason: dto.reason.trim() }),
+          },
+          tx,
+        );
+        return updatedTx;
+      });
+    } catch (err) {
+      if (err instanceof SettlementAmountMismatchError) {
+        // Amount no longer matches live outstanding: do not settle; keep the
+        // transaction in RECONCILIATION_REQUIRED with the structured reference.
+        const marked = await this.markTransactionReconciliationRequired(
+          txId,
+          `${reconciliationNote} | Amount mismatch at settlement: recorded ${err.receivedPaise} paise, outstanding ${err.expectedPaise} paise`,
+        );
+        await this.audit.log({
+          actorId: user.id,
+          actorName: user.name,
+          role: user.role,
+          action: 'RECONCILE_PAYMENT',
+          module: 'Accounts',
+          entityId: txId,
+          details: `${txRecord.gatewayTxId} RECONCILED refused (amount mismatch): ${dto.reason.trim()}`,
+          oldValue: JSON.stringify({ status: txRecord.status, amountPaise: txRecord.amountPaise }),
+          newValue: JSON.stringify({ status: TransactionStatus.RECONCILIATION_REQUIRED, gatewayReference: gatewayReference || undefined }),
+        });
+        return marked;
       }
-      return updatedTx;
-    });
+      throw err;
+    }
 
     for (const receipt of reconciledReceipts) {
       await this.renderReceiptArtifact(receipt);
@@ -1016,16 +1755,8 @@ export class FeesController {
     if (reconciledNotifId) {
       await this.dispatcher.dispatch(reconciledNotifId);
     }
-
-    await this.audit.log({
-      actorId: user.id,
-      actorName: user.name,
-      role: user.role,
-      action: 'RECONCILE_PAYMENT',
-      module: 'Accounts',
-      entityId: txId,
-      details: `${txRecord.gatewayTxId} -> ${dto.resolution}: ${dto.reason}`,
-    });
+    // Eligibility parity (A-02): reconciliation is a ledger mutation like any other.
+    await syncActiveExamEligibilityForScope(this.prisma, { studentId: txRecord.studentId });
     return resolved;
   }
 
@@ -1040,30 +1771,74 @@ export class FeesController {
       id: string;
       studentId: string;
       amountPaise: number;
-      studentFeeRecord: { id: string; feeName: string; category: FeeCategory; semesterId: string; assignedPaise: number };
+      studentFeeRecord: {
+        id: string; feeName: string; category: FeeCategory; semesterId: string; assignedPaise: number;
+        paidPaise?: number; outstandingPaise?: number;
+      };
     }
   ): Promise<{ receiptNumber: string; studentId: string; feeName: string; category: string; amountPaise: number; documentUri: string | null; notificationId: string }> {
-    const fee = txRecord.studentFeeRecord;
+    // Idempotent replay: a receipt for this transaction means settlement already
+    // committed exactly once (receipt + credit are in the same transaction).
+    const existingReceipt = await tx.receipt.findUnique({ where: { transactionId: txRecord.id } });
+    if (existingReceipt) {
+      return { ...existingReceipt, notificationId: '' };
+    }
+
+    // Re-read the live fee record inside the settlement transaction (callers may
+    // hold a stale snapshot taken before an adjustment).
+    const feeSnapshot = txRecord.studentFeeRecord;
+    const liveFee = typeof tx.studentFeeRecord?.findUnique === 'function'
+      ? await tx.studentFeeRecord.findUnique({ where: { id: feeSnapshot.id } })
+      : null;
+    const fee = liveFee ?? {
+      ...feeSnapshot,
+      paidPaise: feeSnapshot.paidPaise ?? 0,
+      outstandingPaise: feeSnapshot.outstandingPaise ?? feeSnapshot.assignedPaise,
+    };
+    if (!fee) throw new SettlementAmountMismatchError(0, txRecord.amountPaise);
+
+    // Amount guard: credit ONLY the gateway-confirmed transaction amount, and
+    // settle only when it exactly matches the currently outstanding balance.
+    // Any mismatch aborts the caller transaction (rolled back) and is routed to
+    // RECONCILIATION_REQUIRED by the caller — never silently clears the fee.
+    if (txRecord.amountPaise !== fee.outstandingPaise) {
+      throw new SettlementAmountMismatchError(fee.outstandingPaise, txRecord.amountPaise);
+    }
+    const paidAfter = fee.paidPaise + txRecord.amountPaise;
+    const outstandingAfter = Math.max(0, fee.assignedPaise - paidAfter);
     await tx.studentFeeRecord.update({
       where: { id: fee.id },
-      data: { paidPaise: fee.assignedPaise, outstandingPaise: 0, status: FeeDueStatus.PAID },
+      data: {
+        paidPaise: paidAfter,
+        outstandingPaise: outstandingAfter,
+        status: outstandingAfter <= 0 ? FeeDueStatus.PAID : paidAfter > 0 ? FeeDueStatus.PARTIAL : FeeDueStatus.UNPAID,
+      },
     });
-    const existingReceipt = await tx.receipt.findUnique({ where: { transactionId: txRecord.id } });
-    const receiptNumber =
-      existingReceipt?.receiptNumber ?? `RCP-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 89999)}`;
-    const createdReceipt =
-      existingReceipt ??
-      (await tx.receipt.create({
-        data: {
-          receiptNumber,
-          transactionId: txRecord.id,
-          studentId: txRecord.studentId,
-          feeName: fee.feeName,
-          category: fee.category,
-          amountPaise: txRecord.amountPaise,
-          documentUri: this.storage.buildPrivateUri('receipts', txRecord.studentId, `${receiptNumber}.pdf`),
-        },
-      }));
+
+    const receiptNumber = await this.allocateReceiptNumber(tx);
+    const createdReceipt = await tx.receipt.create({
+      data: {
+        receiptNumber,
+        transactionId: txRecord.id,
+        studentId: txRecord.studentId,
+        feeName: fee.feeName,
+        category: fee.category,
+        amountPaise: txRecord.amountPaise,
+        documentUri: this.storage.buildPrivateUri('receipts', txRecord.studentId, `${receiptNumber}.pdf`),
+      },
+    });
+    await this.audit.log(
+      {
+        actorName: 'SYSTEM',
+        role: 'SYSTEM',
+        action: 'RECEIPT_ISSUED',
+        module: 'Accounts',
+        entityId: createdReceipt.id,
+        details: `${receiptNumber} issued for ${txRecord.amountPaise} paise (${fee.feeName})`,
+        newValue: JSON.stringify({ receiptNumber, amountPaise: txRecord.amountPaise, transactionId: txRecord.id, studentFeeRecordId: fee.id }),
+      },
+      tx,
+    );
     if (fee.category === FeeCategory.EXAMINATION_FEE) {
       if (typeof tx.examRegistration?.findMany === 'function') {
         const unpaidRegs = await tx.examRegistration.findMany({
@@ -1188,21 +1963,68 @@ export class FeesController {
 
   @Roles(UserRole.ACCOUNTS, UserRole.SUPER_ADMIN)
   @Get('fees/receipts')
-  async listReceipts() {
-    const receipts = await this.prisma.receipt.findMany({
-      relationLoadStrategy: 'join',
-      include: {
-        student: { select: { id: true, rollNumber: true, name: true } },
-        transaction: true,
-      },
-      orderBy: { issuedAt: 'desc' },
-    });
-    return Promise.all(
-      receipts.map(async (r) => ({
+  async listReceipts(
+    @Query('page') page?: string,
+    @Query('size') size?: string,
+    @Query('search') search?: string,
+    @Query('category') category?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+  ) {
+    const paging = this.parsePageParams(page, size);
+    if (!paging.requested) {
+      const receipts = await this.prisma.receipt.findMany({
+        relationLoadStrategy: 'join',
+        include: {
+          student: { select: { id: true, rollNumber: true, name: true } },
+          transaction: true,
+        },
+        orderBy: { issuedAt: 'desc' },
+      });
+      return Promise.all(
+        receipts.map(async (r) => ({
+          ...r,
+          signedUrl: r.documentUri ? await this.storage.getSignedUrl(r.documentUri) : null,
+        }))
+      );
+    }
+    const validCategory = this.assertEnumFilter(category, Object.values(FeeCategory), 'category');
+    const issuedRange = this.parseListDateRange(dateFrom, dateTo);
+    const where: Prisma.ReceiptWhereInput = {
+      ...(validCategory ? { category: validCategory } : {}),
+      ...(issuedRange ? { issuedAt: issuedRange } : {}),
+      ...(search
+        ? {
+            OR: [
+              { receiptNumber: { contains: search, mode: 'insensitive' as const } },
+              { feeName: { contains: search, mode: 'insensitive' as const } },
+              { student: { rollNumber: { contains: search, mode: 'insensitive' as const } } },
+              { student: { name: { contains: search, mode: 'insensitive' as const } } },
+            ],
+          }
+        : {}),
+    };
+    const [rows, total] = await Promise.all([
+      this.prisma.receipt.findMany({
+        where,
+        relationLoadStrategy: 'join',
+        include: {
+          student: { select: { id: true, rollNumber: true, name: true } },
+          transaction: true,
+        },
+        skip: (paging.page - 1) * paging.size,
+        take: paging.size,
+        orderBy: [{ issuedAt: 'desc' }, { id: 'desc' }],
+      }),
+      this.prisma.receipt.count({ where }),
+    ]);
+    const data = await Promise.all(
+      rows.map(async (r) => ({
         ...r,
         signedUrl: r.documentUri ? await this.storage.getSignedUrl(r.documentUri) : null,
       }))
     );
+    return this.paginatedResult(data, total, paging.page, paging.size);
   }
 
   @Roles(UserRole.ACCOUNTS, UserRole.STUDENT, UserRole.SUPER_ADMIN)

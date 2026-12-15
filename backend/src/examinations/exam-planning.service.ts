@@ -87,9 +87,9 @@ export class ExamPlanningService {
     const events = await this.prisma.academicCalendarEvent.findMany({
       where: {
         eventType: { in: EXAM_PERIOD_EVENT_TYPES },
-        status: { in: [CalendarEventStatus.PUBLISHED, CalendarEventStatus.REVISION_REQUIRED] },
+        status: { in: [CalendarEventStatus.APPROVED, CalendarEventStatus.PUBLISHED, CalendarEventStatus.REVISION_REQUIRED] },
         academicCalendar: {
-          status: { in: [AcademicCalendarStatus.PUBLISHED, AcademicCalendarStatus.REVISION_REQUIRED] },
+          status: { in: [AcademicCalendarStatus.APPROVED, AcademicCalendarStatus.PUBLISHED, AcademicCalendarStatus.REVISION_REQUIRED] },
           ...(filters.academicYearId ? { academicYearId: filters.academicYearId } : {}),
         },
         ...(filters.courseId ? { OR: [{ courseId: null }, { courseId: filters.courseId }] } : {}),
@@ -230,6 +230,75 @@ export class ExamPlanningService {
     });
   }
 
+  async listApprovedCalendarWindows(filters: {
+    academicYearId?: string;
+    semesterId?: string;
+    examType?: ExamType;
+    scheduleSlot?: string;
+    courseId?: string;
+    branchId?: string;
+  }) {
+    let targetSemNumber: number | undefined;
+    if (filters.semesterId && (this.prisma as unknown as { semester?: { findUnique?: Function } }).semester?.findUnique) {
+      const semRow = await this.prisma.semester.findUnique({ where: { id: filters.semesterId } });
+      targetSemNumber = semRow?.number;
+    }
+
+    const expectedEventTypes: AcademicCalendarEventType[] = (() => {
+      if (filters.scheduleSlot === 'MID_1' || filters.scheduleSlot === 'MID_2') {
+        return [AcademicCalendarEventType.INTERNAL_ASSESSMENT];
+      }
+      if (filters.scheduleSlot === 'PRACTICAL') {
+        return [AcademicCalendarEventType.PRACTICAL_EXAMINATION];
+      }
+      if (filters.scheduleSlot === 'SEMESTER_EXAM') {
+        return [AcademicCalendarEventType.SEMESTER_END_EXAMINATION];
+      }
+      if (filters.examType === ExamType.INTERNAL) return [AcademicCalendarEventType.INTERNAL_ASSESSMENT];
+      if (filters.examType === ExamType.SUPPLEMENTARY) return [AcademicCalendarEventType.SUPPLEMENTARY_EXAMINATION];
+      if (filters.examType === ExamType.REGULAR) {
+        return [AcademicCalendarEventType.SEMESTER_END_EXAMINATION, AcademicCalendarEventType.PRACTICAL_EXAMINATION];
+      }
+      return EXAM_PERIOD_EVENT_TYPES;
+    })();
+
+    const events = await this.prisma.academicCalendarEvent.findMany({
+      where: {
+        eventType: { in: expectedEventTypes },
+        status: { in: [CalendarEventStatus.APPROVED, CalendarEventStatus.PUBLISHED] },
+        academicCalendar: {
+          status: { in: [AcademicCalendarStatus.APPROVED, AcademicCalendarStatus.PUBLISHED] },
+          ...(filters.academicYearId ? { academicYearId: filters.academicYearId } : {}),
+        },
+        ...(filters.courseId ? { OR: [{ courseId: null }, { courseId: filters.courseId }] } : {}),
+        ...(filters.branchId ? { OR: [{ branchId: null }, { branchId: filters.branchId }] } : {}),
+      },
+      include: {
+        academicCalendar: { include: { academicYear: true } },
+        course: true,
+        branch: true,
+        semester: true,
+      },
+      orderBy: { startDate: 'asc' },
+    });
+
+    return events.filter((ev) => {
+      if (filters.scheduleSlot && ev.scheduleSlot && ev.scheduleSlot !== filters.scheduleSlot) {
+        return false;
+      }
+      if (filters.semesterId) {
+        const derivedSemNum =
+          ev.yearNumber && ev.semesterInYear ? (ev.yearNumber - 1) * 2 + ev.semesterInYear : null;
+        const matchesExplicitSem = !ev.semesterId || ev.semesterId === filters.semesterId;
+        const matchesDerivedSem = !targetSemNumber || !derivedSemNum || derivedSemNum === targetSemNumber;
+        if (ev.semesterId && ev.semesterId !== filters.semesterId) return false;
+        if (!ev.semesterId && derivedSemNum && targetSemNumber && derivedSemNum !== targetSemNumber) return false;
+        return matchesExplicitSem && matchesDerivedSem;
+      }
+      return true;
+    });
+  }
+
   async createPlannedExam(
     user: AuthUser,
     dto: {
@@ -237,6 +306,7 @@ export class ExamPlanningService {
       examinationCode?: string;
       name: string;
       type: ExamType;
+      scheduleSlot?: string;
       category?: string;
       academicYearId: string;
       semesterId: string;
@@ -269,22 +339,57 @@ export class ExamPlanningService {
       throw new BadRequestException(`Registration endDate (${dto.regEnd}) cannot precede regStart (${dto.regStart})`);
     }
 
+    const canAuthorizeOverride = user.role === UserRole.SUPER_ADMIN || user.role === UserRole.EXAMINATION;
+    const hasValidOverride =
+      Boolean(dto.outsideCalendarOverride) &&
+      Boolean(dto.overrideJustification?.trim()) &&
+      canAuthorizeOverride;
+
+    let resolvedCalendarEventId: string | null = dto.academicCalendarEventId || null;
+
     if (dto.academicCalendarEventId) {
       const ev = await this.prisma.academicCalendarEvent.findUnique({
         where: { id: dto.academicCalendarEventId },
         include: { academicCalendar: true },
       });
       if (!ev) throw new NotFoundException('Linked academic calendar event not found');
-      if (
-        ev.academicCalendar.status !== AcademicCalendarStatus.PUBLISHED ||
-        ev.status !== CalendarEventStatus.PUBLISHED
-      ) {
-        throw new BadRequestException('Only published Academic Calendar events may be used for Examination Planning');
+      const calApprovedOrPub =
+        ev.academicCalendar.status === AcademicCalendarStatus.APPROVED ||
+        ev.academicCalendar.status === AcademicCalendarStatus.PUBLISHED;
+      const evApprovedOrPub =
+        ev.status === CalendarEventStatus.APPROVED ||
+        ev.status === CalendarEventStatus.PUBLISHED;
+      if (!calApprovedOrPub || !evApprovedOrPub) {
+        throw new BadRequestException('Only Approved or Published Academic Calendar events may be used for Examination Planning');
       }
       const outsideWindow = dto.examStart < ev.startDate || dto.examEnd > ev.endDate;
-      if (outsideWindow && (!dto.outsideCalendarOverride || !dto.overrideJustification?.trim())) {
+      if (outsideWindow && !hasValidOverride) {
         throw new BadRequestException(
-          `Examination dates (${dto.examStart} to ${dto.examEnd}) fall outside the approved calendar period (${ev.startDate} to ${ev.endDate}). Revise the calendar or provide an explicit exception override reason.`
+          `Examination dates (${dto.examStart} to ${dto.examEnd}) fall outside the approved calendar period (${ev.startDate} to ${ev.endDate}). Revise the calendar or record an authorized Calendar Window Exception Override.`
+        );
+      }
+    } else {
+      const matchingWindows = await this.listApprovedCalendarWindows({
+        academicYearId: dto.academicYearId,
+        semesterId: dto.semesterId,
+        examType: dto.type,
+        scheduleSlot: dto.scheduleSlot,
+        courseId: dto.courseId,
+        branchId: dto.branchId,
+      });
+      const exactMatch = matchingWindows.find(
+        (ev) => dto.examStart >= ev.startDate && dto.examEnd <= ev.endDate
+      );
+      if (exactMatch) {
+        resolvedCalendarEventId = exactMatch.id;
+      } else if (matchingWindows.length > 0 && !hasValidOverride) {
+        const rangeHint = matchingWindows.map((w) => `${w.title} (${w.startDate} to ${w.endDate})`).join(', ');
+        throw new BadRequestException(
+          `Examination dates (${dto.examStart} to ${dto.examEnd}) fall outside the approved calendar window(s): ${rangeHint}. Adjust dates or provide an authorized Calendar Window Exception Override.`
+        );
+      } else if (matchingWindows.length === 0 && !hasValidOverride) {
+        throw new BadRequestException(
+          'No approved Academic Calendar window found for the selected Academic Year, Semester, and Examination Type. Approve/Publish the Academic Calendar first or record an authorized Calendar Window Exception Override.'
         );
       }
     }
@@ -328,13 +433,15 @@ export class ExamPlanningService {
       getCondonationFeePaise(this.prisma),
     ]);
 
+    const overrideUsed = Boolean(hasValidOverride && dto.outsideCalendarOverride);
     const created = await this.prisma.$transaction(async (tx) => {
       const exam = await tx.examination.create({
         data: {
-          academicCalendarEventId: dto.academicCalendarEventId || null,
+          academicCalendarEventId: resolvedCalendarEventId,
           examinationCode: dto.examinationCode?.trim() || null,
           name: dto.name.trim(),
           type: dto.type,
+          scheduleSlot: dto.scheduleSlot?.trim() || null,
           category: dto.category?.trim() || null,
           academicYearId: dto.academicYearId,
           semesterId: dto.semesterId,
@@ -354,9 +461,11 @@ export class ExamPlanningService {
           condonationAllowed: dto.condonationAllowed ?? dto.type === ExamType.REGULAR,
           examFeePaise: dto.examFeePaise ?? defaultExamFeePaise,
           condonationFeePaise: dto.condonationFeePaise ?? defaultCondonationFeePaise,
-          outsideCalendarOverride: Boolean(dto.outsideCalendarOverride),
-          overrideJustification: dto.overrideJustification?.trim() || null,
-          status: dto.status ?? (dto.academicCalendarEventId ? ExamStatus.DRAFT : ExamStatus.REGISTRATION_OPEN),
+          outsideCalendarOverride: overrideUsed,
+          overrideJustification: overrideUsed ? dto.overrideJustification?.trim() || null : null,
+          overrideAuthorizedBy: overrideUsed ? user.name : null,
+          overrideAuthorizedAt: overrideUsed ? new Date() : null,
+          status: dto.status ?? (resolvedCalendarEventId ? ExamStatus.DRAFT : ExamStatus.REGISTRATION_OPEN),
           createdBy: user.name,
           subjects: { create: subjectItems },
         },
@@ -372,15 +481,20 @@ export class ExamPlanningService {
       await tx.examinationAuditLog.create({
         data: {
           examinationId: exam.id,
-          action: 'CREATE_EXAMINATION',
+          action: overrideUsed ? 'CALENDAR_WINDOW_EXCEPTION_OVERRIDE' : 'CREATE_EXAMINATION',
           newValues: {
             name: exam.name,
             examinationCode: exam.examinationCode,
             type: exam.type,
+            scheduleSlot: exam.scheduleSlot,
             examStart: exam.examStart,
             examEnd: exam.examEnd,
             subjectCount: subjectItems.length,
             academicCalendarEventId: exam.academicCalendarEventId,
+            outsideCalendarOverride: overrideUsed,
+            overrideJustification: exam.overrideJustification,
+            overrideAuthorizedBy: exam.overrideAuthorizedBy,
+            overrideAuthorizedAt: exam.overrideAuthorizedAt,
           } as Prisma.InputJsonValue,
           performedById: user.id,
           performedByName: user.name,
@@ -499,6 +613,11 @@ export class ExamPlanningService {
       }
     }
 
+    const overrideRecording = Boolean(
+      dto.outsideCalendarOverride &&
+      dto.overrideJustification?.trim() &&
+      (user.role === UserRole.SUPER_ADMIN || user.role === UserRole.EXAMINATION)
+    );
     const updated = await this.prisma.$transaction(async (tx) => {
       const next = await tx.examination.update({
         where: { id: examId },
@@ -518,6 +637,7 @@ export class ExamPlanningService {
           ...(dto.status !== undefined ? { status: dto.status } : {}),
           ...(dto.outsideCalendarOverride !== undefined ? { outsideCalendarOverride: dto.outsideCalendarOverride } : {}),
           ...(dto.overrideJustification !== undefined ? { overrideJustification: dto.overrideJustification?.trim() || null } : {}),
+          ...(overrideRecording ? { overrideAuthorizedBy: user.name, overrideAuthorizedAt: new Date() } : {}),
           ...(dto.clearRevisionFlag ? { calendarRevisionFlagged: false, calendarRevisionNote: null } : {}),
         },
         include: { subjects: { include: { subject: true } }, semester: true, branch: true, course: true },

@@ -95,6 +95,7 @@ class CreateExamDto {
   @IsOptional() @IsString() examinationCode?: string;
   @IsString() name!: string;
   @IsEnum(ExamType) type!: ExamType;
+  @IsOptional() @IsString() scheduleSlot?: string;
   @IsOptional() @IsString() category?: string;
   @IsString() academicYearId!: string;
   @IsString() semesterId!: string;

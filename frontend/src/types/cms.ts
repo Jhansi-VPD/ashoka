@@ -27,6 +27,13 @@ export interface AcademicYear {
   id: string;
   label: string;
   isCurrent: boolean;
+  startDate?: string | null;
+  endDate?: string | null;
+  applicableDepartmentIds?: string[];
+  applicableCourseIds?: string[];
+  applicableRegulations?: string[];
+  semesterMapping?: Record<string, unknown> | null;
+  calendarTemplate?: Record<string, unknown> | null;
 }
 
 export interface Course {

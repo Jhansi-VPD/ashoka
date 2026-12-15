@@ -22,8 +22,9 @@ import {
   YearScheduleSlotPayload,
   addRegulationApi,
   createAcademicCalendarApi,
-  publishCalendarApi,
   saveCalendarDraftApi,
+  submitCalendarApi,
+  validateCalendarApi,
 } from '@/lib/apiClient';
 
 interface SlotDraft {
@@ -188,11 +189,12 @@ function initFromCalendar(
         }))
     : [];
 
+  const defaultAy = refs.academicYears.find((y) => y.id === defaultAyId);
   return {
     name: existing?.name ?? '',
     academicYearId: defaultAyId,
-    startDate: existing?.startDate ?? '2026-07-01',
-    endDate: existing?.endDate ?? '2027-05-31',
+    startDate: existing?.startDate ?? defaultAy?.startDate ?? '',
+    endDate: existing?.endDate ?? defaultAy?.endDate ?? '',
     description: existing?.description ?? '',
     courseIds: defaultCourseIds,
     regulations: defaultRegs,
@@ -206,7 +208,6 @@ export function AdminCalendarBuilderForm({
   refs,
   editingCalendar,
   onSaved,
-  onPublished,
   onCancel,
   onToast,
   onRefsChanged,
@@ -214,7 +215,7 @@ export function AdminCalendarBuilderForm({
   refs: MasterRefsPayload;
   editingCalendar: AcademicCalendarApi | null;
   onSaved: (cal: AcademicCalendarApi) => Promise<void> | void;
-  onPublished: (cal: AcademicCalendarApi) => Promise<void> | void;
+  onPublished?: (cal: AcademicCalendarApi) => Promise<void> | void;
   onCancel: () => void;
   onToast: (msg: string) => void;
   onRefsChanged: () => Promise<void>;
@@ -520,7 +521,16 @@ export function AdminCalendarBuilderForm({
     return Array.from(new Set(errors));
   };
 
+  const isEditable =
+    !editingCalendar ||
+    editingCalendar.status === 'DRAFT' ||
+    editingCalendar.status === 'REVISION_REQUIRED';
+
   const handleSaveDraft = async () => {
+    if (!isEditable) {
+      onToast(`Calendar is locked in ${editingCalendar?.status} status.`);
+      return;
+    }
     const errs = validateClient('draft');
     setFieldErrors(errs);
     if (errs.length > 0) {
@@ -533,7 +543,7 @@ export function AdminCalendarBuilderForm({
       const saved = editingCalendar
         ? await saveCalendarDraftApi(editingCalendar.id, payload)
         : await createAcademicCalendarApi(payload);
-      onToast(`Saved Academic Calendar "${saved.name}" as Draft (no notifications sent).`);
+      onToast(`Saved Academic Calendar "${saved.name}" as Draft.`);
       await onSaved(saved);
     } catch (err) {
       const msg = (err as Error).message || 'Failed to save draft calendar';
@@ -545,6 +555,10 @@ export function AdminCalendarBuilderForm({
   };
 
   const handlePrePublishClick = () => {
+    if (!isEditable) {
+      onToast(`Calendar is locked in ${editingCalendar?.status} status.`);
+      return;
+    }
     const errs = validateClient('publish');
     setFieldErrors(errs);
     if (errs.length > 0) {
@@ -554,23 +568,28 @@ export function AdminCalendarBuilderForm({
     setConfirmPublishOpen(true);
   };
 
-  const handleConfirmPublish = async () => {
+  const handleConfirmSubmit = async () => {
+    if (!isEditable) return;
     setSubmitting(true);
     try {
       const payload = buildPayload();
       const saved = editingCalendar
         ? await saveCalendarDraftApi(editingCalendar.id, payload)
         : await createAcademicCalendarApi(payload);
-      const published = await publishCalendarApi(saved.id);
-      setConfirmPublishOpen(false);
-      if (published.notificationWarning) {
-        onToast(`Calendar published, but notification delivery reported a warning: ${published.notificationWarning}`);
-      } else {
-        onToast(`Published "${published.name}". Official schedule & notifications released across all dashboards.`);
+      const validation = await validateCalendarApi(saved.id);
+      if (!validation.valid) {
+        const msgs = validation.errors.map((er) => `[${er.field}] ${er.message}`);
+        setFieldErrors(msgs);
+        setConfirmPublishOpen(false);
+        onToast(msgs[0] || 'Calendar failed backend validation.');
+        return;
       }
-      await onPublished(published);
+      const submitted = await submitCalendarApi(saved.id);
+      setConfirmPublishOpen(false);
+      onToast(`Validated and submitted "${submitted.name}" for institutional approval.`);
+      await onSaved(submitted);
     } catch (err) {
-      const msg = (err as Error).message || 'Publication failed validation checks';
+      const msg = (err as Error).message || 'Submission failed validation checks';
       setFieldErrors([msg]);
       setConfirmPublishOpen(false);
       onToast(msg);
@@ -659,7 +678,13 @@ export function AdminCalendarBuilderForm({
             <Select
               aria-label="Academic Year"
               value={academicYearId}
-              onChange={(e) => setAcademicYearId(e.target.value)}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setAcademicYearId(nextId);
+                const ay = refs.academicYears.find((y) => y.id === nextId);
+                if (ay?.startDate) setStartDate(ay.startDate);
+                if (ay?.endDate) setEndDate(ay.endDate);
+              }}
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900"
             >
               {refs.academicYears.map((ay) => (
@@ -1310,16 +1335,22 @@ export function AdminCalendarBuilderForm({
         )}
       </Card>
 
-      {/* Primary Bottom Actions (Exact two primary actions: Save Draft & Publish Calendar) */}
+      {!isEditable && editingCalendar && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900">
+          This calendar is currently <strong>{editingCalendar.status}</strong> and is locked from direct edits. Withdraw a submitted calendar or use Authorized Amendment from the calendar list to make changes.
+        </div>
+      )}
+
+      {/* Primary Bottom Actions */}
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-5 py-4 shadow-xs">
         <div className="text-xs text-slate-600">
-          <p className="font-semibold text-slate-900">Ready to save or release?</p>
-          <p>Draft calendars can be edited anytime without alerting dashboards. Publishing releases the official schedule to all authorized dashboards.</p>
+          <p className="font-semibold text-slate-900">Ready to save or submit for approval?</p>
+          <p>Draft calendars can be edited freely. Submitting validates all required Mid-1, Mid-2, and Semester Examination windows before Admin approval and publication.</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
-            disabled={submitting}
+            disabled={submitting || !isEditable}
             onClick={() => void handleSaveDraft()}
             className="inline-flex items-center gap-2 rounded-lg border border-[#0061F2] bg-white px-5 py-2.5 text-xs font-semibold text-[#0061F2] hover:bg-blue-50 disabled:opacity-50"
           >
@@ -1328,30 +1359,30 @@ export function AdminCalendarBuilderForm({
           </button>
           <button
             type="button"
-            disabled={submitting}
+            disabled={submitting || !isEditable}
             onClick={handlePrePublishClick}
             className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50"
           >
             <Send className="h-4 w-4" />
-            Publish Calendar
+            Validate &amp; Submit for Approval
           </button>
         </div>
       </div>
 
-      {/* Confirmation Dialog before Publication */}
+      {/* Confirmation Dialog before Submission */}
       <Modal
         open={confirmPublishOpen}
         onClose={() => !submitting && setConfirmPublishOpen(false)}
-        title="Confirm Academic Calendar Publication"
+        title="Confirm Academic Calendar Submission"
         maxWidth="max-w-lg"
       >
         <div className="space-y-4 text-xs text-slate-700">
           <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">
             <ShieldAlert className="h-5 w-5 shrink-0 text-amber-600" />
             <div>
-              <p className="font-bold">Official Institutional Release</p>
+              <p className="font-bold">Submit for Institutional Approval</p>
               <p className="mt-0.5">
-                Publishing makes <strong>{name}</strong> the official Academic Calendar and immediately notifies Students, Faculty, Examination Controller, Accounts, and Admin dashboards.
+                Submitting <strong>{name}</strong> validates semester-wise Mid-1, Mid-2, and Semester Examination schedules and routes the calendar for Admin approval (Draft → Submitted → Approved → Published).
               </p>
             </div>
           </div>
@@ -1392,11 +1423,11 @@ export function AdminCalendarBuilderForm({
             <button
               type="button"
               disabled={submitting}
-              onClick={() => void handleConfirmPublish()}
+              onClick={() => void handleConfirmSubmit()}
               className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
             >
               <CheckCircle2 className="h-4 w-4" />
-              {submitting ? 'Publishing...' : 'Confirm & Publish Calendar'}
+              {submitting ? 'Validating & Submitting...' : 'Confirm & Submit Calendar'}
             </button>
           </div>
         </div>

@@ -295,9 +295,20 @@ export function AcademicConfigPanel({
 
   // Academic Year Modal
   const [ayModalOpen, setAyModalOpen] = useState(false);
-  const [editingAy, setEditingAy] = useState<AcademicYear | null>(null);
+  const [editingAyId, setEditingAyId] = useState<string | null>(null);
   const [ayLabel, setAyLabel] = useState('');
   const [ayCurrent, setAyCurrent] = useState(false);
+  const [ayStartDate, setAyStartDate] = useState('');
+  const [ayEndDate, setAyEndDate] = useState('');
+  const [ayDepartmentIds, setAyDepartmentIds] = useState<string[]>([]);
+  const [ayCourseIds, setAyCourseIds] = useState<string[]>([]);
+  const [ayRegulations, setAyRegulations] = useState<string[]>([]);
+  const [aySemesters, setAySemesters] = useState<number[]>([1, 2, 3, 4, 5, 6, 7, 8]);
+  const [ayMid1Days, setAyMid1Days] = useState('');
+  const [ayMid2Days, setAyMid2Days] = useState('');
+  const [ayPracticalDays, setAyPracticalDays] = useState('');
+  const [aySemExamDays, setAySemExamDays] = useState('');
+  const [ayTemplateName, setAyTemplateName] = useState('Two-Mid + Semester Examination');
   const [ayErrors, setAyErrors] = useState<AcademicEntityFieldErrors>({});
   const [aySubmitting, setAySubmitting] = useState(false);
 
@@ -676,37 +687,125 @@ export function AcademicConfigPanel({
   };
 
   // ---- Save Handlers ----
+  const openAcademicYearModal = (existing?: AcademicYear) => {
+    setAyErrors({});
+    if (existing) {
+      const tpl = (existing.calendarTemplate ?? {}) as Record<string, unknown>;
+      const mapped = Array.isArray((existing.semesterMapping as { semesters?: unknown[] } | null)?.semesters)
+        ? (existing.semesterMapping as { semesters: number[] }).semesters
+        : [1, 2, 3, 4, 5, 6, 7, 8];
+      setEditingAyId(existing.id);
+      setAyLabel(existing.label);
+      setAyCurrent(existing.isCurrent);
+      setAyStartDate(existing.startDate ?? '');
+      setAyEndDate(existing.endDate ?? '');
+      setAyDepartmentIds(existing.applicableDepartmentIds ?? []);
+      setAyCourseIds(existing.applicableCourseIds ?? []);
+      setAyRegulations(existing.applicableRegulations ?? []);
+      setAySemesters(mapped);
+      setAyTemplateName(typeof tpl.patternName === 'string' ? tpl.patternName : 'Two-Mid + Semester Examination');
+      setAyMid1Days(typeof tpl.mid1DurationDays === 'number' ? String(tpl.mid1DurationDays) : '');
+      setAyMid2Days(typeof tpl.mid2DurationDays === 'number' ? String(tpl.mid2DurationDays) : '');
+      setAyPracticalDays(typeof tpl.practicalDurationDays === 'number' ? String(tpl.practicalDurationDays) : '');
+      setAySemExamDays(typeof tpl.semExamDurationDays === 'number' ? String(tpl.semExamDurationDays) : '');
+    } else {
+      setEditingAyId(null);
+      setAyLabel('');
+      setAyCurrent(false);
+      setAyStartDate('');
+      setAyEndDate('');
+      setAyDepartmentIds(activeDepts.map((d) => d.id));
+      setAyCourseIds(state.courses.map((c) => c.id));
+      setAyRegulations(regulations[0] ? [regulations[0].code] : []);
+      setAySemesters([1, 2, 3, 4, 5, 6, 7, 8]);
+      setAyTemplateName('Two-Mid + Semester Examination');
+      setAyMid1Days('');
+      setAyMid2Days('');
+      setAyPracticalDays('');
+      setAySemExamDays('');
+    }
+    setAyModalOpen(true);
+  };
+
   const handleSaveAcademicYear = async (e: React.FormEvent) => {
     e.preventDefault();
-    const check = validateAcademicYearFields(
-      { label: ayLabel },
-      { existingYears: state.academicYears, editingId: editingAy?.id }
-    );
-    if (!check.valid || !check.normalizedLabel) {
-      setAyErrors(check.errors);
+    const otherYears = editingAyId
+      ? state.academicYears.filter((y) => y.id !== editingAyId)
+      : state.academicYears;
+    const check = validateAcademicYearFields({ label: ayLabel }, { existingYears: otherYears });
+    const nextErrors: AcademicEntityFieldErrors = { ...check.errors };
+
+    if ((ayStartDate && !ayEndDate) || (!ayStartDate && ayEndDate)) {
+      nextErrors.dates = 'Provide both Start Date and End Date for the Academic Year.';
+    } else if (ayStartDate && ayEndDate && ayEndDate <= ayStartDate) {
+      nextErrors.dates = `End Date (${ayEndDate}) must be strictly after Start Date (${ayStartDate}).`;
+    }
+    if (!ayStartDate || !ayEndDate) {
+      nextErrors.dates = 'Academic Year Start Date and End Date are required.';
+    }
+    if (aySemesters.length === 0) {
+      nextErrors.semesters = 'Select at least one applicable semester (1–8).';
+    }
+    const durCheck = (val: string) => {
+      if (!val.trim()) return undefined;
+      const n = Number(val);
+      return Number.isInteger(n) && n >= 1 ? n : NaN;
+    };
+    const m1 = durCheck(ayMid1Days);
+    const m2 = durCheck(ayMid2Days);
+    const pr = durCheck(ayPracticalDays);
+    const se = durCheck(aySemExamDays);
+    if ([m1, m2, pr, se].some((v) => typeof v === 'number' && Number.isNaN(v))) {
+      nextErrors.template = 'Configured examination durations must be positive integers (>= 1 day).';
+    }
+
+    if (!check.valid || !check.normalizedLabel || Object.keys(nextErrors).length > 0) {
+      setAyErrors(nextErrors);
       return;
     }
+
+    const oddSems = aySemesters.filter((n) => n % 2 === 1).sort((a, b) => a - b);
+    const evenSems = aySemesters.filter((n) => n % 2 === 0).sort((a, b) => a - b);
+    const payload = {
+      label: check.normalizedLabel,
+      isCurrent: ayCurrent,
+      startDate: ayStartDate,
+      endDate: ayEndDate,
+      applicableDepartmentIds: ayDepartmentIds,
+      applicableCourseIds: ayCourseIds,
+      applicableRegulations: ayRegulations,
+      semesterMapping: {
+        pattern: 'TWO_MID_ONE_SEMESTER',
+        semesters: [...aySemesters].sort((a, b) => a - b),
+        oddSemesters: oddSems,
+        evenSemesters: evenSems,
+      },
+      calendarTemplate: {
+        patternName: ayTemplateName.trim() || 'Two-Mid + Semester Examination',
+        examsPerSemester: ['MID_1', 'MID_2', 'SEMESTER_EXAM'],
+        ...(typeof m1 === 'number' ? { mid1DurationDays: m1 } : {}),
+        ...(typeof m2 === 'number' ? { mid2DurationDays: m2 } : {}),
+        ...(typeof pr === 'number' ? { practicalDurationDays: pr } : {}),
+        ...(typeof se === 'number' ? { semExamDurationDays: se } : {}),
+      },
+    };
+
     setAyErrors({});
     setAySubmitting(true);
     try {
-      if (editingAy) {
-        await updateAcademicYearApi(editingAy.id, {
-          label: check.normalizedLabel,
-          isCurrent: ayCurrent,
-        });
+      if (editingAyId) {
+        await updateAcademicYearApi(editingAyId, payload);
         setToast(`Academic Year "${check.normalizedLabel}" updated.`);
       } else {
-        await createAcademicYearApi({ label: check.normalizedLabel, isCurrent: ayCurrent });
+        await createAcademicYearApi(payload);
         setToast(`Academic Year "${check.normalizedLabel}" created.`);
       }
-      setAyLabel('');
-      setAyCurrent(false);
-      setEditingAy(null);
+      setEditingAyId(null);
       setAyModalOpen(false);
       await reloadAdminData();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to save academic year.';
-      setAyErrors({ form: msg, label: msg });
+      setAyErrors({ form: msg });
       setToast(msg);
     } finally {
       setAySubmitting(false);
@@ -1490,13 +1589,7 @@ export function AcademicConfigPanel({
                 action={
                   <button
                     type="button"
-                    onClick={() => {
-                      setEditingAy(null);
-                      setAyLabel('');
-                      setAyCurrent(false);
-                      setAyErrors({});
-                      setAyModalOpen(true);
-                    }}
+                    onClick={() => openAcademicYearModal()}
                     className="rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC] shrink-0"
                   >
                     + Add Year
@@ -1518,7 +1611,14 @@ export function AcademicConfigPanel({
                     <tbody className="divide-y divide-slate-100 text-xs">
                       {state.academicYears.map((ay) => (
                         <tr key={ay.id}>
-                          <td className="px-4 py-2.5 font-mono font-semibold text-slate-900">{ay.label}</td>
+                          <td className="px-4 py-2.5">
+                            <p className="font-mono font-semibold text-slate-900">{ay.label}</p>
+                            {(ay.startDate || ay.endDate) && (
+                              <p className="text-[10px] font-mono text-slate-500">
+                                {ay.startDate ?? '?'} → {ay.endDate ?? '?'}
+                              </p>
+                            )}
+                          </td>
                           <td className="px-4 py-2.5">
                             {ay.isCurrent ? <Badge tone="green">Current</Badge> : <Badge tone="slate">Session</Badge>}
                           </td>
@@ -1538,16 +1638,10 @@ export function AcademicConfigPanel({
                               )}
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setEditingAy(ay);
-                                  setAyLabel(ay.label);
-                                  setAyCurrent(ay.isCurrent);
-                                  setAyErrors({});
-                                  setAyModalOpen(true);
-                                }}
+                                onClick={() => openAcademicYearModal(ay)}
                                 className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
                               >
-                                Edit
+                                Configure
                               </button>
                               <button
                                 type="button"
@@ -3541,23 +3635,168 @@ export function AcademicConfigPanel({
         })()}
       </Modal>
 
-      {/* Add / Edit Academic Year Modal */}
-      <Modal open={ayModalOpen} onClose={() => { if (!aySubmitting) { setAyModalOpen(false); setEditingAy(null); } }} title={editingAy ? `Edit Academic Year — ${editingAy.label}` : 'Add Academic Year'} maxWidth="max-w-md">
+      {/* Add / Configure Academic Year Modal */}
+      <Modal
+        open={ayModalOpen}
+        onClose={() => { if (!aySubmitting) { setAyModalOpen(false); setEditingAyId(null); } }}
+        title={editingAyId ? `Configure Academic Year (${ayLabel})` : 'Create Academic Year & Calendar Template'}
+        maxWidth="max-w-2xl"
+      >
         <form noValidate onSubmit={handleSaveAcademicYear} className="space-y-4 text-xs">
           {ayErrors.form && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700">{ayErrors.form}</div>}
-          <div className="space-y-1">
-            <label className="block font-semibold text-slate-600">Year Range Label <span className="text-red-500">*</span></label>
-            <input value={ayLabel} onChange={(e) => { setAyLabel(e.target.value); setAyErrors({}); }} placeholder="e.g. 2027-2028 or 2024-2028" className={`w-full rounded-lg border px-3 py-2 font-mono ${ayErrors.label ? 'border-red-400 bg-red-50/40' : 'border-slate-300'}`} />
-            {ayErrors.label && <p className="text-[11px] font-medium text-red-600">{ayErrors.label}</p>}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="space-y-1">
+              <label className="block font-semibold text-slate-600">Year Range Label <span className="text-red-500">*</span></label>
+              <input value={ayLabel} onChange={(e) => { setAyLabel(e.target.value); setAyErrors({}); }} placeholder="e.g. 2027-2028" className={`w-full rounded-lg border px-3 py-2 font-mono ${ayErrors.label ? 'border-red-400 bg-red-50/40' : 'border-slate-300'}`} />
+              {ayErrors.label && <p className="text-[11px] font-medium text-red-600">{ayErrors.label}</p>}
+            </div>
+            <div className="space-y-1">
+              <label className="block font-semibold text-slate-600">Start Date <span className="text-red-500">*</span></label>
+              <input type="date" value={ayStartDate} onChange={(e) => { setAyStartDate(e.target.value); setAyErrors({}); }} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            </div>
+            <div className="space-y-1">
+              <label className="block font-semibold text-slate-600">End Date <span className="text-red-500">*</span></label>
+              <input type="date" value={ayEndDate} onChange={(e) => { setAyEndDate(e.target.value); setAyErrors({}); }} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            </div>
           </div>
+          {ayErrors.dates && <p className="text-[11px] font-medium text-red-600">{ayErrors.dates}</p>}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <p className="font-semibold text-slate-600 mb-1.5">Applicable Departments</p>
+              <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto rounded-lg border border-slate-200 p-2 bg-slate-50">
+                {activeDepts.map((d) => {
+                  const checked = ayDepartmentIds.includes(d.id);
+                  return (
+                    <label key={d.id} className={`inline-flex items-center gap-1 rounded px-2 py-1 border cursor-pointer ${checked ? 'border-blue-400 bg-blue-50 text-blue-900 font-semibold' : 'border-slate-200 bg-white text-slate-600'}`}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setAyDepartmentIds((prev) =>
+                            checked ? prev.filter((x) => x !== d.id) : [...prev, d.id],
+                          )
+                        }
+                      />
+                      <span>{d.code}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <p className="font-semibold text-slate-600 mb-1.5">Applicable Courses / Programs</p>
+              <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto rounded-lg border border-slate-200 p-2 bg-slate-50">
+                {state.courses.map((c) => {
+                  const checked = ayCourseIds.includes(c.id);
+                  return (
+                    <label key={c.id} className={`inline-flex items-center gap-1 rounded px-2 py-1 border cursor-pointer ${checked ? 'border-blue-400 bg-blue-50 text-blue-900 font-semibold' : 'border-slate-200 bg-white text-slate-600'}`}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setAyCourseIds((prev) =>
+                            checked ? prev.filter((x) => x !== c.id) : [...prev, c.id],
+                          )
+                        }
+                      />
+                      <span>{c.code}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <p className="font-semibold text-slate-600 mb-1.5">Applicable Regulations</p>
+              <div className="flex flex-wrap gap-1.5 rounded-lg border border-slate-200 p-2 bg-slate-50">
+                {regulations.map((r) => {
+                  const checked = ayRegulations.includes(r.code);
+                  return (
+                    <label key={r.code} className={`inline-flex items-center gap-1 rounded px-2 py-1 border cursor-pointer ${checked ? 'border-emerald-400 bg-emerald-50 text-emerald-900 font-semibold' : 'border-slate-200 bg-white text-slate-600'}`}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setAyRegulations((prev) =>
+                            checked ? prev.filter((x) => x !== r.code) : [...prev, r.code],
+                          )
+                        }
+                      />
+                      <span>{r.code}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <p className="font-semibold text-slate-600 mb-1.5">Semester Mapping (Odd: 1,3,5,7 · Even: 2,4,6,8) <span className="text-red-500">*</span></p>
+              <div className="flex flex-wrap gap-1.5 rounded-lg border border-slate-200 p-2 bg-slate-50">
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((num) => {
+                  const checked = aySemesters.includes(num);
+                  return (
+                    <label key={num} className={`inline-flex items-center gap-1 rounded px-2 py-1 border cursor-pointer ${checked ? 'border-blue-400 bg-blue-50 text-blue-900 font-semibold' : 'border-slate-200 bg-white text-slate-600'}`}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setAySemesters((prev) =>
+                            checked ? prev.filter((x) => x !== num) : [...prev, num].sort((a, b) => a - b),
+                          )
+                        }
+                      />
+                      <span>Sem {num} ({num % 2 === 1 ? 'Odd' : 'Even'})</span>
+                    </label>
+                  );
+                })}
+              </div>
+              {ayErrors.semesters && <p className="mt-1 text-[11px] font-medium text-red-600">{ayErrors.semesters}</p>}
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-semibold text-slate-700">Academic Calendar Template (Optional Default Durations in Days)</p>
+              <input
+                value={ayTemplateName}
+                onChange={(e) => setAyTemplateName(e.target.value)}
+                placeholder="Template name"
+                className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs"
+              />
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-0.5">Mid-1 Days</label>
+                <input type="number" min={1} value={ayMid1Days} onChange={(e) => setAyMid1Days(e.target.value)} placeholder="e.g. 6" className="w-full rounded border border-slate-300 bg-white px-2 py-1.5" />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-0.5">Mid-2 Days</label>
+                <input type="number" min={1} value={ayMid2Days} onChange={(e) => setAyMid2Days(e.target.value)} placeholder="e.g. 6" className="w-full rounded border border-slate-300 bg-white px-2 py-1.5" />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-0.5">Practical Days</label>
+                <input type="number" min={1} value={ayPracticalDays} onChange={(e) => setAyPracticalDays(e.target.value)} placeholder="e.g. 6" className="w-full rounded border border-slate-300 bg-white px-2 py-1.5" />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-0.5">Semester Exam Days</label>
+                <input type="number" min={1} value={aySemExamDays} onChange={(e) => setAySemExamDays(e.target.value)} placeholder="e.g. 14" className="w-full rounded border border-slate-300 bg-white px-2 py-1.5" />
+              </div>
+            </div>
+            {ayErrors.template && <p className="text-[11px] font-medium text-red-600">{ayErrors.template}</p>}
+          </div>
+
           <label className="flex items-center gap-2 font-medium text-slate-700">
             <input type="checkbox" checked={ayCurrent} onChange={(e) => setAyCurrent(e.target.checked)} />
             Set as Current active Academic Year
           </label>
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-            <button type="button" onClick={() => { setAyModalOpen(false); setEditingAy(null); }} className="rounded-lg border border-slate-300 px-3.5 py-2 font-semibold text-slate-700">Cancel</button>
+            <button type="button" onClick={() => { setAyModalOpen(false); setEditingAyId(null); }} className="rounded-lg border border-slate-300 px-3.5 py-2 font-semibold text-slate-700">Cancel</button>
             <button type="submit" disabled={aySubmitting} className="rounded-lg bg-[#0061F2] px-4 py-2 font-semibold text-white">
-              {aySubmitting ? 'Saving...' : editingAy ? 'Save Academic Year' : 'Create Academic Year'}
+              {aySubmitting ? 'Saving...' : editingAyId ? 'Save Academic Year Config' : 'Create Academic Year'}
             </button>
           </div>
         </form>

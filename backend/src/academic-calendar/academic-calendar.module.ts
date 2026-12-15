@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Delete,
   ForbiddenException,
@@ -29,6 +30,7 @@ import {
   IsEnum,
   IsIn,
   IsInt,
+  IsObject,
   IsOptional,
   IsString,
   Matches,
@@ -38,14 +40,19 @@ import {
 } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
-import { getOrLoadSharedCache } from '../common/ttl-cache';
+import { getOrLoadSharedCache, invalidateSharedCache } from '../common/ttl-cache';
 import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
-
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+import {
+  generateAcademicCalendarEvents,
+  ISO_DATE_RE,
+  validateAcademicCalendarData,
+} from './academic-calendar.generator';
 
 class ApplicabilityEntryDto {
   @IsString() courseId!: string;
+  @IsOptional() @IsString() departmentId?: string;
+  @IsOptional() @IsString() batchId?: string;
   @IsOptional() @IsString() regulationName?: string;
   @IsOptional() @IsInt() @Min(1) @Max(4) academicYearLevel?: number;
 }
@@ -100,7 +107,10 @@ class SaveStructuredCalendarDto {
   @IsOptional() @IsString() branchId?: string;
   @IsOptional() @IsString() semesterId?: string;
   @IsOptional() @IsArray() @IsString({ each: true }) applicableCourseIds?: string[];
+  @IsOptional() @IsArray() @IsString({ each: true }) applicableDepartmentIds?: string[];
+  @IsOptional() @IsArray() @IsString({ each: true }) applicableBatchIds?: string[];
   @IsOptional() @IsArray() @IsString({ each: true }) applicableRegulations?: string[];
+  @IsOptional() @IsObject() templateConfig?: Record<string, unknown>;
 
   @IsOptional()
   @IsArray()
@@ -125,6 +135,102 @@ class SaveStructuredCalendarDto {
   @ValidateNested({ each: true })
   @Type(() => ExamWindowEntryDto)
   examWindows?: ExamWindowEntryDto[];
+}
+
+class SemesterGenerationDto {
+  @IsInt() @Min(1) @Max(12) semesterNumber!: number;
+  @IsOptional() @IsString() semesterId?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(4) yearNumber?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(2) semesterInYear?: number;
+  @IsOptional() @IsString() courseId?: string;
+  @IsOptional() @IsString() departmentId?: string;
+  @IsOptional() @IsString() branchId?: string;
+  @IsOptional() @IsString() batchId?: string;
+  @IsOptional() @IsString() regulationName?: string;
+  @Matches(ISO_DATE_RE) semesterCommencementDate!: string;
+  @Matches(ISO_DATE_RE) classCommencementDate!: string;
+  @Matches(ISO_DATE_RE) mid1StartDate!: string;
+  @IsOptional() @Matches(ISO_DATE_RE) mid1EndDate?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(60) mid1DurationDays?: number;
+  @Matches(ISO_DATE_RE) mid2StartDate!: string;
+  @IsOptional() @Matches(ISO_DATE_RE) mid2EndDate?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(60) mid2DurationDays?: number;
+  @IsOptional() @Matches(ISO_DATE_RE) practicalStartDate?: string;
+  @IsOptional() @Matches(ISO_DATE_RE) practicalEndDate?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(60) practicalDurationDays?: number;
+  @Matches(ISO_DATE_RE) semExamStartDate!: string;
+  @IsOptional() @Matches(ISO_DATE_RE) semExamEndDate?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(90) semExamDurationDays?: number;
+  @IsOptional() @Matches(ISO_DATE_RE) semesterEndDate?: string;
+  @IsOptional() @Matches(ISO_DATE_RE) resultPublicationDate?: string;
+  @IsOptional() @Matches(ISO_DATE_RE) resultPublicationEndDate?: string;
+  @IsOptional() @Matches(ISO_DATE_RE) academicBreakStartDate?: string;
+  @IsOptional() @Matches(ISO_DATE_RE) academicBreakEndDate?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(90) academicBreakDurationDays?: number;
+  @IsOptional() @IsString() academicBreakTitle?: string;
+  @IsOptional() @Matches(ISO_DATE_RE) vacationStartDate?: string;
+  @IsOptional() @Matches(ISO_DATE_RE) vacationEndDate?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(120) vacationDurationDays?: number;
+  @IsOptional() @IsString() vacationTitle?: string;
+  @IsOptional() @Matches(ISO_DATE_RE) reopeningDate?: string;
+  @IsOptional() @IsString() reopeningTitle?: string;
+}
+
+class NamedPeriodDto {
+  @IsOptional() @IsString() id?: string;
+  @IsString() title!: string;
+  @Matches(ISO_DATE_RE) startDate!: string;
+  @IsOptional() @Matches(ISO_DATE_RE) endDate?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(120) durationDays?: number;
+  @IsOptional() @IsString() holidayType?: string;
+  @IsOptional() @IsString() description?: string;
+  @IsOptional() @IsString() courseId?: string;
+  @IsOptional() @IsString() departmentId?: string;
+  @IsOptional() @IsString() branchId?: string;
+  @IsOptional() @IsString() semesterId?: string;
+  @IsOptional() @IsString() batchId?: string;
+}
+
+class GenerateCalendarDto {
+  @IsString() name!: string;
+  @IsString() academicYearId!: string;
+  @Matches(ISO_DATE_RE) startDate!: string;
+  @Matches(ISO_DATE_RE) endDate!: string;
+  @IsOptional() @IsString() description?: string;
+  @IsOptional() @IsArray() @IsString({ each: true }) applicableCourseIds?: string[];
+  @IsOptional() @IsArray() @IsString({ each: true }) applicableDepartmentIds?: string[];
+  @IsOptional() @IsArray() @IsString({ each: true }) applicableBatchIds?: string[];
+  @IsOptional() @IsArray() @IsString({ each: true }) applicableRegulations?: string[];
+  @IsOptional() @IsObject() templateConfig?: Record<string, unknown>;
+
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => SemesterGenerationDto)
+  semesters!: SemesterGenerationDto[];
+
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => NamedPeriodDto)
+  holidays?: NamedPeriodDto[];
+
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => NamedPeriodDto)
+  vacations?: NamedPeriodDto[];
+
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => NamedPeriodDto)
+  academicBreaks?: NamedPeriodDto[];
+
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => NamedPeriodDto)
+  reopeningDates?: NamedPeriodDto[];
+}
+
+class ReturnCalendarDto {
+  @IsString() reason!: string;
+}
+
+class WithdrawCalendarDto {
+  @IsOptional() @IsString() reason?: string;
+}
+
+class ApproveCalendarDto {
+  @IsOptional() @IsString() notes?: string;
 }
 
 class CreateCalendarDto extends SaveStructuredCalendarDto {
@@ -324,17 +430,16 @@ export class AcademicCalendarService {
   ) {
     const isAdmin = user.role === UserRole.SUPER_ADMIN;
     const isController = user.role === UserRole.EXAMINATION;
-    const allowedStatuses: AcademicCalendarStatus[] | undefined = isAdmin
-      ? filters.status
-        ? [filters.status]
-        : undefined
-      : isController
-        ? [AcademicCalendarStatus.PUBLISHED, AcademicCalendarStatus.REVISION_REQUIRED]
+    const allowedStatuses: AcademicCalendarStatus[] | undefined =
+      isAdmin || isController
+        ? filters.status
+          ? [filters.status]
+          : undefined
         : [AcademicCalendarStatus.PUBLISHED];
 
     const needsScopeCheck = !(isAdmin || isController || user.role === UserRole.ACCOUNTS);
     const usePublishedCache =
-      !isAdmin &&
+      !(isAdmin || isController) &&
       filters.status === AcademicCalendarStatus.PUBLISHED &&
       !filters.academicYearId &&
       !filters.courseId &&
@@ -361,7 +466,7 @@ export class AcademicCalendarService {
           ...(allowedStatuses ? { status: { in: allowedStatuses } } : {}),
         },
         relationLoadStrategy: 'join',
-        include: this.buildCalendarInclude(isAdmin),
+        include: this.buildCalendarInclude(isAdmin || isController),
         orderBy: [{ createdAt: 'desc' }],
       });
 
@@ -414,10 +519,8 @@ export class AcademicCalendarService {
     const isAdmin = user.role === UserRole.SUPER_ADMIN;
     const isController = user.role === UserRole.EXAMINATION;
 
-    if (!isAdmin) {
-      const allowed = isController
-        ? cal.status === AcademicCalendarStatus.PUBLISHED || cal.status === AcademicCalendarStatus.REVISION_REQUIRED
-        : cal.status === AcademicCalendarStatus.PUBLISHED;
+    if (!isAdmin && !isController) {
+      const allowed = cal.status === AcademicCalendarStatus.PUBLISHED;
       if (!allowed) {
         throw new ForbiddenException('Only published Academic Calendars are accessible in this dashboard');
       }
@@ -496,6 +599,75 @@ export class AcademicCalendarService {
       holidays,
       examWindows,
     };
+  }
+
+  private assertCalendarEditable(status: AcademicCalendarStatus) {
+    if (status === AcademicCalendarStatus.SUBMITTED || status === AcademicCalendarStatus.PENDING_APPROVAL) {
+      throw new BadRequestException(
+        'Submitted calendars cannot be edited directly. Withdraw or return the calendar to Draft before making changes.'
+      );
+    }
+    if (status === AcademicCalendarStatus.APPROVED || status === AcademicCalendarStatus.PUBLISHED) {
+      throw new BadRequestException(
+        'Approved or published calendars cannot be modified silently. Use an authorized amendment with a reason to create a new version.'
+      );
+    }
+    if (status === AcademicCalendarStatus.ARCHIVED) {
+      throw new BadRequestException('Archived calendars are read-only.');
+    }
+  }
+
+  private async runCalendarValidation(
+    cal: {
+      id?: string;
+      name?: string | null;
+      academicYearId?: string | null;
+      startDate: string;
+      endDate: string;
+      applicableRegulations?: string[];
+      templateConfig?: unknown;
+      academicYear?: { startDate?: string | null; endDate?: string | null } | null;
+      applicabilities?: Array<{ courseId: string; regulationName?: string | null; academicYearLevel?: number | null }>;
+      events: Array<{
+        id?: string;
+        title: string;
+        eventType: AcademicCalendarEventType;
+        eventCategory?: string | null;
+        yearNumber?: number | null;
+        semesterInYear?: number | null;
+        regulationName?: string | null;
+        scheduleSlot?: string | null;
+        courseId?: string | null;
+        branchId?: string | null;
+        semesterId?: string | null;
+        semester?: { number?: number; label?: string } | null;
+        startDate: string;
+        endDate: string;
+      }>;
+    },
+    requireExamCompleteness = true
+  ) {
+    let ayStart = cal.academicYear?.startDate ?? null;
+    let ayEnd = cal.academicYear?.endDate ?? null;
+    if ((!ayStart || !ayEnd) && cal.academicYearId && (this.prisma as unknown as { academicYear?: { findUnique?: Function } }).academicYear?.findUnique) {
+      const ay = await this.prisma.academicYear.findUnique({ where: { id: cal.academicYearId } });
+      ayStart = ay?.startDate ?? null;
+      ayEnd = ay?.endDate ?? null;
+    }
+    const tpl = cal.templateConfig as { expectedSemesterNumbers?: number[] } | null | undefined;
+    return validateAcademicCalendarData({
+      name: cal.name,
+      academicYearId: cal.academicYearId,
+      startDate: cal.startDate,
+      endDate: cal.endDate,
+      academicYearStartDate: ayStart,
+      academicYearEndDate: ayEnd,
+      applicableRegulations: cal.applicableRegulations ?? [],
+      applicabilities: cal.applicabilities ?? [],
+      expectedSemesterNumbers: Array.isArray(tpl?.expectedSemesterNumbers) ? tpl!.expectedSemesterNumbers : undefined,
+      requireExamCompleteness,
+      events: cal.events ?? [],
+    });
   }
 
   private validateStructuredEntries(
@@ -885,6 +1057,9 @@ export class AcademicCalendarService {
             endDate: dto.endDate,
             description: dto.description?.trim() ?? '',
             ...(dto.applicableRegulations ? { applicableRegulations: dto.applicableRegulations } : {}),
+            ...(dto.applicableDepartmentIds ? { applicableDepartmentIds: dto.applicableDepartmentIds } : {}),
+            ...(dto.applicableBatchIds ? { applicableBatchIds: dto.applicableBatchIds } : {}),
+            ...(dto.templateConfig ? { templateConfig: dto.templateConfig as Prisma.InputJsonValue } : {}),
             status: AcademicCalendarStatus.DRAFT,
             createdBy: user.name,
           },
@@ -918,14 +1093,196 @@ export class AcademicCalendarService {
     return this.getCalendar(created.id);
   }
 
+  async previewGeneratedCalendar(dto: GenerateCalendarDto) {
+    const semByNumber = await this.getSemesterIdMap();
+    const { events: generated, errors: genErrors } = generateAcademicCalendarEvents(dto, semByNumber);
+    const expectedSemesters = Array.from(new Set((dto.semesters ?? []).map((s) => s.semesterNumber)));
+    const validation = await this.runCalendarValidation(
+      {
+        name: dto.name,
+        academicYearId: dto.academicYearId,
+        startDate: dto.startDate,
+        endDate: dto.endDate,
+        applicableRegulations: dto.applicableRegulations ?? [],
+        templateConfig: { ...(dto.templateConfig ?? {}), expectedSemesterNumbers: expectedSemesters },
+        events: generated.map((e, i) => ({
+          id: `preview-${i}`,
+          ...e,
+          semester: e.semesterInYear && e.yearNumber
+            ? { number: (e.yearNumber - 1) * 2 + e.semesterInYear }
+            : undefined,
+        })),
+      },
+      true
+    );
+    const allErrors = [...genErrors, ...validation.errors];
+    const dedupErrors = allErrors.filter(
+      (err, idx) => allErrors.findIndex((x) => x.field === err.field && x.message === err.message) === idx
+    );
+    return {
+      valid: dedupErrors.length === 0,
+      errors: dedupErrors,
+      warnings: validation.warnings,
+      previewEvents: generated,
+      summary: {
+        totalEvents: generated.length,
+        semestersCovered: expectedSemesters,
+        mid1Count: generated.filter((e) => e.scheduleSlot === 'MID_1').length,
+        mid2Count: generated.filter((e) => e.scheduleSlot === 'MID_2').length,
+        semExamCount: generated.filter((e) => e.scheduleSlot === 'SEMESTER_EXAM').length,
+        practicalCount: generated.filter((e) => e.eventType === AcademicCalendarEventType.PRACTICAL_EXAMINATION).length,
+        holidayCount: generated.filter((e) => e.eventType === AcademicCalendarEventType.HOLIDAY).length,
+        vacationCount: generated.filter((e) => e.eventType === AcademicCalendarEventType.VACATION).length,
+        breakCount: generated.filter((e) => e.eventType === AcademicCalendarEventType.ACADEMIC_BREAK).length,
+      },
+    };
+  }
+
+  async generateAndSaveCalendar(user: AuthUser, dto: GenerateCalendarDto, targetCalendarId?: string) {
+    const preview = await this.previewGeneratedCalendar(dto);
+    if (!preview.valid) {
+      throw new BadRequestException({
+        message: preview.errors.map((e) => e.message).join(' | '),
+        errors: preview.errors,
+        warnings: preview.warnings,
+      });
+    }
+
+    if (targetCalendarId) {
+      const existing = await this.prisma.academicCalendar.findUnique({
+        where: { id: targetCalendarId },
+        include: { events: { include: { examinations: { select: { id: true } } } } },
+      });
+      if (!existing) throw new NotFoundException('Academic calendar not found');
+      this.assertCalendarEditable(existing.status);
+      const linkedEv = existing.events.find((e) => e.examinations.length > 0);
+      if (linkedEv) {
+        throw new ConflictException(
+          `Cannot regenerate calendar while event "${linkedEv.title}" has ${linkedEv.examinations.length} linked examination(s).`
+        );
+      }
+    }
+
+    const expectedSemesters = Array.from(new Set((dto.semesters ?? []).map((s) => s.semesterNumber)));
+    const primaryCourseId = dto.applicableCourseIds?.[0] || null;
+    const saved = await this.prisma.$transaction(
+      async (tx) => {
+        const calData = {
+          name: dto.name.trim(),
+          academicYearId: dto.academicYearId,
+          courseId: primaryCourseId,
+          startDate: dto.startDate,
+          endDate: dto.endDate,
+          description: dto.description?.trim() ?? '',
+          applicableRegulations: dto.applicableRegulations ?? [],
+          applicableDepartmentIds: dto.applicableDepartmentIds ?? [],
+          applicableBatchIds: dto.applicableBatchIds ?? [],
+          templateConfig: {
+            ...(dto.templateConfig ?? {}),
+            expectedSemesterNumbers: expectedSemesters,
+            semesters: dto.semesters,
+          } as unknown as Prisma.InputJsonValue,
+          updatedBy: user.name,
+        };
+
+        const cal = targetCalendarId
+          ? await tx.academicCalendar.update({ where: { id: targetCalendarId }, data: calData })
+          : await tx.academicCalendar.create({
+              data: {
+                ...calData,
+                status: AcademicCalendarStatus.DRAFT,
+                createdBy: user.name,
+              },
+            });
+
+        if (this.hasApplicabilityModel()) {
+          await tx.academicCalendarApplicability.deleteMany({ where: { academicCalendarId: cal.id } });
+          const appRows: Prisma.AcademicCalendarApplicabilityCreateManyInput[] = [];
+          const regs = dto.applicableRegulations?.length ? dto.applicableRegulations : [null];
+          for (const cid of dto.applicableCourseIds ?? []) {
+            for (const reg of regs) {
+              appRows.push({
+                academicCalendarId: cal.id,
+                courseId: cid,
+                departmentId: dto.applicableDepartmentIds?.[0] ?? null,
+                batchId: dto.applicableBatchIds?.[0] ?? null,
+                regulationName: reg,
+                academicYearLevel: null,
+              });
+            }
+          }
+          if (appRows.length > 0) {
+            await tx.academicCalendarApplicability.createMany({ data: appRows });
+          }
+        }
+
+        if (targetCalendarId) {
+          await tx.academicCalendarEvent.deleteMany({ where: { academicCalendarId: cal.id } });
+        }
+
+        const createRows: Prisma.AcademicCalendarEventCreateManyInput[] = preview.previewEvents.map((ev) => ({
+          academicCalendarId: cal.id,
+          title: ev.title,
+          eventType: ev.eventType,
+          eventCategory: ev.eventCategory,
+          yearNumber: ev.yearNumber,
+          semesterInYear: ev.semesterInYear,
+          regulationName: ev.regulationName,
+          scheduleSlot: ev.scheduleSlot,
+          holidayType: ev.holidayType,
+          courseId: ev.courseId,
+          departmentId: ev.departmentId,
+          branchId: ev.branchId,
+          semesterId: ev.semesterId,
+          batchId: ev.batchId,
+          startDate: ev.startDate,
+          endDate: ev.endDate,
+          description: ev.description,
+          instructions: ev.instructions,
+          status: CalendarEventStatus.DRAFT,
+        }));
+        if (createRows.length > 0) {
+          await tx.academicCalendarEvent.createMany({ data: createRows });
+        }
+
+        await tx.academicCalendarHistory.create({
+          data: {
+            academicCalendarId: cal.id,
+            action: 'GENERATE_CALENDAR',
+            actorId: user.id,
+            actorName: user.name,
+            previousStatus: targetCalendarId ? cal.status : null,
+            newStatus: cal.status,
+            notes: `Generated ${createRows.length} calendar activity event(s) across semester(s) ${expectedSemesters.join(', ')}`,
+            snapshot: { config: dto, generatedCount: createRows.length } as unknown as Prisma.InputJsonValue,
+          },
+        });
+        return cal;
+      },
+      { maxWait: 10000, timeout: 20000 }
+    );
+
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'GENERATE_ACADEMIC_CALENDAR',
+      module: 'AcademicCalendar',
+      entityId: saved.id,
+      details: `Generated "${saved.name}" with ${preview.previewEvents.length} events`,
+    });
+    return this.getCalendar(saved.id);
+  }
+
+  async validateCalendarById(id: string) {
+    const cal = await this.getCalendar(id);
+    return this.runCalendarValidation(cal as never, true);
+  }
+
   async saveStructuredDraft(user: AuthUser, id: string, dto: SaveStructuredCalendarDto) {
     const existing = await this.prisma.academicCalendar.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Academic calendar not found');
-    if (existing.status === AcademicCalendarStatus.PUBLISHED) {
-      throw new BadRequestException(
-        'Published calendars cannot be modified directly. Create or use the revision workflow instead.'
-      );
-    }
+    this.assertCalendarEditable(existing.status);
     this.validateStructuredEntries(dto.startDate, dto.endDate, dto, false);
 
     const primaryCourseId =
@@ -951,6 +1308,9 @@ export class AcademicCalendarService {
             endDate: dto.endDate,
             description: dto.description?.trim() ?? '',
             applicableRegulations: dto.applicableRegulations ?? existing.applicableRegulations ?? [],
+            ...(dto.applicableDepartmentIds !== undefined ? { applicableDepartmentIds: dto.applicableDepartmentIds } : {}),
+            ...(dto.applicableBatchIds !== undefined ? { applicableBatchIds: dto.applicableBatchIds } : {}),
+            ...(dto.templateConfig !== undefined ? { templateConfig: dto.templateConfig as Prisma.InputJsonValue } : {}),
             updatedBy: user.name,
           },
         });
@@ -989,6 +1349,7 @@ export class AcademicCalendarService {
   async updateCalendar(user: AuthUser, id: string, dto: UpdateCalendarDto) {
     const existing = await this.prisma.academicCalendar.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Academic calendar not found');
+    this.assertCalendarEditable(existing.status);
     const nextStart = dto.startDate ?? existing.startDate;
     const nextEnd = dto.endDate ?? existing.endDate;
     this.assertDateOrder(nextStart, nextEnd, 'Calendar');
@@ -1038,6 +1399,7 @@ export class AcademicCalendarService {
   async addEvent(user: AuthUser, calendarId: string, dto: CreateCalendarEventDto) {
     const cal = await this.prisma.academicCalendar.findUnique({ where: { id: calendarId } });
     if (!cal) throw new NotFoundException('Academic calendar not found');
+    this.assertCalendarEditable(cal.status);
     this.assertInsideBounds(dto.startDate, dto.endDate, cal.startDate, cal.endDate, `Event "${dto.title}"`);
     const eventStatus =
       cal.status === AcademicCalendarStatus.PUBLISHED
@@ -1096,6 +1458,7 @@ export class AcademicCalendarService {
       include: { academicCalendar: true, examinations: true },
     });
     if (!existing) throw new NotFoundException('Calendar event not found');
+    this.assertCalendarEditable(existing.academicCalendar.status);
     const nextStart = dto.startDate ?? existing.startDate;
     const nextEnd = dto.endDate ?? existing.endDate;
     this.assertInsideBounds(
@@ -1188,6 +1551,7 @@ export class AcademicCalendarService {
       include: { examinations: true, academicCalendar: true },
     });
     if (!existing) throw new NotFoundException('Calendar event not found');
+    this.assertCalendarEditable(existing.academicCalendar.status);
     if (existing.examinations.length > 0) {
       throw new BadRequestException('Cannot delete calendar event that already has linked examinations');
     }
@@ -1207,19 +1571,28 @@ export class AcademicCalendarService {
   }
 
   async submitForApproval(user: AuthUser, id: string) {
-    const cal = await this.prisma.academicCalendar.findUnique({
-      where: { id },
-      include: { events: true },
-    });
-    if (!cal) throw new NotFoundException('Academic calendar not found');
-    if (cal.events.length === 0) {
-      throw new BadRequestException('Add at least one calendar event before submitting for approval');
+    const cal = await this.getCalendar(id);
+    if (
+      cal.status !== AcademicCalendarStatus.DRAFT &&
+      cal.status !== AcademicCalendarStatus.REVISION_REQUIRED
+    ) {
+      throw new BadRequestException(
+        `Calendar is currently ${cal.status} and cannot be submitted for approval.`
+      );
+    }
+    const validation = await this.runCalendarValidation(cal as never, true);
+    if (!validation.valid) {
+      throw new BadRequestException({
+        message: validation.errors.map((e) => e.message).join(' | '),
+        errors: validation.errors,
+        warnings: validation.warnings,
+      });
     }
     await this.prisma.$transaction(async (tx) => {
       await tx.academicCalendar.update({
         where: { id },
         data: {
-          status: AcademicCalendarStatus.PENDING_APPROVAL,
+          status: AcademicCalendarStatus.SUBMITTED,
           submittedBy: user.name,
           submittedAt: new Date(),
         },
@@ -1231,60 +1604,213 @@ export class AcademicCalendarService {
           actorId: user.id,
           actorName: user.name,
           previousStatus: cal.status,
-          newStatus: AcademicCalendarStatus.PENDING_APPROVAL,
-          notes: `Submitted calendar "${cal.name}" for publication approval`,
+          newStatus: AcademicCalendarStatus.SUBMITTED,
+          notes: `Submitted calendar "${cal.name}" (v${cal.revisionNumber}) for admin approval`,
         },
       });
     });
-    const submitNotif = await this.prisma.notification.create({
-      data: {
-        title: `Academic Calendar Submitted for Approval — ${cal.name}`,
-        message: `${user.name} submitted "${cal.name}" (${cal.startDate} to ${cal.endDate}) for publication review.`,
-        type: NotificationType.GENERAL,
-        targetRoles: [UserRole.SUPER_ADMIN],
-        targetCalendarId: id,
-        createdBy: user.name,
-      },
+    if ((this.prisma as unknown as { notification?: { create?: Function } }).notification?.create) {
+      const submitNotif = await this.prisma.notification.create({
+        data: {
+          title: `Academic Calendar Submitted for Approval — ${cal.name}`,
+          message: `${user.name} submitted "${cal.name}" (${cal.startDate} to ${cal.endDate}) for approval review.`,
+          type: NotificationType.GENERAL,
+          targetRoles: [UserRole.SUPER_ADMIN],
+          targetCalendarId: id,
+          createdBy: user.name,
+        },
+      });
+      await this.notifier.dispatch?.(submitNotif.id);
+    }
+    invalidateSharedCache('calendars:');
+    return this.getCalendar(id);
+  }
+
+  async withdrawSubmission(user: AuthUser, id: string, reason?: string) {
+    const cal = await this.getCalendar(id);
+    if (
+      cal.status !== AcademicCalendarStatus.SUBMITTED &&
+      cal.status !== AcademicCalendarStatus.PENDING_APPROVAL
+    ) {
+      throw new BadRequestException(
+        `Only Submitted calendars can be withdrawn (current status: ${cal.status}).`
+      );
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.academicCalendar.update({
+        where: { id },
+        data: {
+          status: AcademicCalendarStatus.DRAFT,
+          updatedBy: user.name,
+        },
+      });
+      await tx.academicCalendarHistory.create({
+        data: {
+          academicCalendarId: id,
+          action: 'WITHDRAW_CALENDAR',
+          actorId: user.id,
+          actorName: user.name,
+          previousStatus: cal.status,
+          newStatus: AcademicCalendarStatus.DRAFT,
+          notes: reason?.trim()
+            ? `Withdrawn to Draft: ${reason.trim()}`
+            : `Withdrawn submitted calendar "${cal.name}" back to Draft for editing`,
+        },
+      });
     });
-    await this.notifier.dispatch(submitNotif.id);
+    invalidateSharedCache('calendars:');
+    return this.getCalendar(id);
+  }
+
+  async returnForRevision(user: AuthUser, id: string, reason: string) {
+    if (!reason?.trim()) {
+      throw new BadRequestException('Return/revision reason is required.');
+    }
+    const cal = await this.getCalendar(id);
+    if (
+      cal.status !== AcademicCalendarStatus.SUBMITTED &&
+      cal.status !== AcademicCalendarStatus.PENDING_APPROVAL
+    ) {
+      throw new BadRequestException(
+        `Only Submitted calendars can be returned for revision (current status: ${cal.status}).`
+      );
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.academicCalendar.update({
+        where: { id },
+        data: {
+          status: AcademicCalendarStatus.REVISION_REQUIRED,
+          revisionReason: reason.trim(),
+          updatedBy: user.name,
+        },
+      });
+      await tx.academicCalendarHistory.create({
+        data: {
+          academicCalendarId: id,
+          action: 'RETURN_CALENDAR',
+          actorId: user.id,
+          actorName: user.name,
+          previousStatus: cal.status,
+          newStatus: AcademicCalendarStatus.REVISION_REQUIRED,
+          notes: `Returned for revision: ${reason.trim()}`,
+        },
+      });
+    });
+    await this.notifier.createAndDispatch?.({
+      title: `Academic Calendar Returned for Revision: ${cal.name}`,
+      message: `${user.name} returned "${cal.name}" for edits: ${reason.trim()}`,
+      type: NotificationType.GENERAL,
+      targetRoles: [UserRole.EXAMINATION, UserRole.SUPER_ADMIN],
+      targetCalendarId: id,
+      createdBy: user.name,
+    }).catch(() => undefined);
+    invalidateSharedCache('calendars:');
+    return this.getCalendar(id);
+  }
+
+  async approveCalendar(user: AuthUser, id: string, notes?: string) {
+    const cal = await this.getCalendar(id);
+    if (cal.status === AcademicCalendarStatus.APPROVED) {
+      return cal;
+    }
+    if (
+      cal.status !== AcademicCalendarStatus.SUBMITTED &&
+      cal.status !== AcademicCalendarStatus.PENDING_APPROVAL
+    ) {
+      throw new BadRequestException(
+        `Only Submitted calendars can be approved (current status: ${cal.status}). Submit the calendar first.`
+      );
+    }
+    const validation = await this.runCalendarValidation(cal as never, true);
+    if (!validation.valid) {
+      throw new BadRequestException({
+        message: validation.errors.map((e) => e.message).join(' | '),
+        errors: validation.errors,
+        warnings: validation.warnings,
+      });
+    }
+
+    const approvedAt = new Date();
+    const approvedSnapshot = {
+      id: cal.id,
+      name: cal.name,
+      academicYearId: cal.academicYearId,
+      startDate: cal.startDate,
+      endDate: cal.endDate,
+      revisionNumber: cal.revisionNumber,
+      approvedBy: user.name,
+      approvedAt: approvedAt.toISOString(),
+      events: cal.events,
+    };
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.academicCalendar.update({
+        where: { id },
+        data: {
+          status: AcademicCalendarStatus.APPROVED,
+          approvedBy: user.name,
+          approvedAt,
+          approvedSnapshot: approvedSnapshot as unknown as Prisma.InputJsonValue,
+          updatedBy: user.name,
+        },
+      });
+      await tx.academicCalendarEvent.updateMany({
+        where: {
+          academicCalendarId: id,
+          status: { in: [CalendarEventStatus.DRAFT, CalendarEventStatus.REVISION_REQUIRED] },
+        },
+        data: { status: CalendarEventStatus.APPROVED },
+      });
+      await tx.academicCalendarHistory.create({
+        data: {
+          academicCalendarId: id,
+          action: 'APPROVE_CALENDAR',
+          actorId: user.id,
+          actorName: user.name,
+          previousStatus: cal.status,
+          newStatus: AcademicCalendarStatus.APPROVED,
+          notes: notes?.trim()
+            ? `Approved (v${cal.revisionNumber}): ${notes.trim()}`
+            : `Approved Academic Calendar "${cal.name}" (v${cal.revisionNumber})`,
+          snapshot: approvedSnapshot as unknown as Prisma.InputJsonValue,
+        },
+      });
+    });
+
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'APPROVE_ACADEMIC_CALENDAR',
+      module: 'AcademicCalendar',
+      entityId: id,
+      details: `Approved "${cal.name}" (v${cal.revisionNumber})`,
+    });
+    invalidateSharedCache('calendars:');
     return this.getCalendar(id);
   }
 
   async publishCalendar(user: AuthUser, id: string) {
-    const cal = await this.prisma.academicCalendar.findUnique({
-      where: { id },
-      include: {
-        academicYear: true,
-        ...(this.hasApplicabilityModel() ? { applicabilities: true } : {}),
-        events: true,
-      },
-    });
-    if (!cal) throw new NotFoundException('Academic calendar not found');
+    const cal = await this.getCalendar(id);
 
     // Idempotency guard: if already PUBLISHED, never duplicate publication or re-send notifications
     if (cal.status === AcademicCalendarStatus.PUBLISHED) {
-      return { ...(await this.getCalendar(id)), alreadyPublished: true };
+      return { ...cal, alreadyPublished: true };
     }
 
-    if (!cal.name?.trim()) {
-      throw new BadRequestException('Academic Calendar Name is required before publishing');
-    }
-    this.assertDateOrder(cal.startDate, cal.endDate, 'Academic Calendar');
-    if (cal.events.length === 0) {
-      throw new BadRequestException('Academic calendar must have at least one schedule entry, holiday, or exam window before publishing');
+    if (cal.status !== AcademicCalendarStatus.APPROVED) {
+      throw new BadRequestException(
+        `Only an Approved calendar can be published (current status: ${cal.status}). Complete Draft -> Submitted -> Approved -> Published.`
+      );
     }
 
-    for (const ev of cal.events) {
-      this.assertInsideBounds(ev.startDate, ev.endDate, cal.startDate, cal.endDate, `Event "${ev.title}"`);
-    }
-
-    const yearSchedules = cal.events.filter((e) => e.eventCategory === 'YEAR_EXAM_SCHEDULE');
-    const examWindows = cal.events.filter(
-      (e) => e.eventCategory === 'EXAM_WINDOW' && e.eventType !== AcademicCalendarEventType.HOLIDAY
-    );
-    const holidays = cal.events.filter((e) => e.eventType === AcademicCalendarEventType.HOLIDAY);
-    if (yearSchedules.length > 0 || examWindows.length > 0) {
-      this.validateChronologyAndHolidayCollisions(yearSchedules, holidays, examWindows);
+    const validation = await this.runCalendarValidation(cal as never, true);
+    if (!validation.valid) {
+      throw new BadRequestException({
+        message: validation.errors.map((e) => e.message).join(' | '),
+        errors: validation.errors,
+        warnings: validation.warnings,
+      });
     }
 
     const pubDate = new Date();
@@ -1297,6 +1823,8 @@ export class AcademicCalendarService {
       startDate: cal.startDate,
       endDate: cal.endDate,
       revisionNumber: cal.revisionNumber,
+      approvedBy: cal.approvedBy ?? user.name,
+      approvedAt: cal.approvedAt ?? pubDate.toISOString(),
       publishedBy: user.name,
       publishedAt: pubDate.toISOString(),
       events: cal.events,
@@ -1311,13 +1839,19 @@ export class AcademicCalendarService {
           approvedAt: cal.approvedAt ?? pubDate,
           publishedBy: user.name,
           publishedAt: pubDate,
-          ...(cal.applicableRegulations ? { publishedSnapshot: snapshotPayload as unknown as Prisma.InputJsonValue } : {}),
+          publishedSnapshot: snapshotPayload as unknown as Prisma.InputJsonValue,
         },
       });
       await tx.academicCalendarEvent.updateMany({
         where: {
           academicCalendarId: id,
-          status: { in: [CalendarEventStatus.DRAFT, CalendarEventStatus.REVISION_REQUIRED] },
+          status: {
+            in: [
+              CalendarEventStatus.DRAFT,
+              CalendarEventStatus.APPROVED,
+              CalendarEventStatus.REVISION_REQUIRED,
+            ],
+          },
         },
         data: { status: CalendarEventStatus.PUBLISHED },
       });
@@ -1334,6 +1868,8 @@ export class AcademicCalendarService {
         },
       });
     }, { maxWait: 10000, timeout: 20000 });
+
+    invalidateSharedCache('calendars:');
 
     await this.audit.log({
       actorId: user.id,
@@ -1490,8 +2026,8 @@ export class AcademicCalendarService {
     });
 
     await this.notifier.createAndDispatch({
-      title: `Academic Calendar Revised: ${cal.name}`,
-      message: `Admin revised calendar "${cal.name}" (${dto.reason.trim()}). ${affectedExamIds.size} linked examination(s) flagged for Examination Controller review.`,
+      title: `Academic Calendar Amended: ${cal.name}`,
+      message: `Admin amended calendar "${cal.name}" to v${cal.revisionNumber + 1} (${dto.reason.trim()}). ${affectedExamIds.size} linked examination(s) flagged for review.`,
       type: NotificationType.EXAM,
       targetRoles: [UserRole.EXAMINATION, UserRole.SUPER_ADMIN],
       targetCalendarId: id,
@@ -1500,8 +2036,26 @@ export class AcademicCalendarService {
       targetSemesterId: cal.semesterId ?? undefined,
       createdBy: user.name,
     });
+    invalidateSharedCache('calendars:');
 
     return { calendar: await this.getCalendar(id), flaggedExaminationIds: Array.from(affectedExamIds) };
+  }
+
+  async amendCalendar(user: AuthUser, id: string, dto: ReviseCalendarDto) {
+    const cal = await this.prisma.academicCalendar.findUnique({ where: { id } });
+    if (!cal) throw new NotFoundException('Academic calendar not found');
+    if (
+      cal.status !== AcademicCalendarStatus.APPROVED &&
+      cal.status !== AcademicCalendarStatus.PUBLISHED
+    ) {
+      throw new BadRequestException(
+        `Authorized amendments apply only to Approved or Published calendars (current status: ${cal.status}).`
+      );
+    }
+    if (!dto.eventUpdates?.length && dto.keepPublished !== 'true') {
+      return this.reviseCalendar(user, id, { ...dto, keepPublished: 'false' });
+    }
+    return this.reviseCalendar(user, id, dto);
   }
 
   async getPublishedEventsForUser(
@@ -1592,52 +2146,100 @@ export class AcademicCalendarController {
     return cal.history;
   }
 
-  @Roles(UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Post('generate/preview')
+  previewGenerate(@Body() dto: GenerateCalendarDto) {
+    return this.service.previewGeneratedCalendar(dto);
+  }
+
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Post('generate')
+  generateNew(@CurrentUser() user: AuthUser, @Body() dto: GenerateCalendarDto) {
+    return this.service.generateAndSaveCalendar(user, dto);
+  }
+
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Post(':id/generate')
+  regenerateExisting(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: GenerateCalendarDto) {
+    return this.service.generateAndSaveCalendar(user, dto, id);
+  }
+
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Post(':id/validate')
+  validate(@Param('id') id: string) {
+    return this.service.validateCalendarById(id);
+  }
+
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Post()
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateCalendarDto) {
     return this.service.createCalendar(user, dto);
   }
 
-  @Roles(UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Put(':id/draft')
   saveDraft(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: SaveStructuredCalendarDto) {
     return this.service.saveStructuredDraft(user, id, dto);
   }
 
-  @Roles(UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Patch(':id')
   update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateCalendarDto) {
     return this.service.updateCalendar(user, id, dto);
   }
 
-  @Roles(UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Post(':id/events')
   addEvent(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: CreateCalendarEventDto) {
     return this.service.addEvent(user, id, dto);
   }
 
-  @Roles(UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Patch('events/:eventId')
   updateEvent(@CurrentUser() user: AuthUser, @Param('eventId') eventId: string, @Body() dto: UpdateCalendarEventDto) {
     return this.service.updateEvent(user, eventId, dto);
   }
 
-  @Roles(UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Delete('events/:eventId')
   deleteEvent(@CurrentUser() user: AuthUser, @Param('eventId') eventId: string) {
     return this.service.deleteEvent(user, eventId);
   }
 
-  @Roles(UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
   @Post(':id/submit')
   submit(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.submitForApproval(user, id);
+  }
+
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Post(':id/withdraw')
+  withdraw(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: WithdrawCalendarDto) {
+    return this.service.withdrawSubmission(user, id, dto?.reason);
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Post(':id/return')
+  returnCalendar(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReturnCalendarDto) {
+    return this.service.returnForRevision(user, id, dto.reason);
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Post(':id/approve')
+  approve(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ApproveCalendarDto) {
+    return this.service.approveCalendar(user, id, dto?.notes);
   }
 
   @Roles(UserRole.SUPER_ADMIN)
   @Post(':id/publish')
   publish(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.publishCalendar(user, id);
+  }
+
+  @Roles(UserRole.SUPER_ADMIN)
+  @Post(':id/amend')
+  amend(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ReviseCalendarDto) {
+    return this.service.amendCalendar(user, id, dto);
   }
 
   @Roles(UserRole.SUPER_ADMIN)

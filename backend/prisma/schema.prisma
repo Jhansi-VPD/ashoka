@@ -281,7 +281,9 @@ enum ProjectInternshipStatus {
 
 enum AcademicCalendarStatus {
   DRAFT
+  SUBMITTED
   PENDING_APPROVAL
+  APPROVED
   PUBLISHED
   REVISION_REQUIRED
   ARCHIVED
@@ -290,19 +292,25 @@ enum AcademicCalendarStatus {
 enum AcademicCalendarEventType {
   SEMESTER_START
   SEMESTER_END
+  CLASS_COMMENCEMENT
   INTERNAL_ASSESSMENT
   PRACTICAL_EXAMINATION
   SEMESTER_END_EXAMINATION
   SUPPLEMENTARY_EXAMINATION
   PROJECT_EVALUATION
+  RESULT_PUBLICATION
   REGISTRATION_PERIOD
   HOLIDAY
+  VACATION
+  ACADEMIC_BREAK
+  REOPENING_DATE
   COLLEGE_EVENT
   OTHER_ACADEMIC_ACTIVITY
 }
 
 enum CalendarEventStatus {
   DRAFT
+  APPROVED
   PUBLISHED
   REVISION_REQUIRED
   CANCELLED
@@ -352,13 +360,22 @@ model Department {
   students               Student[]
   faculty                Faculty[]
   resultVerificationLogs ResultVerificationLog[]
+  calendarApplicabilities AcademicCalendarApplicability[]
+  calendarEvents         AcademicCalendarEvent[]
 }
 
 model AcademicYear {
-  id        String   @id @default(uuid()) @db.Uuid
-  label     String   @unique
-  isCurrent Boolean  @default(false)
-  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  id                      String   @id @default(uuid()) @db.Uuid
+  label                   String   @unique
+  isCurrent               Boolean  @default(false)
+  startDate               String?
+  endDate                 String?
+  applicableDepartmentIds String[] @default([])
+  applicableCourseIds     String[] @default([])
+  applicableRegulations   String[] @default([])
+  semesterMapping         Json?
+  calendarTemplate        Json?
+  createdAt               DateTime @default(now()) @db.Timestamptz(6)
 
   batches              Batch[]
   students             Student[]
@@ -482,6 +499,8 @@ model Batch {
   examFacultyAuthorizations ExamFacultyAuthorization[]
   resultVerificationLogs    ResultVerificationLog[]
   marksRecords              MarksRecord[]
+  calendarApplicabilities   AcademicCalendarApplicability[]
+  calendarEvents            AcademicCalendarEvent[]
 
   @@unique([name, branchId, semesterId, academicYearId])
 }
@@ -1127,6 +1146,8 @@ model FeeStructure {
   semester       Semester     @relation(fields: [semesterId], references: [id])
 
   studentFeeRecords StudentFeeRecord[]
+
+  @@index([category, semesterId])
 }
 
 model StudentFeeRecord {
@@ -1152,6 +1173,12 @@ model StudentFeeRecord {
   transactions        PaymentTransaction[]
   paymentOrders       PaymentOrder[]
   revaluationRequests RevaluationRequest[]
+
+  // feeName is part of the key because revaluation legitimately creates one
+  // record per subject under a shared structure (feeName carries the subject).
+  @@unique([studentId, feeStructureId, feeName])
+  @@index([studentId, status])
+  @@index([category, semesterId])
 }
 
 model PaymentTransaction {
@@ -1170,6 +1197,9 @@ model PaymentTransaction {
   student            Student           @relation(fields: [studentId], references: [id])
   receipt            Receipt?
   paymentOrder       PaymentOrder?
+
+  @@index([studentId, status])
+  @@index([status, initiatedAt])
 }
 
 model PaymentOrder {
@@ -1210,6 +1240,12 @@ model Receipt {
   issuedAt      DateTime           @default(now()) @db.Timestamptz(6)
   transaction   PaymentTransaction @relation(fields: [transactionId], references: [id])
   student       Student            @relation(fields: [studentId], references: [id])
+}
+
+model ReceiptSequence {
+  financialYear Int      @id
+  lastNumber    Int      @default(0)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(6)
 }
 
 model ExaminationSession {
@@ -1637,6 +1673,7 @@ model Examination {
   examinationCode         String?                @unique
   name                    String
   type                    ExamType
+  scheduleSlot            String?
   category                String?
   academicYearId          String                 @db.Uuid
   semesterId              String                 @db.Uuid
@@ -1662,6 +1699,8 @@ model Examination {
   calendarRevisionNote    String?
   outsideCalendarOverride Boolean                @default(false)
   overrideJustification   String?
+  overrideAuthorizedBy    String?
+  overrideAuthorizedAt    DateTime?              @db.Timestamptz(6)
   createdBy               String?
   createdAt               DateTime               @default(now()) @db.Timestamptz(6)
   updatedAt               DateTime               @default(now()) @updatedAt @db.Timestamptz(6)
@@ -2866,20 +2905,24 @@ model InternshipEvaluation {
 // ==========================================
 
 model AcademicCalendar {
-  id                    String                 @id @default(uuid()) @db.Uuid
-  name                  String
-  academicYearId        String                 @db.Uuid
-  courseId              String?                @db.Uuid
-  branchId              String?                @db.Uuid
-  semesterId            String?                @db.Uuid
-  startDate             String
-  endDate               String
-  description           String                 @default("")
-  status                AcademicCalendarStatus @default(DRAFT)
-  revisionNumber        Int                    @default(1)
-  revisionReason        String?
-  applicableRegulations String[]               @default([])
-  publishedSnapshot     Json?
+  id                      String                 @id @default(uuid()) @db.Uuid
+  name                    String
+  academicYearId          String                 @db.Uuid
+  courseId                String?                @db.Uuid
+  branchId                String?                @db.Uuid
+  semesterId              String?                @db.Uuid
+  startDate               String
+  endDate                 String
+  description             String                 @default("")
+  status                  AcademicCalendarStatus @default(DRAFT)
+  revisionNumber          Int                    @default(1)
+  revisionReason          String?
+  applicableRegulations   String[]               @default([])
+  applicableDepartmentIds String[]               @default([])
+  applicableBatchIds      String[]               @default([])
+  templateConfig          Json?
+  approvedSnapshot        Json?
+  publishedSnapshot       Json?
   createdBy             String
   updatedBy             String?
   submittedBy           String?
@@ -2907,12 +2950,16 @@ model AcademicCalendarApplicability {
   id                 String   @id @default(uuid()) @db.Uuid
   academicCalendarId String   @db.Uuid
   courseId           String   @db.Uuid
+  departmentId       String?  @db.Uuid
+  batchId            String?  @db.Uuid
   regulationName     String?
   academicYearLevel  Int?
   createdAt          DateTime @default(now()) @db.Timestamptz(6)
 
   academicCalendar AcademicCalendar @relation(fields: [academicCalendarId], references: [id], onDelete: Cascade)
   course           Course           @relation(fields: [courseId], references: [id])
+  department       Department?      @relation(fields: [departmentId], references: [id])
+  batch            Batch?           @relation(fields: [batchId], references: [id])
 
   @@unique([academicCalendarId, courseId, regulationName, academicYearLevel])
   @@index([academicCalendarId, courseId])
@@ -2931,8 +2978,10 @@ model AcademicCalendarEvent {
   scheduleSlot       String?
   holidayType        String?
   courseId           String?                   @db.Uuid
+  departmentId       String?                   @db.Uuid
   branchId           String?                   @db.Uuid
   semesterId         String?                   @db.Uuid
+  batchId            String?                   @db.Uuid
   startDate          String
   endDate            String
   description        String                    @default("")
@@ -2943,8 +2992,10 @@ model AcademicCalendarEvent {
 
   academicCalendar AcademicCalendar @relation(fields: [academicCalendarId], references: [id], onDelete: Cascade)
   course           Course?          @relation(fields: [courseId], references: [id])
+  department       Department?      @relation(fields: [departmentId], references: [id])
   branch           Branch?          @relation(fields: [branchId], references: [id])
   semester         Semester?        @relation(fields: [semesterId], references: [id])
+  batch            Batch?           @relation(fields: [batchId], references: [id])
   examinations     Examination[]
 
   @@index([academicCalendarId, eventType, status])

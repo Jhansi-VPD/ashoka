@@ -505,55 +505,85 @@ export class AdminController {
   @Get('audit-logs')
   async auditLogs(
     @CurrentUser() user: AuthUser,
-    @Res() res: Response,
     @Query('module') mod?: string,
+    @Query('page') page?: string,
+    @Query('size') size?: string,
     @Query('search') search?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('limit') limit?: string,
     @Query('format') format?: string,
+    @Res({ passthrough: true }) res?: Response,
   ) {
+    // Accounts scope is hard-preserved in all branches: ACCOUNTS can never widen
+    // beyond module='Accounts', whatever filters are supplied.
     const scopedMod = user.role === UserRole.ACCOUNTS ? 'Accounts' : mod && mod !== 'ALL' ? mod : undefined;
-    const take = Math.min(500, Math.max(1, Number(limit) || 150));
+    const effectiveFrom = dateFrom || from;
+    const effectiveTo = dateTo || to;
     const q = search?.trim();
-    const fromDate = from ? new Date(`${from}T00:00:00.000Z`) : undefined;
-    const toDate = to ? new Date(`${to}T23:59:59.999Z`) : undefined;
-    const timestampFilter: Prisma.DateTimeFilter | undefined =
-      fromDate || toDate
+
+    const parseDate = (value: string, label: string, isEnd = false) => {
+      const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
+      const d = new Date(isDateOnly ? `${value}T00:00:00.000Z` : value);
+      if (Number.isNaN(d.getTime())) throw new BadRequestException(`Invalid ${label} date filter`);
+      if (isEnd && isDateOnly) d.setUTCDate(d.getUTCDate() + 1);
+      return d;
+    };
+
+    const timestampRange: Prisma.DateTimeFilter = {};
+    if (effectiveFrom) timestampRange.gte = parseDate(effectiveFrom, 'dateFrom');
+    if (effectiveTo) timestampRange.lt = parseDate(effectiveTo, 'dateTo', true);
+
+    const where: Prisma.AuditLogWhereInput = {
+      ...(scopedMod ? { module: scopedMod } : {}),
+      ...(effectiveFrom || effectiveTo ? { timestamp: timestampRange } : {}),
+      ...(q
         ? {
-            ...(fromDate && !Number.isNaN(fromDate.getTime()) ? { gte: fromDate } : {}),
-            ...(toDate && !Number.isNaN(toDate.getTime()) ? { lte: toDate } : {}),
+            OR: [
+              { actorName: { contains: q, mode: 'insensitive' as const } },
+              { action: { contains: q, mode: 'insensitive' as const } },
+              { details: { contains: q, mode: 'insensitive' as const } },
+              ...(user.role !== UserRole.ACCOUNTS ? [{ module: { contains: q, mode: 'insensitive' as const } }] : []),
+            ],
           }
-        : undefined;
-    const rows = await this.prisma.auditLog.findMany({
-      where: {
-        ...(scopedMod ? { module: scopedMod } : {}),
-        ...(timestampFilter && Object.keys(timestampFilter).length > 0 ? { timestamp: timestampFilter } : {}),
-        ...(q
-          ? {
-              OR: [
-                { actorName: { contains: q, mode: 'insensitive' } },
-                { action: { contains: q, mode: 'insensitive' } },
-                { details: { contains: q, mode: 'insensitive' } },
-                { module: { contains: q, mode: 'insensitive' } },
-              ],
-            }
-          : {}),
-      },
-      orderBy: { timestamp: 'desc' },
-      take,
-    });
-    if (format === 'csv') {
-      res.setHeader('Content-Type', 'text/csv');
-      res.setHeader('Content-Disposition', 'attachment; filename="audit-logs.csv"');
-      return res.send(
-        toCsv(
+        : {}),
+    };
+
+    const requested = page !== undefined || size !== undefined;
+    if (!requested) {
+      const take = limit ? Math.min(500, Math.max(1, Number(limit) || 100)) : 100;
+      const rows = await this.prisma.auditLog.findMany({
+        where,
+        orderBy: { timestamp: 'desc' },
+        take,
+      });
+      if (format === 'csv' && res) {
+        res.setHeader('Content-Type', 'text/csv');
+        res.setHeader('Content-Disposition', 'attachment; filename="audit-logs.csv"');
+        return toCsv(
           ['Timestamp', 'Actor', 'Role', 'Module', 'Action', 'EntityId', 'Details'],
           rows.map((l) => [l.timestamp.toISOString(), l.actorName, l.role ?? '', l.module, l.action, l.entityId ?? '', l.details]),
-        ),
-      );
+        );
+      }
+      return rows;
     }
-    return res.json(rows);
+
+    const parsedPage = Math.floor(Number(page));
+    const parsedSize = Math.floor(Number(size));
+    const pageNum = Number.isFinite(parsedPage) && parsedPage >= 1 ? parsedPage : 1;
+    const pageSize = Number.isFinite(parsedSize) && parsedSize >= 1 ? Math.min(100, parsedSize) : 25;
+    const [data, total] = await Promise.all([
+      this.prisma.auditLog.findMany({
+        where,
+        orderBy: [{ timestamp: 'desc' }, { id: 'desc' }],
+        skip: (pageNum - 1) * pageSize,
+        take: pageSize,
+      }),
+      this.prisma.auditLog.count({ where }),
+    ]);
+    return { data, total, page: pageNum, size: pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)) };
   }
 
   @Roles(UserRole.SUPER_ADMIN)

@@ -360,10 +360,23 @@ export async function authChangePasswordApi(currentPassword: string, newPassword
 // ==========================================
 
 export interface MasterRefsPayload {
-  academicYears: Array<{ id: string; label: string; isCurrent: boolean }>;
+  departments?: Array<{ id: string; code: string; name: string; status: string }>;
+  academicYears: Array<{
+    id: string;
+    label: string;
+    isCurrent: boolean;
+    startDate?: string | null;
+    endDate?: string | null;
+    applicableDepartmentIds?: string[];
+    applicableCourseIds?: string[];
+    applicableRegulations?: string[];
+    semesterMapping?: Record<string, unknown> | null;
+    calendarTemplate?: Record<string, unknown> | null;
+  }>;
   courses: Array<{ id: string; code: string; name: string; departmentId: string }>;
   branches: Array<{ id: string; code: string; name: string; courseId: string; departmentId: string }>;
   semesters: Array<{ id: string; number: number; label: string }>;
+  batches?: Array<{ id: string; name: string; branchId: string; semesterId: string; academicYearId: string }>;
   subjects: Array<{ id: string; code: string; name: string; credits: number; branchId: string; semesterId: string; isElective: boolean; maxMarks: number }>;
   regulations: Array<{ code: string; label: string; source: string }>;
   holidayTypes: string[];
@@ -399,17 +412,22 @@ export const addRegulationApi = (code: string) =>
 // Academic Calendar Types & APIs
 // ==========================================
 
-export type CalendarStatusApi = 'DRAFT' | 'PENDING_APPROVAL' | 'PUBLISHED' | 'REVISION_REQUIRED' | 'ARCHIVED';
+export type CalendarStatusApi = 'DRAFT' | 'SUBMITTED' | 'PENDING_APPROVAL' | 'APPROVED' | 'PUBLISHED' | 'REVISION_REQUIRED' | 'ARCHIVED';
 export type CalendarEventTypeApi =
   | 'SEMESTER_START'
   | 'SEMESTER_END'
+  | 'CLASS_COMMENCEMENT'
   | 'INTERNAL_ASSESSMENT'
   | 'PRACTICAL_EXAMINATION'
   | 'SEMESTER_END_EXAMINATION'
   | 'SUPPLEMENTARY_EXAMINATION'
   | 'PROJECT_EVALUATION'
+  | 'RESULT_PUBLICATION'
   | 'REGISTRATION_PERIOD'
   | 'HOLIDAY'
+  | 'VACATION'
+  | 'ACADEMIC_BREAK'
+  | 'REOPENING_DATE'
   | 'COLLEGE_EVENT'
   | 'OTHER_ACADEMIC_ACTIVITY';
 
@@ -431,10 +449,12 @@ export interface AcademicCalendarEventApi {
   endDate: string;
   description: string;
   instructions?: string | null;
-  status: 'DRAFT' | 'PUBLISHED' | 'REVISION_REQUIRED' | 'CANCELLED';
+  status: 'DRAFT' | 'APPROVED' | 'PUBLISHED' | 'REVISION_REQUIRED' | 'CANCELLED';
   course?: { id: string; code: string; name: string } | null;
+  department?: { id: string; code: string; name: string } | null;
   branch?: { id: string; code: string; name: string } | null;
   semester?: { id: string; number: number; label: string } | null;
+  batch?: { id: string; name: string } | null;
   academicCalendar?: { id: string; name: string; academicYearId: string; status: CalendarStatusApi; revisionNumber: number };
   examinations?: Array<{ id: string; name: string; status: string; calendarRevisionFlagged?: boolean }>;
 }
@@ -472,12 +492,20 @@ export interface AcademicCalendarApi {
   revisionNumber: number;
   revisionReason?: string | null;
   applicableRegulations?: string[];
+  applicableDepartmentIds?: string[];
+  applicableBatchIds?: string[];
+  templateConfig?: Record<string, unknown> | null;
   applicabilities?: AcademicCalendarApplicabilityApi[];
   createdBy: string;
   updatedBy?: string | null;
   submittedBy?: string | null;
+  submittedAt?: string | null;
+  approvedBy?: string | null;
+  approvedAt?: string | null;
   publishedBy?: string | null;
   publishedAt?: string | null;
+  approvedSnapshot?: unknown;
+  publishedSnapshot?: unknown;
   alreadyPublished?: boolean;
   notificationWarning?: string;
   academicYear?: { id: string; label: string };
@@ -599,8 +627,177 @@ export const deleteCalendarEventApi = (eventId: string) =>
 export const submitCalendarApi = (id: string) =>
   apiRequest<AcademicCalendarApi>(`/academic-calendars/${id}/submit`, { method: 'POST', body: JSON.stringify({}) });
 
+export interface CalendarValidationIssueApi {
+  field: string;
+  message: string;
+  semesterNumber?: number;
+  yearNumber?: number;
+  courseId?: string;
+  eventId?: string;
+  code: string;
+}
+
+export interface CalendarValidationResultApi {
+  valid: boolean;
+  errors: CalendarValidationIssueApi[];
+  warnings: CalendarValidationIssueApi[];
+}
+
+export interface SemesterGenerationConfigApi {
+  semesterNumber: number;
+  semesterId?: string;
+  yearNumber?: number;
+  semesterInYear?: number;
+  courseId?: string;
+  departmentId?: string;
+  branchId?: string;
+  batchId?: string;
+  regulationName?: string;
+  semesterCommencementDate: string;
+  classCommencementDate: string;
+  mid1StartDate: string;
+  mid1EndDate?: string;
+  mid1DurationDays?: number;
+  mid2StartDate: string;
+  mid2EndDate?: string;
+  mid2DurationDays?: number;
+  practicalStartDate?: string;
+  practicalEndDate?: string;
+  practicalDurationDays?: number;
+  semExamStartDate: string;
+  semExamEndDate?: string;
+  semExamDurationDays?: number;
+  semesterEndDate?: string;
+  resultPublicationDate?: string;
+  academicBreakStartDate?: string;
+  academicBreakEndDate?: string;
+  academicBreakDurationDays?: number;
+  academicBreakTitle?: string;
+  vacationStartDate?: string;
+  vacationEndDate?: string;
+  vacationDurationDays?: number;
+  vacationTitle?: string;
+  reopeningDate?: string;
+  reopeningTitle?: string;
+}
+
+export interface NamedPeriodPayloadApi {
+  id?: string;
+  title: string;
+  startDate: string;
+  endDate?: string;
+  durationDays?: number;
+  holidayType?: string;
+  description?: string;
+  courseId?: string;
+  departmentId?: string;
+  branchId?: string;
+  semesterId?: string;
+  batchId?: string;
+}
+
+export interface GenerateCalendarPayloadApi {
+  name: string;
+  academicYearId: string;
+  startDate: string;
+  endDate: string;
+  description?: string;
+  applicableCourseIds?: string[];
+  applicableDepartmentIds?: string[];
+  applicableBatchIds?: string[];
+  applicableRegulations?: string[];
+  templateConfig?: Record<string, unknown>;
+  semesters: SemesterGenerationConfigApi[];
+  holidays?: NamedPeriodPayloadApi[];
+  vacations?: NamedPeriodPayloadApi[];
+  academicBreaks?: NamedPeriodPayloadApi[];
+  reopeningDates?: NamedPeriodPayloadApi[];
+}
+
+export interface GeneratePreviewResponseApi {
+  valid: boolean;
+  errors: CalendarValidationIssueApi[];
+  warnings: CalendarValidationIssueApi[];
+  previewEvents: Array<Omit<AcademicCalendarEventApi, 'id' | 'academicCalendarId' | 'status'>>;
+  summary: {
+    totalEvents: number;
+    semestersCovered: number[];
+    mid1Count: number;
+    mid2Count: number;
+    semExamCount: number;
+    practicalCount: number;
+    holidayCount: number;
+    vacationCount: number;
+    breakCount: number;
+  };
+}
+
+export const previewGenerateCalendarApi = (payload: GenerateCalendarPayloadApi) =>
+  apiRequest<GeneratePreviewResponseApi>('/academic-calendars/generate/preview', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+
+export const generateCalendarApi = (payload: GenerateCalendarPayloadApi) =>
+  apiRequest<AcademicCalendarApi>('/academic-calendars/generate', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+
+export const regenerateCalendarApi = (id: string, payload: GenerateCalendarPayloadApi) =>
+  apiRequest<AcademicCalendarApi>(`/academic-calendars/${id}/generate`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+
+export const validateCalendarApi = (id: string) =>
+  apiRequest<CalendarValidationResultApi>(`/academic-calendars/${id}/validate`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+
+export const withdrawCalendarApi = (id: string, reason?: string) =>
+  apiRequest<AcademicCalendarApi>(`/academic-calendars/${id}/withdraw`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+
+export const returnCalendarApi = (id: string, reason: string) =>
+  apiRequest<AcademicCalendarApi>(`/academic-calendars/${id}/return`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+
+export const approveCalendarApi = (id: string, notes?: string) =>
+  apiRequest<AcademicCalendarApi>(`/academic-calendars/${id}/approve`, {
+    method: 'POST',
+    body: JSON.stringify({ notes }),
+  });
+
+export const amendCalendarApi = (
+  id: string,
+  payload: { reason: string; keepPublished?: string; eventUpdates?: Array<{ eventId: string; startDate?: string; endDate?: string; title?: string }> },
+) => apiRequest<{ calendar: AcademicCalendarApi; flaggedExaminationIds: string[] }>(`/academic-calendars/${id}/amend`, {
+  method: 'POST',
+  body: JSON.stringify(payload),
+});
+
 export const publishCalendarApi = (id: string) =>
   apiRequest<AcademicCalendarApi>(`/academic-calendars/${id}/publish`, { method: 'POST', body: JSON.stringify({}) });
+
+export const getApprovedCalendarWindowsApi = (params: {
+  academicYearId?: string;
+  semesterId?: string;
+  examType?: string;
+  scheduleSlot?: string;
+  courseId?: string;
+  branchId?: string;
+}) => {
+  const qs = new URLSearchParams(
+    Object.entries(params).filter(([, v]) => Boolean(v)) as Array<[string, string]>,
+  ).toString();
+  return apiRequest<AcademicCalendarEventApi[]>(`/examination-planning/windows${qs ? `?${qs}` : ''}`);
+};
 
 export const reviseCalendarApi = (
   id: string,
@@ -670,6 +867,7 @@ export interface PlannedExaminationApi {
   examinationCode?: string | null;
   name: string;
   type: 'REGULAR' | 'SUPPLEMENTARY' | 'INTERNAL';
+  scheduleSlot?: string | null;
   category?: string | null;
   academicYearId: string;
   semesterId: string;
@@ -693,6 +891,8 @@ export interface PlannedExaminationApi {
   calendarRevisionNote?: string | null;
   outsideCalendarOverride: boolean;
   overrideJustification?: string | null;
+  overrideAuthorizedBy?: string | null;
+  overrideAuthorizedAt?: string | null;
   academicYear?: { id: string; label: string };
   course?: { id: string; code: string; name: string };
   branch?: { id: string; code: string; name: string };
@@ -2754,10 +2954,10 @@ export const listRazorpayOrdersAdminApi = (status?: string) =>
 export const refundRazorpayPaymentAdminApi = (payload: { orderId: string; amountPaise?: number; reason?: string }) =>
   apiRequest('/fees/razorpay/refund', { method: 'POST', body: JSON.stringify(payload) });
 
-export const resolveFeeReconciliationAdminApi = (txId: string, resolution: 'RECONCILED' | 'FAILED', reason: string) =>
+export const resolveFeeReconciliationAdminApi = (txId: string, resolution: 'RECONCILED' | 'FAILED', reason: string, gatewayReference?: string) =>
   apiRequest(`/fees/reconciliation/${txId}/resolve`, {
     method: 'POST',
-    body: JSON.stringify({ resolution, reason }),
+    body: JSON.stringify({ resolution, reason, ...(gatewayReference ? { gatewayReference } : {}) }),
   });
 
 export const listAllReceiptsAdminApi = () =>
@@ -2783,6 +2983,68 @@ export const listAuditLogsApi = (
 
 export const getFeeCollectionReportApi = () =>
   apiRequest<{ totalAssignedPaise: number; totalPaidPaise: number; totalOutstandingPaise: number; count: number }>('/fees/reports/collection');
+
+// MR-P2-01: opt-in paginated variants. The bare-array wrappers above are unchanged
+// for existing Admin/Student consumers; these always send page/size and consume
+// the {data,total,page,size,totalPages} shape from the same endpoints.
+export interface PaginatedResult<T> {
+  data: T[];
+  total: number;
+  page: number;
+  size: number;
+  totalPages: number;
+}
+
+export interface AccountsListParams {
+  page?: number;
+  size?: number;
+  search?: string;
+  status?: string;
+  category?: string;
+  dateFrom?: string;
+  dateTo?: string;
+}
+
+function accountsListQuery(params: AccountsListParams): string {
+  const q = new URLSearchParams();
+  q.set('page', String(params.page ?? 1));
+  q.set('size', String(params.size ?? 25));
+  if (params.search) q.set('search', params.search);
+  if (params.status) q.set('status', params.status);
+  if (params.category) q.set('category', params.category);
+  if (params.dateFrom) q.set('dateFrom', params.dateFrom);
+  if (params.dateTo) q.set('dateTo', params.dateTo);
+  return `?${q.toString()}`;
+}
+
+export const listFeeStructuresPageApi = (params: AccountsListParams = {}) =>
+  apiRequest<PaginatedResult<{ id: string; name: string; category: string; academicYearId: string; courseId: string; branchId: string; semesterId: string; amountPaise: number; dueDate: string; version: string }>>(
+    `/fee-structures${accountsListQuery(params)}`,
+  );
+
+export const listStudentFeesPageApi = (params: AccountsListParams = {}) =>
+  apiRequest<PaginatedResult<StudentFeeDueApi & { studentId: string; student?: { rollNumber: string; name: string } }>>(
+    `/student-fees${accountsListQuery(params)}`,
+  );
+
+export const listFeeTransactionsPageApi = (params: AccountsListParams = {}) =>
+  apiRequest<PaginatedResult<PaymentTransactionApi>>(`/fees/transactions${accountsListQuery(params)}`);
+
+export const listRazorpayOrdersPageApi = (params: AccountsListParams = {}) =>
+  apiRequest<PaginatedResult<PaymentOrderApi>>(`/fees/razorpay/orders${accountsListQuery(params)}`);
+
+export const listAllReceiptsPageApi = (params: AccountsListParams = {}) =>
+  apiRequest<PaginatedResult<ReceiptApi & { student?: { id: string; rollNumber: string; name: string } }>>(
+    `/fees/receipts${accountsListQuery(params)}`,
+  );
+
+export const listAuditLogsPageApi = (moduleName?: string, params: AccountsListParams = {}) => {
+  const query = accountsListQuery(params);
+  const sep = query.includes('?') ? '&' : '?';
+  return apiRequest<PaginatedResult<{ id: string; actorName: string; role: string; action: string; module: string; details: string; timestamp: string }>>(
+    `/admin/audit-logs${moduleName ? `?module=${encodeURIComponent(moduleName)}${sep}` : query}${moduleName ? query.slice(1) : ''}`,
+  );
+};
 
 // ---- Exam Controller Additional Operations ----
 
@@ -4202,10 +4464,22 @@ export const createAdminUserApi = (payload: {
     body: JSON.stringify(payload),
   });
 
-export const createAcademicYearApi = (payload: { label: string; isCurrent?: boolean }) =>
+export interface AcademicYearPayload {
+  label?: string;
+  isCurrent?: boolean;
+  startDate?: string;
+  endDate?: string;
+  applicableDepartmentIds?: string[];
+  applicableCourseIds?: string[];
+  applicableRegulations?: string[];
+  semesterMapping?: Record<string, unknown>;
+  calendarTemplate?: Record<string, unknown>;
+}
+
+export const createAcademicYearApi = (payload: AcademicYearPayload & { label: string }) =>
   apiRequest('/academic-years', { method: 'POST', body: JSON.stringify(payload) });
 
-export const updateAcademicYearApi = (id: string, payload: { label?: string; isCurrent?: boolean }) =>
+export const updateAcademicYearApi = (id: string, payload: AcademicYearPayload) =>
   apiRequest(`/academic-years/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
 
 export const deleteAcademicYearApi = (id: string) =>
