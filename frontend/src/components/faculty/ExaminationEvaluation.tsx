@@ -75,7 +75,7 @@ export function ExaminationEvaluation({ onToast }: { onToast: (msg: string) => v
   }, [loadBatches]);
 
   const openBatch = useCallback(
-    async (id: string) => {
+    async (id: string, preserveScriptId?: string) => {
       try {
         const detail = await apiRequest<EvalBatchRow & { scripts: BlindedScript[] }>(`/evaluation/batches/${id}`, { emailHint });
         setActiveBatchId(id);
@@ -85,11 +85,13 @@ export function ExaminationEvaluation({ onToast }: { onToast: (msg: string) => v
         } catch {
           setPackets([]);
         }
-        const first = detail.scripts[0];
-        if (first) {
-          setSelectedScriptId(first.id);
-          setQMarks(Array.isArray(first.questionMarks) ? first.questionMarks : []);
-          setScriptRemarks(first.remarks ?? '');
+        const target =
+          (preserveScriptId ? detail.scripts.find((s) => s.id === preserveScriptId) : undefined) ??
+          detail.scripts[0];
+        if (target) {
+          setSelectedScriptId(target.id);
+          setQMarks(Array.isArray(target.questionMarks) ? target.questionMarks : []);
+          setScriptRemarks(target.remarks ?? '');
         }
       } catch (err) {
         onToast(err instanceof Error ? err.message : 'Unable to open evaluation batch');
@@ -121,7 +123,7 @@ export function ExaminationEvaluation({ onToast }: { onToast: (msg: string) => v
         body: JSON.stringify({ questionMarks: qMarks, remarks: scriptRemarks }),
       });
       onToast('Script marks saved.');
-      void openBatch(activeBatchId);
+      void openBatch(activeBatchId, selectedScriptId);
       void loadBatches();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to save script marks');
@@ -319,8 +321,9 @@ export function ExaminationEvaluation({ onToast }: { onToast: (msg: string) => v
                             disabled={isCompleted || batchDetail.conflictFlagged}
                             value={q.marks}
                             onChange={(e) => {
-                              const val = Number(e.target.value);
-                              setQMarks((prev) => prev.map((item, i) => (i === idx ? { ...item, marks: val } : item)));
+                              const raw = e.target.value;
+                              const val = raw === '' ? 0 : Math.max(0, Math.min(q.max, Number(raw)));
+                              setQMarks((prev) => prev.map((item, i) => (i === idx ? { ...item, marks: Number.isNaN(val) ? 0 : val } : item)));
                             }}
                             className="w-24 rounded border border-slate-300 px-2.5 py-1.5 text-right font-mono disabled:bg-slate-100"
                           />

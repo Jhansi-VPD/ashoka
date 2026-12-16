@@ -32,7 +32,7 @@ export function ReportsDownloads({ onToast }: { onToast: (msg: string) => void }
   const [reportType, setReportType] = useState('ATTENDANCE_REPORT');
   const [format, setFormat] = useState<'PDF' | 'EXCEL' | 'CSV'>('PDF');
   const [subjectId, setSubjectId] = useState('');
-  const [batchId] = useState('');
+  const [batchId, setBatchId] = useState('');
   const [allocations, setAllocations] = useState<Awaited<ReturnType<typeof getMyFacultyAllocationsApi>>>([]);
 
   const [preview, setPreview] = useState<{
@@ -43,26 +43,38 @@ export function ReportsDownloads({ onToast }: { onToast: (msg: string) => void }
     pdfBase64: string;
   } | null>(null);
   const [history, setHistory] = useState<ReportHistoryRow[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
 
   const loadHistory = useCallback(async () => {
+    setHistoryLoading(true);
     try {
       const [rows, allocs] = await Promise.all([
         apiRequest<ReportHistoryRow[]>('/reports/faculty/history', { emailHint }),
         getMyFacultyAllocationsApi().catch(() => []),
       ]);
-      setHistory(rows);
+      setHistory(Array.isArray(rows) ? rows : []);
       setAllocations(allocs);
-    } catch {
+    } catch (err) {
       setHistory([]);
+      onToast(err instanceof Error ? err.message : 'Failed to load report history');
+    } finally {
+      setHistoryLoading(false);
     }
-  }, [emailHint]);
+  }, [emailHint, onToast]);
 
   const assignedSubjects = useMemo(() => {
     const map = new Map<string, { id: string; code: string; name: string }>();
     allocations.forEach((a) => map.set(a.subject.id, a.subject));
     return Array.from(map.values());
   }, [allocations]);
+
+  const assignedBatches = useMemo(() => {
+    const scoped = subjectId ? allocations.filter((a) => a.subject.id === subjectId) : allocations;
+    const map = new Map<string, { id: string; name: string }>();
+    scoped.forEach((a) => map.set(a.batch.id, a.batch));
+    return Array.from(map.values());
+  }, [allocations, subjectId]);
 
   useEffect(() => {
     const id = window.setTimeout(() => {
@@ -92,7 +104,7 @@ export function ReportsDownloads({ onToast }: { onToast: (msg: string) => void }
         }),
       });
       setPreview(res);
-      onToast(`Generated ${res.title} (${res.rows.length} rows).`);
+      onToast(`Generated ${res.title} (${(res.rows ?? []).length} rows).`);
       void loadHistory();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Report generation failed');
@@ -133,16 +145,24 @@ export function ReportsDownloads({ onToast }: { onToast: (msg: string) => void }
       />
 
       <Card title="Generate Preset Report" topAccent="blue">
-        <form onSubmit={handleGenerate} className="grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs items-end">
+        <form onSubmit={handleGenerate} className="grid grid-cols-1 sm:grid-cols-6 gap-3 text-xs items-end">
           <div className="sm:col-span-2">
-            <label className="block font-semibold text-slate-600 mb-1">Preset Report</label>
-            <Select value={reportType} onChange={(e) => setReportType(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+            <label htmlFor="rep-preset" className="block font-semibold text-slate-600 mb-1">Preset Report</label>
+            <Select id="rep-preset" value={reportType} onChange={(e) => setReportType(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
               {PRESET_REPORTS.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
             </Select>
           </div>
           <div>
-            <label className="block font-semibold text-slate-600 mb-1">Subject (Optional)</label>
-            <Select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+            <label htmlFor="rep-subject" className="block font-semibold text-slate-600 mb-1">Subject (Optional)</label>
+            <Select
+              id="rep-subject"
+              value={subjectId}
+              onChange={(e) => {
+                setSubjectId(e.target.value);
+                setBatchId('');
+              }}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+            >
               <option value="">All My Subjects</option>
               {assignedSubjects.map((s) => (
                 <option key={s.id} value={s.id}>{s.code} — {s.name}</option>
@@ -150,8 +170,17 @@ export function ReportsDownloads({ onToast }: { onToast: (msg: string) => void }
             </Select>
           </div>
           <div>
-            <label className="block font-semibold text-slate-600 mb-1">Format</label>
-            <Select value={format} onChange={(e) => setFormat(e.target.value as typeof format)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+            <label htmlFor="rep-batch" className="block font-semibold text-slate-600 mb-1">Batch (Optional)</label>
+            <Select id="rep-batch" value={batchId} onChange={(e) => setBatchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <option value="">All Batches</option>
+              {assignedBatches.map((b) => (
+                <option key={b.id} value={b.id}>{b.name}</option>
+              ))}
+            </Select>
+          </div>
+          <div>
+            <label htmlFor="rep-format" className="block font-semibold text-slate-600 mb-1">Format</label>
+            <Select id="rep-format" value={format} onChange={(e) => setFormat(e.target.value as typeof format)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
               <option value="PDF">PDF Document</option>
               <option value="EXCEL">Excel (.xls)</option>
               <option value="CSV">CSV (.csv)</option>
@@ -198,7 +227,9 @@ export function ReportsDownloads({ onToast }: { onToast: (msg: string) => void }
       )}
 
       <Card title={`Report Generation History (${history.length})`} topAccent="amber">
-        {history.length === 0 ? (
+        {historyLoading && history.length === 0 ? (
+          <div className="py-6 text-center text-xs text-slate-500">Loading report history...</div>
+        ) : history.length === 0 ? (
           <EmptyState title="No reports generated yet" description="Generated reports are logged here for 1-click re-download." />
         ) : (
           <TableWrap>
@@ -226,7 +257,7 @@ export function ReportsDownloads({ onToast }: { onToast: (msg: string) => void }
                           `/reports/faculty/${h.id}/download`,
                           `${h.reportType.toLowerCase()}.${h.format === 'PDF' ? 'pdf' : h.format === 'EXCEL' ? 'xls' : 'csv'}`,
                           emailHint
-                        )
+                        ).catch((err) => onToast(err instanceof Error ? err.message : 'Download failed'))
                       }
                       className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
                     >

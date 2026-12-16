@@ -41,6 +41,7 @@ export function StudentQueries({ onToast }: { onToast: (msg: string) => void }) 
   const [queries, setQueries] = useState<StudentQueryRow[]>([]);
   const [canned, setCanned] = useState<CannedReplyRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string>('');
 
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -53,6 +54,7 @@ export function StudentQueries({ onToast }: { onToast: (msg: string) => void }) 
 
   const loadQueries = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const [qs, cr] = await Promise.all([
         apiRequest<StudentQueryRow[]>('/queries', { emailHint }),
@@ -61,12 +63,15 @@ export function StudentQueries({ onToast }: { onToast: (msg: string) => void }) 
       setQueries(qs);
       setCanned(cr);
       if (qs[0]) setSelectedId((p) => p || qs[0].id);
-    } catch {
+    } catch (err) {
       setQueries([]);
+      const msg = err instanceof Error ? err.message : 'Failed to load student queries';
+      setError(msg);
+      onToast(msg);
     } finally {
       setLoading(false);
     }
-  }, [emailHint]);
+  }, [emailHint, onToast]);
 
   useEffect(() => {
     const id = window.setTimeout(() => {
@@ -164,6 +169,8 @@ export function StudentQueries({ onToast }: { onToast: (msg: string) => void }) 
 
       {loading ? (
         <div className="rounded-xl bg-white p-6 text-xs text-slate-500 border border-slate-200">Loading student queries...</div>
+      ) : error ? (
+        <div className="rounded-xl bg-rose-50 p-4 text-xs text-rose-700 border border-rose-200">{error}</div>
       ) : (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           {/* Left Pane */}

@@ -227,8 +227,8 @@ export function DashboardShell({
     createdAt: b.createdAt.slice(0, 16).replace('T', ' '),
     readBy: b.read ? [currentUser.id] : [],
   }));
-  // Admin notifications originate from PostgreSQL /notifications; avoid mixing legacy portal JSON blob items.
-  const myNotifs = role === 'admin' && apiToken ? backendMapped : [...backendMapped, ...localNotifs];
+  // Admin and Faculty notifications originate from PostgreSQL /notifications; avoid mixing legacy portal JSON blob items.
+  const myNotifs = (role === 'admin' || role === 'faculty') && apiToken ? backendMapped : [...backendMapped, ...localNotifs];
   const unreadCount = myNotifs.filter((n) => !(n.readBy ?? []).includes(currentUser.id)).length;
   const activeNav = navItems.find((i) => i.id === activeTab);
   const avatarSrc = getUserAvatarPath(currentUser, linkedStudent?.gender);

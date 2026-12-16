@@ -16,9 +16,12 @@ export function FacultyExternalMarksPanel({ onToast }: { onToast: (msg: string) 
   const [selectedSubjectId, setSelectedSubjectId] = useState('');
   const [extInputs, setExtInputs] = useState<Record<string, string>>({});
   const [pubResults, setPubResults] = useState<Awaited<ReturnType<typeof getFacultyPublishedResultsApi>> | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const loadAll = useCallback(async () => {
+    setLoadError(null);
     try {
       const [wb, pr] = await Promise.all([getFacultyMarksWorkbenchApi(), getFacultyPublishedResultsApi()]);
       setWorkbench(wb);
@@ -27,8 +30,10 @@ export function FacultyExternalMarksPanel({ onToast }: { onToast: (msg: string) 
         setSelectedExamId(wb.exams[0].id);
         setSelectedSubjectId(wb.exams[0].subjects[0]?.subjectId ?? '');
       }
-    } catch {
-      // Backend optional in local preview
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Failed to load external marks workbench');
+    } finally {
+      setLoading(false);
     }
   }, [selectedExamId]);
 
@@ -39,12 +44,18 @@ export function FacultyExternalMarksPanel({ onToast }: { onToast: (msg: string) 
         if (!active) return;
         setWorkbench(wb);
         setPubResults(pr);
+        setLoadError(null);
         if (wb.exams[0]?.id) {
           setSelectedExamId((prev) => prev || wb.exams[0].id);
           setSelectedSubjectId((prev) => prev || wb.exams[0].subjects[0]?.subjectId || '');
         }
       })
-      .catch(() => undefined);
+      .catch((err) => {
+        if (active) setLoadError(err instanceof Error ? err.message : 'Failed to load external marks workbench');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
     return () => {
       active = false;
     };
@@ -138,6 +149,8 @@ export function FacultyExternalMarksPanel({ onToast }: { onToast: (msg: string) 
                   const ex = workbench.exams.find((x) => x.id === e.target.value);
                   setSelectedExamId(e.target.value);
                   setSelectedSubjectId(ex?.subjects[0]?.subjectId ?? '');
+                  setExtInputs({});
+                  setActionError(null);
                 }}
                 className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
               >
@@ -149,7 +162,11 @@ export function FacultyExternalMarksPanel({ onToast }: { onToast: (msg: string) 
               </Select>
               <Select
                 value={activeSubjectId}
-                onChange={(e) => setSelectedSubjectId(e.target.value)}
+                onChange={(e) => {
+                  setSelectedSubjectId(e.target.value);
+                  setExtInputs({});
+                  setActionError(null);
+                }}
                 className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
               >
                 {(currentExam?.subjects ?? []).map((s) => (
@@ -162,7 +179,11 @@ export function FacultyExternalMarksPanel({ onToast }: { onToast: (msg: string) 
           ) : null
         }
       >
-        {!currentExam || candidates.length === 0 ? (
+        {loading ? (
+          <div className="py-8 text-center text-xs text-slate-500">Loading external examination workbench...</div>
+        ) : loadError ? (
+          <div className="rounded-lg border border-rose-200 bg-rose-50 p-4 text-xs text-rose-700">{loadError}</div>
+        ) : !currentExam || candidates.length === 0 ? (
           <EmptyState
             title="No confirmed exam candidates for your assigned subjects"
             description="Confirmed registered candidates for examinations mapped to your faculty allocations appear here."

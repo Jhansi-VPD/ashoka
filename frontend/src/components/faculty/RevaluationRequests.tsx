@@ -59,10 +59,21 @@ export function RevaluationRequests({ onToast }: { onToast: (msg: string) => voi
 
   const diff = activeReq && revisedMarks !== '' ? Math.abs(Number(revisedMarks) - activeReq.originalMarks) : 0;
   const exceedsThreshold = diff >= threshold;
+  const isLockedStatus = (status: string) =>
+    ['Faculty_Submitted', 'Approved', 'Completed', 'Rejected'].includes(status);
 
   const handleConfirmSubmit = async () => {
     setConfirmOpen(false);
     if (!activeReq) return;
+    if (isLockedStatus(activeReq.status)) {
+      onToast('This revaluation request has already been submitted.');
+      return;
+    }
+    const parsedMarks = Number(revisedMarks);
+    if (revisedMarks.trim() === '' || Number.isNaN(parsedMarks) || parsedMarks < 0 || parsedMarks > activeReq.subject.maxMarks) {
+      onToast(`Revised marks must be between 0 and ${activeReq.subject.maxMarks}.`);
+      return;
+    }
     if (!remarks.trim()) {
       onToast('Mandatory remarks are required.');
       return;
@@ -72,7 +83,7 @@ export function RevaluationRequests({ onToast }: { onToast: (msg: string) => voi
         method: 'POST',
         emailHint,
         body: JSON.stringify({
-          revisedMarks: Number(revisedMarks),
+          revisedMarks: parsedMarks,
           remarks: remarks.trim(),
         }),
       });
@@ -140,7 +151,7 @@ export function RevaluationRequests({ onToast }: { onToast: (msg: string) => voi
                       }}
                       className="inline-flex items-center gap-1 rounded-lg bg-[#14233C] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0061F2]"
                     >
-                      <RefreshCw className="h-3 w-3" /> {r.revisedMarks !== null && r.revisedMarks !== undefined ? 'Review' : 'Re-Evaluate'}
+                      <RefreshCw className="h-3 w-3" /> {isLockedStatus(r.status) ? 'View' : 'Re-Evaluate'}
                     </button>
                   </td>
                 </tr>
@@ -170,9 +181,10 @@ export function RevaluationRequests({ onToast }: { onToast: (msg: string) => voi
                   type="number"
                   min={0}
                   max={activeReq.subject.maxMarks}
+                  disabled={isLockedStatus(activeReq.status)}
                   value={revisedMarks}
                   onChange={(e) => setRevisedMarks(e.target.value)}
-                  className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-base font-bold font-mono"
+                  className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-base font-bold font-mono disabled:bg-slate-100"
                 />
               </div>
             </div>
@@ -189,24 +201,33 @@ export function RevaluationRequests({ onToast }: { onToast: (msg: string) => voi
 
             <div>
               <label className="block font-semibold text-slate-600 mb-1">Mandatory Re-Evaluation Remarks</label>
-              <textarea rows={3} value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="Detail question-wise re-check or recount findings..." className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+              <textarea rows={3} disabled={isLockedStatus(activeReq.status)} value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="Detail question-wise re-check or recount findings..." className="w-full rounded-lg border border-slate-300 px-3 py-2 disabled:bg-slate-100" />
             </div>
 
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setActiveReq(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold">Cancel</button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!remarks.trim()) {
-                    onToast('Mandatory remarks are required.');
-                    return;
-                  }
-                  setConfirmOpen(true);
-                }}
-                className="inline-flex items-center gap-1 rounded-lg bg-[#14233C] px-4 py-1.5 font-semibold text-white hover:bg-[#0061F2]"
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" /> Submit Revaluation
+              <button type="button" onClick={() => setActiveReq(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold">
+                {isLockedStatus(activeReq.status) ? 'Close' : 'Cancel'}
               </button>
+              {!isLockedStatus(activeReq.status) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const parsedMarks = Number(revisedMarks);
+                    if (revisedMarks.trim() === '' || Number.isNaN(parsedMarks) || parsedMarks < 0 || parsedMarks > activeReq.subject.maxMarks) {
+                      onToast(`Revised marks must be between 0 and ${activeReq.subject.maxMarks}.`);
+                      return;
+                    }
+                    if (!remarks.trim()) {
+                      onToast('Mandatory remarks are required.');
+                      return;
+                    }
+                    setConfirmOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#14233C] px-4 py-1.5 font-semibold text-white hover:bg-[#0061F2]"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Submit Revaluation
+                </button>
+              )}
             </div>
           </div>
         )}

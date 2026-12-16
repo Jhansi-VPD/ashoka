@@ -992,50 +992,6 @@ export class FacultyController {
     };
   }
 
-  // Reports
-  @Roles(UserRole.FACULTY)
-  @Get('reports/faculty/history')
-  async reportHistory(@CurrentUser() user: AuthUser, @Query('reportType') reportType?: string) {
-    if (!user.facultyId) throw new NotFoundException('Faculty profile not linked');
-    const fid = user.facultyId;
-    return this.prisma.reportHistory.findMany({
-      where: {
-        facultyId: fid,
-        ...(reportType ? { reportType } : {}),
-      },
-      include: { faculty: { select: { id: true, name: true, facultyCode: true } } },
-      orderBy: { generatedAt: 'desc' },
-      take: 50,
-    });
-  }
-
-  @Roles(UserRole.FACULTY)
-  @Post('reports/faculty/generate')
-  async reportGenerate(
-    @CurrentUser() user: AuthUser,
-    @Body() dto: { reportType: string; format: string; title?: string; subjectId?: string; batchId?: string }
-  ) {
-    if (!user.facultyId) throw new NotFoundException('Faculty profile not linked');
-    const fid = user.facultyId;
-    const { reportType, format, title, subjectId, batchId } = dto;
-
-    const report = await this.prisma.reportHistory.create({
-      data: {
-        userId: user.id,
-        facultyId: fid,
-        reportType,
-        title: title?.trim() || `${reportType} (${format})`,
-        format,
-        parameters: {
-          ...(subjectId ? { subjectId } : {}),
-          ...(batchId ? { batchId } : {}),
-        },
-      },
-    });
-
-    return { id: report.id, title: report.title, format: report.format };
-  }
-
   // Syllabus Management (My Subjects -> Syllabus tab)
   @Roles(UserRole.FACULTY)
   @Get('faculty/subjects/:subjectId/syllabus')
@@ -1186,6 +1142,7 @@ export class FacultyController {
         where: {
           facultyId: user.facultyId,
           ...(subIds.length ? { subjectId: { in: subIds } } : { subjectId: '__none__' }),
+          ...(batchId && batchId !== 'ALL' ? { batchId } : batchIds.length ? { batchId: { in: batchIds } } : {}),
           ...(assessmentId && assessmentId !== 'ALL' ? { id: assessmentId } : {}),
         },
         include: { marks: true, subject: { select: { code: true, name: true } } },
@@ -1195,6 +1152,7 @@ export class FacultyController {
         where: {
           facultyId: user.facultyId,
           ...(subIds.length ? { subjectId: { in: subIds } } : { subjectId: '__none__' }),
+          ...(batchId && batchId !== 'ALL' ? { batchId } : batchIds.length ? { batchId: { in: batchIds } } : {}),
         },
         include: { records: true, subject: { select: { code: true, name: true } } },
         orderBy: { date: 'asc' },
@@ -1271,17 +1229,20 @@ export class FacultyController {
     const passCount = studentStats.filter((s) => s.passed).length;
     const failCount = studentStats.length - passCount;
 
-    const subjectComparison = allocations.map((al) => {
-      const subAssessments = assessments.filter((a) => a.subjectId === al.subjectId);
+    const uniqueSubjectList = Array.from(
+      new Map(allocations.map((al) => [al.subjectId, al.subject])).values()
+    );
+    const subjectComparison = uniqueSubjectList.map((sub) => {
+      const subAssessments = assessments.filter((a) => a.subjectId === sub.id);
       const pcts = subAssessments.flatMap((a) =>
         a.marks.filter((m) => m.marksObtained !== null && !m.isAbsent).map((m) => (m.marksObtained! / a.maxMarks) * 100)
       );
-      const subSessions = sessions.filter((s) => s.subjectId === al.subjectId);
+      const subSessions = sessions.filter((s) => s.subjectId === sub.id);
       const totalRecs = subSessions.flatMap((s) => s.records);
       const presRecs = totalRecs.filter((r) => r.status === 'PRESENT' || r.status === 'LATE' || r.status === 'ON_DUTY');
       return {
-        subjectCode: al.subject.code,
-        subjectName: al.subject.name,
+        subjectCode: sub.code,
+        subjectName: sub.name,
         avgMarksPct: pcts.length ? Math.round((pcts.reduce((a, b) => a + b, 0) / pcts.length) * 10) / 10 : 0,
         avgAttendancePct: totalRecs.length ? Math.round((presRecs.length / totalRecs.length) * 1000) / 10 : 100,
       };

@@ -45,12 +45,14 @@ export function AcademicAnalytics() {
   const [assessFilter, setAssessFilter] = useState('ALL');
 
   const [data, setData] = useState<AnalyticsData | null>(null);
-  const [assessmentsList, setAssessmentsList] = useState<Array<{ id: string; title: string }>>([]);
+  const [assessmentsList, setAssessmentsList] = useState<Array<{ id: string; title: string; subjectId?: string; batchId?: string }>>([]);
   const [allocations, setAllocations] = useState<Awaited<ReturnType<typeof getMyFacultyAllocationsApi>>>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const loadAnalytics = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const qs = new URLSearchParams();
       if (semFilter !== 'ALL') qs.set('semesterId', semFilter);
@@ -59,14 +61,15 @@ export function AcademicAnalytics() {
       if (assessFilter !== 'ALL') qs.set('assessmentId', assessFilter);
       const [res, asgns, allocs] = await Promise.all([
         apiRequest<AnalyticsData>(`/faculty/analytics?${qs.toString()}`, { emailHint }),
-        apiRequest<Array<{ id: string; title: string }>>('/assessments', { emailHint }),
+        apiRequest<Array<{ id: string; title: string; subjectId?: string; batchId?: string }>>('/assessments', { emailHint }),
         getMyFacultyAllocationsApi().catch(() => []),
       ]);
       setData(res);
       setAssessmentsList(asgns);
       setAllocations(allocs);
-    } catch {
+    } catch (err) {
       setData(null);
+      setError(err instanceof Error ? err.message : 'Failed to load academic analytics');
     } finally {
       setLoading(false);
     }
@@ -92,10 +95,21 @@ export function AcademicAnalytics() {
   }, [allocations]);
 
   const filterBatches = useMemo(() => {
+    const scoped = subFilter === 'ALL' ? allocations : allocations.filter((a) => a.subject.id === subFilter);
     const map = new Map<string, { id: string; name: string }>();
-    allocations.forEach((a) => map.set(a.batch.id, a.batch));
+    scoped.forEach((a) => map.set(a.batch.id, a.batch));
     return Array.from(map.values());
-  }, [allocations]);
+  }, [allocations, subFilter]);
+
+  const filteredAssessmentsList = useMemo(
+    () =>
+      assessmentsList.filter(
+        (a) =>
+          (subFilter === 'ALL' || a.subjectId === subFilter) &&
+          (batchFilter === 'ALL' || a.batchId === batchFilter),
+      ),
+    [assessmentsList, subFilter, batchFilter],
+  );
 
   return (
     <div className="space-y-6">
@@ -107,29 +121,57 @@ export function AcademicAnalytics() {
       {/* Filters */}
       <Card title="Analytics Filters" topAccent="blue">
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
-          <Select value={semFilter} onChange={(e) => setSemFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+          <Select aria-label="Filter by semester" value={semFilter} onChange={(e) => setSemFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
             <option value="ALL">All Semesters</option>
             {filterSemesters.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
           </Select>
-          <Select value={subFilter} onChange={(e) => setSubFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+          <Select
+            aria-label="Filter by subject"
+            value={subFilter}
+            onChange={(e) => {
+              setSubFilter(e.target.value);
+              setBatchFilter('ALL');
+              setAssessFilter('ALL');
+            }}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2"
+          >
             <option value="ALL">All My Subjects</option>
             {filterSubjects.map((s) => (
               <option key={s.id} value={s.id}>{s.code} — {s.name}</option>
             ))}
           </Select>
-          <Select value={batchFilter} onChange={(e) => setBatchFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+          <Select
+            aria-label="Filter by batch"
+            value={batchFilter}
+            onChange={(e) => {
+              setBatchFilter(e.target.value);
+              setAssessFilter('ALL');
+            }}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2"
+          >
             <option value="ALL">All Batches</option>
             {filterBatches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
           </Select>
-          <Select value={assessFilter} onChange={(e) => setAssessFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+          <Select aria-label="Filter by assessment" value={assessFilter} onChange={(e) => setAssessFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
             <option value="ALL">All Assessments</option>
-            {assessmentsList.map((a) => <option key={a.id} value={a.id}>{a.title}</option>)}
+            {filteredAssessmentsList.map((a) => <option key={a.id} value={a.id}>{a.title}</option>)}
           </Select>
         </div>
       </Card>
 
-      {loading || !data ? (
+      {loading ? (
         <div className="rounded-xl bg-white p-6 text-xs text-slate-500 border border-slate-200">Loading academic analytics...</div>
+      ) : error || !data ? (
+        <div className="rounded-xl bg-rose-50 p-4 text-xs text-rose-700 border border-rose-200 flex items-center justify-between gap-3">
+          <span>{error ?? 'Analytics data unavailable.'}</span>
+          <button
+            type="button"
+            onClick={() => void loadAnalytics()}
+            className="rounded-lg border border-rose-300 bg-white px-3 py-1 font-semibold text-rose-700 hover:bg-rose-100"
+          >
+            Retry
+          </button>
+        </div>
       ) : (
         <>
           {/* Insight KPIs */}
@@ -327,17 +369,21 @@ export function AcademicAnalytics() {
             </Card>
 
             <Card title="Top Performers" topAccent="green">
-              <div className="space-y-2 text-xs">
-                {data.toppers.map((s, idx) => (
-                  <div key={s.studentId} className="rounded-lg border border-slate-200 p-2.5 flex flex-wrap justify-between gap-2 items-center">
-                    <div className="min-w-0">
-                      <p className="font-semibold text-slate-900">#{idx + 1} {s.rollNumber} — {s.name}</p>
-                      <p className="text-[11px] text-slate-500 font-mono">Att {s.attendancePct}%</p>
+              {data.toppers.length === 0 ? (
+                <EmptyState title="No performance records yet" description="Top performers appear once assessment or exam marks are entered." />
+              ) : (
+                <div className="space-y-2 text-xs">
+                  {data.toppers.map((s, idx) => (
+                    <div key={s.studentId} className="rounded-lg border border-slate-200 p-2.5 flex flex-wrap justify-between gap-2 items-center">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-900">#{idx + 1} {s.rollNumber} — {s.name}</p>
+                        <p className="text-[11px] text-slate-500 font-mono">Att {s.attendancePct}%</p>
+                      </div>
+                      <Badge tone="green">{s.avgMarksPct}%</Badge>
                     </div>
-                    <Badge tone="green">{s.avgMarksPct}%</Badge>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </Card>
 
             <Card title="Attendance Eligibility (Read-Only)" topAccent="amber">

@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { KeyRound, Monitor, Moon, Save, Sun, Trash2 } from 'lucide-react';
-import { Card, ConfirmDialog, SectionHeader, TableWrap, Select } from '@/components/ui/SharedUI';
+import { Card, ConfirmDialog, EmptyState, SectionHeader, TableWrap, Select } from '@/components/ui/SharedUI';
 import { useCms } from '@/context/CmsContext';
 import { apiRequest } from '@/lib/apiClient';
 
@@ -22,6 +22,7 @@ export function FacultySettings({ onToast }: { onToast: (msg: string) => void })
   const [emailNotif, setEmailNotif] = useState(false);
   const [defaultLanding, setDefaultLanding] = useState('overview');
   const [sessions, setSessions] = useState<ActiveSessionRow[]>([]);
+  const [loading, setLoading] = useState(true);
   const [revokeTarget, setRevokeTarget] = useState<ActiveSessionRow | null>(null);
 
   const [curPw, setCurPw] = useState('');
@@ -29,6 +30,7 @@ export function FacultySettings({ onToast }: { onToast: (msg: string) => void })
   const [confirmPw, setConfirmPw] = useState('');
 
   const loadSettings = useCallback(async () => {
+    setLoading(true);
     try {
       const [pref, sess] = await Promise.all([
         apiRequest<{ inAppNotifications: boolean; emailNotifications: boolean; defaultLandingView: string; theme: 'light' | 'dark' }>('/faculty/preferences', { emailHint }),
@@ -39,10 +41,12 @@ export function FacultySettings({ onToast }: { onToast: (msg: string) => void })
       setDefaultLanding(pref.defaultLandingView);
       setTheme(pref.theme);
       setSessions(sess);
-    } catch {
-      // Fallback safely
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to load workspace settings');
+    } finally {
+      setLoading(false);
     }
-  }, [emailHint, setTheme]);
+  }, [emailHint, setTheme, onToast]);
 
   useEffect(() => {
     const id = window.setTimeout(() => {
@@ -198,6 +202,11 @@ export function FacultySettings({ onToast }: { onToast: (msg: string) => void })
       </div>
 
       <Card title={`Active Authenticated Sessions (${sessions.length})`} topAccent="cyan">
+        {loading ? (
+          <div className="py-6 text-center text-xs text-slate-500">Loading active sessions...</div>
+        ) : sessions.length === 0 ? (
+          <EmptyState title="No active sessions" description="Authenticated browser sessions will appear here." />
+        ) : (
         <TableWrap>
           <thead className="bg-slate-50 text-xs uppercase text-slate-500">
             <tr>
@@ -231,6 +240,7 @@ export function FacultySettings({ onToast }: { onToast: (msg: string) => void })
             ))}
           </tbody>
         </TableWrap>
+        )}
       </Card>
 
       <ConfirmDialog

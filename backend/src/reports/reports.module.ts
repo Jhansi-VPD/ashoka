@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, Module, NotFoundException, Param, Post, Query, Res } from '@nestjs/common';
+import { Body, Controller, Get, Header, Module, NotFoundException, Param, ParseUUIDPipe, Post, Query, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ExamType, UserRole } from '@prisma/client';
 import { IsIn, IsOptional, IsString } from 'class-validator';
@@ -599,7 +599,7 @@ export class ReportsController {
   @Get('faculty/:historyId/download')
   async downloadReportHistory(
     @CurrentUser() user: AuthUser,
-    @Param('historyId') historyId: string,
+    @Param('historyId', new ParseUUIDPipe()) historyId: string,
     @Res() res: Response
   ) {
     const rec = await this.prisma.reportHistory.findUnique({ where: { id: historyId } });

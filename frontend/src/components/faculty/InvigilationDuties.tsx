@@ -240,7 +240,13 @@ export function InvigilationDuties({
                   </button>
                   <button
                     type="button"
-                    onClick={() => void downloadBackendFile(`/invigilation/duties/${d.id}/duty-order.pdf`, `duty-order-${d.room.roomNumber}.pdf`, emailHint)}
+                    onClick={() =>
+                      void downloadBackendFile(
+                        `/invigilation/duties/${d.id}/duty-order.pdf`,
+                        `duty-order-${d.room.roomNumber}.pdf`,
+                        emailHint,
+                      ).catch((err) => onToast(err instanceof Error ? err.message : 'Failed to download Duty Order PDF'))
+                    }
                     className="rounded border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700"
                   >
                     Duty Order PDF
@@ -321,7 +327,13 @@ export function InvigilationDuties({
                   </button>
                   <button
                     type="button"
-                    onClick={() => void downloadBackendFile(`/invigilation/duties/${d.id}/duty-order.pdf`, `duty-order-${d.room.roomNumber}.pdf`, emailHint)}
+                    onClick={() =>
+                      void downloadBackendFile(
+                        `/invigilation/duties/${d.id}/duty-order.pdf`,
+                        `duty-order-${d.room.roomNumber}.pdf`,
+                        emailHint,
+                      ).catch((err) => onToast(err instanceof Error ? err.message : 'Failed to download Duty Order PDF'))
+                    }
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
                   >
                     <Download className="h-3.5 w-3.5" /> Duty Order PDF

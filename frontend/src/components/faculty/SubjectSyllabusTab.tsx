@@ -38,7 +38,7 @@ export function SubjectSyllabusTab({ onToast }: { onToast: (msg: string) => void
   const [addOpen, setAddOpen] = useState(false);
   const [unitNumber, setUnitNumber] = useState(4);
   const [unitTitle, setUnitTitle] = useState('');
-  const [unitPlannedDate, setUnitPlannedDate] = useState('2026-12-12');
+  const [unitPlannedDate, setUnitPlannedDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [topicsText, setTopicsText] = useState('');
 
   const loadSubjects = useCallback(async () => {
@@ -46,11 +46,17 @@ export function SubjectSyllabusTab({ onToast }: { onToast: (msg: string) => void
       const allocs = await apiRequest<Array<{ subjectId: string; subject: { id: string; code: string; name: string } }>>('/faculty/me/allocations', { emailHint });
       const unique = Array.from(new Map(allocs.map((a) => [a.subjectId, a.subject])).values());
       setSubjects(unique);
-      if (unique[0]) setSubjectId((p) => p || unique[0].id);
-    } catch {
+      if (unique[0]) {
+        setSubjectId((p) => p || unique[0].id);
+      } else {
+        setLoading(false);
+      }
+    } catch (err) {
       setSubjects([]);
+      setLoading(false);
+      onToast(err instanceof Error ? err.message : 'Failed to load assigned subjects');
     }
-  }, [emailHint]);
+  }, [emailHint, onToast]);
 
   useEffect(() => {
     const id = window.setTimeout(() => {
@@ -60,7 +66,10 @@ export function SubjectSyllabusTab({ onToast }: { onToast: (msg: string) => void
   }, [loadSubjects]);
 
   const loadSyllabus = useCallback(async () => {
-    if (!subjectId) return;
+    if (!subjectId) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const res = await apiRequest<{
@@ -139,13 +148,15 @@ export function SubjectSyllabusTab({ onToast }: { onToast: (msg: string) => void
         topAccent="blue"
         action={
           <div className="flex flex-wrap items-center gap-2">
-            <Select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs">
+            <Select aria-label="Select syllabus subject" value={subjectId} onChange={(e) => setSubjectId(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs">
+              {subjects.length === 0 && <option value="">No assigned subjects</option>}
               {subjects.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
             </Select>
             <button
               type="button"
+              disabled={!subjectId}
               onClick={() => setAddOpen(true)}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#14233C] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0061F2]"
+              className="inline-flex items-center gap-1 rounded-lg bg-[#14233C] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0061F2] disabled:opacity-50"
             >
               <Plus className="h-3.5 w-3.5" /> Add Unit
             </button>

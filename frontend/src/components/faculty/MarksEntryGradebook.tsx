@@ -108,6 +108,8 @@ export function MarksEntryGradebook({
 
   // Gradebook
   const [gradebook, setGradebook] = useState<GradebookData | null>(null);
+  const [gradebookLoading, setGradebookLoading] = useState(false);
+  const [gradebookError, setGradebookError] = useState<string | null>(null);
 
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
 
@@ -159,6 +161,10 @@ export function MarksEntryGradebook({
 
   useEffect(() => {
     const id = window.setTimeout(() => {
+      if (mode === 'EXAM' && scopedExams.length === 0) {
+        setMode('ASSESSMENT');
+        return;
+      }
       if (mode === 'ASSESSMENT' && scopedAssessments.length > 0 && !scopedAssessments.some((a) => a.id === selectedAssessmentId)) {
         setSelectedAssessmentId(scopedAssessments[0].id);
       }
@@ -220,12 +226,20 @@ export function MarksEntryGradebook({
   }, [view, loadSheet]);
 
   const loadGradebook = useCallback(async () => {
-    if (!subjectId || !batchId) return;
+    if (!subjectId || !batchId) {
+      setGradebook(null);
+      return;
+    }
+    setGradebookLoading(true);
+    setGradebookError(null);
     try {
       const gb = await apiRequest<GradebookData>(`/assessments/gradebook?subjectId=${subjectId}&batchId=${batchId}`, { emailHint });
       setGradebook(gb);
-    } catch {
+    } catch (err) {
       setGradebook(null);
+      setGradebookError(err instanceof Error ? err.message : 'Failed to load consolidated gradebook');
+    } finally {
+      setGradebookLoading(false);
     }
   }, [subjectId, batchId, emailHint]);
 
@@ -240,8 +254,8 @@ export function MarksEntryGradebook({
   const isLocked = rows.length > 0 && rows.every((r) => r.status === 'SUBMITTED' || r.status === 'HOD_VERIFIED' || r.status === 'APPROVED' || r.status === 'PUBLISHED');
 
   const saveDraftNow = useCallback(
-    async (currentRows: MarkRow[], silent = false) => {
-      if (isLocked || currentRows.length === 0) return;
+    async (currentRows: MarkRow[], silent = false): Promise<boolean> => {
+      if (isLocked || currentRows.length === 0) return true;
       if (silent) setAutoSaveStatus('saving');
       try {
         if (mode === 'ASSESSMENT' && selectedAssessmentId) {
@@ -281,11 +295,13 @@ export function MarksEntryGradebook({
         setActionError(null);
         setAutoSaveStatus('saved');
         if (!silent) onToast('Draft marks saved.');
+        return true;
       } catch (err) {
         setAutoSaveStatus('idle');
         const msg = err instanceof Error ? err.message : 'Save failed';
         setActionError(msg);
         if (!silent) onToast(msg);
+        return false;
       }
     },
     [isLocked, mode, selectedAssessmentId, selectedExamId, subjectId, batchId, emailHint, onToast]
@@ -334,7 +350,8 @@ export function MarksEntryGradebook({
       return;
     }
     try {
-      await saveDraftNow(rows, true);
+      const savedOk = await saveDraftNow(rows, false);
+      if (!savedOk) return;
       if (mode === 'ASSESSMENT' && selectedAssessmentId) {
         await apiRequest(`/assessments/${selectedAssessmentId}/marks/submit`, { method: 'POST', emailHint });
       } else if (mode === 'EXAM' && selectedExamId) {
@@ -445,7 +462,13 @@ export function MarksEntryGradebook({
   };
 
   const uniqueSubjects = Array.from(new Map((ctx?.allocations ?? []).map((a) => [a.subjectId, a.subject])).values());
-  const uniqueBatches = Array.from(new Map((ctx?.allocations ?? []).map((a) => [a.batchId, a.batch])).values());
+  const batchesForSubject = Array.from(
+    new Map(
+      (ctx?.allocations ?? [])
+        .filter((a) => !subjectId || a.subjectId === subjectId)
+        .map((a) => [a.batchId, a.batch]),
+    ).values(),
+  );
 
   return (
     <div className="space-y-6">
@@ -479,14 +502,26 @@ export function MarksEntryGradebook({
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">Subject</label>
-                <Select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+                <Select
+                  value={subjectId}
+                  onChange={(e) => {
+                    const nextSubject = e.target.value;
+                    const allocs = ctx?.allocations ?? [];
+                    const nextBatch = allocs.some((a) => a.subjectId === nextSubject && a.batchId === batchId)
+                      ? batchId
+                      : (allocs.find((a) => a.subjectId === nextSubject)?.batchId ?? '');
+                    setSubjectId(nextSubject);
+                    setBatchId(nextBatch);
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                >
                   {uniqueSubjects.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
                 </Select>
               </div>
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">Batch</label>
                 <Select value={batchId} onChange={(e) => setBatchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
-                  {uniqueBatches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  {batchesForSubject.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                 </Select>
               </div>
               {view === 'entry' && (
@@ -702,7 +737,18 @@ export function MarksEntryGradebook({
             </Card>
           )}
 
-          {view === 'gradebook' && gradebook && (
+          {view === 'gradebook' && (
+            gradebookLoading ? (
+              <div className="rounded-xl bg-white p-6 text-xs text-slate-500 border border-slate-200">
+                Loading consolidated gradebook...
+              </div>
+            ) : gradebookError ? (
+              <div className="rounded-xl bg-rose-50 p-4 text-xs text-rose-700 border border-rose-200">
+                {gradebookError}
+              </div>
+            ) : !gradebook ? (
+              <EmptyState title="No gradebook available" description="Select a valid subject and batch with assessments to view the consolidated gradebook." />
+            ) : (
             <div className="space-y-6">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
                 <StatCard tag="Class Avg" label="Weighted Average" value={`${gradebook.stats.averagePct}%`} subtext={`${gradebook.stats.studentCount} enrolled students`} accent="blue" icon={<FileSpreadsheet className="h-5 w-5" />} />
@@ -746,6 +792,7 @@ export function MarksEntryGradebook({
                 )}
               </Card>
             </div>
+            )
           )}
         </>
       )}

@@ -73,7 +73,7 @@ export function AssessmentManagement({
   const [maxMarks, setMaxMarks] = useState(25);
   const [passMarks, setPassMarks] = useState(10);
   const [weightagePct, setWeightagePct] = useState(20);
-  const [date, setDate] = useState('2026-12-10');
+  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [durationMinutes, setDurationMinutes] = useState(60);
   const [syllabusCoverage, setSyllabusCoverage] = useState('');
 
@@ -117,6 +117,13 @@ export function AssessmentManagement({
     return Array.from(map.values());
   }, [allocations]);
 
+  const modalBatchesForSubject = useMemo(() => {
+    const scoped = subjectId ? allocations.filter((a) => a.subjectId === subjectId) : allocations;
+    const map = new Map<string, { id: string; name: string }>();
+    scoped.forEach((a) => map.set(a.batch.id, a.batch));
+    return Array.from(map.values());
+  }, [allocations, subjectId]);
+
   const filtered = useMemo(() => {
     return assessments.filter((a) => {
       if (filterSub !== 'ALL' && a.subjectId !== filterSub) return false;
@@ -127,10 +134,11 @@ export function AssessmentManagement({
     });
   }, [assessments, filterSub, filterBatch, filterType, filterStatus]);
 
-  const weightBySubject = useMemo(() => {
+  const weightByAllocation = useMemo(() => {
     const map = new Map<string, number>();
     assessments.forEach((a) => {
-      map.set(a.subjectId, (map.get(a.subjectId) ?? 0) + a.weightagePct);
+      const key = `${a.subjectId}:${a.batchId}`;
+      map.set(key, (map.get(key) ?? 0) + a.weightagePct);
     });
     return map;
   }, [assessments]);
@@ -144,7 +152,7 @@ export function AssessmentManagement({
     setMaxMarks(25);
     setPassMarks(10);
     setWeightagePct(20);
-    setDate('2026-12-10');
+    setDate(new Date().toISOString().slice(0, 10));
     setDurationMinutes(60);
     setSyllabusCoverage('');
     setModalOpen(true);
@@ -271,6 +279,7 @@ export function AssessmentManagement({
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <StatCard
+          loading={loading}
           tag="Total"
           label="Configured Assessments"
           value={assessments.length}
@@ -279,6 +288,7 @@ export function AssessmentManagement({
           icon={<Calendar className="h-5 w-5" />}
         />
         <StatCard
+          loading={loading}
           tag="Pending"
           label="Ready for Marks Entry"
           value={assessments.filter((a) => a.status === 'CONDUCTED').length}
@@ -287,6 +297,7 @@ export function AssessmentManagement({
           icon={<Edit3 className="h-5 w-5" />}
         />
         <StatCard
+          loading={loading}
           tag="Locked"
           label="Finalized Assessments"
           value={assessments.filter((a) => a.status === 'LOCKED').length}
@@ -296,24 +307,28 @@ export function AssessmentManagement({
         />
       </div>
 
-      {/* Subject Weightage Tracker */}
-      <Card title="Weightage Allocation per Subject (Max 100%)" topAccent="cyan">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-          {uniqueSubjects.map((sub) => {
-            const pct = Math.min(100, Math.round((weightBySubject.get(sub.id) ?? 0) * 10) / 10);
-            return (
-              <div key={sub.id} className="rounded-lg border border-slate-200 p-3 bg-slate-50/70">
-                <div className="flex justify-between font-semibold text-slate-800 mb-1.5">
-                  <span>{sub.code}</span>
-                  <span className="font-mono">{pct}% / 100%</span>
+      {/* Subject & Batch Weightage Tracker */}
+      <Card title="Weightage Allocation per Subject & Batch (Max 100%)" topAccent="cyan">
+        {allocations.length === 0 ? (
+          <EmptyState title="No allocations yet" description="Assigned subject and batch weightage progress appears here." />
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            {allocations.map((al) => {
+              const pct = Math.min(100, Math.round((weightByAllocation.get(`${al.subjectId}:${al.batchId}`) ?? 0) * 10) / 10);
+              return (
+                <div key={al.id} className="rounded-lg border border-slate-200 p-3 bg-slate-50/70">
+                  <div className="flex justify-between gap-2 font-semibold text-slate-800 mb-1.5">
+                    <span className="truncate">{al.subject.code} · {al.batch.name}</span>
+                    <span className="font-mono shrink-0">{pct}% / 100%</span>
+                  </div>
+                  <div className="h-2 rounded-full bg-slate-200 overflow-hidden">
+                    <div className="h-full bg-[#0061F2]" style={{ width: `${pct}%` }} />
+                  </div>
                 </div>
-                <div className="h-2 rounded-full bg-slate-200 overflow-hidden">
-                  <div className="h-full bg-[#0061F2]" style={{ width: `${pct}%` }} />
-                </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </Card>
 
       {/* Filters */}
@@ -451,14 +466,25 @@ export function AssessmentManagement({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">Subject</label>
-                <Select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+                <Select
+                  value={subjectId}
+                  onChange={(e) => {
+                    const nextSubject = e.target.value;
+                    const validBatch = allocations.some((a) => a.subjectId === nextSubject && a.batchId === batchId)
+                      ? batchId
+                      : (allocations.find((a) => a.subjectId === nextSubject)?.batchId ?? '');
+                    setSubjectId(nextSubject);
+                    setBatchId(validBatch);
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                >
                   {uniqueSubjects.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
                 </Select>
               </div>
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">Batch</label>
                 <Select value={batchId} onChange={(e) => setBatchId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
-                  {uniqueBatches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  {modalBatchesForSubject.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                 </Select>
               </div>
             </div>

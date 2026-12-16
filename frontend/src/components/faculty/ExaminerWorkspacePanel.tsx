@@ -284,35 +284,33 @@ export function ExaminerWorkspacePanel({
             <StatCard label="Upcoming duties" value={workspace.totals?.upcomingDuties ?? 0} icon={<CalendarClock className="h-4 w-4" />} />
           </div>
           <TableWrap>
-            <table className="w-full text-left text-sm">
-              <thead><tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
-                <th className="px-3 py-2">Examiner</th><th className="px-3 py-2">Pending scripts</th>
-                <th className="px-3 py-2">Overdue</th><th className="px-3 py-2">Upcoming duties</th>
-                <th className="px-3 py-2">Practical sessions</th><th className="px-3 py-2">Question papers</th><th className="px-3 py-2" />
-              </tr></thead>
-              <tbody>
-                {(workspace.examiners ?? []).map((row) => (
-                  <tr key={row.faculty.id} className="border-b border-slate-100">
-                    <td className="px-3 py-2">
-                      <span className="font-medium text-slate-800">{row.faculty.name}</span>{' '}
-                      <span className="text-slate-500">({row.faculty.facultyCode})</span>{' '}
-                      {row.faculty.isExternalExaminer ? <Badge tone="purple">External</Badge> : null}
-                    </td>
-                    <td className="px-3 py-2">{row.pendingScripts}</td>
-                    <td className="px-3 py-2">{row.overdueBatches > 0 ? <Badge tone="red">{row.overdueBatches}</Badge> : 0}</td>
-                    <td className="px-3 py-2">{row.upcomingDuties}</td>
-                    <td className="px-3 py-2">{row.practicalSessions}</td>
-                    <td className="px-3 py-2">{row.questionPapers}</td>
-                    <td className="px-3 py-2">
-                      <button type="button" className="rounded-lg bg-slate-800 px-3 py-1 text-xs font-semibold text-white hover:bg-slate-700"
-                        onClick={() => setSelectedFacultyId(row.faculty.id)}>
-                        View workspace
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <thead><tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
+              <th className="px-3 py-2">Examiner</th><th className="px-3 py-2">Pending scripts</th>
+              <th className="px-3 py-2">Overdue</th><th className="px-3 py-2">Upcoming duties</th>
+              <th className="px-3 py-2">Practical sessions</th><th className="px-3 py-2">Question papers</th><th className="px-3 py-2" />
+            </tr></thead>
+            <tbody>
+              {(workspace.examiners ?? []).map((row) => (
+                <tr key={row.faculty.id} className="border-b border-slate-100">
+                  <td className="px-3 py-2">
+                    <span className="font-medium text-slate-800">{row.faculty.name}</span>{' '}
+                    <span className="text-slate-500">({row.faculty.facultyCode})</span>{' '}
+                    {row.faculty.isExternalExaminer ? <Badge tone="purple">External</Badge> : null}
+                  </td>
+                  <td className="px-3 py-2">{row.pendingScripts}</td>
+                  <td className="px-3 py-2">{row.overdueBatches > 0 ? <Badge tone="red">{row.overdueBatches}</Badge> : 0}</td>
+                  <td className="px-3 py-2">{row.upcomingDuties}</td>
+                  <td className="px-3 py-2">{row.practicalSessions}</td>
+                  <td className="px-3 py-2">{row.questionPapers}</td>
+                  <td className="px-3 py-2">
+                    <button type="button" className="rounded-lg bg-slate-800 px-3 py-1 text-xs font-semibold text-white hover:bg-slate-700"
+                      onClick={() => setSelectedFacultyId(row.faculty.id)}>
+                      View workspace
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
           </TableWrap>
           {(workspace.examiners ?? []).length === 0 ? (
             <EmptyState title="No examiners found" description="No active faculty records exist yet." />
@@ -334,10 +332,9 @@ export function ExaminerWorkspacePanel({
   const quickNav = (kind: string) => {
     if (!onNavigate) return null;
     const map: Record<string, string> = {
-      EVALUATION: 'marks',
-      REVALUATION: 'marks',
+      EVALUATION: 'evaluation',
+      REVALUATION: 'revaluation',
       INVIGILATION_RESPONSE: 'duties',
-      PRACTICAL_MARKS: 'marks',
     };
     const tab = map[kind];
     if (!tab) return null;
@@ -401,20 +398,18 @@ export function ExaminerWorkspacePanel({
             <EmptyState title="No assignments yet" description="No examination assignments are recorded for this examiner." />
           ) : (
             <TableWrap>
-              <table className="w-full text-left text-sm">
-                <thead><tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
-                  <th className="px-3 py-2">Examination</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Your roles</th>
-                </tr></thead>
-                <tbody>
-                  {(workspace.assignedExaminations ?? []).map((exam) => (
-                    <tr key={exam.id} className="border-b border-slate-100">
-                      <td className="px-3 py-2"><span className="font-medium">{exam.name}</span>{exam.examinationCode ? <span className="text-slate-500"> ({exam.examinationCode})</span> : null}</td>
-                      <td className="px-3 py-2">{exam.status ? <Badge tone="slate">{exam.status.replace(/_/g, ' ')}</Badge> : '—'}</td>
-                      <td className="px-3 py-2">{(exam.roles ?? []).map((r) => <Badge key={r} tone="indigo">{r.replace(/_/g, ' ')}</Badge>)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <thead><tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
+                <th className="px-3 py-2">Examination</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Your roles</th>
+              </tr></thead>
+              <tbody>
+                {(workspace.assignedExaminations ?? []).map((exam) => (
+                  <tr key={exam.id} className="border-b border-slate-100">
+                    <td className="px-3 py-2"><span className="font-medium">{exam.name}</span>{exam.examinationCode ? <span className="text-slate-500"> ({exam.examinationCode})</span> : null}</td>
+                    <td className="px-3 py-2">{exam.status ? <Badge tone="slate">{exam.status.replace(/_/g, ' ')}</Badge> : '—'}</td>
+                    <td className="px-3 py-2">{(exam.roles ?? []).map((r) => <Badge key={r} tone="indigo">{r.replace(/_/g, ' ')}</Badge>)}</td>
+                  </tr>
+                ))}
+              </tbody>
             </TableWrap>
           )}
           <div className="mt-4 flex flex-wrap gap-1.5">
@@ -472,21 +467,19 @@ export function ExaminerWorkspacePanel({
             <EmptyState title="No evaluation batches" description="No answer-script batches are assigned to this examiner." />
           ) : (
             <TableWrap>
-              <table className="w-full text-left text-sm">
-                <thead><tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
-                  <th className="px-3 py-2">Subject</th><th className="px-3 py-2">Progress</th><th className="px-3 py-2">Deadline</th><th className="px-3 py-2">Status</th>
-                </tr></thead>
-                <tbody>
-                  {batches.map((b) => (
-                    <tr key={b.id} className="border-b border-slate-100">
-                      <td className="px-3 py-2">{b.subject?.code ?? '—'} <span className="text-slate-500">({b.role ?? 'EVALUATOR'})</span></td>
-                      <td className="px-3 py-2">{b.evaluatedCount ?? 0}/{b.totalScripts ?? b.scriptCount ?? 0}</td>
-                      <td className="px-3 py-2">{b.deadline ?? '—'}</td>
-                      <td className="px-3 py-2"><Badge tone={statusTone(b.status)}>{(b.status ?? '').replace(/_/g, ' ')}</Badge></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <thead><tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
+                <th className="px-3 py-2">Subject</th><th className="px-3 py-2">Progress</th><th className="px-3 py-2">Deadline</th><th className="px-3 py-2">Status</th>
+              </tr></thead>
+              <tbody>
+                {batches.map((b) => (
+                  <tr key={b.id} className="border-b border-slate-100">
+                    <td className="px-3 py-2">{b.subject?.code ?? '—'} <span className="text-slate-500">({b.role ?? 'EVALUATOR'})</span></td>
+                    <td className="px-3 py-2">{b.evaluatedCount ?? 0}/{b.totalScripts ?? b.scriptCount ?? 0}</td>
+                    <td className="px-3 py-2">{b.deadline ?? '—'}</td>
+                    <td className="px-3 py-2"><Badge tone={statusTone(b.status)}>{(b.status ?? '').replace(/_/g, ' ')}</Badge></td>
+                  </tr>
+                ))}
+              </tbody>
             </TableWrap>
           )}
         </Card>
@@ -497,21 +490,19 @@ export function ExaminerWorkspacePanel({
             <EmptyState title="No claims" description="No remuneration claims are recorded for this examiner." />
           ) : (
             <TableWrap>
-              <table className="w-full text-left text-sm">
-                <thead><tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
-                  <th className="px-3 py-2">Reference</th><th className="px-3 py-2">Duty</th><th className="px-3 py-2">Amount</th><th className="px-3 py-2">Status</th>
-                </tr></thead>
-                <tbody>
-                  {claims.map((c) => (
-                    <tr key={c.id} className="border-b border-slate-100">
-                      <td className="px-3 py-2">{c.claimReference ?? c.id}</td>
-                      <td className="px-3 py-2">{(c.dutyType ?? '').replace(/_/g, ' ')}</td>
-                      <td className="px-3 py-2">{inr(c.amountPaise)}</td>
-                      <td className="px-3 py-2"><Badge tone={statusTone(c.status)}>{(c.status ?? '').replace(/_/g, ' ')}</Badge></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <thead><tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
+                <th className="px-3 py-2">Reference</th><th className="px-3 py-2">Duty</th><th className="px-3 py-2">Amount</th><th className="px-3 py-2">Status</th>
+              </tr></thead>
+              <tbody>
+                {claims.map((c) => (
+                  <tr key={c.id} className="border-b border-slate-100">
+                    <td className="px-3 py-2">{c.claimReference ?? c.id}</td>
+                    <td className="px-3 py-2">{(c.dutyType ?? '').replace(/_/g, ' ')}</td>
+                    <td className="px-3 py-2">{inr(c.amountPaise)}</td>
+                    <td className="px-3 py-2"><Badge tone={statusTone(c.status)}>{(c.status ?? '').replace(/_/g, ' ')}</Badge></td>
+                  </tr>
+                ))}
+              </tbody>
             </TableWrap>
           )}
         </Card>

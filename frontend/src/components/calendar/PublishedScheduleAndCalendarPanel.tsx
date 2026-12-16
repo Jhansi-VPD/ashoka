@@ -27,9 +27,16 @@ export function PublishedScheduleAndCalendarPanel({
   const [calendarEvents, setCalendarEvents] = useState<AcademicCalendarEventApi[]>([]);
   const [selectedCalendar, setSelectedCalendar] = useState<AcademicCalendarApi | null>(null);
   const [compareExam, setCompareExam] = useState<PublishedScheduleCardApi | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    if (!apiToken) return;
+    if (!apiToken) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError(null);
     try {
       const [scheds, cals, calEvs] = await Promise.all([
         persona === 'faculty'
@@ -43,8 +50,10 @@ export function PublishedScheduleAndCalendarPanel({
       setSchedules(scheds);
       setPublishedCalendars(cals);
       setCalendarEvents(calEvs);
-    } catch {
-      // Non-fatal if offline
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load published schedules');
+    } finally {
+      setLoading(false);
     }
   }, [apiToken, persona]);
 
@@ -85,6 +94,11 @@ export function PublishedScheduleAndCalendarPanel({
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
+          {error}
+        </div>
+      )}
       <Card
         title="Official Published Academic Calendars"
         subtitle={
@@ -94,7 +108,9 @@ export function PublishedScheduleAndCalendarPanel({
         }
         topAccent="cyan"
       >
-        {publishedCalendars.length === 0 ? (
+        {loading ? (
+          <div className="py-6 text-center text-xs text-slate-500">Loading published calendars...</div>
+        ) : publishedCalendars.length === 0 ? (
           <EmptyState
             title="No published Academic Calendar yet"
             description="Once the Admin publishes an official Academic Calendar for your program, it will appear here with printable details."

@@ -1915,6 +1915,9 @@ export class ResultsController {
     if (existing.assignedFacultyId !== user.facultyId) {
       throw new ForbiddenException('Not assigned to this revaluation request');
     }
+    if (['Faculty_Submitted', 'Approved', 'Completed', 'Rejected'].includes(existing.status)) {
+      throw new BadRequestException(`Revaluation request is already in "${existing.status}" status and cannot be re-submitted.`);
+    }
     if (!dto.remarks?.trim()) {
       throw new BadRequestException('Mandatory remarks are required before submitting revaluation');
     }
