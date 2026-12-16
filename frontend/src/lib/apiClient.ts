@@ -107,6 +107,7 @@ export function setStoredSession(accessToken: string, user: BackendAuthUser) {
   try {
     setStoredApiToken(accessToken);
     sessionStorage.setItem(BACKEND_USER_KEY, JSON.stringify(user));
+    document.cookie = 'ashoka_session=1; path=/; max-age=86400; SameSite=Lax';
     window.dispatchEvent(new CustomEvent('ashoka-auth-ready', { detail: user }));
   } catch {
     // Ignore storage errors
@@ -129,6 +130,7 @@ export function clearStoredSession() {
   try {
     setStoredApiToken(null);
     sessionStorage.removeItem(BACKEND_USER_KEY);
+    document.cookie = 'ashoka_session=; path=/; max-age=0; SameSite=Lax';
   } catch {
     // Ignore
   }

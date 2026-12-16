@@ -6,7 +6,10 @@ const DASHBOARD_COOKIE = 'access_token';
 
 export function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
-  const hasSession = Boolean(request.cookies.get(DASHBOARD_COOKIE)?.value);
+  const hasSession = Boolean(
+    request.cookies.get(DASHBOARD_COOKIE)?.value ||
+      request.cookies.get('ashoka_session')?.value,
+  );
 
   if (!hasSession) {
     const url = request.nextUrl.clone();

@@ -29,7 +29,7 @@ class ChangePasswordDto {
 
 const cookieOptions = (maxAgeMs: number) => ({
   httpOnly: true,
-  sameSite: 'lax' as const,
+  sameSite: (process.env.NODE_ENV === 'production' ? 'none' : 'lax') as 'none' | 'lax',
   secure: process.env.NODE_ENV === 'production',
   maxAge: maxAgeMs,
 });

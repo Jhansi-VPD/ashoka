@@ -15,7 +15,7 @@ import {
 import { roleDashboardPath, useCms } from '@/context/CmsContext';
 
 const SHOW_DEMO_CREDENTIALS =
-  process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_ENABLE_DEMO_LOGIN !== 'false';
+  process.env.NEXT_PUBLIC_ENABLE_DEMO_LOGIN !== 'false';
 
 const ROLE_CARDS = [
   { role: 'Student', email: 'student@ashoka.edu', pass: 'Student@123', desc: 'Attendance, exam registration, hall tickets, results & fees' },
