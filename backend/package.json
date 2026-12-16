@@ -4,7 +4,7 @@
   "description": "NestJS + Prisma + Supabase PostgreSQL Backend for Ashoka College Management System",
   "private": true,
   "scripts": {
-    "build": "nest build",
+    "build": "nest build -p tsconfig.build.json",
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:prod": "node dist/src/main",
