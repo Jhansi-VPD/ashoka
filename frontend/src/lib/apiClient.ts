@@ -3056,8 +3056,8 @@ export const listTimetablePeriodsApi = () =>
 export const deleteTimetablePeriodApi = (id: string) =>
   apiRequest<{ deleted: boolean }>(`/timetables/periods/${id}`, { method: 'DELETE' });
 
-export const rejectClassTimetableVersionApi = (versionId: string) =>
-  apiRequest(`/timetables/versions/${versionId}/reject`, { method: 'POST', body: JSON.stringify({}) });
+export const rejectClassTimetableVersionApi = (versionId: string, remarks?: string) =>
+  apiRequest(`/timetables/versions/${versionId}/reject`, { method: 'POST', body: JSON.stringify({ remarks }) });
 
 export const deleteClassTimetableVersionApi = (versionId: string) =>
   apiRequest<{ deleted: boolean }>(`/timetables/versions/${versionId}`, { method: 'DELETE' });
@@ -3111,10 +3111,87 @@ export const addClassTimetableEntryApi = (
   apiRequest(`/timetables/versions/${versionId}/entries`, { method: 'POST', body: JSON.stringify(payload) });
 
 export const validateClassTimetableVersionApi = (versionId: string) =>
-  apiRequest<{ valid: boolean; conflicts: Array<{ description: string }> }>(`/timetables/versions/${versionId}/validate`, {
+  apiRequest<{
+    valid: boolean;
+    conflictCount?: number;
+    warningCount?: number;
+    conflicts: Array<{ type?: string; description: string; dayOfWeek?: string; overlapPeriods?: number[] }>;
+    issues?: Array<{
+      severity: 'ERROR' | 'WARNING' | 'INFO';
+      type: string;
+      description: string;
+      dayOfWeek?: string;
+      batchId?: string;
+      subjectId?: string;
+      facultyId?: string;
+      roomLabel?: string;
+    }>;
+  }>(`/timetables/versions/${versionId}/validate`, {
     method: 'POST',
     body: JSON.stringify({}),
   });
+
+export const getTimetableWorkspaceApi = () =>
+  apiRequest<any>('/timetables/workspace');
+
+export const getTimetableConfigApi = () =>
+  apiRequest<any>('/timetables/config');
+
+export const saveTimetableConfigApi = (payload: {
+  configurationName?: string;
+  workingDays?: string[];
+  collegeStartTime?: string;
+  collegeEndTime?: string;
+  periodDuration?: number;
+  numberOfPeriods?: number;
+  breaks?: Array<{ name: string; startTime: string; endTime: string }>;
+  effectiveFrom?: string;
+  effectiveTo?: string;
+}) => apiRequest<any>('/timetables/config', { method: 'POST', body: JSON.stringify(payload) });
+
+export const importClassTimetableEntriesApi = (
+  versionId: string,
+  rows: Array<{
+    dayOfWeek: string;
+    periodNumber?: number | string;
+    periodNumbers?: number[];
+    subjectCode: string;
+    facultyEmail?: string;
+    facultyId?: string;
+    roomLabel: string;
+    classType?: string;
+  }>,
+  confirm: boolean,
+) =>
+  apiRequest<{
+    validCount: number;
+    errorCount: number;
+    errors: Array<{ row: number; field: string; message: string }>;
+    imported: boolean;
+    validation?: Awaited<ReturnType<typeof validateClassTimetableVersionApi>>;
+  }>(`/timetables/versions/${versionId}/import-entries`, {
+    method: 'POST',
+    body: JSON.stringify({ rows, confirm }),
+  });
+
+export const duplicateClassTimetableVersionApi = (versionId: string, targetBatchId?: string) =>
+  apiRequest<{ id: string; versionNumber: number }>(`/timetables/versions/${versionId}/duplicate`, {
+    method: 'POST',
+    body: JSON.stringify({ targetBatchId }),
+  });
+
+export const copyTimetableDayApi = (versionId: string, fromDay: string, toDay: string) =>
+  apiRequest<{ copied: number }>(`/timetables/versions/${versionId}/copy-day`, {
+    method: 'POST',
+    body: JSON.stringify({ fromDay, toDay }),
+  });
+
+export const getTimetableVersionHistoryApi = (versionId: string) =>
+  apiRequest<{
+    batchId: string;
+    versions: any[];
+    auditLogs: Array<{ id: string; actorName: string; action: string; details: string; timestamp: string }>;
+  }>(`/timetables/versions/${versionId}/history`);
 
 export const publishClassTimetableVersionApi = (versionId: string) =>
   apiRequest(`/timetables/versions/${versionId}/publish`, { method: 'POST', body: JSON.stringify({}) });

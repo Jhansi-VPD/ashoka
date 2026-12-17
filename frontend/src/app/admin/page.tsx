@@ -27,6 +27,7 @@ import {
 import dynamic from 'next/dynamic';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
 import type { AcademicSubTab } from '@/components/admin/AcademicConfigPanel';
+import { TimetableManagementWorkspace } from '@/components/admin/TimetableManagementWorkspace';
 import {
   ActionTile,
   Badge,
@@ -2202,7 +2203,7 @@ export default function AdminDashboardPage() {
     { id: 'faculty', label: 'Faculty Management', icon: <Users className="h-4 w-4" /> },
     { id: 'academic', label: 'Academic Configuration', icon: <BookOpen className="h-4 w-4" /> },
     { id: 'calendar', label: 'Academic Calendar & Exams', icon: <Calendar className="h-4 w-4" /> },
-    { id: 'timetables', label: 'Class Timetables', icon: <Calendar className="h-4 w-4" />, badge: pendingTtRequests.length },
+    { id: 'timetables', label: 'Timetable Management', icon: <Calendar className="h-4 w-4" />, badge: pendingTtRequests.length },
     { id: 'assignments', label: 'Assignment Oversight', icon: <FileCheck2 className="h-4 w-4" />, badge: assignmentOverview.length },
     { id: 'allocations', label: 'Faculty Allocation', icon: <UserCheck className="h-4 w-4" /> },
     { id: 'attendance', label: 'Attendance Monitoring', icon: <ClipboardCheck className="h-4 w-4" />, badge: pendingCorrections.length },
@@ -6503,7 +6504,8 @@ export default function AdminDashboardPage() {
       </KeepAliveTab>
 
       {/* CLASS TIMETABLES */}
-      {tab === 'timetables' && (() => {
+      {tab === 'timetables' && <TimetableManagementWorkspace />}
+      {tab === 'legacy-timetables' && (() => {
         const versions = state.classTimetableVersions ?? [];
         const allEntries = state.classTimetableEntries ?? [];
         const periods = state.timetablePeriods ?? [];
