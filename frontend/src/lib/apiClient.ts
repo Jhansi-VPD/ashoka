@@ -1,7 +1,15 @@
 import { Role } from '@/types/cms';
 
-export const API_BASE_URL =
+const configuredApiBaseUrl =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, '') || 'http://localhost:4000/api/v1';
+
+function isLocalFrontend() {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname;
+  return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+}
+
+export const API_BASE_URL = isLocalFrontend() ? 'http://localhost:4000/api/v1' : configuredApiBaseUrl;
 
 export const API_BASE = API_BASE_URL;
 
@@ -1967,7 +1975,7 @@ export interface StudentClassTimetableResponseApi {
     changeReason?: string | null;
   } | null;
   entries: StudentClassTimetableEntryApi[];
-  periods: Array<{ periodNumber: number; label: string; startTime: string; endTime: string }>;
+  periods: Array<{ periodNumber: number; label: string; startTime: string; endTime: string; periodType?: string }>;
 }
 
 export const getMyClassTimetableApi = () =>
@@ -5134,3 +5142,37 @@ export const upsertMyAvailabilityApi = (payload: { examId: string; date: string;
 
 export const listExaminerAvailabilityApi = (examId: string, facultyId?: string) =>
   apiRequest<Array<Record<string, unknown>>>(`/examinations/${examId}/examiner-availability${facultyId ? `?facultyId=${encodeURIComponent(facultyId)}` : ''}`);
+
+export const importTimetableEntriesApi = (
+  versionId: string,
+  payload: {
+    rows: Array<{
+      dayOfWeek: string;
+      periodNumber: number;
+      subjectCode: string;
+      facultyEmail: string;
+      roomLabel: string;
+      classType?: string;
+    }>;
+    confirm?: boolean;
+  },
+) =>
+  apiRequest<{
+    validCount: number;
+    errorCount: number;
+    errors: Array<{ row: number; field: string; message: string }>;
+    imported: boolean;
+    validation?: unknown;
+  }>(`/timetables/versions/${versionId}/import-entries`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+
+export const duplicateTimetableVersionApi = (
+  versionId: string,
+  targetBatchId?: string,
+) =>
+  apiRequest<{ id: string; versionNumber: number; status: string }>(
+    `/timetables/versions/${versionId}/duplicate`,
+    { method: 'POST', body: JSON.stringify({ targetBatchId }) },
+  );

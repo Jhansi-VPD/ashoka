@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
+import { WeeklyTimetable } from '@/components/ui/WeeklyTimetable';
 import {
   ActionTile,
   Badge,
@@ -1529,50 +1530,19 @@ export default function StudentDashboardPage() {
             const legacyMeta = timetable as unknown as { versionNumber?: number; publishedAt?: string | null } | null;
             const ttVersion = timetable?.version ?? (legacyMeta?.versionNumber ? { versionNumber: legacyMeta.versionNumber, publishedAt: legacyMeta.publishedAt } : null);
             const ttEntries = timetable?.entries ?? [];
-            const ttPeriods = timetable?.periods ?? [];
             const publishedDateStr = typeof ttVersion?.publishedAt === 'string' ? ttVersion.publishedAt.slice(0, 10) : undefined;
-            return (
-          <Card
-            title={`Weekly Class Timetable${ttVersion ? ` (v${ttVersion.versionNumber} · Published)` : ''}`}
-            topAccent="blue"
-            subtitle={publishedDateStr ? `Published ${publishedDateStr}` : undefined}
-          >
-            {ttEntries.length === 0 ? (
-              <EmptyState title="No published class timetable yet" description="Draft schedules remain hidden until Admin validates conflicts and publishes." />
+            return ttEntries.length === 0 ? (
+              <Card title="Weekly Timetable" topAccent="blue">
+                <EmptyState title="No published class timetable yet" description="Draft schedules remain hidden until Admin validates conflicts and publishes." />
+              </Card>
             ) : (
-              <TableWrap>
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                  <tr>
-                    <th className="px-4 py-2.5">Day</th>
-                    <th className="px-4 py-2.5">Time & Periods</th>
-                    <th className="px-4 py-2.5">Subject</th>
-                    <th className="px-4 py-2.5">Type</th>
-                    <th className="px-4 py-2.5">Faculty</th>
-                    <th className="px-4 py-2.5">Room / Lab</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {ttEntries.map((e) => {
-                    const pNums = e.periodNumbers ?? [];
-                    const pFirst = pNums.length > 0 ? ttPeriods.find((p) => p.periodNumber === pNums[0]) : undefined;
-                    const pLast = pNums.length > 0 ? ttPeriods.find((p) => p.periodNumber === pNums[pNums.length - 1]) : undefined;
-                    const startLabel = pFirst?.startTime ?? e.startTime;
-                    const endLabel = pLast?.endTime ?? e.endTime;
-                    return (
-                      <tr key={e.id}>
-                        <td className="px-4 py-2.5 font-semibold text-slate-900">{e.dayOfWeek}</td>
-                        <td className="px-4 py-2.5 font-mono">{startLabel && endLabel ? `${startLabel} - ${endLabel} ` : ''}{pNums.length > 0 ? `(P${pNums.join('+')})` : ''}</td>
-                        <td className="px-4 py-2.5 font-medium">{e.subject?.code} — {e.subject?.name}</td>
-                        <td className="px-4 py-2.5"><Badge tone={e.classType === 'LAB' || e.classType === 'PRACTICAL' ? 'purple' : 'blue'}>{e.classType}</Badge></td>
-                        <td className="px-4 py-2.5">{e.faculty?.name}</td>
-                        <td className="px-4 py-2.5 font-mono">{e.roomLabel}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </TableWrap>
-            )}
-          </Card>
+              <WeeklyTimetable
+                entries={ttEntries}
+                periods={timetable?.periods}
+                role="student"
+                badgeText={ttVersion ? `v${ttVersion.versionNumber} · Published` : 'Published'}
+                subtitle={publishedDateStr ? `Published ${publishedDateStr}` : undefined}
+              />
             );
           })()}
 

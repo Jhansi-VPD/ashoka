@@ -692,7 +692,7 @@ export interface ClassTimetableVersion {
   batchId: string;
   versionNumber: number;
   creationMethod: 'MANUAL' | 'AUTO_GENERATED';
-  status: 'Draft' | 'Under Review' | 'Approved' | 'Published';
+  status: 'Draft' | 'Under Review' | 'Approved' | 'Published' | 'Superseded';
   effectiveFrom: string;
   effectiveTo: string;
   createdBy: string;

@@ -89,7 +89,7 @@ export class TimetablesController {
 
   @Get('timetables/periods')
   listPeriods() {
-    return this.prisma.timetablePeriod.findMany({ orderBy: { periodNumber: 'asc' } });
+    return this.prisma.timetablePeriod.findMany({ orderBy: { startTime: 'asc' } });
   }
 
   @Roles(UserRole.SUPER_ADMIN)
@@ -273,27 +273,61 @@ export class TimetablesController {
       where: { batchId: ver.batchId, semesterId: ver.semesterId, status: 'Active' },
       include: { subject: true },
     });
-    const rooms = await this.prisma.examRoom.findMany({ where: { status: 'Available' } });
+    const [configuredRooms, configuredPeriods] = await Promise.all([
+      this.prisma.examRoom.findMany({ where: { status: 'Available' } }),
+      this.prisma.timetablePeriod.findMany({ where: { active: true }, orderBy: { startTime: 'asc' } }),
+    ]);
+    const extraRoomLabels = ['A-103', 'A-104', 'B-202'];
+    const existingRoomKeys = new Set(configuredRooms.map((r) => r.roomNumber.trim().toLowerCase()));
+    const rooms: Array<{ id: string | null; roomNumber: string }> = [
+      ...configuredRooms.map((r) => ({ id: r.id as string | null, roomNumber: r.roomNumber })),
+      ...extraRoomLabels
+        .filter((label) => !existingRoomKeys.has(label.toLowerCase()))
+        .map((roomNumber) => ({ id: null, roomNumber })),
+    ];
     if (allocs.length === 0) throw new BadRequestException('No active faculty allocations for this batch');
+
+    const classSlots = configuredPeriods
+      .filter((p) => p.periodType === 'CLASS')
+      .map((p) => ({ p: p.periodNumber, start: p.startTime, end: p.endTime }));
+    if (classSlots.length === 0) throw new BadRequestException('No active class periods are configured');
+    const toMinutes = (t: string) => {
+      const [h, m] = t.split(':').map(Number);
+      return h * 60 + (m || 0);
+    };
+    const labBlocks: Array<{ periods: number[]; start: string; end: string }> = [];
+    for (let i = 0; i + 2 < classSlots.length; i++) {
+      const a = classSlots[i];
+      const b = classSlots[i + 1];
+      const c = classSlots[i + 2];
+      if (a.end === b.start && b.end === c.start && toMinutes(c.end) - toMinutes(a.start) === 180) {
+        labBlocks.push({ periods: [a.p, b.p, c.p], start: a.start, end: c.end });
+      }
+    }
 
     await this.prisma.classTimetableEntry.deleteMany({ where: { versionId } });
     const created = [];
-    const slotTimes = [
-      { p: 1, start: '09:00', end: '10:00' },
-      { p: 2, start: '10:00', end: '11:00' },
-      { p: 3, start: '11:15', end: '12:15' },
-      { p: 4, start: '13:15', end: '14:15' },
-      { p: 5, start: '14:15', end: '15:15' },
-    ];
     const occupiedSlotKeys = new Set<string>();
+    const globalDayLoad = new Map<string, number>();
 
-    // Keep new slots free of faculty, room and batch clashes with published timetables.
+    // Keep new slots free of faculty, room and batch clashes with published timetables
+    // of other batches and with other batches' drafts/reviews still in the pipeline.
     const publishedEntries = await this.prisma.classTimetableEntry.findMany({
-      where: { version: { status: 'PUBLISHED', id: { not: versionId } } },
+      where: {
+        version: {
+          id: { not: versionId },
+          batchId: { not: ver.batchId },
+          status: { in: ['PUBLISHED', 'APPROVED', 'UNDER_REVIEW', 'DRAFT'] },
+        },
+      },
       select: { batchId: true, facultyId: true, roomLabel: true, dayOfWeek: true, periodNumbers: true },
     });
     for (const entry of publishedEntries) {
       const roomKey = entry.roomLabel.trim().toLowerCase();
+      globalDayLoad.set(
+        entry.dayOfWeek,
+        (globalDayLoad.get(entry.dayOfWeek) ?? 0) + entry.periodNumbers.length
+      );
       for (const p of entry.periodNumbers) {
         occupiedSlotKeys.add(`b:${entry.batchId}:${entry.dayOfWeek}:${p}`);
         occupiedSlotKeys.add(`f:${entry.facultyId}:${entry.dayOfWeek}:${p}`);
@@ -301,24 +335,54 @@ export class TimetablesController {
       }
     }
 
-    for (let idx = 0; idx < allocs.length; idx++) {
-      const alloc = allocs[idx];
-      const wantsLab = alloc.subject.isElective;
+    // Each theory subject gets one session per weekly credit hour (3 or 4).
+    // A lab subject gets one continuous 3-hour lab block.
+    const tasks: Array<{ alloc: (typeof allocs)[number]; wantsLab: boolean }> = [];
+    const maxSessions = Math.max(
+      1,
+      ...allocs.map((a) => (a.subject.isElective ? 1 : Math.max(1, a.subject.credits)))
+    );
+    for (let session = 0; session < maxSessions; session++) {
+      for (const alloc of allocs) {
+        const wantsLab = alloc.subject.isElective;
+        const sessionCount = wantsLab ? 1 : Math.max(1, alloc.subject.credits);
+        if (session < sessionCount) tasks.push({ alloc, wantsLab });
+      }
+    }
+
+    const subjectDayCounts = new Map<string, number>();
+    const batchDayCounts = new Map<string, number>();
+    const batchPeriodLoad = new Map<string, number>();
+    const incMap = (map: Map<string, number>, key: string) =>
+      map.set(key, (map.get(key) ?? 0) + 1);
+
+    for (let idx = 0; idx < tasks.length; idx++) {
+      const { alloc, wantsLab } = tasks[idx];
+      if (wantsLab && labBlocks.length === 0) {
+        throw new BadRequestException('No continuous 3-hour lab block is configured');
+      }
+      const candidateSlots = wantsLab
+        ? labBlocks
+        : classSlots.map((s) => ({ periods: [s.p], start: s.start, end: s.end }));
+
       let chosenDay = '';
       let chosenPeriods: number[] = [];
-      let chosenRoom: (typeof rooms)[number] | null = rooms[0] ?? null;
+      let chosenRoom: (typeof rooms)[number] | null = null;
+      let chosenRoomLabel = '';
       let chosenStart = '';
       let chosenEnd = '';
-      let found = false;
-      for (let dOff = 0; dOff < DAYS.length && !found; dOff++) {
-        const candDay = DAYS[(idx + dOff) % DAYS.length];
-        for (let sOff = 0; sOff < slotTimes.length && !found; sOff++) {
-          const candSlot = slotTimes[(idx + sOff) % slotTimes.length];
-          const needConsec = wantsLab && candSlot.p < 5;
-          const pList = needConsec ? [candSlot.p, candSlot.p + 1] : [candSlot.p];
-          const endTime = needConsec ? slotTimes[candSlot.p].end : candSlot.end;
-          for (const room of rooms.length > 0 ? rooms : [null]) {
-            const roomLabel = room?.roomNumber ?? `Room ${101 + idx}`;
+      let bestScore = Number.POSITIVE_INFINITY;
+      const dayOffset = idx % DAYS.length;
+
+      for (let dOff = 0; dOff < DAYS.length; dOff++) {
+        const candDay = DAYS[(dayOffset + dOff) % DAYS.length];
+        const sameSubjectOnDay = subjectDayCounts.get(`${ver.batchId}:${alloc.subjectId}:${candDay}`) ?? 0;
+        const batchDayLoad = batchDayCounts.get(candDay) ?? 0;
+        const globalLoad = globalDayLoad.get(candDay) ?? 0;
+        for (const candSlot of candidateSlots) {
+          const pList = candSlot.periods;
+          for (const room of rooms.length > 0 ? rooms : [{ id: null, roomNumber: `Room ${101 + idx}` }]) {
+            const roomLabel = room.roomNumber;
             const roomKey = roomLabel.trim().toLowerCase();
             const clash = pList.some(
               (p) =>
@@ -327,34 +391,51 @@ export class TimetablesController {
                 occupiedSlotKeys.has(`r:${roomKey}:${candDay}:${p}`)
             );
             if (clash) continue;
-            chosenDay = candDay;
-            chosenPeriods = pList;
-            chosenRoom = room;
-            chosenStart = candSlot.start;
-            chosenEnd = endTime;
-            for (const p of pList) {
-              occupiedSlotKeys.add(`b:${ver.batchId}:${candDay}:${p}`);
-              occupiedSlotKeys.add(`f:${alloc.facultyId}:${candDay}:${p}`);
-              occupiedSlotKeys.add(`r:${roomKey}:${candDay}:${p}`);
+            const periodLoad = batchPeriodLoad.get(pList.join(',')) ?? 0;
+            const score =
+              sameSubjectOnDay * 10000 +
+              batchDayLoad * 100 +
+              periodLoad * 20 +
+              globalLoad +
+              dOff * 0.1;
+            if (score < bestScore) {
+              bestScore = score;
+              chosenDay = candDay;
+              chosenPeriods = pList;
+              chosenRoom = room;
+              chosenRoomLabel = roomLabel;
+              chosenStart = candSlot.start;
+              chosenEnd = candSlot.end;
             }
-            found = true;
-            break;
           }
         }
       }
-      if (!found) {
+
+      if (!chosenRoom) {
         throw new BadRequestException(
           `No free slot is available for ${alloc.subject.code}. Free a period, room, or faculty slot and try again.`
         );
       }
+
+      const roomKey = chosenRoomLabel.trim().toLowerCase();
+      for (const p of chosenPeriods) {
+        occupiedSlotKeys.add(`b:${ver.batchId}:${chosenDay}:${p}`);
+        occupiedSlotKeys.add(`f:${alloc.facultyId}:${chosenDay}:${p}`);
+        occupiedSlotKeys.add(`r:${roomKey}:${chosenDay}:${p}`);
+      }
+      incMap(subjectDayCounts, `${ver.batchId}:${alloc.subjectId}:${chosenDay}`);
+      incMap(batchDayCounts, chosenDay);
+      incMap(batchPeriodLoad, chosenPeriods.join(','));
+      globalDayLoad.set(chosenDay, (globalDayLoad.get(chosenDay) ?? 0) + chosenPeriods.length);
+
       const entry = await this.prisma.classTimetableEntry.create({
         data: {
           versionId,
           subjectId: alloc.subjectId,
           facultyId: alloc.facultyId,
           batchId: ver.batchId,
-          roomId: chosenRoom?.id,
-          roomLabel: chosenRoom?.roomNumber ?? `Room ${101 + idx}`,
+          roomId: chosenRoom.id,
+          roomLabel: chosenRoomLabel,
           dayOfWeek: chosenDay,
           classType: wantsLab ? 'LAB' : 'THEORY',
           periodNumbers: chosenPeriods,
@@ -376,7 +457,7 @@ export class TimetablesController {
       action: 'AUTO_GENERATE_TIMETABLE',
       module: 'Timetables',
       entityId: versionId,
-      details: `Auto-generated ${created.length} slot(s) for batch ${ver.batchId}`,
+      details: `Auto-generated ${created.length} slot(s) with full weekly hours for batch ${ver.batchId}`,
     });
     return { generated: created.length, entries: created };
   }
@@ -388,8 +469,12 @@ export class TimetablesController {
     });
     if (!ver) throw new NotFoundException('Timetable version not found');
 
+    // Older published versions of the same batch are replaced on publish, so ignore them here.
     const otherPublished = await this.prisma.classTimetableEntry.findMany({
-      where: { versionId: { not: versionId }, version: { status: 'PUBLISHED' } },
+      where: {
+        versionId: { not: versionId },
+        version: { status: 'PUBLISHED', batchId: { not: ver.batchId } },
+      },
     });
     const conflicts = detectClassTimetableConflicts([...ver.entries, ...otherPublished]);
     const relevant = conflicts.filter((c) => ver.entries.some((e) => e.id === c.entryAId || e.id === c.entryBId));
@@ -501,11 +586,23 @@ export class TimetablesController {
   @Roles(UserRole.SUPER_ADMIN)
   @Post('timetables/versions/:id/publish')
   async publish(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    const ver = await this.prisma.classTimetableVersion.findUnique({ where: { id } });
+    if (!ver) throw new NotFoundException('Timetable version not found');
+    if (ver.status === 'PUBLISHED') {
+      throw new ConflictException('Published timetable versions are locked.');
+    }
     const { conflictCount, conflicts } = await this.validateVersionConflicts(id);
     if (conflictCount > 0) throw new ConflictException(`Cannot publish with hard conflicts: ${conflicts[0].description}`);
-    const published = await this.prisma.classTimetableVersion.update({
-      where: { id },
-      data: { status: 'PUBLISHED', approvedBy: user.name, publishedAt: new Date() },
+    const published = await this.prisma.$transaction(async (tx) => {
+      // A newly published timetable replaces the earlier published version of the same batch.
+      await tx.classTimetableVersion.updateMany({
+        where: { batchId: ver.batchId, status: 'PUBLISHED', id: { not: id } },
+        data: { status: 'SUPERSEDED' },
+      });
+      return tx.classTimetableVersion.update({
+        where: { id },
+        data: { status: 'PUBLISHED', approvedBy: user.name, publishedAt: new Date() },
+      });
     });
     await this.prisma.notification.create({
       data: {
@@ -628,7 +725,7 @@ export class TimetablesController {
         orderBy: { versionNumber: 'desc' },
         take: 1,
       }),
-      this.prisma.timetablePeriod.findMany({ orderBy: { periodNumber: 'asc' } }),
+      this.prisma.timetablePeriod.findMany({ where: { active: true }, orderBy: { startTime: 'asc' } }),
     ]);
     const latest = versions[0] ?? null;
     return {
@@ -645,8 +742,187 @@ export class TimetablesController {
         label: p.name,
         startTime: p.startTime,
         endTime: p.endTime,
+        periodType: p.periodType,
       })),
     };
+  }
+
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Post('timetables/versions/:id/import-entries')
+  async importEntries(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body()
+    body: {
+      rows: Array<{
+        dayOfWeek: string;
+        periodNumber: number;
+        subjectCode: string;
+        facultyEmail: string;
+        roomLabel: string;
+        classType?: string;
+      }>;
+      confirm?: boolean;
+    },
+  ) {
+    const ver = await this.prisma.classTimetableVersion.findUnique({ where: { id } });
+    if (!ver) throw new NotFoundException('Timetable version not found');
+    if (ver.status === 'PUBLISHED') {
+      throw new ConflictException('Published timetable versions are locked.');
+    }
+    const rows = Array.isArray(body?.rows) ? body.rows : [];
+    if (rows.length === 0) {
+      throw new BadRequestException('No rows provided for import.');
+    }
+
+    const [subjects, faculties, periods, rooms] = await Promise.all([
+      this.prisma.subject.findMany({ select: { id: true, code: true, name: true } }),
+      this.prisma.faculty.findMany({ where: { status: 'ACTIVE' }, select: { id: true, institutionalEmail: true, name: true } }),
+      this.prisma.timetablePeriod.findMany({ where: { active: true } }),
+      this.prisma.examRoom.findMany({ select: { id: true, roomNumber: true } }),
+    ]);
+
+    const subjectByCode = new Map(subjects.map((s) => [s.code.trim().toUpperCase(), s]));
+    const facultyByEmail = new Map(faculties.map((f) => [f.institutionalEmail.trim().toLowerCase(), f]));
+    const periodByNum = new Map(periods.map((p) => [p.periodNumber, p]));
+    const roomByCode = new Map(rooms.map((r) => [r.roomNumber.trim().toUpperCase(), r]));
+
+    const errors: Array<{ row: number; field: string; message: string }> = [];
+    const resolved: Array<{
+      subjectId: string;
+      facultyId: string;
+      roomId: string | null;
+      roomLabel: string;
+      dayOfWeek: string;
+      classType: string;
+      periodNumbers: number[];
+      startTime: string;
+      endTime: string;
+    }> = [];
+
+    rows.forEach((r, idx) => {
+      const rowNum = idx + 2;
+      const day = String(r.dayOfWeek ?? '').trim();
+      const validDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      if (!validDays.includes(day)) {
+        errors.push({ row: rowNum, field: 'dayOfWeek', message: `Invalid day "${day}"` });
+      }
+      const period = periodByNum.get(Number(r.periodNumber));
+      if (!period || period.periodType === 'BREAK') {
+        errors.push({ row: rowNum, field: 'periodNumber', message: `Invalid or break period "${r.periodNumber}"` });
+      }
+      const subject = subjectByCode.get(String(r.subjectCode ?? '').trim().toUpperCase());
+      if (!subject) {
+        errors.push({ row: rowNum, field: 'subjectCode', message: `Unknown subject code "${r.subjectCode}"` });
+      }
+      const faculty = facultyByEmail.get(String(r.facultyEmail ?? '').trim().toLowerCase());
+      if (!faculty) {
+        errors.push({ row: rowNum, field: 'facultyEmail', message: `Unknown or inactive faculty "${r.facultyEmail}"` });
+      }
+      const roomLabel = String(r.roomLabel ?? '').trim();
+      if (!roomLabel) {
+        errors.push({ row: rowNum, field: 'roomLabel', message: 'Room is required' });
+      }
+      if (period && subject && faculty && roomLabel && validDays.includes(day)) {
+        const room = roomByCode.get(roomLabel.toUpperCase());
+        resolved.push({
+          subjectId: subject.id,
+          facultyId: faculty.id,
+          roomId: room?.id ?? null,
+          roomLabel,
+          dayOfWeek: day,
+          classType: String(r.classType ?? 'THEORY').toUpperCase(),
+          periodNumbers: [period.periodNumber],
+          startTime: period.startTime,
+          endTime: period.endTime,
+        });
+      }
+    });
+
+    if (errors.length > 0 || !body.confirm) {
+      return { validCount: resolved.length, errorCount: errors.length, errors, imported: false };
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.classTimetableEntry.deleteMany({ where: { versionId: id } });
+      await tx.classTimetableEntry.createMany({
+        data: resolved.map((entry) => ({
+          versionId: id,
+          batchId: ver.batchId,
+          ...entry,
+        })),
+      });
+      await tx.classTimetableVersion.update({
+        where: { id },
+        data: { creationMethod: 'EXCEL_IMPORT' },
+      });
+    });
+
+    const validation = await this.validateVersionConflicts(id);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'IMPORT_TIMETABLE_EXCEL',
+      module: 'Timetables',
+      entityId: id,
+      details: `Imported ${resolved.length} entries into timetable v${ver.versionNumber}`,
+    });
+
+    return { validCount: resolved.length, errorCount: 0, errors: [], imported: true, validation };
+  }
+
+  @Roles(UserRole.SUPER_ADMIN, UserRole.EXAMINATION)
+  @Post('timetables/versions/:id/duplicate')
+  async duplicateVersion(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() body: { targetBatchId?: string },
+  ) {
+    const source = await this.prisma.classTimetableVersion.findUnique({
+      where: { id },
+      include: { entries: true },
+    });
+    if (!source) throw new NotFoundException('Source timetable version not found');
+    const targetBatchId = body?.targetBatchId || source.batchId;
+
+    const latest = await this.prisma.classTimetableVersion.findFirst({
+      where: { batchId: targetBatchId },
+      orderBy: { versionNumber: 'desc' },
+      select: { versionNumber: true },
+    });
+    const nextVersion = (latest?.versionNumber ?? 0) + 1;
+
+    const created = await this.prisma.classTimetableVersion.create({
+      data: {
+        academicYearId: source.academicYearId,
+        courseId: source.courseId,
+        branchId: source.branchId,
+        semesterId: source.semesterId,
+        batchId: targetBatchId,
+        versionNumber: nextVersion,
+        creationMethod: 'DUPLICATE',
+        status: 'DRAFT',
+        effectiveFrom: source.effectiveFrom,
+        effectiveTo: source.effectiveTo,
+        createdBy: user.name,
+        entries: {
+          create: source.entries.map((e) => ({
+            subjectId: e.subjectId,
+            facultyId: e.facultyId,
+            batchId: targetBatchId,
+            roomId: e.roomId,
+            roomLabel: e.roomLabel,
+            dayOfWeek: e.dayOfWeek,
+            classType: e.classType,
+            periodNumbers: e.periodNumbers,
+            startTime: e.startTime,
+            endTime: e.endTime,
+          })),
+        },
+      },
+    });
+    return created;
   }
 
   @Roles(UserRole.FACULTY)

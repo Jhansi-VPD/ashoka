@@ -207,6 +207,66 @@ export function DashboardShell({
     accounts: 'calendar',
   };
 
+  const resolveNotificationTargetTab = (
+    r: Role,
+    notif: { type?: string; title?: string; message?: string },
+  ): string => {
+    const text = `${notif.title ?? ''} ${notif.message ?? ''}`.toLowerCase();
+    const type = (notif.type ?? '').toLowerCase();
+
+    if (r === 'admin') {
+      if (text.includes('calendar')) return 'calendar';
+      if (text.includes('timetable')) return 'timetables';
+      if (text.includes('result') || text.includes('marks')) return 'results';
+      if (text.includes('attendance')) return 'attendance';
+      if (text.includes('assignment')) return 'assignments';
+      if (text.includes('request') || text.includes('elective') || text.includes('extension')) return 'requests';
+      if (type === 'fee' || text.includes('fee') || text.includes('payment')) return 'fees';
+      if (type === 'exam' || text.includes('exam')) return 'calendar';
+      if (type === 'document' || text.includes('certificate') || text.includes('student')) return 'students';
+      return 'overview';
+    }
+    if (r === 'exam') {
+      if (text.includes('calendar')) return 'calendar';
+      if (text.includes('result')) return 'results';
+      if (text.includes('timetable') || text.includes('schedule')) return 'timetable';
+      if (text.includes('hall ticket')) return 'halltickets';
+      if (text.includes('seating') || text.includes('room')) return 'seating';
+      if (text.includes('revaluation')) return 'revaluation';
+      if (text.includes('eligibility')) return 'eligibility';
+      if (text.includes('registration')) return 'registrations';
+      if (type === 'exam' || text.includes('exam')) return 'planning';
+      return 'notifications';
+    }
+    if (r === 'accounts') {
+      if (text.includes('calendar')) return 'calendar';
+      if (text.includes('reconcil')) return 'reconciliation';
+      if (text.includes('receipt')) return 'receipts';
+      if (text.includes('transaction')) return 'transactions';
+      if (type === 'fee' || text.includes('fee') || text.includes('payment') || text.includes('due')) return 'studentfees';
+      return 'overview';
+    }
+    if (r === 'faculty') {
+      if (type === 'attendance' || text.includes('attendance')) return 'attendance';
+      if (text.includes('timetable') || text.includes('schedule')) return 'schedule';
+      if (text.includes('syllabus') || text.includes('subject')) return 'subjects';
+      if (type === 'document' || text.includes('assignment') || text.includes('document')) return 'assessments';
+      if (text.includes('marks') || text.includes('result') || text.includes('evaluat')) return 'marks';
+      if (type === 'exam' || text.includes('duty') || text.includes('invigil') || text.includes('exam')) return 'duties';
+      return 'notifications';
+    }
+    // student
+    if (type === 'attendance' || text.includes('attendance')) return 'attendance';
+    if (type === 'fee' || text.includes('fee') || text.includes('payment')) return 'fees';
+    if (text.includes('result') || text.includes('marks') || text.includes('grade')) return 'results';
+    if (text.includes('assignment')) return 'assignments';
+    if (text.includes('certificate') || text.includes('bonafide')) return 'certificates';
+    if (type === 'document' || text.includes('document')) return 'documents';
+    if (text.includes('timetable')) return 'timetable';
+    if (type === 'exam' || text.includes('exam') || text.includes('hall ticket') || text.includes('seating')) return 'exams';
+    return 'circulars';
+  };
+
   const mapBackendNotifType = (rawType?: string): NotificationItem['type'] => {
     const up = (rawType ?? '').toUpperCase();
     if (up === 'EXAM') return 'Exam';
@@ -468,8 +528,10 @@ export function DashboardShell({
                               if (calTargetId) {
                                 setFocusedCalendarId(calTargetId);
                                 onSelectTab(calendarTargetTabByRole[role]);
-                                setNotifOpen(false);
+                              } else {
+                                onSelectTab(resolveNotificationTargetTab(role, n));
                               }
+                              setNotifOpen(false);
                             }}
                             className={`w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors ${
                               unread ? 'bg-blue-50/40' : ''

@@ -256,6 +256,7 @@ const STATUS_LABEL_MAP: Record<string, string> = {
   DRAFT: 'Draft',
   UNDER_REVIEW: 'Under Review',
   PUBLISHED: 'Published',
+  SUPERSEDED: 'Superseded',
   SUBMITTED: 'Submitted',
   LOCKED: 'Locked',
   IN_PROGRESS: 'In Progress',
@@ -1893,14 +1894,16 @@ export default function AdminDashboardPage() {
           accessible: r.accessible ?? true,
           status: r.status as 'Available' | 'Maintenance',
         })),
-        timetablePeriods: ttPeriodsRaw.map((p): TimetablePeriod => ({
-          id: p.id,
-          periodNumber: p.periodNumber,
-          name: p.name ?? p.label ?? `Period ${p.periodNumber}`,
-          startTime: p.startTime,
-          endTime: p.endTime,
-          periodType: p.periodType === 'BREAK' ? 'BREAK' : 'CLASS',
-        })),
+        timetablePeriods: [...ttPeriodsRaw]
+          .sort((a, b) => a.startTime.localeCompare(b.startTime))
+          .map((p): TimetablePeriod => ({
+            id: p.id,
+            periodNumber: p.periodNumber,
+            name: p.name ?? p.label ?? `Period ${p.periodNumber}`,
+            startTime: p.startTime,
+            endTime: p.endTime,
+            periodType: p.periodType === 'BREAK' ? 'BREAK' : 'CLASS',
+          })),
         classTimetableVersions: normVersions,
         classTimetableEntries: normEntries,
         attendanceSessions: normSessions,
@@ -6507,13 +6510,29 @@ export default function AdminDashboardPage() {
         const classPeriods = periods.filter((p) => p.periodType === 'CLASS');
         const activeVer = versions.find((v) => v.id === ttVersionId) ?? versions[0];
         const verEntries = activeVer ? allEntries.filter((e) => e.versionId === activeVer.id) : [];
-        const otherPublishedIds = new Set(versions.filter((v) => v.id !== activeVer?.id && v.status === 'Published').map((v) => v.id));
+        const otherPublishedIds = new Set(
+          versions
+            .filter(
+              (v) =>
+                v.id !== activeVer?.id &&
+                v.status === 'Published' &&
+                (!activeVer || v.batchId !== activeVer.batchId)
+            )
+            .map((v) => v.id)
+        );
         const otherPublishedEntries = allEntries.filter((e) => otherPublishedIds.has(e.versionId));
         const verEntryIdSet = new Set(verEntries.map((e) => e.id));
         const activeConflicts = detectClassTimetableConflicts([...verEntries, ...otherPublishedEntries]).filter(
           (c) => verEntryIdSet.has(c.entryAId) || (c.entryBId ? verEntryIdSet.has(c.entryBId) : false)
         );
         const days: ClassTimetableEntry['dayOfWeek'][] = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+        const activeAllocations = state.facultyAllocations.filter((a) => a.status === 'Active');
+        const slotBatchId = activeVer?.batchId ?? ttBatchId;
+        const allocatedFacultyForSubject = (subjectId: string): string =>
+          activeAllocations.find((a) => a.subjectId === subjectId && a.batchId === slotBatchId)?.facultyId ??
+          activeAllocations.find((a) => a.subjectId === subjectId)?.facultyId ??
+          '';
+        const slotFacultyId = allocatedFacultyForSubject(ttSubId) || ttFacId;
 
         const handleCreateVersion = async (method: 'MANUAL' | 'AUTO_GENERATED') => {
           const batch = state.batches.find((b) => b.id === ttBatchId) ?? state.batches[0];
@@ -6600,7 +6619,7 @@ export default function AdminDashboardPage() {
           try {
             await addClassTimetableEntryApi(activeVer.id, {
               subjectId: ttSubId,
-              facultyId: ttFacId,
+              facultyId: slotFacultyId,
               batchId: activeVer.batchId,
               roomLabel: ttRoom.trim() || 'A-204',
               dayOfWeek: ttDay,
@@ -6777,13 +6796,23 @@ export default function AdminDashboardPage() {
                     </div>
                     <div>
                       <label htmlFor="tt-slot-subject" className="block font-semibold text-slate-600 mb-1">Subject</label>
-                      <Select id="tt-slot-subject" value={ttSubId} onChange={(e) => setTtSubId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                      <Select
+                        id="tt-slot-subject"
+                        value={ttSubId}
+                        onChange={(e) => {
+                          const nextSubId = e.target.value;
+                          setTtSubId(nextSubId);
+                          const match = allocatedFacultyForSubject(nextSubId);
+                          if (match) setTtFacId(match);
+                        }}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                      >
                         {state.subjects.map((s) => <option key={s.id} value={s.id}>{s.code} - {s.name}</option>)}
                       </Select>
                     </div>
                     <div>
                       <label htmlFor="tt-slot-faculty" className="block font-semibold text-slate-600 mb-1">Faculty</label>
-                      <Select id="tt-slot-faculty" value={ttFacId} onChange={(e) => setTtFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
+                      <Select id="tt-slot-faculty" value={slotFacultyId} onChange={(e) => setTtFacId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2">
                         {state.faculty.filter((f) => f.status === 'Active').map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
                       </Select>
                     </div>
@@ -7116,7 +7145,7 @@ export default function AdminDashboardPage() {
                     <tbody className="divide-y divide-slate-100 text-xs">
                       {periods.map((p) => (
                         <tr key={p.id}>
-                          <td className="px-3 py-2 font-mono font-semibold">P{p.periodNumber}</td>
+                          <td className="px-3 py-2 font-mono font-semibold">{p.periodType === 'BREAK' ? 'Break' : `P${p.periodNumber}`}</td>
                           <td className="px-3 py-2 font-medium">{p.name}</td>
                           <td className="px-3 py-2 font-mono">{p.startTime} - {p.endTime}</td>
                           <td className="px-3 py-2"><Badge tone={p.periodType === 'BREAK' ? 'amber' : 'blue'}>{p.periodType}</Badge></td>

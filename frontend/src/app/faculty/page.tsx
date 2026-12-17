@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { DashboardShell, NavItem } from '@/components/layout/DashboardShell';
+import { WeeklyTimetable, type WeeklyTimetablePeriod } from '@/components/ui/WeeklyTimetable';
 import {
   ActionTile,
   Badge,
@@ -274,6 +275,7 @@ export default function FacultyDashboardPage() {
   const [attendanceCorrections, setAttendanceCorrections] = useState<AttendanceCorrectionApi[]>([]);
   const [editWindowHours, setEditWindowHours] = useState(48);
   const [timetableEntries, setTimetableEntries] = useState<TimetableEntryApi[]>([]);
+  const [timetablePeriods, setTimetablePeriods] = useState<WeeklyTimetablePeriod[]>([]);
   const [timetableChangeReqs, setTimetableChangeReqs] = useState<TimetableChangeReqApi[]>([]);
   const [assignments, setAssignments] = useState<FacultyAssignmentApi[]>([]);
   const [activeAsgnSubmissions, setActiveAsgnSubmissions] = useState<AssignmentSubRowApi[]>([]);
@@ -536,6 +538,15 @@ export default function FacultyDashboardPage() {
         setTtReqRoom((p) => p || ttList[0].roomLabel || 'Room A-101');
       }
       if (Array.isArray(periodsList) && periodsList.length > 0) {
+        setTimetablePeriods(
+          periodsList.map((p) => ({
+            periodNumber: p.periodNumber,
+            name: p.name ?? p.label,
+            startTime: p.startTime,
+            endTime: p.endTime,
+            periodType: p.periodType,
+          })),
+        );
         const classPeriods = periodsList
           .filter((p) => !p.periodType || p.periodType === 'CLASS' || p.periodType === 'LAB')
           .map((p) => `Period ${p.periodNumber} (${p.startTime} - ${p.endTime})`);
@@ -1586,55 +1597,29 @@ export default function FacultyDashboardPage() {
             title="My Published Teaching Timetable"
             description="Reads directly from Admin-published schedules in PostgreSQL. Launch Attendance directly from any scheduled class or request an approved schedule change."
           />
-          <Card title={`Weekly Schedule (${timetableEntries.length} Published Classes)`} topAccent="blue">
-            {timetableEntries.length === 0 ? (
+          {timetableEntries.length === 0 ? (
+            <Card title="Weekly Timetable" topAccent="blue">
               <EmptyState title="No published teaching entries" description="Once Admin publishes your batch timetable, scheduled classes appear here." />
-            ) : (
-              <TableWrap>
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                  <tr>
-                    <th className="px-4 py-2.5">Day</th>
-                    <th className="px-4 py-2.5">Time & Periods</th>
-                    <th className="px-4 py-2.5">Subject</th>
-                    <th className="px-4 py-2.5">Batch</th>
-                    <th className="px-4 py-2.5">Room / Type</th>
-                    <th className="px-4 py-2.5 text-right">Attendance Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {timetableEntries.map((entry) => (
-                    <tr key={entry.id}>
-                      <td className="px-4 py-2.5 font-semibold">{entry.dayOfWeek}</td>
-                      <td className="px-4 py-2.5 font-mono">
-                        {entry.startTime && entry.endTime ? `${entry.startTime}-${entry.endTime} ` : ''}(P{entry.periodNumbers.join('+')})
-                      </td>
-                      <td className="px-4 py-2.5 font-medium">{entry.subject.code} — {entry.subject.name}</td>
-                      <td className="px-4 py-2.5">{entry.batch.name}</td>
-                      <td className="px-4 py-2.5">{entry.roomLabel} · <Badge>{entry.classType}</Badge></td>
-                      <td className="px-4 py-2.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRegSubjectId(entry.subject.id);
-                            setRegBatchId(entry.batch.id);
-                            setRegTimetableEntryId(entry.id);
-                            setRegPeriodCount(Math.max(1, entry.periodNumbers.length));
-                            const pMatch = periodOptions.find((p) => p.includes(`Period ${entry.periodNumbers[0]}`));
-                            if (pMatch) setRegPeriod(pMatch);
-                            handleLoadOrResetRegister(entry.subject.id, entry.batch.id);
-                            setTab('register');
-                          }}
-                          className="rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC]"
-                        >
-                          Mark Attendance
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </TableWrap>
-            )}
-          </Card>
+            </Card>
+          ) : (
+            <WeeklyTimetable
+              entries={timetableEntries}
+              periods={timetablePeriods}
+              role="faculty"
+              badgeText="Published"
+              subtitle={`${timetableEntries.length} published class${timetableEntries.length === 1 ? '' : 'es'} this week`}
+              onMarkAttendance={(entry) => {
+                setRegSubjectId(entry.subject.id);
+                setRegBatchId(entry.batch.id);
+                setRegTimetableEntryId(entry.id);
+                setRegPeriodCount(Math.max(1, entry.periodNumbers.length));
+                const pMatch = periodOptions.find((p) => p.includes(`Period ${entry.periodNumbers[0]}`));
+                if (pMatch) setRegPeriod(pMatch);
+                handleLoadOrResetRegister(entry.subject.id, entry.batch.id);
+                setTab('register');
+              }}
+            />
+          )}
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <Card title="Request Timetable Change (Requires Admin Approval)" topAccent="amber">
