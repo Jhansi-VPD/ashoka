@@ -875,8 +875,13 @@ export class ExamPlanningService {
       if (source && source.sessions.length > 0) {
         const examSubs = await tx.examinationSubject.findMany({ where: { examId } });
         const validExamSubIds = new Set(examSubs.map((es) => es.id));
+        const copiedSubjectIds = new Set<string>();
         for (const s of source.sessions) {
           if (!validExamSubIds.has(s.examinationSubjectId)) continue;
+          // Defensive: (timetableVersionId, subjectId) is unique — never copy a
+          // second session for the same subject into the new version.
+          if (copiedSubjectIds.has(s.subjectId)) continue;
+          copiedSubjectIds.add(s.subjectId);
           await tx.examinationTimetableSession.create({
             data: {
               timetableVersionId: ver.id,
@@ -981,6 +986,22 @@ export class ExamPlanningService {
       if (!Number.isFinite(s.durationMinutes) || s.durationMinutes < 15) {
         throw new BadRequestException('Session durationMinutes must be at least 15 minutes');
       }
+    }
+
+    // ExaminationTimetableSession is unique on (timetableVersionId, subjectId):
+    // exactly one session per subject in a timetable version. Reject duplicate
+    // subjects with a clear 400 instead of letting Prisma throw a 500
+    // unique-constraint error mid-transaction.
+    const seenSubjectIds = new Set<string>();
+    const duplicateSubjectIds = new Set<string>();
+    for (const s of sessions) {
+      if (seenSubjectIds.has(s.subjectId)) duplicateSubjectIds.add(s.subjectId);
+      seenSubjectIds.add(s.subjectId);
+    }
+    if (duplicateSubjectIds.size > 0) {
+      throw new BadRequestException(
+        `Duplicate timetable session for subject(s): ${Array.from(duplicateSubjectIds).join(', ')}. Only one session per subject is allowed in a timetable version — remove the duplicate row(s).`
+      );
     }
 
     await this.prisma.$transaction(async (tx) => {

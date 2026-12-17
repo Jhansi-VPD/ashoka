@@ -1079,6 +1079,263 @@ export function computeWeightedSgpa(
   };
 }
 
+/**
+ * Cumulative CGPA across published semester memos, credit-weighted by each
+ * semester's total credits. A memo with no credits/SGPA contributes nothing;
+ * returns null when the student has no published memo yet.
+ */
+export function computeCgpa(
+  memos: Array<{ sgpa?: number | null; totalCredits?: number | null }>
+): number | null {
+  let weighted = 0;
+  let credits = 0;
+  for (const memo of memos) {
+    const sgpa = memo.sgpa ?? null;
+    const totalCredits = Math.max(0, memo.totalCredits ?? 0);
+    if (sgpa == null || totalCredits <= 0) continue;
+    weighted += sgpa * totalCredits;
+    credits += totalCredits;
+  }
+  return credits > 0 ? Math.round((weighted / credits) * 100) / 100 : null;
+}
+
+export interface BulkResultMarkInput {
+  studentId: string;
+  subjectId: string;
+  grade?: string | null;
+  status?: string | null;
+  marksObtained?: number | null;
+  maxMarks?: number | null;
+  credits?: number | null;
+  gradePoints?: number | null;
+  passed?: boolean | null;
+  resultCase?: string | null;
+  malpracticeFlag?: boolean | null;
+  withheldFlag?: boolean | null;
+  subject?: { credits?: number | null } | null;
+}
+
+export interface BulkResultAttendanceInput {
+  studentId: string;
+  subjectId: string;
+  status?: string | null;
+}
+
+export interface BulkResultException {
+  studentId: string;
+  rollNumber: string;
+  studentName: string;
+  subjectId: string;
+  type: 'ABSENT' | 'INCOMPLETE' | 'MALPRACTICE' | 'WITHHELD';
+  reason: string;
+}
+
+export interface BulkResultStudentSummary {
+  studentId: string;
+  rollNumber: string;
+  studentName: string;
+  subjectCount: number;
+  totalMarks: number;
+  maxMarks: number;
+  sgpa: number;
+  earnedCredits: number;
+  totalCredits: number;
+  backlogCount: number;
+  overallPass: boolean;
+  outcome: 'PASS' | 'FAIL' | 'INCOMPLETE' | 'MALPRACTICE' | 'WITHHELD' | 'BLOCKED';
+  readyToProcess: boolean;
+  exceptions: BulkResultException[];
+}
+
+/**
+ * Regulation classification for bulk result processing: joins each confirmed
+ * registration's subjects against marks records and exam-day attendance and
+ * classifies edge cases (ABSENT / INCOMPLETE / MALPRACTICE / WITHHELD) before
+ * approval, computing per-student SGPA alongside.
+ */
+export function classifyBulkResults(input: {
+  registrations: Array<{ studentId: string; subjectIds: string[]; rollNumber: string; studentName: string }>;
+  marksRecords: BulkResultMarkInput[];
+  attendance?: BulkResultAttendanceInput[];
+  blockedStudentIds?: Iterable<string>;
+}): {
+  students: BulkResultStudentSummary[];
+  exceptions: {
+    absent: BulkResultException[];
+    incomplete: BulkResultException[];
+    malpractice: BulkResultException[];
+    withheld: BulkResultException[];
+  };
+  counts: {
+    totalStudents: number;
+    ready: number;
+    blocked: number;
+    absentStudents: number;
+    incompleteStudents: number;
+    malpracticeStudents: number;
+    withheldStudents: number;
+  };
+} {
+  const markByKey = new Map<string, BulkResultMarkInput>();
+  for (const record of input.marksRecords) {
+    markByKey.set(`${record.studentId}:${record.subjectId}`, record);
+  }
+  const attendanceByKey = new Map<string, BulkResultAttendanceInput>();
+  for (const row of input.attendance ?? []) {
+    attendanceByKey.set(`${row.studentId}:${row.subjectId}`, row);
+  }
+  const marksByStudent = new Map<string, BulkResultMarkInput[]>();
+  for (const record of input.marksRecords) {
+    const list = marksByStudent.get(record.studentId) ?? [];
+    list.push(record);
+    marksByStudent.set(record.studentId, list);
+  }
+  const blocked = new Set(input.blockedStudentIds ?? []);
+
+  const exceptions: {
+    absent: BulkResultException[];
+    incomplete: BulkResultException[];
+    malpractice: BulkResultException[];
+    withheld: BulkResultException[];
+  } = { absent: [], incomplete: [], malpractice: [], withheld: [] };
+
+  const students: BulkResultStudentSummary[] = [];
+  const counts = {
+    totalStudents: input.registrations.length,
+    ready: 0,
+    blocked: 0,
+    absentStudents: 0,
+    incompleteStudents: 0,
+    malpracticeStudents: 0,
+    withheldStudents: 0,
+  };
+
+  for (const reg of input.registrations) {
+    const studentExceptions: BulkResultException[] = [];
+    const subjectIds =
+      reg.subjectIds && reg.subjectIds.length > 0
+        ? reg.subjectIds
+        : Array.from(new Set((marksByStudent.get(reg.studentId) ?? []).map((r) => r.subjectId)));
+
+    let hasAbsent = false;
+    let hasMalpractice = false;
+    let hasWithheld = false;
+    let hasIncomplete = false;
+
+    for (const subjectId of subjectIds) {
+      const record = markByKey.get(`${reg.studentId}:${subjectId}`);
+      const attendance = attendanceByKey.get(`${reg.studentId}:${subjectId}`);
+      const attendanceStatus = String(attendance?.status ?? '').trim().toUpperCase();
+      const grade = String(record?.grade ?? '').trim().toUpperCase();
+      const resultCase = String(record?.resultCase ?? '').trim().toUpperCase();
+
+      if (attendanceStatus === 'ABSENT' || resultCase === 'ABSENT' || grade === 'AB') {
+        hasAbsent = true;
+        studentExceptions.push({
+          studentId: reg.studentId,
+          rollNumber: reg.rollNumber,
+          studentName: reg.studentName,
+          subjectId,
+          type: 'ABSENT',
+          reason: !record ? 'Absent (exam-day attendance) with no marks record' : 'Absent (AB)',
+        });
+      }
+      if (record?.malpracticeFlag || grade === 'MP' || attendanceStatus === 'MALPRACTICE') {
+        hasMalpractice = true;
+        studentExceptions.push({
+          studentId: reg.studentId,
+          rollNumber: reg.rollNumber,
+          studentName: reg.studentName,
+          subjectId,
+          type: 'MALPRACTICE',
+          reason: 'Malpractice flagged — result withheld pending committee decision',
+        });
+      }
+      if (record?.withheldFlag || grade === 'WH' || resultCase === 'WITHHELD') {
+        hasWithheld = true;
+        studentExceptions.push({
+          studentId: reg.studentId,
+          rollNumber: reg.rollNumber,
+          studentName: reg.studentName,
+          subjectId,
+          type: 'WITHHELD',
+          reason: 'Result withheld by Examination Cell',
+        });
+      }
+      if (!record || !record.grade) {
+        hasIncomplete = true;
+        studentExceptions.push({
+          studentId: reg.studentId,
+          rollNumber: reg.rollNumber,
+          studentName: reg.studentName,
+          subjectId,
+          type: 'INCOMPLETE',
+          reason: !record ? 'No marks record entered for registered subject' : 'Marks record has no grade',
+        });
+      }
+    }
+
+    for (const exception of studentExceptions) {
+      if (exception.type === 'ABSENT') exceptions.absent.push(exception);
+      else if (exception.type === 'INCOMPLETE') exceptions.incomplete.push(exception);
+      else if (exception.type === 'MALPRACTICE') exceptions.malpractice.push(exception);
+      else exceptions.withheld.push(exception);
+    }
+
+    const studentMarks = marksByStudent.get(reg.studentId) ?? [];
+    const sgpaSummary = computeWeightedSgpa(
+      studentMarks.map((r) => ({
+        credits: r.credits ?? r.subject?.credits ?? 3,
+        grade: r.grade ?? 'F',
+        gradePoints: r.gradePoints ?? undefined,
+        passed: r.passed ?? undefined,
+      }))
+    );
+
+    const isBlocked = blocked.has(reg.studentId);
+    const readyToProcess = !isBlocked && !hasIncomplete && !hasMalpractice && !hasWithheld && subjectIds.length > 0;
+
+    if (isBlocked) counts.blocked += 1;
+    if (hasAbsent) counts.absentStudents += 1;
+    if (hasIncomplete) counts.incompleteStudents += 1;
+    if (hasMalpractice) counts.malpracticeStudents += 1;
+    if (hasWithheld) counts.withheldStudents += 1;
+    if (readyToProcess) counts.ready += 1;
+
+    const outcome: BulkResultStudentSummary['outcome'] = isBlocked
+      ? 'BLOCKED'
+      : hasWithheld
+        ? 'WITHHELD'
+        : hasMalpractice
+          ? 'MALPRACTICE'
+          : hasIncomplete
+            ? 'INCOMPLETE'
+            : sgpaSummary.overallPass
+              ? 'PASS'
+              : 'FAIL';
+
+    students.push({
+      studentId: reg.studentId,
+      rollNumber: reg.rollNumber,
+      studentName: reg.studentName,
+      subjectCount: studentMarks.length,
+      totalMarks: studentMarks.reduce((sum, r) => sum + (r.marksObtained ?? 0), 0),
+      maxMarks: studentMarks.reduce((sum, r) => sum + (r.maxMarks ?? 0), 0),
+      sgpa: sgpaSummary.sgpa,
+      earnedCredits: sgpaSummary.earnedCredits,
+      totalCredits: sgpaSummary.totalCredits,
+      backlogCount: sgpaSummary.backlogCount,
+      overallPass: sgpaSummary.overallPass,
+      outcome,
+      readyToProcess,
+      exceptions: studentExceptions,
+    });
+  }
+
+  students.sort((a, b) => a.rollNumber.localeCompare(b.rollNumber));
+  return { students, exceptions, counts };
+}
+
 const ACADEMIC_CODE_REGEX = /^[A-Z0-9][A-Z0-9_-]{0,14}[A-Z0-9]$/;
 const ACADEMIC_TITLE_REGEX = /^[\p{L}][\p{L}0-9\s&.,'()+/:_-]{1,119}$/u;
 const SUBJECT_TITLE_REGEX = /^[\p{L}0-9][\p{L}0-9\s&.,'()+/:_-]{1,119}$/u;

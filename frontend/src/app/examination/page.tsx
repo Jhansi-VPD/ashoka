@@ -149,6 +149,10 @@ const ControllerStagesPanel = dynamic(
   () => import('@/components/exam/ControllerStagesPanel').then((m) => m.ControllerStagesPanel),
   { loading: () => <TabPanelFallback /> },
 );
+const BulkResultsProcessing = dynamic(
+  () => import('@/components/exam/BulkResultsProcessing').then((m) => m.BulkResultsProcessing),
+  { loading: () => <TabPanelFallback /> },
+);
 const ExamAdminElectiveQueuePanel = dynamic(
   () => import('@/components/exam/TechSpecV2Panels').then((m) => m.ExamAdminElectiveQueuePanel),
   { loading: () => <TabPanelFallback /> },
@@ -463,8 +467,9 @@ export default function ExaminationDashboardPage() {
   const [bulkDownloadBusy, setBulkDownloadBusy] = useState<'pdf' | 'zip' | null>(null);
   const [bulkSeatingConfig, setBulkSeatingConfig] = useState<BulkSeatingConfigApi | null>(null);
   const [bulkSeatingPreview, setBulkSeatingPreview] = useState<BulkSeatingPreviewApi | null>(null);
-  const [bulkSeatingPolicy, setBulkSeatingPolicy] = useState<'INTERLEAVED' | 'ALTERNATE' | 'CONSECUTIVE' | 'RANDOM'>('INTERLEAVED');
+  const [bulkSeatingPolicy, setBulkSeatingPolicy] = useState<'INTERLEAVED' | 'ALTERNATE' | 'CONSECUTIVE' | 'RANDOM' | 'SUBJECT_WISE_GROUPED' | 'MIXED_CHECKERBOARD_2D'>('INTERLEAVED');
   const [bulkSeatingAdjacency, setBulkSeatingAdjacency] = useState<'HORIZONTAL' | 'CHECKERBOARD_2D'>('HORIZONTAL');
+  const [bulkSeatingCentreId, setBulkSeatingCentreId] = useState<string>('');
   const [bulkSeatingSlotIds, setBulkSeatingSlotIds] = useState<string[]>([]);
   const [bulkSeatingBusy, setBulkSeatingBusy] = useState<string>('');
   const [printableRoomId, setPrintableRoomId] = useState<string>('');
@@ -1663,6 +1668,7 @@ export default function ExaminationDashboardPage() {
         policy: bulkSeatingPolicy,
         adjacencyMode: bulkSeatingAdjacency,
         ...(bulkSeatingSlotIds.length > 0 ? { slotIds: bulkSeatingSlotIds } : {}),
+        ...(bulkSeatingCentreId ? { centreId: bulkSeatingCentreId } : {}),
       });
       await Promise.all([loadExamPortalData(exam.id), loadBulkSeatingState(exam.id)]);
       setToast(
@@ -3366,15 +3372,32 @@ export default function ExaminationDashboardPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-4 text-xs">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-5 text-xs">
+              <div>
+                <label className="mb-1 block font-semibold text-slate-600">Exam Centre</label>
+                <Select
+                  value={bulkSeatingCentreId}
+                  onChange={(e) => setBulkSeatingCentreId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-semibold text-slate-700"
+                >
+                  <option value="">All Centres / All Rooms</option>
+                  {(bulkSeatingConfig?.centres ?? []).map((centre) => (
+                    <option key={centre.id} value={centre.id}>
+                      {centre.name ?? centre.code ?? centre.id} ({centre.roomCount} rooms · {centre.netCapacity} seats)
+                    </option>
+                  ))}
+                </Select>
+              </div>
               <div>
                 <label className="mb-1 block font-semibold text-slate-600">Seating Distribution Policy</label>
                 <Select
                   value={bulkSeatingPolicy}
-                  onChange={(e) => setBulkSeatingPolicy(e.target.value as 'INTERLEAVED' | 'ALTERNATE' | 'CONSECUTIVE' | 'RANDOM')}
+                  onChange={(e) => setBulkSeatingPolicy(e.target.value as typeof bulkSeatingPolicy)}
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-semibold text-slate-700"
                 >
                   <option value="INTERLEAVED">Interleaved Subject / Branch</option>
+                  <option value="SUBJECT_WISE_GROUPED">Subject-Wise Grouped (by Subject)</option>
+                  <option value="MIXED_CHECKERBOARD_2D">Mixed 2D Checkerboard</option>
                   <option value="ALTERNATE">Alternate Seat (1-Seat Gap)</option>
                   <option value="CONSECUTIVE">Consecutive Roll Order</option>
                   <option value="RANDOM">Randomized Distribution</option>
@@ -4132,6 +4155,7 @@ export default function ExaminationDashboardPage() {
           description="Examination Controller verifies completeness and submits results; Admin holds final approval and publication authority."
         />
         <ControllerStagesPanel examId={exam?.id} stage="results" onToast={setToast} onUpdated={() => loadExamPortalData()} />
+        <BulkResultsProcessing examId={exam?.id} emailHint={currentUser?.email} onToast={setToast} onUpdated={() => loadExamPortalData()} />
         <Card
           title="Controller Verification Controls (Separation of Duties)"
           topAccent="amber"

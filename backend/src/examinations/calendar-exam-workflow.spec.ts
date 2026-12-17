@@ -1,4 +1,4 @@
-import { ConflictException, ExecutionContext, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import {
   AcademicCalendarEventType,
@@ -521,6 +521,46 @@ describe('Academic Calendar -> Exam Planning -> Timetable Workflow (Scenarios 1-
     const facultySched = await planningSvc.getFacultyPublishedSchedule(facultyUser);
     expect(facultySched).toHaveLength(1);
     expect(facultySched[0]!.sessions.map((s: any) => s.subjectId)).toEqual(['sub-cn']);
+  });
+
+  it('Scenario 1b: Duplicate subject sessions are rejected with 400 instead of unique-constraint 500', async () => {
+    const { calendarSvc, planningSvc } = buildServices();
+    const cal = await calendarSvc.createCalendar(adminA, {
+      name: 'AY 26', academicYearId: 'ay-26', startDate: '2026-07-01', endDate: '2027-01-05', branchId: 'br-cse', semesterId: 'sem-5', courseId: 'crs-btech',
+    });
+    await calendarSvc.addEvent(adminA, cal.id, {
+      title: 'Mid 1', eventType: AcademicCalendarEventType.INTERNAL_ASSESSMENT, scheduleSlot: 'MID_1', yearNumber: 3, semesterInYear: 1, startDate: '2026-09-01', endDate: '2026-09-05', branchId: 'br-cse', semesterId: 'sem-5',
+    });
+    await calendarSvc.addEvent(adminA, cal.id, {
+      title: 'Mid 2', eventType: AcademicCalendarEventType.INTERNAL_ASSESSMENT, scheduleSlot: 'MID_2', yearNumber: 3, semesterInYear: 1, startDate: '2026-10-15', endDate: '2026-10-20', branchId: 'br-cse', semesterId: 'sem-5',
+    });
+    await calendarSvc.addEvent(adminA, cal.id, {
+      title: 'Sem 5 End-Sem', eventType: AcademicCalendarEventType.SEMESTER_END_EXAMINATION, scheduleSlot: 'SEMESTER_EXAM', yearNumber: 3, semesterInYear: 1, startDate: '2026-12-10', endDate: '2026-12-20', branchId: 'br-cse', semesterId: 'sem-5',
+    });
+    await calendarSvc.submitForApproval(controller, cal.id);
+    await calendarSvc.approveCalendar(adminA, cal.id);
+    await calendarSvc.publishCalendar(adminA, cal.id);
+    const exam = await planningSvc.createPlannedExam(controller, {
+      name: 'Sem 5 End-Sem', type: ExamType.REGULAR, academicYearId: 'ay-26', courseId: 'crs-btech', branchId: 'br-cse', semesterId: 'sem-5', regStart: '2026-11-15', regEnd: '2026-12-05', examStart: '2026-12-10', examEnd: '2026-12-20', subjectIds: ['sub-cn', 'sub-db'],
+    });
+    const v1 = await planningSvc.createTimetableVersion(controller, exam.id, {});
+
+    await expect(
+      planningSvc.saveVersionSessions(controller, v1.id, [
+        { subjectId: 'sub-cn', examinationDate: '2026-12-10', startTime: '09:30', endTime: '12:30', reportingTime: '09:00', durationMinutes: 180, sessionName: 'Morning' },
+        { subjectId: 'sub-cn', examinationDate: '2026-12-11', startTime: '09:30', endTime: '12:30', reportingTime: '09:00', durationMinutes: 180, sessionName: 'Morning (duplicate)' },
+      ])
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      planningSvc.saveVersionSessions(controller, v1.id, [
+        { subjectId: 'sub-cn', examinationDate: '2026-12-10', startTime: '09:30', endTime: '12:30', reportingTime: '09:00', durationMinutes: 180, sessionName: 'Morning' },
+        { subjectId: 'sub-cn', examinationDate: '2026-12-11', startTime: '09:30', endTime: '12:30', reportingTime: '09:00', durationMinutes: 180, sessionName: 'Morning (duplicate)' },
+      ])
+    ).rejects.toThrow(/Duplicate timetable session/);
+
+    // Rejected save must not persist any partial sessions.
+    const after = await planningSvc.getTimetableVersion(v1.id);
+    expect(after.sessions).toHaveLength(0);
   });
 
   it('Scenario 2 & 3: Handles timetable rejection/resubmission and controlled revision preserving archived version', async () => {

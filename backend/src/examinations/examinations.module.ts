@@ -42,6 +42,8 @@ import { AuditService } from '../common/audit.module';
 import { getOrLoadSharedCache } from '../common/ttl-cache';
 import {
   allocateNonAdjacentSeating,
+  classifyBulkResults,
+  computeCgpa,
   computeEffectiveSeatingCapacity,
   computeGridSeat,
   computeWeightedOverallAttendance,
@@ -187,6 +189,12 @@ class BulkGenerateSeatingDto {
   @IsOptional() @IsString() policy?: string;
   @IsOptional() @IsString() adjacencyMode?: string;
   @IsOptional() @IsArray() @IsString({ each: true }) slotIds?: string[];
+  @IsOptional() @IsString() centreId?: string;
+  @IsOptional() @IsArray() @IsString({ each: true }) roomIds?: string[];
+}
+
+class ApproveHallTicketsDto {
+  @IsOptional() @IsString() batchId?: string;
 }
 
 class DownloadHallTicketsDto {
@@ -1850,7 +1858,11 @@ export class ExaminationsController {
       include: { student: { include: { user: true } } },
     });
 
-    const rooms = await this.prisma.examRoom.findMany({ where: { status: 'Available' }, orderBy: { roomNumber: 'asc' } });
+    const rooms = await this.prisma.examRoom.findMany({
+      where: { status: 'Available' },
+      include: { centre: true },
+      orderBy: { roomNumber: 'asc' },
+    });
 
     const slots = await this.prisma.examTimetableSlot.findMany({
       where: { examId },
@@ -1874,16 +1886,51 @@ export class ExaminationsController {
       type: exam.type,
       registeredStudents: regs.length,
       subjects: exam.subjects.map((s) => ({ id: s.subjectId, code: s.subject.code, name: s.subject.name })),
-      availableRooms: rooms.map((r) => ({
-        id: r.id,
-        roomNumber: r.roomNumber,
-        building: r.building,
-        capacity: r.capacity,
-        rowsCount: r.rowsCount,
-        columnsCount: r.columnsCount,
-        unavailableSeats: r.unavailableSeats ?? [],
-        blockedSeats: r.blockedSeats ?? [],
-      })),
+      availableRooms: rooms.map((r) => {
+        const netCapacity = Math.max(
+          0,
+          Math.min(r.capacity, (r.rowsCount ?? 5) * (r.columnsCount ?? 6)) -
+            new Set([...(r.unavailableSeats ?? []), ...(r.blockedSeats ?? [])].map((s: string) => s.toUpperCase())).size
+        );
+        return {
+          id: r.id,
+          roomNumber: r.roomNumber,
+          building: r.building,
+          capacity: r.capacity,
+          netCapacity,
+          rowsCount: r.rowsCount,
+          columnsCount: r.columnsCount,
+          unavailableSeats: r.unavailableSeats ?? [],
+          blockedSeats: r.blockedSeats ?? [],
+          centreId: r.centreId ?? r.centre?.id ?? null,
+          centreCode: r.centre?.code ?? null,
+          centreName: r.centre?.name ?? null,
+        };
+      }),
+      centres: Array.from(
+        rooms
+          .filter((r) => r.centreId || r.centre)
+          .reduce((acc, r) => {
+            const centreId = r.centreId ?? r.centre?.id;
+            if (!centreId) return acc;
+            const existing = acc.get(centreId) ?? {
+              id: centreId,
+              code: r.centre?.code ?? null,
+              name: r.centre?.name ?? null,
+              roomCount: 0,
+              netCapacity: 0,
+            };
+            existing.roomCount += 1;
+            existing.netCapacity += Math.max(
+              0,
+              Math.min(r.capacity, (r.rowsCount ?? 5) * (r.columnsCount ?? 6)) -
+                new Set([...(r.unavailableSeats ?? []), ...(r.blockedSeats ?? [])].map((s: string) => s.toUpperCase())).size
+            );
+            acc.set(centreId, existing);
+            return acc;
+          }, new Map<string, { id: string; code: string | null; name: string | null; roomCount: number; netCapacity: number }>())
+          .values()
+      ),
       timetableSlots: slots.map((s) => ({
         id: s.id,
         subjectId: s.subjectId,
@@ -1904,8 +1951,19 @@ export class ExaminationsController {
     const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
     if (!exam) throw new NotFoundException('Examination not found');
 
-    const policy = dto.policy || 'INTERLEAVED';
-    const adjacencyMode = dto.adjacencyMode || 'HORIZONTAL';
+    const requestedPolicy = dto.policy || 'INTERLEAVED';
+    const policyAliases: Record<string, string> = {
+      SUBJECT_WISE_GROUPED: 'CONSECUTIVE',
+      MIXED_INTERLEAVED_HORIZONTAL: 'INTERLEAVED',
+      MIXED_CHECKERBOARD_2D: 'INTERLEAVED',
+      MIXED_ALTERNATE_BENCH: 'ALTERNATE',
+    };
+    const policy = policyAliases[requestedPolicy] ?? requestedPolicy;
+    if (!['INTERLEAVED', 'ALTERNATE', 'RANDOM', 'CONSECUTIVE'].includes(policy)) {
+      throw new BadRequestException(`Unsupported seating policy: ${requestedPolicy}`);
+    }
+    const adjacencyMode =
+      dto.adjacencyMode || (requestedPolicy === 'MIXED_CHECKERBOARD_2D' ? 'CHECKERBOARD_2D' : 'HORIZONTAL');
     const slotIds = dto.slotIds ?? [];
 
     const regs = await this.prisma.examRegistration.findMany({
@@ -1933,9 +1991,18 @@ export class ExaminationsController {
       ? await this.prisma.examTimetableSlot.findMany({ where: { examId, id: { in: slotIds } } })
       : await this.prisma.examTimetableSlot.findMany({ where: { examId } });
 
-    const rooms = await this.prisma.examRoom.findMany({ where: { status: 'Available' }, orderBy: { roomNumber: 'asc' } });
+    const roomWhere: Prisma.ExamRoomWhereInput = { status: 'Available' };
+    if (dto.centreId) roomWhere.centreId = dto.centreId;
+    if (dto.roomIds && dto.roomIds.length > 0) roomWhere.id = { in: dto.roomIds };
+    const rooms = await this.prisma.examRoom.findMany({ where: roomWhere, orderBy: { roomNumber: 'asc' } });
 
-    if (!allSlots.length || !rooms.length) throw new BadRequestException('Timetable slots and available rooms required');
+    if (!allSlots.length || !rooms.length) {
+      throw new BadRequestException(
+        dto.centreId || (dto.roomIds && dto.roomIds.length > 0)
+          ? 'No available rooms in the selected centre / room selection'
+          : 'Timetable slots and available rooms required'
+      );
+    }
 
     // Group registrations by subject
     type RegWithStudent = (typeof regs)[number];
@@ -2042,75 +2109,91 @@ export class ExaminationsController {
       plannedAllocations.push(...seated.allocations);
     }
 
-    // Create seating plan
-    const latestPlan = await this.prisma.seatingPlan.findFirst({
-      where: { examId },
-      orderBy: { version: 'desc' },
-    });
-    const plan = await this.prisma.seatingPlan.create({
-      data: {
-        examId,
-        slotId: slotIds.length > 0 ? slotIds[0] : null,
-        planName: `Bulk Seating Plan v${(latestPlan?.version ?? 0) + 1}`,
-        allocationMethod: policy,
-        version: (latestPlan?.version ?? 0) + 1,
-        status: 'GENERATED',
-        generatedBy: user.name,
-      },
-    });
+    // Persist plan + allocations + generation logs + exam status atomically so
+    // a mid-write failure cannot leave a partial bulk seating plan behind.
+    const status = ExamStatus.TIMETABLE_SEATING_APPROVED;
+    let plan: { id: string; planName: string; version: number } | null = null;
 
-    // Persist seating allocations (delete existing for this exam/plan and create new)
-    await this.prisma.seatingAllocation.deleteMany({ where: { examId, planId: plan.id } });
-
-    // Create allocations in bulk
-    const allocationData = plannedAllocations.map((a) => ({
-      examId,
-      planId: plan.id,
-      slotId: a.slotId,
-      roomId: a.roomId,
-      studentId: a.studentId,
-      seatNumber: a.seatNumber,
-      rowLabel: a.rowLabel,
-      colNumber: a.colNumber,
-      policy,
-      approved: false,
-    }));
-
-    if (allocationData.length > 0) {
-      await this.prisma.seatingAllocation.createMany({ data: allocationData });
-    }
-
-    // Create generation log
-    if (this.prisma.seatingGenerationLog?.create && logsToWrite.length > 0) {
-      for (const l of logsToWrite) {
-        await this.prisma.seatingGenerationLog.create({
+    await this.prisma.$transaction(
+      async (tx) => {
+        const latestPlan = await tx.seatingPlan.findFirst({
+          where: { examId },
+          orderBy: { version: 'desc' },
+        });
+        const createdPlan = await tx.seatingPlan.create({
           data: {
-            seatingPlanId: plan.id,
-            slotDate: l.slotDate,
-            adjacencyMode,
-            usableCapacity: l.usableCapacity,
-            requiredCandidates: l.requiredCandidates,
-            status: l.status,
-            notes: l.notes,
+            examId,
+            slotId: slotIds.length > 0 ? slotIds[0] : null,
+            planName: `Bulk Seating Plan v${(latestPlan?.version ?? 0) + 1}`,
+            allocationMethod: requestedPolicy,
+            version: (latestPlan?.version ?? 0) + 1,
+            status: 'GENERATED',
+            generatedBy: user.name,
           },
         });
-      }
-    }
+        plan = createdPlan;
 
-    // Update examination status if all slots processed
-    const totalShortfalls = capacityShortfalls.length;
-    const status = totalShortfalls > 0 ? ExamStatus.TIMETABLE_SEATING_APPROVED : ExamStatus.TIMETABLE_SEATING_APPROVED;
+        await tx.seatingAllocation.deleteMany({ where: { examId, planId: createdPlan.id } });
 
-    await this.prisma.examination.update({
-      where: { id: examId },
-      data: { status },
+        const allocationData = plannedAllocations.map((a) => ({
+          examId,
+          planId: createdPlan.id,
+          slotId: a.slotId,
+          roomId: a.roomId,
+          studentId: a.studentId,
+          seatNumber: a.seatNumber,
+          rowLabel: a.rowLabel,
+          colNumber: a.colNumber,
+          policy: requestedPolicy,
+          approved: false,
+        }));
+
+        if (allocationData.length > 0) {
+          await tx.seatingAllocation.createMany({ data: allocationData });
+        }
+
+        if (tx.seatingGenerationLog?.create && logsToWrite.length > 0) {
+          for (const l of logsToWrite) {
+            await tx.seatingGenerationLog.create({
+              data: {
+                seatingPlanId: createdPlan.id,
+                slotDate: l.slotDate,
+                adjacencyMode,
+                usableCapacity: l.usableCapacity,
+                requiredCandidates: l.requiredCandidates,
+                status: l.status,
+                notes: l.notes,
+              },
+            });
+          }
+        }
+
+        await tx.examination.update({
+          where: { id: examId },
+          data: { status },
+        });
+      },
+      { maxWait: 10000, timeout: 30000 }
+    );
+
+    const createdPlan = plan as { id: string; planName: string; version: number } | null;
+    if (!createdPlan) throw new BadRequestException('Failed to create bulk seating plan');
+
+    await this.audit?.log?.({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'BULK_GENERATE_SEATING',
+      module: 'Examinations',
+      entityId: examId,
+      details: `Bulk seating plan ${createdPlan.planName} (${requestedPolicy}/${adjacencyMode}): seated=${plannedAllocations.length}, shortfalls=${capacityShortfalls.length}`,
     });
 
     return {
-      planId: plan.id,
-      planName: plan.planName,
-      version: plan.version,
-      allocationMethod: policy,
+      planId: createdPlan.id,
+      planName: createdPlan.planName,
+      version: createdPlan.version,
+      allocationMethod: requestedPolicy,
       totalStudents: regs.length,
       seatedStudents: plannedAllocations.length,
       unplacedStudents: regs.length - plannedAllocations.length,
@@ -2975,7 +3058,7 @@ export class ExaminationsController {
         },
         include: {
           subject: true,
-          seatingAllocations: { where: { studentId: reg.studentId }, include: { room: true } },
+          seatingAllocations: { where: { studentId: reg.studentId }, include: { room: { include: { centre: true } } } },
         },
         orderBy: { date: 'asc' },
       });
@@ -2996,6 +3079,7 @@ export class ExaminationsController {
             subjectName: s.subject.name,
             roomNumber: s.seatingAllocations[0]?.room?.roomNumber ?? '-',
             seatNumber: s.seatingAllocations[0]?.seatNumber ?? '-',
+            centreName: s.seatingAllocations[0]?.room?.centre?.name ?? '-',
           })),
         }),
       );
@@ -3039,9 +3123,14 @@ export class ExaminationsController {
 
   @Roles(UserRole.EXAMINATION)
   @Post('examinations/:id/hall-tickets/approve')
-  async approveHallTickets(@CurrentUser() user: AuthUser, @Param('id') examId: string) {
+  async approveHallTickets(
+    @CurrentUser() user: AuthUser,
+    @Param('id') examId: string,
+    @Body() dto?: ApproveHallTicketsDto
+  ) {
+    const batchFilter = dto?.batchId ? { batchRecordId: dto.batchId } : {};
     const tickets = await this.prisma.hallTicket.findMany({
-      where: { examId, status: 'Generated' },
+      where: { examId, status: 'Generated', ...batchFilter },
       include: { student: { select: { id: true, rollNumber: true, name: true } } },
     });
     if (tickets.length === 0) throw new NotFoundException('No generated hall tickets found for this examination');
@@ -3053,7 +3142,7 @@ export class ExaminationsController {
       validatedTickets.push(ticket);
     }
 
-    await this.prisma.hallTicket.updateMany({ where: { examId, status: 'Generated' }, data: { status: 'Verified' } });
+    await this.prisma.hallTicket.updateMany({ where: { examId, status: 'Generated', ...batchFilter }, data: { status: 'Verified' } });
 
     await this.audit.log({
       actorId: user.id,
@@ -3062,10 +3151,10 @@ export class ExaminationsController {
       action: 'APPROVE_HALL_TICKETS',
       module: 'Examinations',
       entityId: examId,
-      details: `Approved ${validatedTickets.length} hall tickets for examination ${examId}`,
+      details: `Approved ${validatedTickets.length} hall tickets for examination ${examId}${dto?.batchId ? ` (batch ${dto.batchId})` : ''}`,
     });
 
-    return { approved: true, count: validatedTickets.length };
+    return { approved: true, count: validatedTickets.length, batchId: dto?.batchId ?? null };
   }
 
   private composeHallTicketPdfInput(input: {
@@ -3084,6 +3173,7 @@ export class ExaminationsController {
       subjectName: string;
       roomNumber: string;
       seatNumber: string;
+      centreName?: string;
     }>;
   }): PdfDocumentInput {
     const token = input.verificationToken ?? '-';
@@ -3103,11 +3193,19 @@ export class ExaminationsController {
         {
           heading: 'Date Sheet & Seating',
           table: {
-            headers: ['Date', 'Shift', 'Code', 'Subject', 'Room', 'Seat'],
+            headers: ['Date', 'Shift', 'Code', 'Subject', 'Centre', 'Room', 'Seat'],
             rows:
               input.slots.length > 0
-                ? input.slots.map((s) => [s.date, s.shift, s.subjectCode, s.subjectName, s.roomNumber, s.seatNumber])
-                : [['-', '-', '-', 'Timetable slots pending publication', '-', '-']],
+                ? input.slots.map((s) => [
+                    s.date,
+                    s.shift,
+                    s.subjectCode,
+                    s.subjectName,
+                    s.centreName ?? '-',
+                    s.roomNumber,
+                    s.seatNumber,
+                  ])
+                : [['-', '-', '-', 'Timetable slots pending publication', '-', '-', '-']],
           },
         },
         {
@@ -3179,7 +3277,7 @@ export class ExaminationsController {
       }),
       this.prisma.seatingAllocation.findMany({
         where: { examId, studentId: { in: studentIds } },
-        include: { room: true },
+        include: { room: { include: { centre: true } } },
       }),
     ]);
 
@@ -3214,6 +3312,7 @@ export class ExaminationsController {
             subjectName: s.subject.name,
             roomNumber: alloc?.room?.roomNumber ?? '-',
             seatNumber: alloc?.seatNumber ?? '-',
+            centreName: alloc?.room?.centre?.name ?? '-',
           };
         }),
       });
@@ -3269,28 +3368,119 @@ export class ExaminationsController {
     const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
     if (!exam) throw new NotFoundException('Examination not found');
 
-    // Build registration filter based on branch/semester/batch
-    const regFilter = {
-      examId,
-      status: ExamRegistrationStatus.CONFIRMED,
+    // Build registration filter based on branch/semester/batch (via Student, which
+    // owns branch/semester/batch — ExamRegistration itself has no such columns).
+    const studentFilter = {
       ...(dto?.branchId ? { branchId: dto.branchId } : {}),
       ...(dto?.semesterId ? { semesterId: dto.semesterId } : {}),
       ...(dto?.batchId ? { batchId: dto.batchId } : {}),
     };
+    const regFilter = {
+      examId,
+      status: ExamRegistrationStatus.CONFIRMED,
+      ...(Object.keys(studentFilter).length > 0 ? { student: studentFilter } : {}),
+    };
 
-    let regs = await this.prisma.examRegistration.findMany({ where: regFilter, include: { student: { select: { id: true, rollNumber: true, name: true, branch: true, semester: true } } } });
+    const regs = await this.prisma.examRegistration.findMany({ where: regFilter, include: { student: { select: { id: true, rollNumber: true, name: true, branch: true, semester: true } } } });
+    const studentIds = Array.from(new Set(regs.map((r) => r.studentId)));
 
     // Evaluate eligibility for each registration
     const evaluated = await this.evaluateExamInternal(examId);
+    const blockedStudentIds = new Set<string>();
+    const blockedReasonByStudent = new Map<string, string>();
+    for (const reg of regs) {
+      const stuEligs = evaluated.filter((e) => e.studentId === reg.studentId);
+      const isEligible =
+        stuEligs.length === 0 ||
+        stuEligs.every((e) => e.status === EligibilityStatus.ELIGIBLE || e.status === EligibilityStatus.APPROVED_OVERRIDE);
+      if (!isEligible) {
+        blockedStudentIds.add(reg.studentId);
+        blockedReasonByStudent.set(
+          reg.studentId,
+          Array.from(
+            new Set(
+              stuEligs
+                .filter((e) => e.status !== EligibilityStatus.ELIGIBLE && e.status !== EligibilityStatus.APPROVED_OVERRIDE)
+                .map((e) => e.reasonCode)
+            )
+          ).join(', ')
+        );
+      }
+    }
 
+    const marksRows =
+      typeof this.prisma.marksRecord?.findMany === 'function' && studentIds.length > 0
+        ? await this.prisma.marksRecord.findMany({
+            where: { examId, studentId: { in: studentIds } },
+            include: { subject: true },
+          })
+        : [];
+    const attendanceRows =
+      typeof this.prisma.examCandidateAttendance?.findMany === 'function' && studentIds.length > 0
+        ? await this.prisma.examCandidateAttendance.findMany({
+            where: { examId, studentId: { in: studentIds } },
+            include: { slot: { select: { subjectId: true } } },
+          })
+        : [];
+
+    const classified = classifyBulkResults({
+      registrations: regs.map((r) => ({
+        studentId: r.studentId,
+        subjectIds: r.subjectIds ?? [],
+        rollNumber: r.student.rollNumber,
+        studentName: r.student.name,
+      })),
+      marksRecords: marksRows,
+      attendance: attendanceRows.map((a) => ({
+        studentId: a.studentId,
+        subjectId: a.slot?.subjectId ?? '',
+        status: String(a.status),
+      })),
+      blockedStudentIds,
+    });
+
+    // Cumulative CGPA (credit-weighted across all published semester memos).
+    const memoRows =
+      typeof this.prisma.marksMemo?.findMany === 'function' && studentIds.length > 0
+        ? await this.prisma.marksMemo.findMany({
+            where: { studentId: { in: studentIds } },
+            select: { studentId: true, sgpa: true, totalCredits: true },
+          })
+        : [];
+    const memosByStudent = new Map<string, Array<{ sgpa: number | null; totalCredits: number }>>();
+    for (const memo of memoRows) {
+      const list = memosByStudent.get(memo.studentId) ?? [];
+      list.push({ sgpa: memo.sgpa, totalCredits: memo.totalCredits });
+      memosByStudent.set(memo.studentId, list);
+    }
+    const studentsWithCgpa = classified.students.map((s) => ({
+      ...s,
+      cgpa: computeCgpa(memosByStudent.get(s.studentId) ?? []),
+    }));
+
+    const alreadyProcessedStudentIds = new Set(
+      marksRows.filter((m) => m.status !== MarksWorkflowStatus.DRAFT).map((m) => m.studentId)
+    );
     const processingResults = {
-      eligible: 0,
-      missingMarks: 0,
-      ineligible: 0,
-      alreadyProcessed: 0,
+      eligible: classified.counts.ready,
+      missingMarks: classified.counts.incompleteStudents,
+      ineligible: classified.counts.blocked,
+      alreadyProcessed: alreadyProcessedStudentIds.size,
     };
 
-    const processingErrors: Array<{ studentId: string; rollNumber: string; reason: string }> = [];
+    const processingErrors: Array<{ studentId: string; rollNumber: string; subjectId?: string; reason: string }> = [
+      ...regs
+        .filter((r) => blockedStudentIds.has(r.studentId))
+        .map((r) => ({
+          studentId: r.studentId,
+          rollNumber: r.student.rollNumber,
+          reason: `Ineligible: ${blockedReasonByStudent.get(r.studentId) ?? 'eligibility blocked'}`,
+        })),
+      ...classified.exceptions.absent.map((e) => ({ studentId: e.studentId, rollNumber: e.rollNumber, subjectId: e.subjectId, reason: `ABSENT: ${e.reason}` })),
+      ...classified.exceptions.incomplete.map((e) => ({ studentId: e.studentId, rollNumber: e.rollNumber, subjectId: e.subjectId, reason: `INCOMPLETE: ${e.reason}` })),
+      ...classified.exceptions.malpractice.map((e) => ({ studentId: e.studentId, rollNumber: e.rollNumber, subjectId: e.subjectId, reason: `MALPRACTICE: ${e.reason}` })),
+      ...classified.exceptions.withheld.map((e) => ({ studentId: e.studentId, rollNumber: e.rollNumber, subjectId: e.subjectId, reason: `WITHHELD: ${e.reason}` })),
+    ];
 
     // Create batch record for tracking
     const batch = await this.prisma.hallTicketBatch.create({
@@ -3303,55 +3493,6 @@ export class ExaminationsController {
         generatedBy: user.name,
       },
     });
-
-    for (const reg of regs) {
-      const stuEligs = evaluated.filter((e) => e.studentId === reg.studentId);
-      const isEligible = stuEligs.every((e) => e.status === EligibilityStatus.ELIGIBLE || e.status === EligibilityStatus.APPROVED_OVERRIDE);
-
-      if (!isEligible) {
-        processingResults.ineligible++;
-        const reasonCodes = Array.from(
-          new Set(
-            stuEligs
-              .filter((e) => e.status !== EligibilityStatus.ELIGIBLE && e.status !== EligibilityStatus.APPROVED_OVERRIDE)
-              .map((e) => e.reasonCode)
-          )
-        );
-        processingErrors.push({
-          studentId: reg.studentId,
-          rollNumber: reg.student.rollNumber,
-          reason: `Ineligible: ${reasonCodes.join(', ')}`,
-        });
-        continue;
-      }
-
-      // Check for missing marks records
-      const hasMarks = await this.prisma.marksRecord.count({
-        where: { examId, studentId: reg.studentId },
-      });
-
-      if (hasMarks === 0) {
-        processingResults.missingMarks++;
-        processingErrors.push({
-          studentId: reg.studentId,
-          rollNumber: reg.student.rollNumber,
-          reason: 'No marks records entered',
-        });
-        continue;
-      }
-
-      // Check for already processed/published marks
-      const publishedCount = await this.prisma.marksRecord.count({
-        where: { examId, studentId: reg.studentId, status: { not: MarksWorkflowStatus.DRAFT } },
-      });
-
-      if (publishedCount > 0) {
-        processingResults.alreadyProcessed++;
-        continue;
-      }
-
-      processingResults.eligible++;
-    }
 
     await this.prisma.hallTicketBatch.update({
       where: { id: batch.id },
@@ -3379,27 +3520,35 @@ export class ExaminationsController {
         ineligible: processingResults.ineligible,
         missingMarks: processingResults.missingMarks,
         alreadyProcessed: processingResults.alreadyProcessed,
+        absent: classified.counts.absentStudents,
+        incomplete: classified.counts.incompleteStudents,
+        malpractice: classified.counts.malpracticeStudents,
+        withheld: classified.counts.withheldStudents,
+        counts: classified.counts,
+        exceptions: classified.exceptions,
+        students: studentsWithCgpa,
         errors: processingErrors,
       };
     }
 
-    // Actual bulk processing - verify and submit for admin approval
-    const studentIds = Array.from(new Set(regs.map((r) => r.studentId)));
+    // Actual bulk processing: only students classified ready (complete grades,
+    // no incomplete/malpractice/withheld subjects) move to REVIEWED for the
+    // existing verify-and-submit → Admin approve → publish pipeline.
+    const readyStudentIds = classified.students.filter((s) => s.readyToProcess).map((s) => s.studentId);
     await this.prisma.$transaction(async (tx) => {
-      for (const studentId of studentIds) {
+      for (const studentId of readyStudentIds) {
         const studentMarks = await tx.marksRecord.findMany({
           where: { examId, studentId },
           include: { subject: true },
         });
 
-        // Verify all marks records have grades and are not DRAFT
-        const allValid = studentMarks.every((m) =>
-          !['DRAFT', 'SENT_BACK'].includes(m.status) && m.grade
-        );
+        const allValid =
+          studentMarks.length > 0 &&
+          studentMarks.every((m) => m.grade && !m.malpracticeFlag && !m.withheldFlag);
 
         if (allValid) {
           await tx.marksRecord.updateMany({
-            where: { examId, studentId, status: { not: MarksWorkflowStatus.PUBLISHED } },
+            where: { examId, studentId, status: { notIn: [MarksWorkflowStatus.PUBLISHED, MarksWorkflowStatus.APPROVED] } },
             data: { status: MarksWorkflowStatus.REVIEWED, verifiedBy: user.name },
           });
         }
@@ -3413,7 +3562,7 @@ export class ExaminationsController {
       action: 'BULK_PROCESS_RESULTS',
       module: 'Results',
       entityId: examId,
-      details: `Batch ${batch.id}: processed ${studentIds.length} students, ${processingResults.eligible} eligible for verification`,
+      details: `Batch ${batch.id}: processed ${readyStudentIds.length} ready students (absent=${classified.counts.absentStudents}, incomplete=${classified.counts.incompleteStudents}, malpractice=${classified.counts.malpracticeStudents}, withheld=${classified.counts.withheldStudents})`,
     });
 
     return {
@@ -3423,7 +3572,16 @@ export class ExaminationsController {
       ineligible: processingResults.ineligible,
       missingMarks: processingResults.missingMarks,
       alreadyProcessed: processingResults.alreadyProcessed,
-      message: 'Bulk processing complete. Results verified and submitted for admin approval.',
+      absent: classified.counts.absentStudents,
+      incomplete: classified.counts.incompleteStudents,
+      malpractice: classified.counts.malpracticeStudents,
+      withheld: classified.counts.withheldStudents,
+      counts: classified.counts,
+      exceptions: classified.exceptions,
+      students: studentsWithCgpa,
+      processedStudents: readyStudentIds.length,
+      errors: processingErrors,
+      message: 'Bulk processing complete. Ready results marked Reviewed for Admin approval.',
     };
   }
 

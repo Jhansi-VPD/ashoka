@@ -43,6 +43,8 @@ describe('P1-05: Atomic Transactions, Invigilation Conflict Guards & Attendance 
         ]),
       },
       institutionSetting: { findUnique: jest.fn(async () => null) },
+      // generateSeating skips eligibility-blocked students; none blocked in this fixture.
+      eligibilityRecord: { findMany: jest.fn(async () => []) },
       seatingPlan: {
         findFirst: jest.fn(async () => null),
       },

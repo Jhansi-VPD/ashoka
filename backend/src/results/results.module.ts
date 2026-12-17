@@ -13,6 +13,7 @@ import {
   Put,
   Query,
   Req,
+  Res,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import {
@@ -28,11 +29,12 @@ import {
 } from '@prisma/client';
 import { IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, Max, Min, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { AuthUser, CurrentUser, Roles } from '../auth/decorators';
 import { AuditService } from '../common/audit.module';
-import { computeCombinedSubjectMarks, computeGrade, computeGradePoint, computeWeightedSgpa } from '../common/domain.util';
-import { buildPdfDocument } from '../common/pdf.util';
+import { classifyBulkResults, computeCgpa, computeCombinedSubjectMarks, computeGrade, computeGradePoint, computeWeightedSgpa, toCsv } from '../common/domain.util';
+import { buildXlsxWorkbook } from '../common/excel.util';
+import { buildMultiDocumentPdf, buildPdfDocument, buildZipArchive, type PdfDocumentInput } from '../common/pdf.util';
 import { getGradeBands, getRevaluationDiffThreshold, getRevaluationFeePaise, getRevaluationWindowDays } from '../common/settings.util';
 import { StorageService } from '../common/storage.module';
 import { NotificationDispatchService, NotificationsModule } from '../notifications/notifications.module';
@@ -110,6 +112,10 @@ class FacultyBatchMarksDto {
 
 class ResultDecisionDto {
   @IsOptional() @IsString() comments?: string;
+}
+
+class DownloadMemosDto {
+  @IsOptional() @IsIn(['pdf', 'zip']) format?: 'pdf' | 'zip';
 }
 
 class BulkMarkRowDto {
@@ -1035,6 +1041,90 @@ export class ResultsController {
     return updated;
   }
 
+  private async getCgpaByStudent(studentId: string): Promise<number | null> {
+    try {
+      if (typeof this.prisma.marksMemo?.findMany !== 'function') return null;
+      const memos = await this.prisma.marksMemo.findMany({
+        where: { studentId },
+        select: { sgpa: true, totalCredits: true },
+      });
+      return computeCgpa(memos ?? []);
+    } catch {
+      return null;
+    }
+  }
+
+  private buildMemoPdfInput(input: {
+    examName: string;
+    examType: string;
+    memoNumber: string;
+    memoVersion?: number | null;
+    rollNumber: string;
+    studentName: string;
+    courseName: string;
+    branchName: string;
+    memoSgpa?: number | null;
+    cgpa?: number | null;
+    records: Array<{
+      marksObtained: number;
+      maxMarks: number;
+      internalMarks?: number | null;
+      externalMarks?: number | null;
+      credits?: number | null;
+      grade: string;
+      gradePoints?: number | null;
+      subject: { code: string; name: string; credits?: number | null };
+    }>;
+  }): PdfDocumentInput {
+    const sgpaSummary = computeWeightedSgpa(
+      input.records.map((r) => ({
+        credits: r.credits ?? r.subject?.credits ?? 3,
+        grade: r.grade,
+        gradePoints: r.gradePoints ?? computeGradePoint(r.grade),
+        passed: r.grade !== 'F' && r.grade !== 'AB' && r.grade !== 'WH' && r.grade !== 'MP',
+      }))
+    );
+    const sgpa = input.memoSgpa ?? sgpaSummary.sgpa;
+    const cgpa = input.cgpa ?? sgpa;
+    return {
+      title: 'Official Marks Memo',
+      subtitle: `${input.examName} (${input.examType})`,
+      metaRows: [
+        { label: 'Memo Number', value: input.memoNumber },
+        ...(input.memoVersion && input.memoVersion > 1
+          ? [{ label: 'Memo Version', value: `v${input.memoVersion} (Revised)` }]
+          : []),
+        { label: 'Roll Number', value: input.rollNumber },
+        { label: 'Student Name', value: input.studentName },
+        { label: 'Course / Branch', value: `${input.courseName} / ${input.branchName}` },
+        { label: 'SGPA / Credits', value: `${sgpa} (${sgpaSummary.earnedCredits}/${sgpaSummary.totalCredits} Credits)` },
+        { label: 'CGPA', value: cgpa != null ? String(cgpa) : '-' },
+        { label: 'Published On', value: new Date().toISOString().slice(0, 10) },
+      ],
+      sections: [
+        {
+          heading: 'Subject-wise Result',
+          table: {
+            headers: ['Code', 'Subject', 'Int', 'Ext', 'Total', 'Max', 'Cr', 'Grade', 'GP', 'Result'],
+            rows: input.records.map((r) => [
+              r.subject.code,
+              r.subject.name,
+              r.internalMarks != null ? String(r.internalMarks) : '-',
+              r.externalMarks != null ? String(r.externalMarks) : '-',
+              String(r.marksObtained),
+              String(r.maxMarks),
+              String(r.credits ?? r.subject?.credits ?? 3),
+              r.grade,
+              String(r.gradePoints ?? computeGradePoint(r.grade)),
+              r.grade === 'F' || r.grade === 'AB' || r.grade === 'WH' || r.grade === 'MP' ? 'FAIL' : 'PASS',
+            ]),
+          },
+        },
+      ],
+      footerNote: 'This memo is computer generated by Ashoka CMS and carries the official result of record.',
+    };
+  }
+
   private async renderMemoArtifact(examId: string, studentId: string, memoNumber: string, documentUri: string) {
     const [exam, stu, memo, records] = await Promise.all([
       this.prisma.examination.findUnique({ where: { id: examId } }),
@@ -1045,48 +1135,386 @@ export class ResultsController {
         include: { subject: true },
       }),
     ]);
-    const sgpaSummary = computeWeightedSgpa(
-      records.map((r) => ({
-        credits: r.credits ?? r.subject?.credits ?? 3,
-        grade: r.grade,
-        gradePoints: r.gradePoints ?? computeGradePoint(r.grade),
-        passed: r.passed ?? (r.grade !== 'F' && r.grade !== 'AB' && r.grade !== 'WH' && r.grade !== 'MP'),
-      }))
+    const cgpa = await this.getCgpaByStudent(studentId);
+    const pdf = buildPdfDocument(
+      this.buildMemoPdfInput({
+        examName: exam?.name ?? 'Examination',
+        examType: exam?.type ?? '-',
+        memoNumber,
+        memoVersion: memo?.version ?? null,
+        rollNumber: stu?.rollNumber ?? '-',
+        studentName: stu?.name ?? '-',
+        courseName: stu?.course?.name ?? '-',
+        branchName: stu?.branch?.name ?? '-',
+        memoSgpa: memo?.sgpa ?? null,
+        cgpa,
+        records,
+      })
     );
+    await this.storage.putObject(documentUri, pdf);
+  }
+
+  private async buildConsolidatedResults(examId: string) {
+    const exam = await this.prisma.examination.findUnique({
+      where: { id: examId },
+      include: { branch: true, semester: true, academicYear: true, subjects: { include: { subject: true } } },
+    });
+    if (!exam) throw new NotFoundException('Examination not found');
+
+    const [registrations, marks, memos, attendanceRows] = await Promise.all([
+      this.prisma.examRegistration.findMany({
+        where: { examId, status: ExamRegistrationStatus.CONFIRMED },
+        include: { student: { select: { id: true, rollNumber: true, name: true } } },
+      }),
+      this.prisma.marksRecord.findMany({
+        where: { examId },
+        include: { subject: true, student: { select: { id: true, rollNumber: true, name: true } } },
+      }),
+      typeof this.prisma.marksMemo?.findMany === 'function'
+        ? this.prisma.marksMemo.findMany({ where: { examId } })
+        : Promise.resolve([]),
+      typeof this.prisma.examCandidateAttendance?.findMany === 'function'
+        ? this.prisma.examCandidateAttendance.findMany({
+            where: { examId },
+            include: { slot: { select: { subjectId: true } } },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const classified = classifyBulkResults({
+      registrations: registrations.map((r) => ({
+        studentId: r.studentId,
+        subjectIds: r.subjectIds ?? [],
+        rollNumber: r.student.rollNumber,
+        studentName: r.student.name,
+      })),
+      marksRecords: marks,
+      attendance: (attendanceRows as Array<{ studentId: string; status: unknown; slot?: { subjectId?: string } | null }>).map(
+        (a) => ({ studentId: a.studentId, subjectId: a.slot?.subjectId ?? '', status: String(a.status) })
+      ),
+    });
+
+    const studentIds = Array.from(new Set([...registrations.map((r) => r.studentId), ...marks.map((m) => m.studentId)]));
+    const allMemos =
+      typeof this.prisma.marksMemo?.findMany === 'function' && studentIds.length > 0
+        ? await this.prisma.marksMemo.findMany({
+            where: { studentId: { in: studentIds } },
+            select: { studentId: true, sgpa: true, totalCredits: true },
+          })
+        : [];
+    const memosByStudent = new Map<string, Array<{ sgpa: number | null; totalCredits: number }>>();
+    for (const memo of allMemos) {
+      const list = memosByStudent.get(memo.studentId) ?? [];
+      list.push({ sgpa: memo.sgpa, totalCredits: memo.totalCredits });
+      memosByStudent.set(memo.studentId, list);
+    }
+
+    const students = classified.students.map((s) => ({
+      ...s,
+      cgpa: computeCgpa(memosByStudent.get(s.studentId) ?? []),
+    }));
+
+    const subjectById = new Map<string, { id: string; code: string; name: string }>();
+    for (const m of marks) {
+      if (m.subject) subjectById.set(m.subject.id, { id: m.subject.id, code: m.subject.code, name: m.subject.name });
+    }
+    for (const examSubject of (exam as { subjects?: Array<{ subject?: { id: string; code: string; name: string } }> }).subjects ?? []) {
+      if (examSubject.subject) {
+        subjectById.set(examSubject.subject.id, {
+          id: examSubject.subject.id,
+          code: examSubject.subject.code,
+          name: examSubject.subject.name,
+        });
+      }
+    }
+    const subjects = Array.from(subjectById.values()).sort((a, b) => a.code.localeCompare(b.code));
+
+    const subjectSummary = subjects.map((subject) => {
+      const rows = marks.filter((m) => m.subjectId === subject.id);
+      const absent = rows.filter((m) => m.grade === 'AB' || m.resultCase === 'ABSENT').length;
+      const withheld = rows.filter((m) => m.withheldFlag || m.grade === 'WH' || m.resultCase === 'WITHHELD').length;
+      const passed = rows.filter(
+        (m) => m.passed ?? (m.grade !== 'F' && m.grade !== 'AB' && m.grade !== 'WH' && m.grade !== 'MP')
+      ).length;
+      const top = rows.reduce((max, m) => Math.max(max, m.marksObtained), 0);
+      const avg = rows.length > 0 ? Math.round((rows.reduce((sum, m) => sum + m.marksObtained, 0) / rows.length) * 100) / 100 : 0;
+      return {
+        subjectId: subject.id,
+        code: subject.code,
+        name: subject.name,
+        appeared: rows.length,
+        present: rows.length - absent,
+        absent,
+        withheld,
+        passed,
+        failed: rows.length - passed,
+        passPct: rows.length > 0 ? Math.round((passed / rows.length) * 10000) / 100 : 0,
+        top,
+        avg,
+      };
+    });
+
+    const exceptions = [
+      ...classified.exceptions.absent,
+      ...classified.exceptions.incomplete,
+      ...classified.exceptions.malpractice,
+      ...classified.exceptions.withheld,
+    ].map((e) => ({ ...e, subjectCode: subjectById.get(e.subjectId)?.code ?? e.subjectId }));
+
+    return { exam, students, memos, marks, registrations, subjects, subjectById, subjectSummary, exceptions, classified };
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Post('examinations/:id/results/memos/download')
+  async downloadBulkMemos(
+    @CurrentUser() user: AuthUser,
+    @Param('id') examId: string,
+    @Res() res: Response,
+    @Body() dto?: DownloadMemosDto,
+    @Query('format') queryFormat?: string
+  ) {
+    const format: 'pdf' | 'zip' = dto?.format ?? (queryFormat === 'pdf' ? 'pdf' : 'zip');
+    const exam = await this.prisma.examination.findUnique({ where: { id: examId } });
+    if (!exam) throw new NotFoundException('Examination not found');
+
+    const memos = await this.prisma.marksMemo.findMany({
+      where: { examId },
+      include: {
+        student: { select: { id: true, rollNumber: true, name: true, course: { select: { name: true } }, branch: { select: { name: true } } } },
+      },
+      orderBy: { student: { rollNumber: 'asc' } },
+    });
+    if (memos.length === 0) throw new NotFoundException('No published marks memos found for this examination');
+
+    const memoStudentIds = memos.map((m) => m.studentId);
+    const [records, allMemos] = await Promise.all([
+      this.prisma.marksRecord.findMany({
+        where: { examId, studentId: { in: memoStudentIds }, status: MarksWorkflowStatus.PUBLISHED },
+        include: { subject: true },
+      }),
+      this.prisma.marksMemo.findMany({
+        where: { studentId: { in: memoStudentIds } },
+        select: { studentId: true, sgpa: true, totalCredits: true },
+      }),
+    ]);
+    const recordsByStudent = new Map<string, typeof records>();
+    for (const record of records) {
+      const list = recordsByStudent.get(record.studentId) ?? [];
+      list.push(record);
+      recordsByStudent.set(record.studentId, list);
+    }
+    const memosByStudent = new Map<string, Array<{ sgpa: number | null; totalCredits: number }>>();
+    for (const memo of allMemos) {
+      const list = memosByStudent.get(memo.studentId) ?? [];
+      list.push({ sgpa: memo.sgpa, totalCredits: memo.totalCredits });
+      memosByStudent.set(memo.studentId, list);
+    }
+
+    const rows = memos.map((memo) => {
+      const studentRecords = recordsByStudent.get(memo.studentId) ?? [];
+      const cgpa = computeCgpa(memosByStudent.get(memo.studentId) ?? []);
+      const pdfInput = this.buildMemoPdfInput({
+        examName: exam.name,
+        examType: exam.type,
+        memoNumber: memo.memoNumber,
+        memoVersion: memo.version,
+        rollNumber: memo.student.rollNumber,
+        studentName: memo.student.name,
+        courseName: memo.student.course?.name ?? '-',
+        branchName: memo.student.branch?.name ?? '-',
+        memoSgpa: memo.sgpa ?? null,
+        cgpa,
+        records: studentRecords,
+      });
+      return { memo, cgpa, pdfInput };
+    });
+
+    const examSlug =
+      exam.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || exam.id;
+
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'BULK_DOWNLOAD_MEMOS',
+      module: 'Results',
+      entityId: examId,
+      details: `Bulk downloaded ${memos.length} marks memo(s) as ${format.toUpperCase()}`,
+    });
+
+    if (format === 'zip') {
+      const seenNames = new Set<string>();
+      const zipEntries = rows.map(({ memo, pdfInput }, idx) => {
+        const safeRoll = memo.student.rollNumber.replace(/[^a-zA-Z0-9_-]/g, '_');
+        const safeMemo = memo.memoNumber.replace(/[^a-zA-Z0-9_-]/g, '_');
+        let filename = `${safeRoll}_${safeMemo}.pdf`;
+        if (seenNames.has(filename)) filename = `${safeRoll}_${safeMemo}_${idx + 1}.pdf`;
+        seenNames.add(filename);
+        return { name: filename, content: buildPdfDocument(pdfInput) };
+      });
+      zipEntries.push({
+        name: 'manifest.csv',
+        content: Buffer.from(
+          toCsv(
+            ['RollNo', 'Name', 'MemoNumber', 'Version', 'SGPA', 'CGPA'],
+            rows.map(({ memo, cgpa }) => [memo.student.rollNumber, memo.student.name, memo.memoNumber, memo.version, memo.sgpa ?? '', cgpa ?? ''])
+          ),
+          'utf8'
+        ),
+      });
+      const zipBuf = buildZipArchive(zipEntries);
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="marksheets-${examSlug}.zip"`);
+      res.setHeader('Content-Length', String(zipBuf.length));
+      res.send(zipBuf);
+      return;
+    }
+
+    const pdfBuf = buildMultiDocumentPdf(rows.map((r) => r.pdfInput));
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="marksheets-${examSlug}.pdf"`);
+    res.setHeader('Content-Length', String(pdfBuf.length));
+    res.send(pdfBuf);
+  }
+
+  @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)
+  @Get('examinations/:id/results/consolidated')
+  async downloadConsolidatedResults(
+    @CurrentUser() user: AuthUser,
+    @Param('id') examId: string,
+    @Res() res: Response,
+    @Query('format') formatQuery?: string
+  ) {
+    const format: 'pdf' | 'xlsx' = formatQuery === 'xlsx' ? 'xlsx' : 'pdf';
+    const data = await this.buildConsolidatedResults(examId);
+    const examSlug =
+      data.exam.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || data.exam.id;
+
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'BULK_DOWNLOAD_CONSOLIDATED_RESULTS',
+      module: 'Results',
+      entityId: examId,
+      details: `Downloaded consolidated result gazette as ${format.toUpperCase()} (${data.students.length} student(s))`,
+    });
+
+    const recordByStudentSubject = new Map<string, (typeof data.marks)[number]>();
+    for (const record of data.marks) {
+      recordByStudentSubject.set(`${record.studentId}:${record.subjectId}`, record);
+    }
+
+    if (format === 'xlsx') {
+      const gazetteHeaders: Array<string | number> = [
+        'Roll No',
+        'Name',
+        ...data.subjects.flatMap((s) => [`${s.code} (Tot)`, `${s.code} (Gr)`]),
+        'Total',
+        'Max',
+        'SGPA',
+        'CGPA',
+        'Earned Cr',
+        'Total Cr',
+        'Backlogs',
+        'Outcome',
+      ];
+      const gazetteRows = data.students.map((student) => [
+        student.rollNumber,
+        student.studentName,
+        ...data.subjects.flatMap((subject) => {
+          const record = recordByStudentSubject.get(`${student.studentId}:${subject.id}`);
+          return [record ? record.marksObtained : '', record ? record.grade : ''];
+        }),
+        student.totalMarks,
+        student.maxMarks,
+        student.sgpa,
+        student.cgpa ?? '',
+        student.earnedCredits,
+        student.totalCredits,
+        student.backlogCount,
+        student.outcome,
+      ]);
+      const workbook = buildXlsxWorkbook([
+        { name: 'Consolidated Gazette', headers: gazetteHeaders, rows: gazetteRows },
+        {
+          name: 'Subject-Wise Summary',
+          headers: ['Code', 'Subject', 'Appeared', 'Present', 'Absent', 'Withheld', 'Passed', 'Failed', 'Pass %', 'Top Score', 'Avg Score'],
+          rows: data.subjectSummary.map((s) => [s.code, s.name, s.appeared, s.present, s.absent, s.withheld, s.passed, s.failed, s.passPct, s.top, s.avg]),
+        },
+        {
+          name: 'Exceptions & Holds',
+          headers: ['Roll No', 'Name', 'Subject', 'Type', 'Reason'],
+          rows: data.exceptions.map((e) => [e.rollNumber, e.studentName, e.subjectCode, e.type, e.reason]),
+        },
+      ]);
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="consolidated-results-${examSlug}.xlsx"`);
+      res.setHeader('Content-Length', String(workbook.length));
+      res.send(workbook);
+      return;
+    }
+
     const pdf = buildPdfDocument({
-      title: 'Official Marks Memo',
-      subtitle: `${exam?.name ?? 'Examination'} (${exam?.type ?? '-'})`,
+      title: 'Consolidated Result Gazette',
+      subtitle: `${data.exam.name} (${data.exam.type})`,
       metaRows: [
-        { label: 'Memo Number', value: memoNumber },
-        { label: 'Roll Number', value: stu?.rollNumber ?? '-' },
-        { label: 'Student Name', value: stu?.name ?? '-' },
-        { label: 'Course / Branch', value: `${stu?.course?.name ?? '-'} / ${stu?.branch?.name ?? '-'}` },
-        { label: 'SGPA / Credits', value: `${memo?.sgpa ?? sgpaSummary.sgpa} (${sgpaSummary.earnedCredits}/${sgpaSummary.totalCredits} Credits)` },
-        { label: 'Published On', value: new Date().toISOString().slice(0, 10) },
+        { label: 'Branch / Semester', value: `${data.exam.branch?.name ?? '-'} / ${data.exam.semester?.label ?? '-'}` },
+        { label: 'Students', value: String(data.students.length) },
+        { label: 'Generated On', value: new Date().toISOString().slice(0, 10) },
       ],
       sections: [
         {
-          heading: 'Subject-wise Result',
+          heading: 'Tabulation Register',
           table: {
-            headers: ['Code', 'Subject', 'Int', 'Ext', 'Total', 'Max', 'Cr', 'Grade', 'GP', 'Result'],
-            rows: records.map((r) => [
-              r.subject.code,
-              r.subject.name,
-              r.internalMarks != null ? String(r.internalMarks) : '-',
-              r.externalMarks != null ? String(r.externalMarks) : '-',
-              String(r.marksObtained),
-              String(r.maxMarks),
-              String(r.credits ?? r.subject?.credits ?? 3),
-              r.grade,
-              String(r.gradePoints ?? computeGradePoint(r.grade)),
-              r.grade === 'F' || r.grade === 'AB' || r.grade === 'WH' ? 'FAIL' : 'PASS',
+            headers: ['Roll', 'Name', 'Total', 'SGPA', 'CGPA', 'Cr Earned', 'Backlogs', 'Outcome'],
+            rows: data.students.map((s) => [
+              s.rollNumber,
+              s.studentName,
+              `${s.totalMarks}/${s.maxMarks}`,
+              String(s.sgpa),
+              s.cgpa != null ? String(s.cgpa) : '-',
+              `${s.earnedCredits}/${s.totalCredits}`,
+              String(s.backlogCount),
+              s.outcome,
             ]),
           },
         },
+        {
+          heading: 'Subject-Wise Summary',
+          table: {
+            headers: ['Code', 'Subject', 'Appeared', 'Absent', 'Passed', 'Failed', 'Pass %', 'Top', 'Avg'],
+            rows: data.subjectSummary.map((s) => [
+              s.code,
+              s.name,
+              String(s.appeared),
+              String(s.absent),
+              String(s.passed),
+              String(s.failed),
+              `${s.passPct}%`,
+              String(s.top),
+              String(s.avg),
+            ]),
+          },
+        },
+        {
+          heading: 'Exceptions & Holds',
+          table:
+            data.exceptions.length > 0
+              ? {
+                  headers: ['Roll', 'Name', 'Subject', 'Type', 'Reason'],
+                  rows: data.exceptions.map((e) => [e.rollNumber, e.studentName, e.subjectCode, e.type, e.reason]),
+                }
+              : undefined,
+          paragraphs: data.exceptions.length === 0 ? ['No absent, incomplete, malpractice or withheld exceptions recorded.'] : undefined,
+        },
       ],
-      footerNote: 'This memo is computer generated by Ashoka CMS and carries the official result of record.',
+      footerNote: 'Generated by Ashoka CMS — Bulk Results Processing.',
     });
-    await this.storage.putObject(documentUri, pdf);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="consolidated-results-${examSlug}.pdf"`);
+    res.setHeader('Content-Length', String(pdf.length));
+    res.send(pdf);
   }
 
   @Roles(UserRole.EXAMINATION, UserRole.SUPER_ADMIN)

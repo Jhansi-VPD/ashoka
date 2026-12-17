@@ -1021,6 +1021,16 @@ export function ExamPlanningTimetablePanel({
                               onToast(`Invalid session timing for ${bad.subjectCode}: end time must exceed start time and duration >= 15 mins.`);
                               return;
                             }
+                            const seenSubjects = new Set<string>();
+                            const duplicateRow = sessionRows.find((r) => {
+                              if (seenSubjects.has(r.subjectId)) return true;
+                              seenSubjects.add(r.subjectId);
+                              return false;
+                            });
+                            if (duplicateRow) {
+                              onToast(`Duplicate session for ${duplicateRow.subjectCode}: only one session per subject is allowed in a timetable version. Remove the duplicate row.`);
+                              return;
+                            }
                             try {
                               await saveTimetableSessionsApi(
                                 activeVersion.id,
@@ -1051,6 +1061,16 @@ export function ExamPlanningTimetablePanel({
                             const bad = sessionRows.find((r) => !r.startTime || !r.endTime || r.endTime <= r.startTime || r.durationMinutes < 15);
                             if (bad) {
                               onToast(`Invalid session timing for ${bad.subjectCode}: end time must exceed start time and duration >= 15 mins.`);
+                              return;
+                            }
+                            const seenSubjects = new Set<string>();
+                            const duplicateRow = sessionRows.find((r) => {
+                              if (seenSubjects.has(r.subjectId)) return true;
+                              seenSubjects.add(r.subjectId);
+                              return false;
+                            });
+                            if (duplicateRow) {
+                              onToast(`Duplicate session for ${duplicateRow.subjectCode}: only one session per subject is allowed in a timetable version. Remove the duplicate row.`);
                               return;
                             }
                             try {
@@ -1084,6 +1104,16 @@ export function ExamPlanningTimetablePanel({
                             const bad = sessionRows.find((r) => !r.startTime || !r.endTime || r.endTime <= r.startTime || r.durationMinutes < 15);
                             if (bad) {
                               onToast(`Invalid session timing for ${bad.subjectCode}: end time must exceed start time and duration >= 15 mins.`);
+                              return;
+                            }
+                            const seenSubjects = new Set<string>();
+                            const duplicateRow = sessionRows.find((r) => {
+                              if (seenSubjects.has(r.subjectId)) return true;
+                              seenSubjects.add(r.subjectId);
+                              return false;
+                            });
+                            if (duplicateRow) {
+                              onToast(`Duplicate session for ${duplicateRow.subjectCode}: only one session per subject is allowed in a timetable version. Remove the duplicate row.`);
                               return;
                             }
                             try {

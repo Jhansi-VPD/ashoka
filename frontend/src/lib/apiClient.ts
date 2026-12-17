@@ -1376,6 +1376,15 @@ export const publishHallTicketsBatchApi = (examId: string) =>
     body: JSON.stringify({}),
   });
 
+export const approveHallTicketsBatchApi = (examId: string, batchId?: string) =>
+  apiRequest<{ approved: boolean; count: number; batchId: string | null }>(
+    `/examinations/${examId}/hall-tickets/approve`,
+    {
+      method: 'POST',
+      body: JSON.stringify(batchId ? { batchId } : {}),
+    },
+  );
+
 export const downloadBulkHallTicketsApi = (
   examId: string,
   format: 'pdf' | 'zip' = 'pdf',
@@ -1403,11 +1412,16 @@ export interface BulkSeatingConfigApi {
     roomNumber: string;
     building: string;
     capacity: number;
+    netCapacity?: number;
     rowsCount: number;
     columnsCount: number;
     unavailableSeats: string[];
     blockedSeats: string[];
+    centreId?: string | null;
+    centreCode?: string | null;
+    centreName?: string | null;
   }>;
+  centres?: Array<{ id: string; code: string | null; name: string | null; roomCount: number; netCapacity: number }>;
   timetableSlots: Array<{ id: string; subjectId: string; date: string; shift: string }>;
   adjacencyModes: string[];
   defaultAdjacencyMode: string;
@@ -1457,7 +1471,7 @@ export const getBulkSeatingConfigApi = (examId: string) =>
 
 export const bulkGenerateSeatingApi = (
   examId: string,
-  payload: { policy?: string; adjacencyMode?: string; slotIds?: string[] },
+  payload: { policy?: string; adjacencyMode?: string; slotIds?: string[]; centreId?: string; roomIds?: string[] },
 ) =>
   apiRequest<{
     planId: string;
@@ -1601,6 +1615,84 @@ export const verifyAndSubmitResultsApi = (examId: string) =>
   apiRequest<{ verified: boolean; totalRecords: number; totalStudents: number }>(
     `/examinations/${examId}/results/verify-and-submit`,
     { method: 'POST', body: JSON.stringify({}) },
+  );
+
+export interface BulkProcessResultsApi {
+  batchId: string;
+  preview: boolean;
+  eligible: number;
+  ineligible: number;
+  missingMarks: number;
+  alreadyProcessed: number;
+  absent?: number;
+  incomplete?: number;
+  malpractice?: number;
+  withheld?: number;
+  processedStudents?: number;
+  counts?: {
+    totalStudents: number;
+    ready: number;
+    blocked: number;
+    absentStudents: number;
+    incompleteStudents: number;
+    malpracticeStudents: number;
+    withheldStudents: number;
+  };
+  exceptions?: {
+    absent: Array<{ studentId: string; rollNumber: string; studentName: string; subjectId: string; type: string; reason: string }>;
+    incomplete: Array<{ studentId: string; rollNumber: string; studentName: string; subjectId: string; type: string; reason: string }>;
+    malpractice: Array<{ studentId: string; rollNumber: string; studentName: string; subjectId: string; type: string; reason: string }>;
+    withheld: Array<{ studentId: string; rollNumber: string; studentName: string; subjectId: string; type: string; reason: string }>;
+  };
+  students?: Array<{
+    studentId: string;
+    rollNumber: string;
+    studentName: string;
+    subjectCount: number;
+    totalMarks: number;
+    maxMarks: number;
+    sgpa: number;
+    cgpa: number | null;
+    earnedCredits: number;
+    totalCredits: number;
+    backlogCount: number;
+    overallPass: boolean;
+    outcome: string;
+    readyToProcess: boolean;
+  }>;
+  errors?: Array<{ studentId: string; rollNumber: string; subjectId?: string; reason: string }>;
+  message?: string;
+}
+
+export const bulkProcessResultsApi = (
+  examId: string,
+  payload?: { preview?: boolean; branchId?: string; semesterId?: string; batchId?: string },
+) =>
+  apiRequest<BulkProcessResultsApi>(`/examinations/${examId}/results/bulk-process`, {
+    method: 'POST',
+    body: JSON.stringify(payload ?? {}),
+  });
+
+export const downloadBulkMemosApi = (
+  examId: string,
+  format: 'pdf' | 'zip' = 'zip',
+  emailHint?: string,
+) =>
+  downloadBackendBinary(
+    `/examinations/${examId}/results/memos/download`,
+    `marksheets-${examId}.${format}`,
+    { method: 'POST', body: { format }, emailHint },
+  );
+
+export const downloadConsolidatedResultsApi = (
+  examId: string,
+  format: 'pdf' | 'xlsx' = 'pdf',
+  emailHint?: string,
+) =>
+  downloadBackendBinary(
+    `/examinations/${examId}/results/consolidated?format=${format}`,
+    `consolidated-results-${examId}.${format}`,
+    { method: 'GET', emailHint },
   );
 
 export interface ResultApprovalStatusApi {

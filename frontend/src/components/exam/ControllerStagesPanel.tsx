@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, ClipboardCheck, ShieldAlert, Sparkles, Ticket } from 'lucide-react';
 import {
+  approveHallTicketsBatchApi,
   closeAndVerifyExamRegistrationsApi,
   ExamVerificationSummaryApi,
   generateHallTicketsBatchApi,
@@ -190,6 +191,27 @@ export function ControllerStagesPanel({
               className="inline-flex items-center gap-1 rounded-lg bg-[#0061F2] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0052CC] disabled:opacity-50"
             >
               <Ticket className="h-3.5 w-3.5" /> Generate Verified Batch
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  const latestBatchId = htSummary?.batches?.[0]?.id;
+                  const res = await approveHallTicketsBatchApi(examId, latestBatchId);
+                  await loadData();
+                  await onUpdated?.();
+                  onToast(`Verified ${res.count} generated hall ticket(s)${res.batchId ? ' in latest batch' : ''} — ready to release.`);
+                } catch (err) {
+                  onToast(err instanceof Error ? err.message : 'Unable to verify hall ticket batch');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+            >
+              <ClipboardCheck className="h-3.5 w-3.5" /> Verify Generated Batch
             </button>
             <button
               type="button"
