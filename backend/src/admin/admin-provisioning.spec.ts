@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, UnauthorizedException, ValidationPipe } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { UserRole } from '@prisma/client';
 import { AuditService } from '../common/audit.module';
@@ -443,5 +443,116 @@ describe('Admin Account Creation & Immediate Login Provisioning', () => {
     const bulkLogin = await authService.login('excel.one@ashoka.edu', DEFAULT_INITIAL_PASSWORD);
     expect(bulkLogin.user.role).toBe(UserRole.STUDENT);
     expect(bulkLogin.user.studentId).toBe(db.students[0].id);
+  });
+
+  it('validates through strict ValidationPipe and imports 10 valid student records with gender while rejecting unsupported bulk fields', async () => {
+    const { prisma, db } = createProvisioningPrismaMock();
+    const audit = { log: jest.fn(async () => undefined) } as unknown as AuditService;
+    const notify = { dispatch: jest.fn(async () => undefined) } as any;
+    const studentsCtrl = new StudentsController(prisma, audit, notify);
+    const adminUser = { id: 'admin-1', role: UserRole.SUPER_ADMIN, email: 'admin@ashoka.edu', name: 'Admin' } as any;
+
+    const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true });
+    const [validateBodyMeta] =
+      Reflect.getMetadata('__routeArguments__', StudentsController, 'validateImportBatch')
+        ? Object.values(Reflect.getMetadata('__routeArguments__', StudentsController, 'validateImportBatch') as Record<string, any>)
+        : [];
+    const validateParamTypes = Reflect.getMetadata('design:paramtypes', StudentsController.prototype, 'validateImportBatch');
+    const confirmParamTypes = Reflect.getMetadata('design:paramtypes', StudentsController.prototype, 'confirmImportBatch');
+    void validateBodyMeta;
+
+    const genders = ['Male', 'Female', 'Other'];
+    const tenRows = Array.from({ length: 10 }, (_, idx) => ({
+      rollNumber: `26CSE${String(301 + idx).padStart(3, '0')}`,
+      name: `Bulk Student ${String.fromCharCode(65 + idx)}`,
+      institutionalEmail: `bulk.student${idx + 1}@ashoka.edu`,
+      mobile: `98765001${String(idx).padStart(2, '0')}`,
+      gender: genders[idx % genders.length],
+      ...(idx % 2 === 0 ? { admissionNumber: `ADM2026-${301 + idx}` } : {}),
+      departmentId: 'dept-cse',
+      courseId: 'crs-btech',
+      branchId: 'br-cse',
+      batchId: 'bat-1',
+      academicYearId: 'ay-26',
+      semesterId: 'sem-1',
+    }));
+
+    // Verify unsupported fields like admissionCategory / provisionAccount are still rejected by BulkValidateDto
+    await expect(
+      pipe.transform(
+        {
+          fileName: 'bad.xlsx',
+          rows: [{ ...tenRows[0], admissionCategory: 'Regular', provisionAccount: true }],
+        },
+        { type: 'body', metatype: validateParamTypes[1] },
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    // 1. Validate 10 valid rows through the exact strict ValidationPipe used by main.ts
+    const validatedPayload = await pipe.transform(
+      { fileName: '10_students.xlsx', rows: tenRows },
+      { type: 'body', metatype: validateParamTypes[1] },
+    );
+    const validated = await studentsCtrl.validateImportBatch(adminUser, validatedPayload);
+    expect(validated.batch.totalRows).toBe(10);
+    expect(validated.batch.validCount).toBe(10);
+    expect(validated.batch.failedCount).toBe(0);
+    expect(validated.validRows).toHaveLength(10);
+
+    // 2. Confirm 10 valid rows through BulkConfirmDto ValidationPipe
+    const confirmedPayload = await pipe.transform(
+      { rows: validated.validRows },
+      { type: 'body', metatype: confirmParamTypes[2] },
+    );
+    const confirmed = await studentsCtrl.confirmImportBatch(adminUser, validated.batch.id, confirmedPayload);
+    expect(confirmed.runtimeErrors).toEqual([]);
+    expect(confirmed.batch.importedCount).toBe(10);
+    expect(db.students).toHaveLength(10);
+    expect(db.users.filter((u) => u.role === UserRole.STUDENT)).toHaveLength(10);
+    expect(db.students.map((s) => s.gender)).toEqual(tenRows.map((r) => r.gender));
+  });
+
+  it('validates and imports 10 valid student records without the Gender column via strict ValidationPipe', async () => {
+    const { prisma, db } = createProvisioningPrismaMock();
+    const audit = { log: jest.fn(async () => undefined) } as unknown as AuditService;
+    const notify = { dispatch: jest.fn(async () => undefined) } as any;
+    const studentsCtrl = new StudentsController(prisma, audit, notify);
+    const adminUser = { id: 'admin-1', role: UserRole.SUPER_ADMIN, email: 'admin@ashoka.edu', name: 'Admin' } as any;
+
+    const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true });
+    const validateParamTypes = Reflect.getMetadata('design:paramtypes', StudentsController.prototype, 'validateImportBatch');
+    const confirmParamTypes = Reflect.getMetadata('design:paramtypes', StudentsController.prototype, 'confirmImportBatch');
+
+    const tenRowsNoGender = Array.from({ length: 10 }, (_, idx) => ({
+      rollNumber: `26CSE${String(401 + idx).padStart(3, '0')}`,
+      name: `NoGender Student ${String.fromCharCode(65 + idx)}`,
+      institutionalEmail: `nogender.student${idx + 1}@ashoka.edu`,
+      mobile: `98765002${String(idx).padStart(2, '0')}`,
+      departmentId: 'dept-cse',
+      courseId: 'crs-btech',
+      branchId: 'br-cse',
+      batchId: 'bat-1',
+      academicYearId: 'ay-26',
+      semesterId: 'sem-1',
+    }));
+
+    const validatedPayload = await pipe.transform(
+      { fileName: '10_students_no_gender.xlsx', rows: tenRowsNoGender },
+      { type: 'body', metatype: validateParamTypes[1] },
+    );
+    const validated = await studentsCtrl.validateImportBatch(adminUser, validatedPayload);
+    expect(validated.batch.validCount).toBe(10);
+    expect(validated.batch.failedCount).toBe(0);
+    expect(validated.validRows.every((r) => !('gender' in r))).toBe(true);
+
+    const confirmedPayload = await pipe.transform(
+      { rows: validated.validRows },
+      { type: 'body', metatype: confirmParamTypes[2] },
+    );
+    const confirmed = await studentsCtrl.confirmImportBatch(adminUser, validated.batch.id, confirmedPayload);
+    expect(confirmed.runtimeErrors).toEqual([]);
+    expect(confirmed.batch.importedCount).toBe(10);
+    expect(db.students).toHaveLength(10);
+    expect(db.students.every((s) => s.gender === undefined)).toBe(true);
   });
 });

@@ -96,6 +96,7 @@ class BulkImportRowDto {
   @IsOptional() @IsString() name?: string;
   @IsOptional() @IsString() institutionalEmail?: string;
   @IsOptional() @IsString() mobile?: string;
+  @IsOptional() @IsString() gender?: string;
   @IsOptional() @IsString() admissionNumber?: string;
   @IsOptional() @IsString() departmentId?: string;
   @IsOptional() @IsString() courseId?: string;
@@ -877,6 +878,16 @@ export class StudentsController {
           continue;
         }
       }
+      const rawGender = (row.gender ?? '').trim();
+      let canonicalGender: string | undefined;
+      if (rawGender) {
+        const gMap: Record<string, string> = { male: 'Male', m: 'Male', female: 'Female', f: 'Female', other: 'Other', o: 'Other' };
+        canonicalGender = gMap[rawGender.toLowerCase()];
+        if (!canonicalGender) {
+          errors.push({ rowNumber: rowNum, field: 'gender', message: 'Gender must be Male, Female, or Other.', rawRow: row as unknown as Prisma.InputJsonValue });
+          continue;
+        }
+      }
       if (!row.academicYearId || !row.courseId || !row.branchId || !row.semesterId || !row.batchId || !row.departmentId) {
         errors.push({ rowNumber: rowNum, field: 'academic', message: 'Missing academic master references', rawRow: row as unknown as Prisma.InputJsonValue });
         continue;
@@ -889,7 +900,21 @@ export class StudentsController {
       seenRolls.add(roll);
       seenEmails.add(email);
       if (adm) seenAdmissions.add(adm.toUpperCase());
-      validRows.push({ ...row, rollNumber: roll });
+      const cleanValidRow: BulkImportRowDto = {
+        rollNumber: roll,
+        name: row.name,
+        institutionalEmail: row.institutionalEmail,
+        mobile: row.mobile,
+        ...(canonicalGender ? { gender: canonicalGender } : {}),
+        ...(adm ? { admissionNumber: adm } : {}),
+        departmentId: row.departmentId,
+        courseId: row.courseId,
+        branchId: row.branchId,
+        batchId: row.batchId,
+        academicYearId: row.academicYearId,
+        semesterId: row.semesterId,
+      };
+      validRows.push(cleanValidRow);
     }
 
     const batch = await this.prisma.studentImportBatch.create({

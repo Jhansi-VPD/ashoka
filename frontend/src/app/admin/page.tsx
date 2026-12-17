@@ -2313,14 +2313,12 @@ export default function AdminDashboardPage() {
     mobile: string;
     gender?: string;
     admissionNumber?: string;
-    admissionCategory?: string;
     departmentId: string;
     courseId: string;
     branchId: string;
     batchId: string;
     academicYearId: string;
     semesterId: string;
-    provisionAccount: boolean;
   };
 
   const evaluateStagedStudentRows = (rows: StagedBulkRow[]) => {
@@ -2353,7 +2351,7 @@ export default function AdminDashboardPage() {
         institutionalEmail: row.email,
         mobile: row.mobile,
         admissionNumber: row.admissionNumber,
-        gender: row.gender,
+        gender: row.gender.trim() || undefined,
         branchId: 'skip',
         entryType: 'skip',
       });
@@ -2397,17 +2395,17 @@ export default function AdminDashboardPage() {
       }
 
       const genderNorm = row.gender.trim().toLowerCase();
-      let canonicalGender = '';
-      if (!genderNorm) {
-        cellErrors.gender = 'Gender is required (Male, Female, or Other).';
-      } else if (genderNorm === 'male' || genderNorm === 'm') {
-        canonicalGender = 'Male';
-      } else if (genderNorm === 'female' || genderNorm === 'f') {
-        canonicalGender = 'Female';
-      } else if (genderNorm === 'other' || genderNorm === 'o') {
-        canonicalGender = 'Other';
-      } else {
-        cellErrors.gender = `Invalid gender "${row.gender}". Use Male, Female, or Other.`;
+      let canonicalGender: string | undefined;
+      if (genderNorm) {
+        if (genderNorm === 'male' || genderNorm === 'm') {
+          canonicalGender = 'Male';
+        } else if (genderNorm === 'female' || genderNorm === 'f') {
+          canonicalGender = 'Female';
+        } else if (genderNorm === 'other' || genderNorm === 'o') {
+          canonicalGender = 'Other';
+        } else {
+          cellErrors.gender = `Invalid gender "${row.gender}". Use Male, Female, or Other.`;
+        }
       }
 
       const branchInput = row.branchCode.trim();
@@ -2461,21 +2459,20 @@ export default function AdminDashboardPage() {
       seenEmails.set(cleanEmail, row.rowNumber);
       if (cleanAdm) seenAdmissions.set(cleanAdm, row.rowNumber);
       rowStatus.set(row.rowNumber, { valid: true, cellErrors: {} });
+      const admTrimmed = row.admissionNumber.trim();
       validRows.push({
         rollNumber: cleanRoll,
         name: row.name.trim(),
         institutionalEmail: cleanEmail,
         mobile: row.mobile.trim(),
-        gender: canonicalGender,
-        admissionNumber: row.admissionNumber.trim() || undefined,
-        admissionCategory: sem.number === 3 ? 'Lateral Entry' : 'Regular',
+        ...(canonicalGender ? { gender: canonicalGender } : {}),
+        ...(admTrimmed ? { admissionNumber: admTrimmed } : {}),
         departmentId: br.departmentId,
         courseId: crs.id,
         branchId: br.id,
         batchId: bat.id,
         academicYearId: ay.id,
         semesterId: sem.id,
-        provisionAccount: true,
       });
     });
 
@@ -4578,7 +4575,7 @@ export default function AdminDashboardPage() {
                   <div className="space-y-3 text-xs">
                     <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-1 text-slate-600">
                       <p>
-                        Columns: <strong>Roll Number, Full Name, Email, Mobile, Admission No (optional), Branch Code ({state.branches.map((b) => b.code).join(' / ') || branchCodeHint}), Semester (1, 3, ...), Gender (Male/Female/Other)</strong>
+                        Columns: <strong>Roll Number, Full Name, Email, Mobile, Admission No (optional), Branch Code ({state.branches.map((b) => b.code).join(' / ') || branchCodeHint}), Semester (1, 3, ...), Gender (optional: Male/Female/Other)</strong>
                       </p>
                       <p className="text-[11px] text-slate-500">
                         Example row: <code className="font-mono text-slate-700">26CSE201,Ishaan Kapur,ishaan.k@ashoka.edu,+91 98765 01122,ADM2026-201,{branchCodeHint},1,Male</code>
@@ -4733,7 +4730,7 @@ export default function AdminDashboardPage() {
                                   <td className="px-1.5 py-1.5">
                                     <Select title={ce.gender} value={r.gender} onChange={(e) => updateStagedCell(r.rowNumber, 'gender', e.target.value)} className={cellCls(ce.gender, 'w-24 bg-white')}>
                                       {!['Male', 'Female', 'Other'].includes(r.gender) && (
-                                        <option value={r.gender}>{r.gender || 'Select...'}</option>
+                                        <option value={r.gender}>{r.gender || 'Optional'}</option>
                                       )}
                                       <option value="Male">Male</option>
                                       <option value="Female">Female</option>
